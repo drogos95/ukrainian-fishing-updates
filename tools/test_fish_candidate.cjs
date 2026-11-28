@@ -388,31 +388,54 @@ const path=require('node:path');
       await page.evaluate(()=>closePanel());
       await page.setViewportSize({width:360,height:640});
       console.log('PASS unified transparent headers, gear wrapper, card colors and inactive tabs across 17 menus and 3 viewports');
-      if(await page.evaluate(()=>[...document.styleSheets].some(s=>{try{return [...s.cssRules].some(r=>r.selectorText?.includes('.kitBuyAction'))}catch(e){return false}}))){
+
+      if(await page.evaluate(()=>typeof originalModeSetupPanel==='function')){
         const snapshot=await page.evaluate(()=>JSON.stringify(s));
-        await page.evaluate(()=>{s.feederOwned=[];s.basketOwned=[];s.spinOwned=[];s.groundbait=feeds.map(()=>0);s.lureStock=spinLures.map(()=>0);for(const k of Object.keys(gear))s.wear[k]=0;for(const k of Object.keys(s.bait))s.bait[k]=0;});
+        const checked=[];
         for(const size of [{width:320,height:568},{width:393,height:852}]){
           await page.setViewportSize(size);
           for(const section of ['menu','gear']){
             for(const label of ['Вудочка','Спінінг','Фідер']){
-              await page.evaluate(()=>{if(modal)closePanel();s.feederMode=s.spinMode=false;showPanel('menu')});
-              if(section==='gear')await page.evaluate(()=>{closePanel();showPanel('gear')});
+              await page.evaluate(({section,label})=>{
+                if(modal)closePanel();
+                s.feederOwned=[];s.basketOwned=[];s.spinOwned=[];s.groundbait=feeds.map(()=>0);s.lureStock=spinLures.map(()=>0);
+                for(const k of Object.keys(gear)){s.owned[k]=[];s.wear[k]=0;s.condition[k]={}}
+                for(const k of Object.keys(s.bait))s.bait[k]=0;
+                s.feederMode=false;s.spinMode=label==='Вудочка';modeRequest=null;showPanel(section);
+              },{section,label});
               const tab=page.locator('#panel .modeHint').filter({hasText:label}).first();
               await tab.click();
-              const card=page.locator('#panel .modeSetup');
-              if(!(await card.count()))continue;
-              const buttons=card.locator('.kitBuyAction');
-              if(!(await buttons.count()))continue;
-              await buttons.first().waitFor({state:'visible'});
-              const styles=await buttons.evaluateAll(es=>es.map(e=>{const c=getComputedStyle(e),r=e.getBoundingClientRect(),p=e.closest('.modeSetup').getBoundingClientRect();return {width:r.width,inside:r.left>=p.left-1&&r.right<=p.right+1,bg:c.backgroundColor}}));
-              assert.ok(styles.every(x=>x.inside&&Math.abs(x.width-styles[0].width)<1&&x.bg===styles[0].bg),label+' aligned kit actions '+JSON.stringify(styles));
-              assert.ok(await card.locator('.kitCancelAction').isVisible(),label+' cancel');
+              const card=page.locator('#panel .modeSetup.kitV2');
+              assert.equal(await card.count(),1,section+' '+label+' must render redesigned missing-kit card: '+(await page.locator('#panel').innerText()).slice(0,800));
+              const rows=card.locator('.kitV2Row');
+              assert.ok(await rows.count()>0,section+' '+label+' missing rows');
+              assert.equal(await rows.locator('.kitV2Icon svg').count(),await rows.count(),label+' every row has icon');
+              assert.equal(await rows.locator('.kitV2Label').count(),await rows.count());
+              assert.equal(await rows.locator('.kitV2Buy').count(),await rows.count());
+              assert.ok(await card.locator('.kitV2Cancel').isVisible(),label+' cancel');
+              const layout=await card.evaluate(e=>{
+                const card=e.getBoundingClientRect();
+                const buttons=[...e.querySelectorAll('.kitV2Buy')].map(b=>{const r=b.getBoundingClientRect();return [r.left,r.width,r.right<=card.right+1]});
+                const old=document.createElement('template');old.innerHTML=originalModeSetupPanel();
+                const keys=root=>[...root.querySelectorAll('button')].map(b=>[b.textContent.trim(),b.getAttribute('data-action'),b.getAttribute('onclick')]);
+                return {buttons,actions:keys(e),original:keys(old.content.querySelector('.modeSetup'))};
+              });
+              assert.ok(layout.buttons.every(b=>Math.abs(b[0]-layout.buttons[0][0])<1&&Math.abs(b[1]-layout.buttons[0][1])<1&&b[2]),section+' '+label+' aligned buttons '+JSON.stringify(layout.buttons));
+              assert.deepEqual(layout.actions,layout.original,'Original actions retained '+label);
+              if(size.width===393&&section==='menu'){
+                require('node:fs').mkdirSync('/tmp/keepnet-performance',{recursive:true});
+                await card.screenshot({path:'/tmp/keepnet-performance/kit-'+label+'.png'});
+              }
+              await card.locator('.kitV2Cancel').click();
+              assert.equal(await card.count(),0,label+' cancel closes requirements');
+              checked.push(section+' '+label+' '+size.width);
             }
           }
         }
+        assert.equal(checked.length,12);
         await page.evaluate(raw=>{if(modal)closePanel();Object.assign(s,JSON.parse(raw));modeRequest=null;render();save()},snapshot);
         await page.setViewportSize({width:360,height:640});
-        console.log('PASS missing-kit card alignment on compact and regular viewports');
+        console.log('PASS 12 real missing-kit cards: '+checked.join(', '));
       }
     }
     if(await page.evaluate(()=>[...document.styleSheets].some(s=>{try{return [...s.cssRules].some(r=>r.selectorText?.includes('#app.menuOpen > :is(#top'))}catch(e){return false}}))){
