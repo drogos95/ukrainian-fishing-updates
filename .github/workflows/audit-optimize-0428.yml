@@ -47,8 +47,8 @@ jobs:
           import numpy as np, math, collections
           decoder=json.JSONDecoder()
           anchor='const embeddedPhotoPack='
-          assert s.count(anchor)==2  # runtime declaration and export template
-          start=s.index(anchor)+len(anchor)
+          assert s.count(anchor+'{')==1  # only the actual JSON declaration
+          start=s.index(anchor+'{')+len(anchor)
           pack,used=decoder.raw_decode(s[start:])
           assert len(pack)==161
           fishkeys={k for k in pack if re.fullmatch(r'f\d+',k)}
