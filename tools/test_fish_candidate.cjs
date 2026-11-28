@@ -347,6 +347,13 @@ const path=require('node:path');
     console.log('PASS original glass gradients on home and six panels, no backdrop blur');
     if(await page.evaluate(()=>getComputedStyle($('panel')).getPropertyValue('--menu-card-bg').trim()!=='')){
       const screens=['menu','loc','shop','gear','gearResale','settings','records','orders','achievements','medals','avatars','ency','faq','saves','quicknet','feedQuick','waterTools'];
+      const sharedGlass=await page.locator('#intro .homeCard').evaluate(e=>({image:getComputedStyle(e).backgroundImage,size:getComputedStyle(e).backgroundSize,repeat:getComputedStyle(e).backgroundRepeat}));
+      const ornamentEnabled=await page.locator('#intro .homeCard').evaluate(e=>!!getComputedStyle(e).getPropertyValue('--unified-ornament').trim());
+      if(ornamentEnabled){
+        assert.match(sharedGlass.image,/data:image\/svg\+xml/);
+        assert.match(sharedGlass.size,/^28px 28px/);
+        assert.match(sharedGlass.repeat,/^repeat/);
+      }
       for(const viewport of [{width:320,height:568},{width:393,height:852},{width:430,height:932}]){
         await page.setViewportSize(viewport);
         let reference=null;
@@ -358,6 +365,10 @@ const path=require('node:path');
             const h=getComputedStyle(head),r=head.getBoundingClientRect(),p=panel.getBoundingClientRect();
             return {color:h.backgroundColor,image:h.backgroundImage,height:h.minHeight,padding:h.padding,position:h.position,overflow:r.left<p.left-1||r.right>p.right+1,sticky:sticky?{image:getComputedStyle(sticky).backgroundImage,color:getComputedStyle(sticky).backgroundColor}:null};
           });
+          if(ornamentEnabled){
+            const surface=await page.locator('#panel').evaluate(e=>({image:getComputedStyle(e).backgroundImage,size:getComputedStyle(e).backgroundSize,repeat:getComputedStyle(e).backgroundRepeat}));
+            assert.deepEqual(surface,sharedGlass,'Continuous shared ornament: '+screen);
+          }
           assert.equal(style.color,'rgba(0, 0, 0, 0)',screen);
           assert.equal(style.image,'none',screen);
           assert.equal(style.height,'60px',screen);
