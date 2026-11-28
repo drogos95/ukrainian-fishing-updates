@@ -202,44 +202,82 @@ jobs:
           /tmp/fish-pwa-tests/node_modules/.bin/playwright install --with-deps webkit
       - name: Test installation, offline play, signature rejection and update
         run: |
+          # Separate test site and real cross-origin HTTP fixture. Production assets
+          # stay byte-for-byte unchanged; do not depend on WebKit network interception.
+          cp -a site /tmp/pwa-test-site
+          mkdir -p /tmp/pwa-channel
+          cp game-0.40.13.html /tmp/pwa-channel/
+          cp site/bootstrap/game-*.html /tmp/pwa-channel/
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('/tmp/pwa-test-site/pwa.js')
+          s=p.read_text()
+          for old,new in [("new URL('update.json',CHANNEL)","new URL('http://localhost:8766/update.json')"),("new URL(m.url)","new URL(m.url.split('/').pop(),'http://localhost:8766/')")]:
+              assert s.count(old)==1,(old,s.count(old))
+              s=s.replace(old,new,1)
+          p.write_text(s)
+          PY
+          cat > /tmp/pwa-channel-server.py <<'PY'
+          from http.server import ThreadingHTTPServer,SimpleHTTPRequestHandler
+          from functools import partial
+          class Handler(SimpleHTTPRequestHandler):
+              def end_headers(self):
+                  self.send_header('Access-Control-Allow-Origin','*')
+                  self.send_header('Cache-Control','no-store')
+                  super().end_headers()
+          ThreadingHTTPServer(('127.0.0.1',8766),partial(Handler,directory='/tmp/pwa-channel')).serve_forever()
+          PY
           cat > /tmp/fish-pwa-tests/test.cjs <<'JS'
           const {chromium,webkit}=require('playwright'),assert=require('node:assert/strict'),fs=require('node:fs');
           const {execFileSync}=require('node:child_process');
           const latest=fs.readFileSync('site/bootstrap/update.json','utf8'),previous=fs.readFileSync('/tmp/pwa-old.json','utf8');
           const parse=e=>JSON.parse(Buffer.from(JSON.parse(e).payload,'base64').toString());
-          const cors={'access-control-allow-origin':'*','content-type':'application/json'};
+          const write=e=>{fs.writeFileSync('/tmp/pwa-channel/update.tmp',e);fs.renameSync('/tmp/pwa-channel/update.tmp','/tmp/pwa-channel/update.json')};
+          const version=()=>{return caches.open('ua-fishing-pwa-game-v1').then(c=>c.match(new URL('play.html',location.href))).then(r=>r?.headers.get('X-Fishing-Version'))};
           (async()=>{
            for(const [name,type] of [['Chromium',chromium],['WebKit',webkit]]){
+            write(previous);
             const options=name==='Chromium'?{executablePath:execFileSync('which',['google-chrome']).toString().trim(),args:['--no-sandbox','--disable-dev-shm-usage']}:{};
             const browser=await type.launch(options);
             try{
              const c=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true});
-             let channel=previous,tamper=false;const errors=[];
-             await c.route('https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/main/**',async route=>{
-               const u=new URL(route.request().url());
-               if(u.pathname.endsWith('/update.json')){let data=channel;if(tamper){const e=JSON.parse(data);e.signature='AAAA';data=JSON.stringify(e)}return route.fulfill({body:data,headers:cors})}
-               const path=u.pathname.split('/').pop();if(!/^game-\d+\.\d+\.\d+\.html$/.test(path))return route.abort();
-               return route.fulfill({path,headers:{'access-control-allow-origin':'*','content-type':'text/html'}});
-             });
-             const p=await c.newPage();p.on('pageerror',e=>errors.push(e.message));
+             const errors=[],p=await c.newPage();p.on('pageerror',e=>errors.push(e.message));
              await p.goto('http://localhost:8765/',{waitUntil:'domcontentloaded'});
              await p.waitForURL('**/play.html',{timeout:120000});await p.waitForFunction(()=>typeof autoSaveReady!=='undefined'&&autoSaveReady,undefined,{timeout:60000});
              await p.locator('#pwaUpdateBtn').waitFor({state:'attached'});
-             assert.equal(await p.evaluate(async()=>{const c=await caches.open('ua-fishing-pwa-game-v1');return (await c.match(new URL('play.html',location.href))).headers.get('X-Fishing-Version')}),parse(previous).version);
-             await p.evaluate(()=>{s.money=12345;save()});
-             await c.setOffline(true);await p.reload({waitUntil:'domcontentloaded'});await p.waitForFunction(()=>typeof autoSaveReady!=='undefined'&&autoSaveReady);assert.equal(await p.evaluate(()=>s.money),12345);
-             await c.setOffline(false);channel=latest;tamper=true;
-             await p.locator('#pwaUpdateBtn').click();await p.locator('#gameConfirmOk').click();
-             assert.equal(await p.evaluate(async()=>{const c=await caches.open('ua-fishing-pwa-game-v1');return (await c.match(new URL('play.html',location.href))).headers.get('X-Fishing-Version')}),parse(previous).version);
-             tamper=false;await p.locator('#pwaUpdateBtn').click();await p.locator('#gameConfirmOk').click();
-             await p.waitForFunction(async(targetVersion)=>{const c=await caches.open('ua-fishing-pwa-game-v1');return (await c.match(new URL('play.html',location.href))).headers.get('X-Fishing-Version')===targetVersion},parse(latest).version,{timeout:120000});
-             await p.waitForLoadState('domcontentloaded');await p.waitForFunction(()=>typeof autoSaveReady!=='undefined'&&autoSaveReady);assert.equal(await p.evaluate(()=>s.money),12345);
-             assert.deepEqual(errors,[]);console.log('PASS',name,'signed install, offline, invalid signature rejection, update, progress preserved');
+             assert.equal(await p.evaluate(version),parse(previous).version);
+             await p.evaluate(async()=>{s.money=12345;save();await autoSaveWrite});
+             await c.setOffline(true);
+             await p.reload({waitUntil:'domcontentloaded'});await p.waitForFunction(()=>typeof autoSaveReady!=='undefined'&&autoSaveReady);
+             assert.equal(await p.evaluate(()=>s.money),12345);
+             await c.setOffline(false);
+             // Explicitly settle any initial or foreground automatic check.
+             await p.waitForTimeout(1200);
+             const bad=JSON.parse(latest);bad.signature='AAAA';write(JSON.stringify(bad));
+             const btn=p.locator('#pwaUpdateBtn'),ok=p.locator('#gameConfirmOk');
+             await btn.click();
+             await p.locator('#gameConfirmText').waitFor({state:'visible'});
+             assert.match(await p.locator('#gameConfirmText').innerText(),/Не вдалося перевірити/);
+             await ok.click();await p.waitForFunction(()=>!document.getElementById('pwaUpdateBtn').disabled);
+             assert.equal(await p.evaluate(version),parse(previous).version);
+             write(latest);
+             await btn.click();await p.locator('#gameConfirmText').waitFor({state:'visible'});
+             assert.match(await p.locator('#gameConfirmText').innerText(),/Доступна версія/);
+             const nav=p.waitForEvent('framenavigated',{predicate:f=>f===p.mainFrame()&&f.url().endsWith('/play.html'),timeout:120000});
+             await ok.click();await nav;
+             await p.waitForFunction(()=>typeof autoSaveReady!=='undefined'&&autoSaveReady,undefined,{timeout:60000});
+             assert.equal(await p.evaluate(version),parse(latest).version);
+             assert.equal(await p.evaluate(()=>s.money),12345);
+             assert.deepEqual(errors,[]);
+             console.log('PASS',name,'signed install, offline, invalid signature rejection, update, progress preserved');
             }finally{await browser.close()}
            }
           })().catch(e=>{console.error(e);process.exit(1)});
           JS
-          python -m http.server 8765 --directory site >/tmp/pwa-http.log 2>&1 &
+          python -m http.server 8765 --bind 127.0.0.1 --directory /tmp/pwa-test-site >/tmp/pwa-http.log 2>&1 &
+          python /tmp/pwa-channel-server.py >/tmp/pwa-channel.log 2>&1 &
+          trap 'cat /tmp/pwa-http.log /tmp/pwa-channel.log' EXIT
+          for i in {1..20}; do curl -fsS http://localhost:8765/ >/dev/null && curl -fsS http://localhost:8766/ >/dev/null && break; sleep 1; done
           node /tmp/fish-pwa-tests/test.cjs
       - uses: actions/upload-artifact@v4
         with:
