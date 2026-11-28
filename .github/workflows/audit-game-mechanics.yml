@@ -1,0 +1,43 @@
+name: Audit game mechanics (read only)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/audit-game-mechanics.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Inspect actual current gameplay source
+        run: |
+          python - <<'PY'
+          import re,json,base64,hashlib
+          from pathlib import Path
+          m=json.loads(base64.b64decode(json.loads(Path('update.json').read_text())['payload']))
+          p=Path('game-'+m['version']+'.html')
+          raw=p.read_bytes()
+          assert hashlib.sha256(raw).hexdigest()==m['sha256']
+          print('AUDIT_VERSION',m['version'])
+          s=raw.decode()
+          s=re.sub(r'data:[^,\s"\']{1,120};base64,[A-Za-z0-9+/=]+','DATA_URI',s)
+          scripts=re.findall(r'<script\b[^>]*>([\s\S]*?)</script\s*>',s,re.I)
+          for i,j in enumerate(scripts):
+              Path('/tmp/audit-'+str(i)+'.js').write_text(j)
+              print('SCRIPT',i,len(j))
+              for n,line in enumerate(j.splitlines(),1):
+                  if re.search(r'\bfunction\s+\w+|\b(?:let|const|var)\s+\w+\s*=\s*(?:\([^)]*\)|\w+)\s*=>|addEventListener\(|setTimeout\(|setInterval\(|requestAnimationFrame\(',line):
+                      if len(line)<5000:
+                          print(f'INDEX {i}:{n} {line[:250]}')
+              lines=j.splitlines()
+              terms=r'cast|bite|hook|reel|pull|fight|spin|bait|pointer|touch|visibilitychange|cancel|fishState|fishingState|waiting|reeling|strik|rod|tick|lock|busy|catch|groundbait'
+              hits=set()
+              for n,line in enumerate(lines):
+                  if re.search(r'function\s+\w*(?:'+terms+r')\w*\s*\(|addEventListener\(\s*[\'"](?:touch|pointer|visibility|blur)|\b(?:setTimeout|setInterval|requestAnimationFrame)\(',line,re.I):
+                      hits.update(range(max(0,n-1),min(len(lines),n+32)))
+              for n in sorted(hits):
+                  if len(lines[n])<12000: print(f'CODE {i}:{n+1} {lines[n]}')
+          PY
+          for f in /tmp/audit-*.js; do node --check "$f"; done
