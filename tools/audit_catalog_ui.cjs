@@ -3,6 +3,18 @@ const assert=require('node:assert/strict');
 const {execFileSync}=require('node:child_process');
 const fs=require('node:fs');
 (async()=>{
+ const source=fs.readFileSync('/tmp/live-game.html','utf8');
+ for(const [i,line] of source.split('\n').entries()){
+  const pattern=/\b(?:fishArt|fishRow|menuImage|thumbnail)\s*\(/g;
+  if(!pattern.test(line))continue;
+  const clean=line.replace(/data:image\/[^\s"'\x60]+/g,'[image]');
+  for(const hit of clean.matchAll(/\b(?:fishArt|fishRow|menuImage|thumbnail)\s*\(/g)){
+   if(hit[0].startsWith('thumbnail')||hit[0].startsWith('menuImage')){
+    if(!/function\s+(?:thumbnail|menuImage)\s*\(/.test(clean))continue;
+   }
+   console.log('RENDERER_CALLSITE',i+1,clean.slice(Math.max(0,hit.index-400),hit.index+480));
+  }
+ }
  const browser=await chromium.launch({executablePath:execFileSync('which',['google-chrome']).toString().trim(),headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
  const errors=[];
  try{
@@ -12,27 +24,61 @@ const fs=require('node:fs');
   await page.waitForFunction(()=>typeof autoSaveReady!=='undefined'&&autoSaveReady);
   const result=await page.evaluate(async()=>{
    s.started=true;$('intro').style.display='none';if(modal)closePanel();
-   const catalog=fish.map(f=>({id:f.id,name:f.n,src:fishSrc(f.id),thumb:thumbnail(fishSrc(f.id))}));
-   const known=new Map(catalog.flatMap(f=>[[f.src,{id:f.id,kind:'full'}],[f.thumb,{id:f.id,kind:'thumb'}]]));
-   for(const f of catalog)s.records[f.id]=1;
+   const panel=$('panel');
+   const canvas=document.createElement('canvas');canvas.width=240;canvas.height=180;
+   const ctx=canvas.getContext('2d',{willReadFrequently:true});
+   async function pixels(input){
+    const im=typeof input==='string'?new Image():input;
+    if(typeof input==='string')im.src=input;
+    await im.decode();
+    ctx.clearRect(0,0,240,180);ctx.drawImage(im,0,0,240,180);
+    return ctx.getImageData(0,0,240,180).data;
+   }
+   function equal(a,b){return a.length===b.length&&a.every((v,i)=>v===b[i])}
+   function transparent(el){
+    const c=getComputedStyle(el);
+    return c.backgroundColor==='rgba(0, 0, 0, 0)'&&c.backgroundImage==='none';
+   }
+   const known=[],rowResults=[],artResults=[];
+   for(const f of fish){
+    const src=fishSrc(f.id),entry=packEntry('f'+f.id),thumbSrc=thumbnail(src);
+    if(src!==entry.src||thumbSrc!==entry.thumb)throw Error('Catalog source mismatch '+f.id);
+    known.push({id:f.id,pixels:await pixels(thumbSrc)});
+    s.records[f.id]=1;
+   }
    showPanel('ency');setAlbum(0,0);
    const found=[];
-   for(const el of $('panel').querySelectorAll('.fishCutout img')){
-    await el.decode();
-    const k=known.get(el.getAttribute('src'))||known.get(el.src);
-    if(!k)throw Error('Encyclopedia uses unknown image');
-    const p=el.closest('.fishCutout');
-    for(const q of [el,p]){
-     const style=getComputedStyle(q);
-     if(style.backgroundColor!=='rgba(0, 0, 0, 0)'||style.backgroundImage!=='none')throw Error('Opaque fish background');
-    }
-    found.push({...k,w:el.naturalWidth,h:el.naturalHeight});
+   for(const el of panel.querySelectorAll('.fishCutout img')){
+    const rgba=await pixels(el);
+    const k=known.find(r=>equal(r.pixels,rgba));
+    if(!k)throw Error('Encyclopedia pixel mismatch');
+    if(!transparent(el)||!transparent(el.closest('.fishCutout')))throw Error('Opaque encyclopedia fish background');
+    found.push({id:k.id,w:el.naturalWidth,h:el.naturalHeight});
    }
    if(!found.length)throw Error('No encyclopedia fish rendered');
-   return {catalog:catalog.length,encyclopedia:found,source:fishSrc.toString().slice(0,1200),thumbSource:thumbnail.toString().slice(0,1200)};
+   const test=document.createElement('div');test.style.cssText='position:absolute;left:-10000px;top:0;width:320px;';panel.append(test);
+   try{
+    for(const f of fish){
+     test.innerHTML=fishRow(f,'audit');
+     const row=test.querySelector('img');
+     if(!row)throw Error('Missing row image '+f.id);
+     const rgba=await pixels(row);
+     if(!equal(known[f.id].pixels,rgba)||row.naturalWidth!==240||row.naturalHeight!==180)throw Error('Row mismatch '+f.id);
+     const cutout=row.closest('.fishCutout');
+     if(cutout&&(!transparent(row)||!transparent(cutout)))throw Error('Opaque row '+f.id);
+     rowResults.push(f.id);
+     test.innerHTML=fishArt(f);
+     const art=test.querySelector('.fishphoto img');
+     if(!art||art.getAttribute('src')!==fishSrc(f.id))throw Error('Full artwork source mismatch '+f.id);
+     await art.decode();
+     if(art.naturalWidth!==1280||art.naturalHeight!==960||!transparent(art))throw Error('Full artwork dimensions/background '+f.id);
+     artResults.push(f.id);
+    }
+   }finally{test.remove()}
+   return {catalog:fish.length,encyclopedia:found,rows:rowResults.length,fullArtwork:artResults.length,source:fishSrc.toString().slice(0,1200),thumbSource:thumbnail.toString().slice(0,1200)};
   });
   await page.screenshot({path:'/tmp/final-catalog-audit/encyclopedia.jpg',type:'jpeg',quality:85});
-  assert.equal(result.catalog,103);
+  assert.equal(result.catalog,103);assert.equal(result.rows,103);assert.equal(result.fullArtwork,103);
   assert.deepEqual(errors,[]);
   fs.writeFileSync('/tmp/final-catalog-audit/ui-report.json',JSON.stringify(result,null,2));
   console.log('UI_IMAGE_AUDIT',JSON.stringify(result));

@@ -26,7 +26,7 @@ jobs:
           npm install --prefix /tmp/fish-audit playwright
       - name: Audit actual signed game resources
         run: python tools/audit_final_catalog.py
-      - name: Inspect encyclopedia image bindings
+      - name: Inspect encyclopedia and shared fish renderers
         run: node tools/audit_catalog_ui.cjs
       - uses: actions/upload-artifact@v4
         if: always()
