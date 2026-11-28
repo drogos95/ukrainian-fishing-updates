@@ -1,0 +1,65 @@
+import base64,hashlib,json,re,subprocess,tempfile,io
+from pathlib import Path
+from PIL import Image
+envelope=json.loads(Path('update.json').read_text())
+payload=base64.b64decode(envelope['payload'],validate=True)
+m=json.loads(payload)
+base=m['version']
+assert re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+',base)
+public=re.search(r"public\s*=\s*base64.b64decode\('([^']+)'",Path('.github/workflows/fix-hd-fish-0403.yml').read_text()).group(1)
+with tempfile.TemporaryDirectory() as d:
+    p=Path(d)
+    (p/'pub').write_bytes(base64.b64decode(public,validate=True))
+    (p/'payload').write_bytes(payload)
+    (p/'sig').write_bytes(base64.b64decode(envelope['signature'],validate=True))
+    subprocess.run(['openssl','dgst','-sha256','-verify',str(p/'pub'),'-keyform','DER','-signature',str(p/'sig'),str(p/'payload')],check=True)
+raw=Path('game-'+base+'.html').read_bytes()
+assert hashlib.sha256(raw).hexdigest()==m['sha256']
+pending=[]
+for f in sorted(Path('.').glob('fish-hd-*.json')):
+    d=json.loads(f.read_bytes())
+    if d.get('base_version')==base:
+        pending.append((f,d))
+assert len(pending)==1,'Expected exactly one pending package for current baseline'
+f,request=pending[0]
+target=request['version']
+assert re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+',target)
+assert tuple(map(int,target.split('.')))>tuple(map(int,base.split('.')))
+assert f.name=='fish-hd-'+target+'.json'
+s=raw.decode()
+anchor='const embeddedPhotoPack='
+assert s.count(anchor+'{')==1
+start=s.index(anchor+'{')+len(anchor)
+pack,used=json.JSONDecoder().raw_decode(s[start:])
+keys={k for k in pack if re.fullmatch(r'f\d+',k)}
+assert keys=={f'f{i}' for i in range(103)}
+expected=set()
+for a in request['assets']:
+    k=a['key']
+    assert k in keys and k not in expected
+    expected.add(k)
+    assert (a['w'],a['h'])==(1280,960)
+    for field,size in [('src',(1280,960)),('thumb',(240,180))]:
+        prefix='data:image/webp;base64,'
+        assert a[field].startswith(prefix)
+        im=Image.open(io.BytesIO(base64.b64decode(a[field][len(prefix):],validate=True)))
+        assert im.format=='WEBP' and im.mode=='RGBA' and im.size==size,k
+        alpha=im.getchannel('A')
+        assert alpha.getextrema()==(0,255),k
+        box=alpha.getbbox()
+        assert box[0]>0 and box[1]>0 and box[2]<im.width and box[3]<im.height,k
+        assert alpha.histogram()[0]>.25*im.width*im.height,k
+    pack[k]={field:a[field] for field in ('key','src','thumb','w','h','credit')}
+assert expected
+assert len({pack[k]['src'] for k in keys})==103
+assert len({pack[k]['thumb'] for k in keys})==103
+hd=sum(Image.open(io.BytesIO(base64.b64decode(pack[k]['src'].split(',',1)[1]))).size==(1280,960) for k in keys)
+s=s[:start]+json.dumps(pack,ensure_ascii=False,separators=(',',':'))+s[start+used:]
+s,n=re.subn(r'(?<![A-Za-z0-9.])'+re.escape(base)+r'(?![A-Za-z0-9.])',target,s)
+assert n>0
+out=Path('/tmp/fish-candidate');out.mkdir()
+(out/'game.html').write_bytes(s.encode())
+(out/'report.json').write_text(json.dumps(dict(base=base,target=target,hd=hd,ids=sorted(int(k[1:]) for k in expected),package=f.name,sha256=hashlib.sha256(s.encode()).hexdigest()),indent=2))
+for i,j in enumerate(re.findall(r'<script\b[^>]*>([\s\S]*?)</script\s*>',s,re.I)):
+    p=Path('/tmp/fish-script-'+str(i)+'.js');p.write_text(j);subprocess.run(['node','--check',str(p)],check=True)
+print((out/'report.json').read_text())
