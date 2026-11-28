@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['fish-hd-0.40.26.json']
+    paths: ['fish-hd-0.40.26.json', '.github/workflows/publish-fish-0426.yml']
 permissions:
   contents: write
 concurrency:
@@ -54,10 +54,15 @@ jobs:
           for a in pack['assets']:
               k=a['key']
               marker='"'+k+'":{"key":"'+k+'"'
-              assert s.count(marker)==1,k
-              start=s.index(marker)+len(k)+3
-              obj,n=dec.raw_decode(s[start:])
-              assert obj['key']==k,k
+              count=s.count(marker)
+              assert count in (0,1),k
+              if count:
+                  start=s.index(marker)+len(k)+3
+                  obj,n=dec.raw_decode(s[start:])
+                  assert obj['key']==k,k
+              else:
+                  # Some catalogue species only had fallback art, not an embedded photo.
+                  obj={'key':k}
               for field,size in [('src',(1280,960)),('thumb',(240,180))]:
                   v=a[field]
                   prefix='data:image/webp;base64,'
@@ -71,7 +76,14 @@ jobs:
                   assert alpha.histogram()[0]>.25*im.width*im.height,k
               obj.update({field:a[field] for field in ('src','thumb','w','h','credit')})
               assert obj['w']==1280 and obj['h']==960
-              s=s[:start]+json.dumps(obj,ensure_ascii=False,separators=(',',':'))+s[start+n:]
+              entry=json.dumps(obj,ensure_ascii=False,separators=(',',':'))
+              if count:
+                  s=s[:start]+entry+s[start+n:]
+              else:
+                  anchor='const embeddedPhotoPack={'
+                  assert s.count(anchor)==1
+                  s=s.replace(anchor,anchor+json.dumps(k)+':'+entry+',',1)
+                  print(k,'new embedded photo entry')
               print(k,a['name'],'transparent full image and thumbnail verified')
           s,n=re.subn(r'(?<![A-Za-z0-9.])0\.40\.25(?![A-Za-z0-9.])','0.40.26',s)
           assert n>0
