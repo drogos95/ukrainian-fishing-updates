@@ -20,12 +20,19 @@ for f in sorted(Path('.').glob('fish-hd-*.json')):
     d=json.loads(f.read_bytes())
     if d.get('base_version')==base:
         pending.append((f,d))
+for f in sorted(Path('.').glob('gameplay-*.json')):
+    d=json.loads(f.read_bytes())
+    if d.get('base_version')==base:
+        pending.append((f,d))
 assert len(pending)==1,'Expected exactly one pending package for current baseline'
 f,request=pending[0]
 target=request['version']
 assert re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+',target)
 assert tuple(map(int,target.split('.')))>tuple(map(int,base.split('.')))
-assert f.name=='fish-hd-'+target+'.json'
+gameplay=f.name=='gameplay-'+target+'.json'
+assert gameplay or f.name=='fish-hd-'+target+'.json'
+if gameplay:
+    assert request==dict(base_version=base,version=target,feature='bulk_equipment_resale')
 s=raw.decode()
 anchor='const embeddedPhotoPack='
 assert s.count(anchor+'{')==1
@@ -34,7 +41,7 @@ pack,used=json.JSONDecoder().raw_decode(s[start:])
 keys={k for k in pack if re.fullmatch(r'f\d+',k)}
 assert keys=={f'f{i}' for i in range(103)}
 expected=set()
-for a in request['assets']:
+for a in request.get('assets',[]):
     k=a['key']
     assert k in keys and k not in expected
     expected.add(k)
@@ -50,7 +57,7 @@ for a in request['assets']:
         assert box[0]>0 and box[1]>0 and box[2]<im.width and box[3]<im.height,k
         assert alpha.histogram()[0]>.25*im.width*im.height,k
     pack[k]={field:a[field] for field in ('key','src','thumb','w','h','credit')}
-assert expected
+assert expected or gameplay
 assert len({pack[k]['src'] for k in keys})==103
 assert len({pack[k]['thumb'] for k in keys})==103
 hd=sum(Image.open(io.BytesIO(base64.b64decode(pack[k]['src'].split(',',1)[1]))).size==(1280,960) for k in keys)
@@ -59,6 +66,9 @@ s,n=re.subn(r'(?<![A-Za-z0-9.])'+re.escape(base)+r'(?![A-Za-z0-9.])',target,s)
 assert n>0
 from add_equipment_resale import patch
 s=patch(s) if 'function resaleEntry(' not in s else s
+if gameplay:
+    from add_bulk_resale import patch as bulk_patch
+    s=bulk_patch(s)
 out=Path('/tmp/fish-candidate');out.mkdir()
 (out/'game.html').write_bytes(s.encode())
 (out/'report.json').write_text(json.dumps(dict(base=base,target=target,hd=hd,ids=sorted(int(k[1:]) for k in expected),package=f.name,sha256=hashlib.sha256(s.encode()).hexdigest()),indent=2))

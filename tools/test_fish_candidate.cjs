@@ -335,6 +335,12 @@ const path=require('node:path');
       const saleMenu=page.getByRole('button',{name:'Продати спорядження',exact:true});
       await saleMenu.click();
       assert.equal(await page.evaluate(()=>modal),'gearResale');
+      const bulk=await page.evaluate(()=>typeof resaleToggleGroup==='function');
+      if(bulk){
+        assert.equal(await page.locator('#panel [data-action^="sellEquipment("]').count(),0,'Groups start collapsed');
+        await page.getByRole('button',{name:'Показати захищені',exact:true}).click();
+        await page.evaluate(()=>{for(const [k] of resaleGroups)resaleToggleGroup(k)});
+      }
       const sales=[['rod',1,225],['reel',2,700],['line',2,175],['hook',2,55],['float',1,null],['spin',1,1100],['feeder',1,1600],['baskets',1,60],['sonar',1,12500]];
       const buttonFor=(k,i)=>page.locator('[data-action="sellEquipment('+ "'" +k+ "'" +','+i+')"]');
       assert.equal(await buttonFor('reel',1).isDisabled(),true,'Shared active reel must be protected');
@@ -362,6 +368,37 @@ const path=require('node:path');
       for(const [k,i] of sales)assert.equal(await page.evaluate(([k,i])=>resaleEntry(k,i).owned.includes(i),[k,i]),false,'Sold inventory stays removed '+k);
       await page.evaluate(()=>{$('intro').style.display='none';showPanel('gear')});
       assert.equal(await page.getByRole('button',{name:'Продати спорядження',exact:true}).count(),1,'Equipment menu entry');
+      if(bulk){
+        await page.evaluate(()=>{for(const k of Object.keys(gear)){s.owned[k]=gear[k].map((_,i)=>i);s.items[k]=0;s.condition[k]={}}s.spinOwned=[0,1];s.spinRod=0;s.feederOwned=[0,1];s.feederRod=0;s.basketOwned=[0,1];s.basket=0;s.sonarOwned=[0,1];s.sonarActive=0;showPanel('gearResale')});
+        const before=await page.evaluate(()=>s.money);
+        assert.ok(await page.getByRole('button',{name:'Продати вибране',exact:true}).isDisabled());
+        await page.evaluate(()=>resaleToggleGroup('rod'));
+        await page.locator('[data-action="resaleToggleItem(\'rod\',1)"]').click();
+        assert.equal(await page.locator('[data-action="resaleToggleItem(\'rod\',1)"]').getAttribute('aria-checked'),'true');
+        await page.getByRole('button',{name:'Очистити',exact:true}).click();
+        assert.ok(await page.getByRole('button',{name:'Продати вибране',exact:true}).isDisabled());
+        await page.getByRole('button',{name:'Вибрати всі',exact:true}).click();
+        const selected=await page.evaluate(()=>resalePlan([...resaleSelected]).map(r=>({k:r.k,i:r.i,value:r.value})));
+        assert.ok(selected.length>10);
+        const total=selected.reduce((sum,r)=>sum+r.value,0);
+        await page.getByRole('button',{name:'Продати вибране',exact:true}).click();
+        await page.locator('#gameConfirmCancel').click();
+        assert.equal(await page.evaluate(()=>s.money),before);
+        assert.equal(await page.evaluate(()=>resaleSelected.size),selected.length);
+        await page.getByRole('button',{name:'Продати вибране',exact:true}).click();
+        await page.locator('#gameConfirmOk').click();
+        await page.waitForFunction(v=>s.money===v,before+total);
+        for(const r of selected)assert.equal(await page.evaluate(r=>resaleOwned(r.k).includes(r.i),r),false);
+        assert.ok(await page.evaluate(()=>resaleGroups.every(([k])=>resaleOwned(k).length>=1)));
+        assert.ok(await page.evaluate(()=>s.owned.rod.includes(0)&&s.owned.reel.includes(1)&&s.spinOwned.includes(0)&&s.feederOwned.includes(0)));
+        assert.equal(await page.evaluate(()=>resaleSelected.size),0);
+        await page.evaluate(async()=>{await resaleCommit(['rod:1','rod:1']);save();await autoSaveWrite});
+        assert.equal(await page.evaluate(()=>s.money),before+total);
+        await page.reload({waitUntil:'load'});await page.waitForFunction(()=>autoSaveReady);
+        assert.equal(await page.evaluate(()=>s.money),before+total);
+        for(const r of selected)assert.equal(await page.evaluate(r=>resaleOwned(r.k).includes(r.i),r),false);
+        console.log('PASS compact groups, selection, bulk cancellation, protected gear, exact payout and persistence');
+      }
       assert.deepEqual(errors,[]);
       console.log('PASS nine equipment resale categories, active item protection, cancellation, duplicate protection and saved inventory');
 
