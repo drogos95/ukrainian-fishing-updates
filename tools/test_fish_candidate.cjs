@@ -191,6 +191,40 @@ const path=require('node:path');
     }
     await page.evaluate(()=>{closePanel();save()});
     console.log('PASS shop comparison across categories; read-only preview, actual strength, equip and navigation');
+    if(require('node:fs').readFileSync('/tmp/fish-candidate/game.html','utf8').includes("gear[shopTab].map(([n,c,p],i)=>c===0?'':gearRow(")){
+      const starterAudit=await page.evaluate(()=>{
+        const original=JSON.stringify(s),rows=[];
+        try{
+          const init=fresh();
+          for(const k of Object.keys(gear)){
+            if(init.items[k]!==0||!init.owned[k].includes(0)||gear[k][0][1]!==0)throw Error('Starting inventory changed '+k);
+          }
+          for(const group of ['float','spin','feeder']){
+            showPanel('shop');shopSetGroup(group);
+            for(const [k] of shopGroups[group]){
+              if(!gear[k])continue;
+              tab(k);
+              const names=[...$('panel').querySelectorAll('.gearRow .rowCopy strong')].map(e=>e.textContent.trim());
+              const expected=gear[k].filter(v=>v[1]>0).map(v=>v[0]);
+              if(JSON.stringify(names)!==JSON.stringify(expected))throw Error('Wrong shop rows '+group+'/'+k+' '+JSON.stringify(names));
+              if($('panel').querySelector('[data-action="buyGear(0)"]'))throw Error('Starter purchase visible');
+              rows.push({group,k,items:names.length});
+            }
+          }
+          closePanel();s.spinMode=s.feederMode=false;
+          for(const k of Object.keys(gear)){s.owned[k]=[0,1];s.items[k]=0;s.wear[k]=100}
+          showPanel('gear');modeRequest=null;drawPanel();
+          for(const k of Object.keys(gear)){
+            const card=$('panel').querySelector('[data-gear-key="'+k+'"]');
+            if(!card||!card.textContent.includes(gear[k][0][0]))throw Error('Starter gear missing from equipment '+k);
+          }
+          if(!$('panel').querySelector('[data-action="rescue()"]'))throw Error('Recovery action missing');
+          return {rows,starterGearPreserved:true,recoveryPreserved:true};
+        }finally{if(modal)closePanel();s=JSON.parse(original);render()}
+      });
+      assert.ok(starterAudit.rows.length>=5);
+      console.log('PASS starter gear hidden only in shop',JSON.stringify(starterAudit));
+    }
     const noShopLinks=async()=>assert.equal(await page.locator('#panel [data-action^="openFloatShop("],#panel [data-action^="openSpinShop("],#panel [data-action^="openFeederShop("],#panel [data-action^="openBasketShop("],#panel [data-action^="openSonarShop("],#panel [data-action^="openArtifactShop("],#panel [data-action^="openModeShop("]').count(),0);
     for(const g of ['float','spin','feeder','common']){
       await page.evaluate(g=>{showPanel('shop');shopSetGroup(g)},g);
