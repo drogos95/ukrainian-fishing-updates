@@ -11,6 +11,7 @@ on:
       - 'tools/test_fish_candidate.cjs'
       - 'tools/test_water_animation.cjs'
       - 'tools/test_keepnet_performance.cjs'
+      - 'tools/test_frame_pacing.cjs'
 permissions:
   contents: read
 jobs:
@@ -43,6 +44,8 @@ jobs:
           if-no-files-found: ignore
       - name: Keepnet transactions and comparative performance
         run: node tools/test_keepnet_performance.cjs
+      - name: Measure frame pacing and compare baseline
+        run: node tools/test_frame_pacing.cjs
       - name: Upload keepnet and performance report
         if: always()
         uses: actions/upload-artifact@v4
