@@ -33,7 +33,7 @@ gameplay=f.name=='gameplay-'+target+'.json'
 assert gameplay or f.name=='fish-hd-'+target+'.json'
 if gameplay:
     assert set(request)=={'base_version','version','feature'}
-    assert request['feature'] in ('bulk_equipment_resale','compact_resale_ui','polish_performance','clean_menu_background','unified_menu_style','equipment_cleanup','water_animation_clarity','water_animation_visible','restore_natural_animation')
+    assert request['feature'] in ('bulk_equipment_resale','compact_resale_ui','polish_performance','clean_menu_background','unified_menu_style','equipment_cleanup','water_animation_clarity','water_animation_visible','restore_natural_animation','directional_current_foreground')
 s=raw.decode()
 anchor='const embeddedPhotoPack='
 assert s.count(anchor+'{')==1
@@ -95,6 +95,9 @@ if gameplay and request['feature']=='water_animation_visible':
 if gameplay and request['feature']=='restore_natural_animation':
     from restore_natural_animation import patch as natural_patch
     s=natural_patch(s)
+if gameplay and request['feature']=='directional_current_foreground':
+    from directional_current_foreground import patch as current_patch
+    s=current_patch(s)
 out=Path('/tmp/fish-candidate');out.mkdir()
 (out/'game.html').write_bytes(s.encode())
 (out/'report.json').write_text(json.dumps(dict(base=base,target=target,hd=hd,ids=sorted(int(k[1:]) for k in expected),package=f.name,sha256=hashlib.sha256(s.encode()).hexdigest()),indent=2))
