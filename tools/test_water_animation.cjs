@@ -7,7 +7,7 @@ const {execFileSync}=require('node:child_process');
  const source=fs.readFileSync('/tmp/fish-candidate/game.html','utf8');
  if(!source.includes('function calmSurface(')){console.log('Water clarity regression not applicable');return}
  const build=JSON.parse(fs.readFileSync('/tmp/fish-candidate/report.json'));
- const full=build.target==='0.40.46';
+ const full=['0.40.46','0.40.47'].includes(build.target);
  const browser=await chromium.launch({executablePath:execFileSync('which',['google-chrome']).toString().trim(),headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
  const rows=[],errors=[];
  const output='/tmp/water-clarity';fs.mkdirSync(output,{recursive:true});
@@ -43,7 +43,7 @@ const {execFileSync}=require('node:child_process');
        for(let q=0;q<3;q++)delta+=Math.abs(a.p[p+q]*aa-b.p[p+q]*ba)/255;
        if(delta>9)changed++;
       }
-      return {i,name:locs[i].name||locs[i].n||String(locs[i][0]||i),parent:parentWater(i),minutes,w:b.w,h:b.h,visible,opaque,changed,alphaOnly,dt:b.debug.animationTime-a.debug.animationTime,style:b.debug.surfaceStyle,seeds:b.debug.surfaceSeeds,leafFailed:b.debug.leafFailed,leafPixels:b.debug.leafPixels,quality:b.debug.qualityFactor};
+      return {i,name:locs[i].name||locs[i].n||String(locs[i][0]||i),parent:parentWater(i),minutes,w:b.w,h:b.h,visible,opaque,changed,alphaOnly,dt:b.debug.animationTime-a.debug.animationTime,style:b.debug.surfaceStyle,seeds:b.debug.surfaceSeeds,leafFailed:b.debug.leafFailed,leafPixels:b.debug.leafPixels,quality:b.debug.qualityFactor,visibleWaves:b.debug.visibleWaves===true};
      },{i,minutes});
      row.viewport=viewport;rows.push(row);console.log('WATER_CLARITY',JSON.stringify(row));
      assert.ok(row.dt>.1,'Clock stopped '+row.name);
@@ -53,10 +53,16 @@ const {execFileSync}=require('node:child_process');
       assert.equal(row.style,'transparent-highlights');
       assert.ok(row.seeds>0,'No masked highlights '+row.name);
       assert.ok(row.alphaOnly>15,'No moving transparent highlights '+row.name);
+      if(row.visibleWaves){
+       // 0.40.46 measured only ~900–2200 alpha-changing pixels on calm water.
+       // Require a substantially stronger signal, scaled by available seeds.
+       const min=Math.min(4000,Math.max(2000,row.seeds*40));
+       assert.ok(row.alphaOnly>=min,'Insufficient ripple coverage '+JSON.stringify(row));
+      }
       // A calm-water overlay must not contain a full opaque copy of the
       // photo. Daytime Ros may contain the separately masked foliage layer.
       assert.ok(row.opaque<=(row.parent===0&&minutes===720?row.leafPixels+100:100),'Opaque photo overlay '+JSON.stringify(row));
-     }else{assert.equal(row.style,'photo-waves');assert.ok(row.opaque>100)}
+     }else{assert.equal(row.style,'photo-waves');assert.ok(row.opaque>100);if(row.visibleWaves)assert.ok(row.seeds>0,'Missing enhanced waves '+row.name)}
      if(full&&viewport.width===393){
       await page.screenshot({path:path.join(output,'loc-'+String(i).padStart(2,'0')+'-'+minutes+'.jpg'),type:'jpeg',quality:80});
      }
