@@ -333,6 +333,16 @@ const path=require('node:path');
         render();showPanel('shop');
       });
       const saleMenu=page.getByRole('button',{name:'Продати спорядження',exact:true});
+      if(await page.evaluate(()=>typeof setChangedText==='function')){
+        assert.deepEqual(await saleMenu.evaluate(el=>{const tab=document.querySelector('.shopGroups button:not(.primary)');const a=getComputedStyle(el),b=getComputedStyle(tab);return [a.backgroundColor===b.backgroundColor,a.backgroundImage===b.backgroundImage,a.borderColor===b.borderColor,el.classList.contains('primary')]}),[true,true,true,false],'Sale entry matches transparent inactive tabs');
+        const hud=await page.evaluate(()=>{
+          const el=$('netWeight'),bait=$('baitName'),initial=el.firstChild,baitInitial=bait.firstChild;
+          for(let i=0;i<20;i++){updateQuickKeepnet();updateBaitFace()}
+          return {stable:initial===el.firstChild&&baitInitial===bait.firstChild,format:fmt(1117)===(1117).toLocaleString('uk-UA')+' ₴'};
+        });
+        assert.ok(hud.stable&&hud.format,'Stable HUD text nodes and unchanged currency format');
+        console.log('PASS transparent sale entry and unchanged HUD nodes');
+      }
       await saleMenu.click();
       assert.equal(await page.evaluate(()=>modal),'gearResale');
       const bulk=await page.evaluate(()=>typeof resaleToggleGroup==='function');

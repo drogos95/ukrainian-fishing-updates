@@ -33,7 +33,7 @@ gameplay=f.name=='gameplay-'+target+'.json'
 assert gameplay or f.name=='fish-hd-'+target+'.json'
 if gameplay:
     assert set(request)=={'base_version','version','feature'}
-    assert request['feature'] in ('bulk_equipment_resale','compact_resale_ui')
+    assert request['feature'] in ('bulk_equipment_resale','compact_resale_ui','polish_performance')
 s=raw.decode()
 anchor='const embeddedPhotoPack='
 assert s.count(anchor+'{')==1
@@ -73,6 +73,9 @@ if gameplay and request['feature']=='bulk_equipment_resale':
 if gameplay and request['feature']=='compact_resale_ui':
     from compact_resale_ui import patch as ui_patch
     s=ui_patch(s)
+if gameplay and request['feature']=='polish_performance':
+    from polish_performance import patch as perf_patch
+    s=perf_patch(s)
 out=Path('/tmp/fish-candidate');out.mkdir()
 (out/'game.html').write_bytes(s.encode())
 (out/'report.json').write_text(json.dumps(dict(base=base,target=target,hd=hd,ids=sorted(int(k[1:]) for k in expected),package=f.name,sha256=hashlib.sha256(s.encode()).hexdigest()),indent=2))
