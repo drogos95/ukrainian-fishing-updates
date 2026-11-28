@@ -1,59 +1,29 @@
 {
-  "base_sha256": "bb876f4c20955c3a9af0af8412e8ec5a754ebe88aa0df1cf6044923a58874b84",
+  "base_sha256": "7baa8fd13a78696723fa8325cfcef4da4f20659358ff18595431b7e511f60ae6",
   "edits": [
     {
-      "old": "0.36.38",
-      "new": "0.36.39",
+      "old": "0.36.39",
+      "new": "0.36.40",
       "count": 2
     },
     {
-      "old": "<div><small>Профіль рибалки</small><h2>Рівень ${l}</h2><strong>${anglerRank(l)}</strong></div></div><div class=\"anglerTrack\"",
-      "new": "<div class=\"profileIdentity\"><small>Профіль рибалки</small><h2>Рівень ${l}</h2><strong>${anglerRank(l)}</strong></div></div><div class=\"profileXpLabel\">Досвід <span>${need?Math.floor(progress/need*100):100}%</span></div><div class=\"anglerTrack\"",
+      "old": "+row('Офлайн-фотографії','З галереї телефона',",
+      "new": "+'<details class=\"profileHelp\" style=\"margin-top:14px\"><summary>Додаткові зображення та джерела</summary>'+row('Власні фотографії','Необов’язково · з галереї телефона',",
       "count": 1
     },
     {
-      "old": "<div class=\"anglerStats\">",
-      "new": "<h3 class=\"profileSectionTitle\">Статистика</h3><div class=\"anglerStats\">",
+      "old": "Джерела фотографій Wikimedia Commons (для ручного завантаження):",
+      "new": "Джерела для необов’язкового ручного завантаження фотографій:",
       "count": 1
     },
     {
-      "old": "<small class=\"anglerMigration\">Досвід зараховується за вилов, навіть якщо рибу відпущено. Нові класи снастей та водойми відкриваються з рівнем. Придбані снасті залишаються доступними.</small>${medalCollection()}${levelRoadmap()}</div>",
-      "new": "${medalCollection()}${levelRoadmap()}<section class=\"profileFinance\"><h3 class=\"profileSectionTitle\">Фінанси рибалки</h3><div class=\"anglerStats\"><div><small>Зароблено</small><strong>${fmt(s.earned)}</strong></div><div><small>Баланс</small><strong>${fmt(s.money)}</strong></div></div></section><details class=\"profileHelp\"><summary>Як працює прогрес?</summary><small>Досвід зараховується за вилов, навіть якщо рибу відпущено. Нові класи снастей та водойми відкриваються з рівнем. Придбані снасті залишаються доступними.</small></details></div>",
-      "count": 1
-    },
-    {
-      "old": "anglerProfile()+`<p class=\"pill\">Зароблено: ${fmt(s.earned)}</p>`",
-      "new": "anglerProfile()+(Object.keys(s.records).length?`<h3 class=\"profileSectionTitle profileRecordsTitle\">Особисті рекорди</h3>`:``)",
-      "count": 1
-    },
-    {
-      "old": "'<small>Поки заслужених медалей немає.</small>'",
-      "new": "'<div class=\"profileMedalEmpty\"><span aria-hidden=\"true\">✧</span><small>Твоя перша медаль ще попереду.</small></div>'",
-      "count": 1
-    },
-    {
-      "old": "${ids.length===themedMedals.length?'<p class=\"questDone\">Легенда української риболовлі</p>':''}</section>",
-      "new": "${ids.length===themedMedals.length?'<p class=\"questDone\">Легенда української риболовлі</p>':''}<div class=\"profileMedalProgress\"><i style=\"width:${ids.length/themedMedals.length*100}%\"></i></div><button type=\"button\" class=\"profileMedalsLink\" data-action=\"openMedalCollection(-1)\">Усі медалі</button></section>",
-      "count": 1
-    },
-    {
-      "old": "<p class=\"pill\">Наступне відкриття — рівень ${next}<br><small>",
-      "new": "<div class=\"profileNext\"><small>Наступне відкриття</small><h3>Рівень ${next}</h3><small>",
-      "count": 1
-    },
-    {
-      "old": ".join(' · ')}</small></p>`}",
-      "new": ".join(' · ')}</small><div class=\"profileMedalProgress\"><i style=\"width:${Math.max(0,Math.min(100,(s.xp-xpThreshold(l))/(xpThreshold(next)-xpThreshold(l))*100))}%\"></i></div></div>`}",
-      "count": 1
-    },
-    {
-      "old": "</head>",
-      "new": "<style id=\"profile39\">\n#panel .anglerProfile{padding:12px;background:var(--glass-pattern),var(--glass-surface);background-size:28px 28px,auto;border-color:#c8b87d80;border-radius:18px}\n#panel .anglerHeading{padding:10px;background:var(--glass-item);border:1px solid #b9aa7155;border-radius:15px;gap:12px;margin-bottom:12px}\n#panel .profileIdentity{min-width:0;flex:1}#panel .profileIdentity h2{font-size:clamp(22px,6.5vw,30px);line-height:1.1;margin:5px 0}#panel .profileIdentity small{font-size:12px;color:#e5e8d4}#panel .profileIdentity strong{font-size:15px;color:#d4e8ac}\n#panel .profileXpLabel{display:flex;justify-content:space-between;color:#e9e7cf;font-size:12px;margin:0 2px 6px}#panel .anglerTrack{height:10px;border:1px solid #b9aa7140}#panel .anglerProgress{margin-bottom:16px}#panel .anglerProgress small{font-size:11px;color:#e2ead8}\n#panel .profileSectionTitle{margin:12px 0 7px;font-size:16px;color:#f4edda}#panel .anglerStats{gap:6px;padding:0;border:0}#panel .anglerStats>div{background:var(--glass-item);border:1px solid #b9aa7155;border-radius:11px;padding:8px;min-width:0;min-height:56px;display:flex;flex-direction:column;justify-content:center}#panel .anglerStats small{color:#e2e8d8;font-size:11px;line-height:1.25}#panel .anglerStats strong{color:#fff6df;font-size:clamp(14px,4.4vw,19px);font-variant-numeric:tabular-nums;overflow-wrap:anywhere;line-height:1.15}\n#panel .medalCollection,#panel .profileNext{padding:11px;border-radius:13px;border:1px solid #b9aa7166;background:var(--glass-item);margin:12px 0 0}#panel .profileMedalEmpty{display:flex;align-items:center;gap:9px;padding:6px 0}#panel .profileMedalEmpty span{display:grid;place-items:center;width:32px;height:32px;flex:none;border-radius:50%;border:1px dashed #b9aa7180;color:#d9c58b;font-size:22px}#panel .profileMedalEmpty small{color:#e2e8d8;font-size:12px}#panel .profileMedalProgress{height:5px;background:#10271c;border-radius:6px;overflow:hidden;margin:10px 0 4px}#panel .profileMedalProgress i{display:block;height:100%;background:linear-gradient(90deg,#82ad62,#c4d99b);border-radius:6px}#panel .profileMedalsLink{width:100%;min-height:36px;margin:7px 0 0;font-size:13px}#panel .profileNext h3{margin:3px 0 5px;color:#d4e8ac;font-size:20px}#panel .profileNext small{font-size:12px;color:#e2e8d8}\n#panel .profileHelp{margin-top:12px;padding:9px 2px 0;border-top:1px solid #b9aa7155;color:#e2e8d8;font-size:12px}#panel .profileHelp summary{cursor:pointer;color:#d4e8ac;padding:3px 0}#panel .profileHelp small{display:block;padding:6px 0;line-height:1.45}#panel .profileRecordsTitle{margin:14px 3px 7px}\n</style></head>",
+      "old": "Усі характеристики, ціни й ліцензії — ігрові. Вбудовані початкові фони та ілюстрації — концептуальна графіка, не справжні фото. Завантажені зображення мають джерела у фотопакеті. Якщо додав власне фото, перевір його ліцензію перед публікацією.</small>'",
+      "new": "Вбудовані зображення — згенеровані ілюстрації. Для доданих фотографій відомості про авторів та ліцензії зберігаються у фотопакеті.</small></details>'",
       "count": 1
     }
   ],
   "manifest": {
-    "payload": "eyJ2ZXJzaW9uIjoiMC4zNi4zOSIsInVybCI6Imh0dHBzOi8vcmF3LmdpdGh1YnVzZXJjb250ZW50LmNvbS9kcm9nb3M5NS91a3JhaW5pYW4tZmlzaGluZy11cGRhdGVzL21haW4vZ2FtZS0wLjM2LjM5Lmh0bWwiLCJzaGEyNTYiOiI3YmFhOGZkMTNhNzg2OTY3MjNmYTgzMjVjZmNlZjRkYTRmMjA2NTkzNThmZjE4NTk1NDMxYjdlNTExZjYwYWU2Iiwibm90ZXMiOiLQntC90L7QstC70LXQvdC40Lkg0L/RgNC+0YTRltC70Ywg0YDQuNCx0LDQu9C60Lg6INC60LDRgNGC0LrQuCDRgdGC0LDRgtC40YHRgtC40LrQuCwg0LzQtdC00LDQu9GWLCDQvdCw0YHRgtGD0L/QvdC1INCy0ZbQtNC60YDQuNGC0YLRjywg0YTRltC90LDQvdGB0Lgg0YLQsCDQutC+0LzQv9Cw0LrRgtC90LAg0LTQvtCy0ZbQtNC60LAuINCf0YDQvtCz0YDQtdGBINGWINC80LXRhdCw0L3RltC60Lgg0LHQtdC3INC30LzRltC9LiIsIm1pblNoZWxsIjoxfQ==",
-    "signature": "eXZBI+zjMKpmgJHzloS+aekmJ/cvoXV4ae/KnHG+c3zMgHLBlBqwe5JAGoilrh/dhd4LSTE/F+mHP8teiebH4asUv0evKYsrphxr4gqJvZIvopNUShacjPto987X9kxU4tEuiwPwF687t3Z5qOSgcat933KBdPST36gUdo8QzafVW5hQ9Af2CUp7aixsHqowC1H/PtxougfgLBr6N/ke82AXnKaa5F7/6ZftZsAQzadB2Fi0NbIUC52lETbQgFsBCWGL1A711ECBaQMtXnmwPFJDqUryLmqeRY8/C3CnXOKLxDCij7Et0A/I8kHvmCu+QNb4KnNHvIztbOXMOoY3BdLjNbBEt5/dl5oshcadfO7srioLRKauw+vLLUUS41bAv3C/6/Kx1TytH2vTFaOFI7kodgKH+7VUtVOc3VnhMboG9FXiZQoVzcHqQhSGaR4j1WrcA4B5x4dzXiy9TedIga5ihgEj11Cj862njGKBQz4k0NA5938LxK90b0EZnI3L"
+    "payload": "eyJ2ZXJzaW9uIjoiMC4zNi40MCIsInVybCI6Imh0dHBzOi8vcmF3LmdpdGh1YnVzZXJjb250ZW50LmNvbS9kcm9nb3M5NS91a3JhaW5pYW4tZmlzaGluZy11cGRhdGVzL21haW4vZ2FtZS0wLjM2LjQwLmh0bWwiLCJzaGEyNTYiOiJlYzIxZjgxMjVhN2VhMjVlMDc2MzMwNGVkY2FlNWJmMjQ0YjY2YjkyYzcyZTY2ZDYzNjFiNzhmYzdkMDk3ZjUwIiwibm90ZXMiOiLQp9C40YHRgtGWINC90LDQu9Cw0YjRgtGD0LLQsNC90L3Rjzog0LTQvtC00LDRgtC60L7QstGWINGE0L7RgtC+INGC0LAg0LTQttC10YDQtdC70LAg0YMg0LfQs9C+0YDQvdGD0YLQvtC80YMg0YDQvtC30LTRltC70ZYuINCT0YDQsNGE0ZbQutCwLCDQvNC10YXQsNC90ZbQutC4INGC0LAg0L/RgNC+0LPRgNC10YEg0LHQtdC3INC30LzRltC9LiIsIm1pblNoZWxsIjoxfQ==",
+    "signature": "PuHPyDJ4mZiFKMDnU0U5+FDlC3MmV2F1YvqBDPffzIGEJNbzEGVtdt7LD4PFQusAJF5T1syGIvE++/f2tBOyTu/MNgvU4vhqP/TRNTvUisooWiR+7GgEHM9R8DnLuCOdzacwmOJZli9M/AaQ/zACDIJ0WeanSI8OEmM/a1+tyOnDW5jN7uw/mBtWnlpiHNK00Qk+dZgPykNcVYso1JrWttvHo4ye3dMfTsb9zvxJ5e4rejUhwWPMiQAL4DgWH1s5jsYgwrD0K1+dQJAstMl3XIB0uewL11W8nZHOLZZH0HKMRYxxKElwSQ+VXM3R1qthVWb6aWENeRlotIw1TTzmEa+XQn1es5KM9TIvSVeV1ZkZPGAi5K7h/g6v5vb42qaYYh9JmsqmmWmvxGPp7PbbG12CAV4Fm/m6I1jwvCF+nT+xFgoYN/KK+7mJuUMPozFXTKw1IyCQrWr1cYqfdPfDJc2hOfUlh264aWTotSN0DzEKgIC1/ShTzKLjJmPwgfE/"
   }
 }
