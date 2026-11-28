@@ -411,17 +411,30 @@ const path=require('node:path');
               assert.ok(await rows.count()>0,section+' '+label+' missing rows');
               assert.equal(await rows.locator('.kitV2Icon svg').count(),await rows.count(),label+' every row has icon');
               assert.equal(await rows.locator('.kitV2Label').count(),await rows.count());
-              assert.equal(await rows.locator('.kitV2Buy').count(),await rows.count());
+              assert.equal(await rows.locator('.kitV2Buy,.kitV2Status').count(),await rows.count());
+              if(section==='menu')assert.equal(await rows.locator('.kitV2Buy').count(),await rows.count());
+              else assert.equal(await rows.locator('.kitV2Status').count(),await rows.count());
+              const expected=await tab.innerText();
+              const missing=expected.match(/Не вистачає:\s*(\d+)/);
+              assert.ok(missing,label+' missing count on tab');
+              assert.equal(await rows.count(),Number(missing[1]),section+' '+label+' all missing items preserved');
               assert.ok(await card.locator('.kitV2Cancel').isVisible(),label+' cancel');
               const layout=await card.evaluate(e=>{
                 const card=e.getBoundingClientRect();
-                const buttons=[...e.querySelectorAll('.kitV2Buy')].map(b=>{const r=b.getBoundingClientRect();return [r.left,r.width,r.right<=card.right+1]});
+                const buttons=[...e.querySelectorAll('.kitV2Buy,.kitV2Status')].map(b=>{const r=b.getBoundingClientRect();return [r.left,r.width,r.right<=card.right+1]});
                 const old=document.createElement('template');old.innerHTML=originalModeSetupPanel();
                 const keys=root=>[...root.querySelectorAll('button')].map(b=>[b.textContent.trim(),b.getAttribute('data-action'),b.getAttribute('onclick')]);
-                return {buttons,actions:keys(e),original:keys(old.content.querySelector('.modeSetup'))};
+                const original=old.content.querySelector('.modeSetup');
+                const oldText=original.textContent.replace(/\s+/g,' ').trim();
+                const rows=[...e.querySelectorAll('.kitV2Row')].map(r=>({label:r.querySelector('.kitV2Label').textContent,status:r.querySelector('.kitV2Status')?.textContent||''}));
+                return {buttons,actions:keys(e),original:keys(original),rows,oldText};
               });
               assert.ok(layout.buttons.every(b=>Math.abs(b[0]-layout.buttons[0][0])<1&&Math.abs(b[1]-layout.buttons[0][1])<1&&b[2]),section+' '+label+' aligned buttons '+JSON.stringify(layout.buttons));
               assert.deepEqual(layout.actions,layout.original,'Original actions retained '+label);
+              for(const row of layout.rows){
+                assert.ok(layout.oldText.includes(row.label),'Original label preserved '+row.label);
+                if(row.status)assert.ok(layout.oldText.includes(row.status),'Original status preserved '+row.status);
+              }
               if(size.width===393&&section==='menu'){
                 require('node:fs').mkdirSync('/tmp/keepnet-performance',{recursive:true});
                 await card.screenshot({path:'/tmp/keepnet-performance/kit-'+label+'.png'});

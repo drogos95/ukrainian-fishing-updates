@@ -45,6 +45,13 @@ CSS = r'''/* Penguin Games: structural kit cards V2 */
   font-size:clamp(12px,3.5vw,15px);line-height:1.2;white-space:nowrap;
 }
 #panel[data-section] .kitV2 button.kitV2Buy{width:100%!important;max-width:none!important}
+#panel[data-section] .kitV2 .kitV2Status{
+  display:grid;place-items:center;min-width:0;min-height:34px;
+  padding:5px 3px;box-sizing:border-box;text-align:center;
+  color:#e5d5aa;font-size:clamp(11px,3.3vw,13px);line-height:1.15;
+  border:1px solid rgba(200,184,125,.28);border-radius:8px;
+  background:rgba(20,55,42,.18);overflow-wrap:anywhere;
+}
 #panel[data-section] .kitV2 button.kitV2Cancel{width:100%!important;max-width:none!important;margin-top:2px!important}
 #panel[data-section] .kitV2 button:active{filter:brightness(1.18)}
 #panel[data-section] .kitV2 button:focus-visible{outline:2px solid #d3e2ae;outline-offset:1px}
@@ -79,7 +86,7 @@ function modeSetupPanel(){
   const all=[...card.querySelectorAll('button')];
   const buys=all.filter(b=>b.textContent.trim().startsWith('Купити'));
   const cancel=all.find(b=>b.textContent.trim()==='Скасувати');
-  if(!buys.length||!cancel||all.length!==buys.length+1)return raw;
+  if(!cancel||all.length!==buys.length+1)return raw;
   const title=card.textContent.match(/Потрібно для комплекту:\s*(Вудочка|Спінінг|Фідер)/i);
   if(!title)return raw;
   const requirements=[];
@@ -92,8 +99,34 @@ function modeSetupPanel(){
       row=row.parentElement;
     }
     if(!row||row===card||!label)return raw;
-    requirements.push({button,label});
+    requirements.push({button,label,source:row});
   }
+  // Equipment uses read-only status rows rather than shop actions. Locate
+  // their original row and keep its status verbatim, never create a shop link.
+  const statusPattern=/^(?:Не придбано|Не куплено|Зламано|Немає|Відсутн[яєій]|Не вистачає|Несумісн|Не підходить|Потрібн|Нема|Обрати|Немає в запасі)/i;
+  const compactText=e=>e.textContent.replace(/\s+/g,' ').trim();
+  for(const el of card.querySelectorAll('*')){
+    const status=compactText(el);
+    if(!statusPattern.test(status)||el.querySelector('button')||
+       [...el.children].some(c=>statusPattern.test(compactText(c))))continue;
+    let row=el.parentElement,label='';
+    while(row&&row!==card&&!row.querySelector('button')){
+      const copy=row.cloneNode(true);
+      const walker=document.createTreeWalker(copy,NodeFilter.SHOW_ELEMENT);
+      let match=null,n;
+      while(n=walker.nextNode()){
+        if(compactText(n)===status)match=n;
+      }
+      if(match){match.remove();label=compactText(copy);}
+      if(label)break;
+      row=row.parentElement;
+    }
+    if(!row||row===card||row.querySelector('button')||!label)continue;
+    if(requirements.some(item=>item.source===row||item.source.contains(row)||row.contains(item.source)))continue;
+    requirements.push({label,status,source:row});
+  }
+  if(!requirements.length)return raw;
+  requirements.sort((a,b)=>a.source===b.source?0:a.source.compareDocumentPosition(b.source)&Node.DOCUMENT_POSITION_FOLLOWING?-1:1);
   card.classList.add('kitV2');card.replaceChildren();
   const header=document.createElement('div');header.className='kitTitle';
   const heading=document.createElement('strong');heading.textContent=title[0];
@@ -103,8 +136,10 @@ function modeSetupPanel(){
     const row=document.createElement('div');row.className='kitV2Row';
     const icon=document.createElement('span');icon.className='kitV2Icon';icon.innerHTML=kitRequirementIcon(item.label);
     const label=document.createElement('span');label.className='kitV2Label';label.textContent=item.label;
-    item.button.classList.add('kitV2Buy');
-    row.append(icon,label,item.button);card.append(row);
+    let action=item.button;
+    if(action){action.classList.add('kitV2Buy');}
+    else{action=document.createElement('span');action.className='kitV2Status';action.textContent=item.status;}
+    row.append(icon,label,action);card.append(row);
   }
   cancel.classList.add('kitV2Cancel');card.append(cancel);
   return template.innerHTML;
