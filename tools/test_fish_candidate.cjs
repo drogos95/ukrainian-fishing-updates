@@ -47,6 +47,19 @@ const path=require('node:path');
       }
       showPanel('shop');let n=baits.findIndex(q=>q[0]!=='Хробак');let name=baits[n][0],cash=s.money,stock=s.bait[name],price=shopPrice(baits[n][1]*10);buyBait(n);ok(s.money===cash-price&&s.bait[name]===stock+10,'Bait purchase');closePanel();
       let worms=s.bait['Хробак'];dig();ok(s.bait['Хробак']===worms+5,'Digging');
+      if(!$('digWorms').getAttribute('aria-label').includes('15 ігрових хвилин')){
+        const initial={minutes:s.minutes,clock:s.permitClock,worms:s.bait['Хробак']};
+        const permitName=Object.keys(permitPlans)[0],previous=s.permitUntil[permitName];
+        s.permitUntil[permitName]=s.permitClock+180;
+        const remaining=permitRemaining(permitName);
+        for(let i=0;i<5;i++)dig();
+        ok(s.bait['Хробак']===initial.worms+25,'Five digs give 25 worms');
+        ok(s.minutes===initial.minutes,'Digging must not skip game time');
+        ok(s.permitClock===initial.clock&&permitRemaining(permitName)===remaining,'Digging must not consume permit validity');
+        if(previous===undefined)delete s.permitUntil[permitName];else s.permitUntil[permitName]=previous;
+        save();
+        console.log('PASS digging grants worms without skipping time or consuming permits');
+      }
       const oldMoney=s.money,oldXP=s.xp,oldLoc=s.loc;save();await autoSaveWrite;
       const parsed=parseImportedSave(JSON.stringify(s));ok(parsed.money===oldMoney&&parsed.xp===oldXP&&parsed.loc===oldLoc,'Save roundtrip');
       let malformed=false;try{parseImportedSave('<html>bad</html>')}catch(_){malformed=true}ok(malformed,'Bad import rejection');
