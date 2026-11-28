@@ -7,7 +7,7 @@ const {execFileSync}=require('node:child_process');
  const source=fs.readFileSync('/tmp/fish-candidate/game.html','utf8');
  if(!source.includes('function calmSurface(')&&!source.includes('naturalMotion:true')){console.log('Water clarity regression not applicable');return}
  const build=JSON.parse(fs.readFileSync('/tmp/fish-candidate/report.json'));
- const full=['0.40.46','0.40.47','0.40.48','0.40.49'].includes(build.target);
+ const full=['0.40.46','0.40.47','0.40.48','0.40.49','0.40.50'].includes(build.target);
  const browser=await chromium.launch({executablePath:execFileSync('which',['google-chrome']).toString().trim(),headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
  const rows=[],errors=[];
  const output='/tmp/water-clarity';fs.mkdirSync(output,{recursive:true});
@@ -51,7 +51,16 @@ const {execFileSync}=require('node:child_process');
       if(a.grass&&b.grass&&a.grass.length===b.grass.length){
        for(let p=0;p<b.grass.length;p+=4)if(a.grass[p+3]>20&&b.grass[p+3]>20&&Math.abs(a.grass[p]-b.grass[p])+Math.abs(a.grass[p+1]-b.grass[p+1])+Math.abs(a.grass[p+2]-b.grass[p+2])>3)grassChanged++;
       }
-      if(b.debug.directionalFlow&&[0,2,3].includes(parentWater(i))){
+      if(b.debug.continuousFlow&&[0,2,3].includes(parentWater(i))){
+       for(const yy of [.4,.6,.8].map(q=>q*b.h))for(let tt=0;tt<12;tt+=.125){
+        const xx=b.w*.5,delta=.025,p=parentWater(i);
+        const f=WaterFX.flowSample(xx,yy,tt,p,1);
+        const g=WaterFX.flowSample(xx+f.speed*delta,yy,tt+delta,p,1);
+        const n=WaterFX.flowSample(xx,yy,tt+delta,p,1);
+        if(!(f.speed>0&&Math.abs(g.dx-f.dx)<1e-6&&Math.abs(n.dx-f.dx)<=f.amp*2*Math.PI*f.speed/f.length*delta*1.25+1e-6))throw Error('Discontinuous or reversing wave '+i);
+        flowChecks++;
+       }
+      }else if(b.debug.directionalFlow&&[0,2,3].includes(parentWater(i))){
        for(const yy of [.4,.6,.8].map(q=>q*b.h))for(let tt=0;tt<8;tt+=.125){
         const f=WaterFX.flowSample(yy,tt,parentWater(i),1),g=WaterFX.flowSample(yy,tt+.025,parentWater(i),1);
         let dx=g.x-f.x;if(dx<0)dx+=f.span;
@@ -59,7 +68,7 @@ const {execFileSync}=require('node:child_process');
         flowChecks++;
        }
       }
-      return {grassChanged,flowChecks,grassPixels:b.debug.grassPixels||0,grassBands:b.debug.grassBands||0,grassFrames:(b.debug.grassFrames||0)-(a.debug.grassFrames||0),grassFailed:b.debug.grassFailed===true,directionalFlow:b.debug.directionalFlow===true,leafChanged,naturalMotion:b.debug.naturalMotion===true,leafFrames:b.debug.leafFrames-a.debug.leafFrames,i,name:locs[i].name||locs[i].n||String(locs[i][0]||i),parent:parentWater(i),minutes,w:b.w,h:b.h,visible,opaque,changed,alphaOnly,dt:b.debug.animationTime-a.debug.animationTime,style:b.debug.surfaceStyle,seeds:b.debug.surfaceSeeds,leafFailed:b.debug.leafFailed,leafPixels:b.debug.leafPixels,quality:b.debug.qualityFactor,visibleWaves:b.debug.visibleWaves===true};
+      return {grassChanged,flowChecks,grassPixels:b.debug.grassPixels||0,grassBands:b.debug.grassBands||0,grassFrames:(b.debug.grassFrames||0)-(a.debug.grassFrames||0),grassFailed:b.debug.grassFailed===true,directionalFlow:b.debug.directionalFlow===true,continuousFlow:b.debug.continuousFlow===true,leafChanged,naturalMotion:b.debug.naturalMotion===true,leafFrames:b.debug.leafFrames-a.debug.leafFrames,i,name:locs[i].name||locs[i].n||String(locs[i][0]||i),parent:parentWater(i),minutes,w:b.w,h:b.h,visible,opaque,changed,alphaOnly,dt:b.debug.animationTime-a.debug.animationTime,style:b.debug.surfaceStyle,seeds:b.debug.surfaceSeeds,leafFailed:b.debug.leafFailed,leafPixels:b.debug.leafPixels,quality:b.debug.qualityFactor,visibleWaves:b.debug.visibleWaves===true};
      },{i,minutes});
      row.viewport=viewport;rows.push(row);console.log('WATER_CLARITY',JSON.stringify(row));
      assert.ok(row.dt>.1,'Clock stopped '+row.name);
@@ -104,6 +113,39 @@ const {execFileSync}=require('node:child_process');
      const a=await page.evaluate(()=>WaterFX.debug().animationTime);await page.waitForTimeout(350);
      assert.ok(await page.evaluate(t=>WaterFX.debug().animationTime>t+.1,a),'Graphics mode stopped '+mode+' '+i);
     }
+   }
+  }
+  if(source.includes('continuousFlow:true')&&full){
+   // Compare the actual rendered canvas over a series of frames spanning
+   // several of the old finite translation cycles. Detect abrupt jumps.
+   for(const i of [0,2,3]){
+    await page.evaluate(async i=>{s.graphics='auto';travel(i);s.minutes=1191;refreshScene();WaterFX.invalidate();await WaterFX.whenReady()},i);
+    await page.waitForTimeout(300);
+    const metrics=await page.evaluate(async()=>{
+     const c=$('waterFx'),ctx=c.getContext('2d');
+     const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+     const diffs=[];let prev=null,oldTime=0,oldSize='';
+     for(let k=0;k<90;k++){
+      await sleep(65);
+      const w=c.width,h=c.height,key=w+':'+h,now=WaterFX.debug().animationTime;
+      const img=ctx.getImageData(0,0,w,h).data;
+      if(prev&&oldSize===key&&now-oldTime>.015){
+       let sum=0,n=0;
+       for(let y=Math.floor(h*.34);y<h*.64;y+=2)for(let x=Math.floor(w*.25);x<w*.75;x+=2){
+        const p=(y*w+x)*4;
+        if(img[p+3]<245||prev[p+3]<245)continue;
+        sum+=Math.abs(img[p]-prev[p])+Math.abs(img[p+1]-prev[p+1])+Math.abs(img[p+2]-prev[p+2]);n++;
+       }
+       if(n>100)diffs.push(sum/(3*n)/Math.max(.025,now-oldTime));
+      }
+      prev=img;oldSize=key;oldTime=now;
+     }
+     const sorted=diffs.slice().sort((a,b)=>a-b);
+     return {frames:sorted.length,median:sorted[Math.floor(sorted.length*.5)]||0,p95:sorted[Math.floor(sorted.length*.95)]||0,max:sorted.at(-1)||0};
+    });
+    console.log('CONTINUOUS_RENDER',i,JSON.stringify(metrics));
+    assert.ok(metrics.frames>=35,'Insufficient rendered continuity samples '+i);
+    assert.ok(metrics.max<=Math.max(60,metrics.p95*3.5+5),'Abrupt actual frame change '+i+' '+JSON.stringify(metrics));
    }
   }
   if(source.includes('directionalFlow:true')){
