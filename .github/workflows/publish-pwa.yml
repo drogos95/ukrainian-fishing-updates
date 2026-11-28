@@ -191,6 +191,9 @@ jobs:
                   data=subprocess.check_output(['git','show',sha+':update.json'],stderr=subprocess.DEVNULL)
                   prev=json.loads(base64.b64decode(json.loads(data)['payload']))
                   if prev['version']=='0.40.13':
+                      old_game=subprocess.check_output(['git','show',sha+':game-0.40.13.html'],stderr=subprocess.DEVNULL)
+                      assert hashlib.sha256(old_game).hexdigest()==prev['sha256']
+                      Path('/tmp/pwa-old-game.html').write_bytes(old_game)
                       Path('/tmp/pwa-old.json').write_bytes(data);break
               except Exception:pass
           assert Path('/tmp/pwa-old.json').exists()
@@ -206,7 +209,7 @@ jobs:
           # stay byte-for-byte unchanged; do not depend on WebKit network interception.
           cp -a site /tmp/pwa-test-site
           mkdir -p /tmp/pwa-channel
-          cp game-0.40.13.html /tmp/pwa-channel/
+          cp /tmp/pwa-old-game.html /tmp/pwa-channel/game-0.40.13.html
           cp site/bootstrap/game-*.html /tmp/pwa-channel/
           python - <<'PY'
           from pathlib import Path
