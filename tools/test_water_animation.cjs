@@ -5,9 +5,9 @@ const path=require('node:path');
 const {execFileSync}=require('node:child_process');
 (async()=>{
  const source=fs.readFileSync('/tmp/fish-candidate/game.html','utf8');
- if(!source.includes('function calmSurface(')){console.log('Water clarity regression not applicable');return}
+ if(!source.includes('function calmSurface(')&&!source.includes('naturalMotion:true')){console.log('Water clarity regression not applicable');return}
  const build=JSON.parse(fs.readFileSync('/tmp/fish-candidate/report.json'));
- const full=['0.40.46','0.40.47'].includes(build.target);
+ const full=['0.40.46','0.40.47','0.40.48'].includes(build.target);
  const browser=await chromium.launch({executablePath:execFileSync('which',['google-chrome']).toString().trim(),headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
  const rows=[],errors=[];
  const output='/tmp/water-clarity';fs.mkdirSync(output,{recursive:true});
@@ -21,7 +21,7 @@ const {execFileSync}=require('node:child_process');
   const count=await page.evaluate(()=>locs.length);assert.equal(count,20);
   for(const viewport of full?[{width:393,height:852},{width:360,height:640}]:[{width:393,height:852}]){
    await page.setViewportSize(viewport);
-   for(const minutes of [720,120]){
+   for(const minutes of full&&source.includes('naturalMotion:true')?[720,1137,120]:[720,120]){
     for(let i=0;i<count;i++){
      const row=await page.evaluate(async({i,minutes})=>{
       if(modal)closePanel();if(phase!=='idle')idle('');travel(i);
@@ -29,7 +29,7 @@ const {execFileSync}=require('node:child_process');
       s.minutes=minutes;refreshScene();WaterFX.invalidate();await WaterFX.whenReady();
       const sleep=ms=>new Promise(r=>setTimeout(r,ms));await sleep(250);
       const canvas=$('waterFx'),ctx=canvas.getContext('2d');
-      function snap(){return {debug:WaterFX.debug(),w:canvas.width,h:canvas.height,p:ctx.getImageData(0,0,canvas.width,canvas.height).data}}
+      function snap(){return {debug:WaterFX.debug(),w:canvas.width,h:canvas.height,p:ctx.getImageData(0,0,canvas.width,canvas.height).data,leaf:WaterFX.leafSnapshot?.()}}
       let a=snap();await sleep(450);let b=snap();
       if(a.w!==b.w||a.h!==b.h){await sleep(200);a=snap();await sleep(450);b=snap()}
       if(a.w!==b.w||a.h!==b.h)throw Error('Unstable canvas size');
@@ -43,13 +43,23 @@ const {execFileSync}=require('node:child_process');
        for(let q=0;q<3;q++)delta+=Math.abs(a.p[p+q]*aa-b.p[p+q]*ba)/255;
        if(delta>9)changed++;
       }
-      return {i,name:locs[i].name||locs[i].n||String(locs[i][0]||i),parent:parentWater(i),minutes,w:b.w,h:b.h,visible,opaque,changed,alphaOnly,dt:b.debug.animationTime-a.debug.animationTime,style:b.debug.surfaceStyle,seeds:b.debug.surfaceSeeds,leafFailed:b.debug.leafFailed,leafPixels:b.debug.leafPixels,quality:b.debug.qualityFactor,visibleWaves:b.debug.visibleWaves===true};
+      let leafChanged=0;
+      if(a.leaf&&b.leaf&&a.leaf.length===b.leaf.length){
+       for(let p=0;p<b.leaf.length;p+=4)if(a.leaf[p+3]>20&&b.leaf[p+3]>20&&Math.abs(a.leaf[p]-b.leaf[p])+Math.abs(a.leaf[p+1]-b.leaf[p+1])+Math.abs(a.leaf[p+2]-b.leaf[p+2])>6)leafChanged++;
+      }
+      return {leafChanged,naturalMotion:b.debug.naturalMotion===true,leafFrames:b.debug.leafFrames-a.debug.leafFrames,i,name:locs[i].name||locs[i].n||String(locs[i][0]||i),parent:parentWater(i),minutes,w:b.w,h:b.h,visible,opaque,changed,alphaOnly,dt:b.debug.animationTime-a.debug.animationTime,style:b.debug.surfaceStyle,seeds:b.debug.surfaceSeeds,leafFailed:b.debug.leafFailed,leafPixels:b.debug.leafPixels,quality:b.debug.qualityFactor,visibleWaves:b.debug.visibleWaves===true};
      },{i,minutes});
      row.viewport=viewport;rows.push(row);console.log('WATER_CLARITY',JSON.stringify(row));
      assert.ok(row.dt>.1,'Clock stopped '+row.name);
      assert.ok(row.visible>0&&row.changed>25,'Water motion not visible '+JSON.stringify(row));
      assert.equal(row.leafFailed,false);
-     if(row.parent<2){
+     if(row.naturalMotion){
+      assert.equal(row.style,'natural-photo-waves');
+      assert.ok(row.opaque>100,'Photo-based water not rendered '+row.name);
+      if(row.parent===0&&minutes!==120){
+       assert.ok(row.leafPixels>0&&row.leafFrames>0&&row.leafChanged>5,'Foliage did not move '+JSON.stringify(row));
+      }
+     }else if(row.parent<2){
       assert.equal(row.style,'transparent-highlights');
       assert.ok(row.seeds>0,'No masked highlights '+row.name);
       assert.ok(row.alphaOnly>15,'No moving transparent highlights '+row.name);
@@ -80,8 +90,8 @@ const {execFileSync}=require('node:child_process');
    }
   }
   assert.deepEqual(errors,[]);
-  assert.equal(rows.length,full?80:40);
+  assert.equal(rows.length,full?(source.includes('naturalMotion:true')?120:80):40);
   fs.writeFileSync(path.join(output,'report.json'),JSON.stringify({version:build.target,rows,errors},null,2));
-  console.log('PASS water clarity',JSON.stringify({version:build.target,scenarios:rows.length,errors,minimumChanged:Math.min(...rows.map(r=>r.changed)),nightRos:rows.filter(r=>r.parent===0&&r.minutes===120).map(r=>({i:r.i,changed:r.changed,opaque:r.opaque,seeds:r.seeds}))}));
+  console.log('PASS water clarity',JSON.stringify({version:build.target,scenarios:rows.length,errors,minimumChanged:Math.min(...rows.map(r=>r.changed)),twilightLeaves:rows.filter(r=>r.parent===0&&r.minutes===1137).map(r=>({i:r.i,pixels:r.leafPixels,changed:r.leafChanged,frames:r.leafFrames})),nightRos:rows.filter(r=>r.parent===0&&r.minutes===120).map(r=>({i:r.i,changed:r.changed,opaque:r.opaque,seeds:r.seeds}))}));
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exit(1)});
