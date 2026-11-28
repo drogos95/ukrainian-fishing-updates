@@ -1,29 +1,24 @@
 {
-  "base_sha256": "76fd05d64da11f4502569db9eddd4cc7098f594efb31933ed9c5151354e46408",
+  "base_sha256": "9faf2ff1b07c836992362bd9ee520475d36a593c5504f443be1529a121cc6989",
   "edits": [
     {
-      "old": "0.36.35",
-      "new": "0.36.36",
+      "old": "0.36.36",
+      "new": "0.36.37",
       "count": 2
     },
     {
-      "old": "#app{--glass-surface:",
-      "new": "#app,#fishUpdateOverlay{--glass-surface:",
+      "old": "Якщо додав власне фото, перевір його ліцензію перед публікацією.</small>'}",
+      "new": "Якщо додав власне фото, перевір його ліцензію перед публікацією.</small>' +(window.fishUpdateUI?'<div class=\"action\" style=\"margin-top:20px\"><button type=\"button\" id=\"fishUpdateService\">Службові налаштування оновлень</button></div>':'')}",
       "count": 1
     },
     {
-      "old": "#fishUpdateCard{background-image:radial-gradient(ellipse at 50% 0%,rgba(147,183,114,.0975),transparent 54%),var(--glass-surface)!important;",
-      "new": "#fishUpdateCard{background-image:var(--glass-pattern),radial-gradient(ellipse at 50% 0%,rgba(147,183,114,.0975),transparent 54%),var(--glass-surface)!important;background-size:28px 28px,auto,auto!important;background-repeat:repeat,no-repeat,no-repeat!important;",
-      "count": 1
-    },
-    {
-      "old": "#fishUpdateCard:before{background-image:var(--glass-pattern)!important;",
-      "new": "#fishUpdateCard:before{background-image:none!important;",
+      "old": "</body>",
+      "new": "<script id=\"fish-direct-update-ui\">\n(function(){\n'use strict';\nconst root='https://appassets.androidplatform.net/native/';\nconst ready=()=>location.origin==='https://appassets.androidplatform.net'&&!!window.fishUpdateUI;\n// The APK continues to own network access, signatures and installation.\ndocument.addEventListener('click',function(e){\n if(!ready()||!e.target.closest)return;\n const main=e.target.closest('#androidShellMenu');\n const service=e.target.closest('#fishUpdateService');\n const ok=e.target.closest('#fishUpdateCard button');\n if(main||service){e.preventDefault();e.stopImmediatePropagation();location.href=root+(main?'update/check':'menu');return;}\n if(ok&&ok.textContent.trim()==='Добре'){\n   const card=ok.closest('#fishUpdateCard');\n   if(card&&card.querySelector('h2')?.textContent==='Оновлення'&&Array.from(card.querySelectorAll('button')).some(b=>b.textContent.trim()==='Закрити')){\n    e.preventDefault();e.stopImmediatePropagation();window.fishUpdateUI.close();\n   }\n }\n},true);\n// Keep the existing native status rendering; remove its redundant second button.\nconst sync=()=>{\n if(!ready())return;\n const card=document.getElementById('fishUpdateCard');\n if(card){const buttons=Array.from(card.querySelectorAll('button'));const status=card.querySelector('h2')?.textContent==='Оновлення'&&buttons.some(b=>b.textContent.trim()==='Добре');for(const b of buttons){if(b.textContent.trim()==='Закрити')b.hidden=status;}}\n};\nconst observer=new MutationObserver(records=>{if(records.some(r=>r.target.id==='fishUpdateCard'||r.target.id==='fishUpdateOverlay'||Array.from(r.addedNodes).some(n=>n.id==='fishUpdateOverlay')))sync();});\nobserver.observe(document.body,{childList:true,subtree:true});sync();\n})();\n</script><style>#fishUpdateCard button[hidden]{display:none!important}</style></body>",
       "count": 1
     }
   ],
   "manifest": {
-    "payload": "eyJ2ZXJzaW9uIjoiMC4zNi4zNiIsInVybCI6Imh0dHBzOi8vcmF3LmdpdGh1YnVzZXJjb250ZW50LmNvbS9kcm9nb3M5NS91a3JhaW5pYW4tZmlzaGluZy11cGRhdGVzL21haW4vZ2FtZS0wLjM2LjM2Lmh0bWwiLCJzaGEyNTYiOiI5ZmFmMmZmMWIwN2M4MzY5OTIzNjJiZDllZTUyMDQ3NWQzNmE1OTNjNTUwNGY0NDNiZTE1MjlhMTIxY2M2OTg5Iiwibm90ZXMiOiLQntGA0L3QsNC80LXQvdGCINGWINC30LXQu9C10L3QsCDQvdCw0L/RltCy0L/RgNC+0LfQvtGA0LAg0L/QsNC90LXQu9GMINC+0L3QvtCy0LvQtdC90Ywg0Y/QuiDRgyDQs9C+0LvQvtCy0L3QvtC80YMg0LzQtdC90Y4uINCf0YDQvtCz0YDQtdGBINCx0LXQtyDQt9C80ZbQvS4iLCJtaW5TaGVsbCI6MX0=",
-    "signature": "BxhCJvJiYjS1xcSFgI9jDmK3MRVXbpaV9HH/krjZJuYk5ygcJNqSg4R63CA3faoA/eVoF3PRlJ6fq25Ibjf2LxP6zzBHi7TsrWongx6UcXO4QB3UeLkPnOE+hnBUJYV+tknuqW/nXYUsHOUbnLiDayXYA6e3Q1DkFB9Vx2PMDKh7GwoEx6J7+5mpZKmF2taDd3S/Ro9BuhykuKtMY2vjuil08obCMKXXCqWj5E5j17cDH8lB7OlaUzI/hwSzkbR584M6Ag/iLR8Mzroq6URDd2JCMTtSsIBYp9eX5xWzMK9jSUMGy/FfIYoP26PW4QnnO/XtoZInL5a4vt7i8R2T/87HucvIy0UuhV63GWJu8owMU7vHnlCcg37PYNg9LFS9noVH8SlM8Y52GiZM5GGEQTTFTXiwZtzpPgI2nHD0OyzXYUBjmBdLf/OMkhGL1YoCi8vrKtsHeOV50RRfYsSnkUj7TAcypN9/cMKiw1Xu6+z/FAOGTko+nmbmJ9dzi+FK"
+    "payload": "eyJ2ZXJzaW9uIjoiMC4zNi4zNyIsInVybCI6Imh0dHBzOi8vcmF3LmdpdGh1YnVzZXJjb250ZW50LmNvbS9kcm9nb3M5NS91a3JhaW5pYW4tZmlzaGluZy11cGRhdGVzL21haW4vZ2FtZS0wLjM2LjM3Lmh0bWwiLCJzaGEyNTYiOiJiODJiNjNkMWMwMjc0MWE5N2U2YTM4NmZkN2U3ZmY1YzY0ZDQ3YmE4Y2Q4NWQ0MDFhODlhODZmM2Q3MmRiNmUyIiwibm90ZXMiOiLQntC90L7QstC70LXQvdC90Y8g0L7QtNC90LjQvCDQvdCw0YLQuNGB0LrQsNC90L3Rj9C8LiDQodC70YPQttCx0L7QstGWINC/0LDRgNCw0LzQtdGC0YDQuCDQv9C10YDQtdC90LXRgdC10L3QviDQsiDQvdCw0LvQsNGI0YLRg9Cy0LDQvdC90Y8uINCf0YDQvtCz0YDQtdGBINGWINC80LXRhdCw0L3RltC60Lgg0LHQtdC3INC30LzRltC9LiIsIm1pblNoZWxsIjoxfQ==",
+    "signature": "CDtImY+1FSgfQjK5t8E2wHtN1rwQCxdaS5nsSe9Shq+VnL29S7uWnMbXJxhgGuk12PyXO2g0/uIZV5yuMNQcNOqGfWIO0GFdmGFJWFdSJFEuGdveYvbd2uWuMaDQVm4AxaLxOI9cCXHJ0h2MlBX2VACA1XZ/RGDJNyzJ6RpYvTB/jjwBgR3uElNoS/RvEOyhJHAeI7e78OMaDcTZuZt4Qe0qM0ug/HLHr7j1r3XFAg1Lm6RzuGxgbVxAiTvTLLqo1YiJ1HsPtRoFeGRB3f98Yuq8MLhTedCU0psKm4G1hcnI/uzbc38ijBwutGEVc3zKz/2D2dtVKj7VUYsKVGRzOIIGxf1Rm22tiFhsD26+jBepULTUVTqnpKwLtS2nD9U2h1gnCExqdqiptU/HQ/5e8tHqn2o1vckxT+aNNZfV+rBTTP1LKYdL/iYoG8mc3NWn3Tz7h2JPlI2E1IBCXQkuCVwf1m3fX6EQEtt6cyYUVsOybUT4rdL7U9GTLzdzUq3e"
   }
 }
