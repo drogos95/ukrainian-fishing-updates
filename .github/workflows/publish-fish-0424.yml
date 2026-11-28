@@ -70,6 +70,39 @@ jobs:
               assert obj['w']==1280 and obj['h']==960
               s=s[:start]+json.dumps(obj,ensure_ascii=False,separators=(',',':'))+s[start+n:]
               print(k,a['name'],'HD RGBA verified')
+          # The first ten HD cutouts originally updated only src, leaving the
+          # old opaque thumbnails. Regenerate the thumbnails from their alpha masters.
+          first={0,1,2,3,5,6,7,8,9,45}
+          updated=first|{4,10,12,24,25,29,43,11,13,14,16,17,18,19,20,26,27}
+          prefix='data:image/webp;base64,'
+          for i in sorted(updated):
+              k='f'+str(i)
+              marker='"'+k+'":{"key":"'+k+'"'
+              assert s.count(marker)==1,k
+              start=s.index(marker)+len(k)+3
+              obj,n=dec.raw_decode(s[start:])
+              image=Image.open(io.BytesIO(base64.b64decode(obj['src'][len(prefix):],validate=True)))
+              assert image.format=='WEBP' and image.mode=='RGBA' and image.size==(1280,960),k
+              assert image.getchannel('A').getextrema()==(0,255),k
+              if i in first:
+                  thumbnail=image.resize((240,180),Image.Resampling.LANCZOS)
+                  out=io.BytesIO()
+                  thumbnail.save(out,format='WEBP',quality=90,method=5,alpha_quality=100)
+                  obj['thumb']=prefix+base64.b64encode(out.getvalue()).decode()
+                  s=s[:start]+json.dumps(obj,ensure_ascii=False,separators=(',',':'))+s[start+n:]
+                  print(k,'regenerated thumbnail from transparent master')
+              thumb=Image.open(io.BytesIO(base64.b64decode(obj['thumb'][len(prefix):],validate=True)))
+              assert thumb.format=='WEBP' and thumb.mode=='RGBA' and thumb.size==(240,180),k
+              assert thumb.getchannel('A').getextrema()==(0,255),k
+              for x,y in [(0,0),(239,0),(0,179),(239,179)]:
+                  assert thumb.getpixel((x,y))[3]==0,(k,x,y,'opaque corner')
+          # Leave gear thumbnails and unknown fish placeholders untouched.
+          edit("kind==='fish'?'thumb-fish'","kind==='fish'?'thumb-fish fishCutout'")
+          edit('</head><body><main id="app">','''<style id="transparent-fish-0424">
+          #panel .thumbBox.fishCutout,#panel .thumbBox.fishCutout img,#panel .fishphoto img{
+            background:transparent!important;background-image:none!important;border-color:transparent!important;box-shadow:none!important;
+          }
+          </style></head><body><main id="app">''')
           s,n=re.subn(r'(?<![A-Za-z0-9.])0\.40\.23(?![A-Za-z0-9.])','0.40.24',s)
           assert n>0
           Path('game-0.40.24.html').write_bytes(s.encode())
@@ -360,7 +393,26 @@ jobs:
               }
               await page.evaluate(()=>{closePanel();save()});
               console.log('PASS original glass gradients on home and six panels, no backdrop blur');
-              await page.evaluate(async()=>{for(const [id,name] of [[18,'Сарган'],[19,'Камбала'],[20,'Морський йорж'],[26,'Йорж звичайний'],[27,'В’язь']]){if(fish[id].n!==name)throw Error('Wrong species ID '+id+': '+fish[id].n);const entry=packEntry('f'+id),image=new Image();image.src=fishSrc(id);await image.decode();if(image.naturalWidth!==1280||image.naturalHeight!==960||!entry.credit.generated)throw Error('Invalid fish '+id);const thumb=new Image();thumb.src=thumbnail(image.src);await thumb.decode();if(thumb.naturalWidth!==240||thumb.naturalHeight!==180)throw Error('Invalid thumbnail '+id)}});console.log('PASS five new textures and optimized thumbnails');
+              await page.evaluate(async()=>{for(const [id,name] of [[18,'Сарган'],[19,'Камбала-калкан'],[20,'Морський йорж'],[26,'Йорж звичайний'],[27,'В’язь']]){if(fish[id].n!==name)throw Error('Wrong species ID '+id+': '+fish[id].n);const entry=packEntry('f'+id),image=new Image();image.src=fishSrc(id);await image.decode();if(image.naturalWidth!==1280||image.naturalHeight!==960||!entry.credit.generated)throw Error('Invalid fish '+id);const thumb=new Image();thumb.src=thumbnail(image.src);await thumb.decode();if(thumb.naturalWidth!==240||thumb.naturalHeight!==180)throw Error('Invalid thumbnail '+id)}});console.log('PASS five new textures and optimized thumbnails');
+              const fishTransparency=await page.evaluate(async()=>{
+                const ids=[0,1,2,3,5,6,7,8,9,45,4,10,12,24,25,29,43,11,13,14,16,17,18,19,20,26,27];
+                const canvas=document.createElement('canvas');canvas.width=240;canvas.height=180;const ctx=canvas.getContext('2d',{willReadFrequently:true});
+                for(const id of ids){
+                  const im=new Image();im.src=thumbnail(fishSrc(id));await im.decode();
+                  if(im.naturalWidth!==240||im.naturalHeight!==180)throw Error('Thumbnail resolution '+id);
+                  ctx.clearRect(0,0,240,180);ctx.drawImage(im,0,0);
+                  for(const [x,y] of [[0,0],[239,0],[0,179],[239,179]])if(ctx.getImageData(x,y,1,1).data[3]!==0)throw Error('Opaque fish thumb corner '+id);
+                }
+                showPanel('ency');s.records[2]=1;setAlbum(0,0);
+                const thumbEl=$('panel').querySelector('.fishCutout');
+                if(!thumbEl)throw Error('Rendered fish thumbnail missing');
+                for(const el of [thumbEl,thumbEl.querySelector('img')]){
+                  const css=getComputedStyle(el);if(css.backgroundColor!=='rgba(0, 0, 0, 0)'||css.backgroundImage!=='none')throw Error('Opaque CSS fish background '+css.backgroundColor+' '+css.backgroundImage);
+                }
+                closePanel();save();return ids.length;
+              });
+              assert.equal(fishTransparency,27);
+              console.log('PASS 27 transparent HD thumbnails and rendered encyclopedia fish backgrounds');
               await page.reload({waitUntil:'load'});await page.waitForFunction(()=>autoSaveReady);assert.ok(await page.evaluate(()=>s.money>1000000&&s.xp===xpThreshold(100)));
               await page.waitForTimeout(300);assert.ok(await page.evaluate(()=>lessonKeys.every(k=>tutorialData().done[k])&&earnedMedals().includes(lessonMedalId)));assert.deepEqual(errors,[]);
               console.log('PASS save reload, no uncaught browser errors');
@@ -385,7 +437,7 @@ jobs:
           previous=json.loads(base64.b64decode(json.loads(Path('update.json').read_text())['payload']))
           assert previous['version']=='0.40.23'
           data=Path('game-0.40.24.html').read_bytes()
-          target=dict(previous,version='0.40.24',url=previous['url'].replace('0.40.23','0.40.24'),sha256=hashlib.sha256(data).hexdigest(),notes='П’ять нових фотореалістичних текстур риб 1280×960 із прозорим фоном і мініатюрами 240×180. Механіка, меню та збереження без змін.')
+          target=dict(previous,version='0.40.24',url=previous['url'].replace('0.40.23','0.40.24'),sha256=hashlib.sha256(data).hexdigest(),notes='П’ять нових HD-риб та виправлення прозорих мініатюр перших десяти риб. Прибрано зелений фон зображень у щоденнику й улові. Механіка без змін.')
           raw=json.dumps(target,ensure_ascii=False,separators=(',',':')).encode()
           with tempfile.TemporaryDirectory() as d:
               p=Path(d)
