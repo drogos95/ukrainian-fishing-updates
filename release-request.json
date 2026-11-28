@@ -1,0 +1,24 @@
+{
+  "base_sha256": "e24c5528995519b986d5501cd40b07b267d4f91669a2c2168b147ab8b8f72f3a",
+  "edits": [
+    {
+      "old": "0.36.34",
+      "new": "0.36.35",
+      "count": 2
+    },
+    {
+      "old": "$('start').textContent=s.started?'Продовжити риболовлю':'До води'",
+      "new": "$('start').textContent='Продовжити риболовлю'",
+      "count": 1
+    },
+    {
+      "old": "</head>",
+      "new": "<style id=\"native-update-game-style\">\n#fishUpdateOverlay{background:rgba(4,18,12,.32)!important}\n#fishUpdateCard{background-image:radial-gradient(ellipse at 50% 0%,rgba(147,183,114,.0975),transparent 54%),var(--glass-surface)!important;background-color:transparent!important;border-color:#c8b87dbf!important;border-radius:24px!important;box-shadow:inset 0 0 0 2px #c3b57920,0 5px 18px #0006!important;color:var(--glass-text)!important;text-shadow:0 1px 3px #03150ee6;-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}\n#fishUpdateCard:before{background-image:var(--glass-pattern)!important;background-size:28px 28px;background-repeat:repeat;border-radius:19px!important}\n#fishUpdateCard button:not(.primary){background:var(--glass-item)!important;color:var(--glass-text)!important;border-color:#d8c78a73!important;text-shadow:0 1px 3px #06150f;box-shadow:inset 0 1px #fff1}\n#fishUpdateCard p{color:var(--glass-sub)!important}#fishUpdateCard .version{color:#d4e8ac!important}\n</style></head>",
+      "count": 1
+    }
+  ],
+  "manifest": {
+    "payload": "eyJ2ZXJzaW9uIjoiMC4zNi4zNSIsInVybCI6Imh0dHBzOi8vcmF3LmdpdGh1YnVzZXJjb250ZW50LmNvbS9kcm9nb3M5NS91a3JhaW5pYW4tZmlzaGluZy11cGRhdGVzL21haW4vZ2FtZS0wLjM2LjM1Lmh0bWwiLCJzaGEyNTYiOiI3NmZkMDVkNjRkYTExZjQ1MDI1NjlkYjllZGRkNGNjNzA5OGY1OTRlZmIzMTkzM2VkOWM1MTUxMzU0ZTQ2NDA4Iiwibm90ZXMiOiLQn9C+0YHRgtGW0LnQvdC40Lkg0L3QsNC/0LjRgSDCq9Cf0YDQvtC00L7QstC20LjRgtC4INGA0LjQsdC+0LvQvtCy0LvRjsK7LiDQn9GA0L7Qt9C+0YDQtSDQvNC10L3RjiDQvtC90L7QstC70LXQvdGMINC3INC+0YDQvdCw0LzQtdC90YLQvtC8INCz0YDQuC4g0JzQtdGF0LDQvdGW0LrQuCDRgtCwINC/0YDQvtCz0YDQtdGBINCx0LXQtyDQt9C80ZbQvS4iLCJtaW5TaGVsbCI6MX0=",
+    "signature": "M38fC/wneGT01wBQD1pRaMvXZQKenJVxvLy2g9gjda62TO7FnzQuIjcexWaSJAgQFL7R4fAvq/apL3ngCYYc5cwhicmUNlkZONycferKpLZPs+lA07ujWCIEJyK9gFAz6EugA2nw1hLksVQ5fUDTTl4F1tvIbnHseyzN5qhGsZLZQnRIrhclUign+qjzv3jUe7bv6F9l9RmddvcDOFa4u9UuU96uxLCZ/1miDu0RaEzWNwya66cBjBOMwV+uYKqYOCPzrOPXMpGn8eV2/mx805jhKXiev3UfrdrKFClOKmq1m7GSOeDs4JObg5dhLx7zzd6xNpYfZ384+O0ZKbyHlfTg+tJGvBmRWRG2R95G7X63BgWPSA5mGfoFvMo6/FRQ+dqC6c1hZrHcPJGCMlG1ZxyhZYazYI7jp7PSIr2bL69rMF2At7nPBMS5fUb3J1zlBGTjAzmk9/p0WwGTvqKxYj7ezcPFzsKC/KIhKUA+B1UFiYKhgKXXhlaaLW1hsR0k"
+  }
+}
