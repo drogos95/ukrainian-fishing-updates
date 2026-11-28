@@ -108,10 +108,8 @@ jobs:
           from pathlib import Path
           key = os.environ.get('FISH_SIGNING_KEY','')
           if not key.strip():
-              print('Signing secret unavailable: HTML artifact only. No live update published.')
-              raise SystemExit(0)
-          workflow = Path('.github/workflows/publish-html.yml').read_text()
-          public = base64.b64decode(re.search(r"UPDATE_PUBLIC_KEY: '([^']+)'",workflow).group(1),validate=True)
+              raise SystemExit('Signing secret unavailable; refusing publication')
+          public = base64.b64decode('MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAmsUp5nZotqQKDpIFv+qRV2rIf/eVw/hPowQROFM9EyU8ZD9qsFGwNzyCkBb8eVbRJWcEliUz4r8D6qFCrRy181BrVaHfAll/c8IWKV+ltme0rMpoxZnLio+Qm400LG9cc8QPlD+lday3u9Vlw30/pXbpcrDK5fpOzrihwaLGiqy867LMZoadBUv5ibDiKIlQTI2Pa1Yy+FJuehozHpFYhW6onHLkJ2IEf6bSco6hyosh3uzk6zFVMz7Lv7bH1UhbbLibluSD5jXHjkIYVamVlJCUe5qV4IBsWKrT97x4uKjDbFABuEycSEhBL1v1z7vJXnnPxWC7nAUO0BFa/xX/crrUyKsRmNO9VobP6dA6ClGsLWJTDSrXwg1/DC0s7P6XhKc3KPMHM/PoSiZgA92BVyvjVClLVrcTNQfQJaf7nmrgLsyy8zdCfaar7SU1sgbP9+o3eO+jQVaXDunzx+KIHw7B0TUIF40nUKEShMe+k59H1VcYKSVy8UoYz8JHb9ajAgMBAAE=',validate=True)
           current = json.loads(Path('update.json').read_text())
           payload = json.loads(base64.b64decode(current['payload']))
           assert payload['version'] == '0.40.2'
@@ -120,7 +118,7 @@ jobs:
           raw = json.dumps(target,ensure_ascii=False,separators=(',',':')).encode()
           with tempfile.TemporaryDirectory() as d:
               p=Path(d)
-              (p/'key.pem').write_text(key)
+              (p/'key.pem').write_text(key.strip()+'\n')
               (p/'pub.der').write_bytes(public)
               (p/'payload').write_bytes(raw)
               subprocess.run(['openssl','dgst','-sha256','-sign',str(p/'key.pem'),'-out',str(p/'sig'),str(p/'payload')],check=True)
