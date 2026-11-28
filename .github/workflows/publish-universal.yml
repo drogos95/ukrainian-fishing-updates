@@ -1,0 +1,74 @@
+name: Universal fish update release
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Approve this release request for live publication
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths: ['release/next.json']
+permissions: {}
+concurrency:
+  group: publish-html
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - id: check
+        name: Verify live baseline and tested release request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/release_universal.py verify
+      - name: Preserve verified archive and request
+        if: steps.check.outputs.ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verified-universal-candidate
+          path: ${{ runner.temp }}/universal-release/
+          if-no-files-found: error
+          retention-days: 1
+  publish:
+    needs: verify
+    if: >-
+      needs.verify.outputs.ready == 'true' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.publish &&
+        github.actor_id == '211711990' && github.triggering_actor == 'drogos95') ||
+       (github.event_name == 'push' && vars.FISH_AUTO_PUBLISH == 'true'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: verified-universal-candidate
+          path: ${{ runner.temp }}/universal-release
+      - name: Require unchanged main
+        run: |
+          git fetch origin main
+          test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
+      - name: Sign with the existing key and verify
+        env:
+          FISH_SIGNING_KEY: ${{ secrets.FISH_SIGNING_KEY }}
+        run: python3 tools/release_universal.py sign
+      - name: Publish atomically
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- update.json game-*.html
+          git commit -m 'Publish verified universal fish update'
+          git push origin HEAD:refs/heads/main
