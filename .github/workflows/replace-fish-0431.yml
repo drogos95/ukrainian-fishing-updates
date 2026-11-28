@@ -1,0 +1,450 @@
+name: Four corrected fish models 0.40.31
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['fish-hd-0.40.31.json']
+permissions:
+  contents: write
+concurrency:
+  group: publish-html
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          python -m pip install --only-binary=:all: Pillow==11.0.0
+      - name: Replace four legacy fish textures
+        run: |
+          python - <<'PY'
+          import base64,hashlib,json,re,subprocess,tempfile,io
+          from pathlib import Path
+          envelope=json.loads(Path('update.json').read_text())
+          payload=base64.b64decode(envelope['payload'],validate=True)
+          m=json.loads(payload)
+          assert m['version']=='0.40.30'
+          public=re.search(r"public\s*=\s*base64.b64decode\('([^']+)'",Path('.github/workflows/fix-hd-fish-0403.yml').read_text()).group(1)
+          with tempfile.TemporaryDirectory() as d:
+              p=Path(d)
+              (p/'pub').write_bytes(base64.b64decode(public,validate=True))
+              (p/'payload').write_bytes(payload)
+              (p/'sig').write_bytes(base64.b64decode(envelope['signature'],validate=True))
+              subprocess.run(['openssl','dgst','-sha256','-verify',str(p/'pub'),'-keyform','DER','-signature',str(p/'sig'),str(p/'payload')],check=True)
+          raw=Path('game-0.40.30.html').read_bytes()
+          assert hashlib.sha256(raw).hexdigest()==m['sha256']
+          s=raw.decode()
+          def edit(old,new):
+              global s
+              assert s.count(old)==1,(old[:120],s.count(old))
+              s=s.replace(old,new,1)
+          from PIL import Image
+          package=Path('fish-hd-0.40.31.json').read_bytes()
+          assert hashlib.sha256(package).hexdigest()=='dff5d78c6ff93049d0cb2b911ff4c327c471657ce4f8713037a90644e3fb6ea5'
+          request=json.loads(package)
+          assert request['base_version']=='0.40.30' and request['version']=='0.40.31'
+          expected={'f65','f49','f50','f9'}
+          assert len(request['assets'])==4 and {a['key'] for a in request['assets']}==expected
+          anchor='const embeddedPhotoPack='
+          assert s.count(anchor+'{')==1
+          start=s.index(anchor+'{')+len(anchor)
+          pack,used=json.JSONDecoder().raw_decode(s[start:])
+          assert expected.issubset(pack)
+          for k in expected:
+              old=Image.open(io.BytesIO(base64.b64decode(pack[k]['src'].split(',',1)[1])))
+              assert (old.size==(1280,960))==(k=='f9'),k
+          for a in request['assets']:
+              k=a['key']
+              for field,size in [('src',(1280,960)),('thumb',(240,180))]:
+                  prefix='data:image/webp;base64,'
+                  assert a[field].startswith(prefix)
+                  im=Image.open(io.BytesIO(base64.b64decode(a[field][len(prefix):],validate=True)))
+                  assert im.format=='WEBP' and im.mode=='RGBA' and im.size==size,k
+                  alpha=im.getchannel('A')
+                  assert alpha.getextrema()==(0,255),k
+                  box=alpha.getbbox()
+                  assert box[0]>0 and box[1]>0 and box[2]<im.width and box[3]<im.height,k
+                  assert alpha.histogram()[0]>.25*im.width*im.height,k
+              pack[k]={field:a[field] for field in ('key','src','thumb','w','h','credit')}
+              print(k,a['name'],'transparent full image and thumbnail verified')
+          keys={k for k in pack if re.fullmatch(r'f\d+',k)}
+          assert keys=={f'f{i}' for i in range(103)}
+          assert len({pack[k]['src'] for k in keys})==103
+          assert len({pack[k]['thumb'] for k in keys})==103
+          s=s[:start]+json.dumps(pack,ensure_ascii=False,separators=(',',':'))+s[start+used:]
+          s,n=re.subn(r'(?<![A-Za-z0-9.])0\.40\.30(?![A-Za-z0-9.])','0.40.31',s)
+          assert n>0
+          Path('game-0.40.31.html').write_bytes(s.encode())
+          for i,j in enumerate(re.findall(r'<script\b[^>]*>([\s\S]*?)</script\s*>',s,re.I)):
+              p=Path('/tmp/fish-script-'+str(i)+'.js');p.write_text(j);subprocess.run(['node','--check',str(p)],check=True)
+          PY
+      - name: Install browser test harness
+        run: npm install --prefix /tmp/fish-tests playwright
+      - name: Regression tests on mobile viewport
+        run: |
+          cat > /tmp/fish-tests/full.cjs <<'JS'
+          const {chromium}=require('playwright');
+          const assert=require('node:assert/strict');
+          const {execFileSync}=require('node:child_process');
+          const {pathToFileURL}=require('node:url');
+          const path=require('node:path');
+          (async()=>{
+            const browser=await chromium.launch({executablePath:execFileSync('which',['google-chrome']).toString().trim(),headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
+            try {
+              const page=await browser.newPage({viewport:{width:393,height:852},hasTouch:true,isMobile:true,deviceScaleFactor:1});
+              const errors=[];page.on('pageerror',e=>errors.push(e.message));
+              await page.goto(pathToFileURL(path.resolve('game-0.40.31.html')).href,{waitUntil:'load',timeout:90000});
+              await page.waitForFunction(()=>typeof autoSaveReady!=='undefined'&&autoSaveReady,undefined,{timeout:20000});
+              const report=await page.evaluate(async()=>{
+                const ok=(v,msg)=>{if(!v)throw Error(msg)};
+                const result={locations:0,floatCasts:0,spinCasts:0,feederCasts:0,menus:0,weightChecks:0,fishSpecies:fish.length,cacheMs:null};
+                s.started=true;$('intro').style.display='none';if(modal)closePanel();
+                s.xp=xpThreshold(100);s.money=10000000;s.bait=Object.fromEntries(baits.map(([n])=>[n,1000]));
+                for(const k of Object.keys(gear)){s.owned[k]=gear[k].map((_,i)=>i);s.items[k]=0;s.wear[k]=100;s.condition[k]={}}
+                s.spinOwned=spinRods.map((_,i)=>i);s.spinWear=spinRods.map(()=>100);s.spinKit={reel:1,line:1};s.lureStock=spinLures.map(()=>100);
+                s.feederOwned=feederRods.map((_,i)=>i);s.feederWear=feederRods.map(()=>100);s.basketOwned=baskets.map((_,i)=>i);s.feederKit={reel:1,line:1,hook:1};s.groundbait=feeds.map(()=>1000);
+                s.feederMode=false;s.spinMode=false;render();
+                const findPoint=(maxDistance=Infinity)=>{
+                  for(let yy=.86;yy>.10;yy-=.03)for(let xx=.15;xx<.86;xx+=.045)if(waterAt(xx,yy)&&castDistance(xx,yy)<=maxDistance)return [xx,yy];
+                  throw Error('No cast point at location '+s.loc);
+                };
+                const tap=pt=>{const r=$('scene').getBoundingClientRect();$('scene').dispatchEvent(new PointerEvent('pointerdown',{clientX:r.left+pt[0]*r.width,clientY:r.top+pt[1]*r.height,isPrimary:true,pointerId:1,bubbles:true,cancelable:true}))};
+                for(let i=0;i<locs.length;i++){
+                  if(phase!=='idle')idle('');if(modal)closePanel();s.spinMode=s.feederMode=false;travel(i);ok(s.loc===i,'Travel '+i);result.locations++;
+                  const pt=findPoint(),h=bottomAt(...pt);ok(Number.isFinite(h.depth)&&h.depth>0,'Depth '+i);populationSchools();
+                  for(const [n] of baits){s.selected=n;const w=floatWeights(h,s.depth);ok(Number.isFinite(w.quality)&&w.pool.every(v=>Number.isFinite(v[1])&&v[1]>=0),'Float weights '+i+' '+n);result.weightChecks++}
+                  const bait=baits.find(([n])=>{s.selected=n;return currentBaitPool().length>0});ok(bait,'No local bait '+i);s.selected=bait[0];
+                  let stock=s.bait[s.selected];tap(pt);ok(phase==='wait','Float cast '+i+' '+notice);ok(s.bait[s.selected]===stock-1,'Bait debit '+i);result.floatCasts++;idle('');
+                  s.spinMode=true;s.spinRod=5;
+                  const l=spinLures.findIndex((_,j)=>lureFits(j)&&lurePools[parentWater(s.loc)][j].length);
+                  if(l>=0){s.lureIndex=l;render();tap(pt);ok(phase==='spin','Spin cast '+i+' '+notice);hold=true;spinMotion.remaining=.01;spinTick(performance.now()+100);ok(['idle','bite'].includes(phase),'Spin completion '+i);result.spinCasts++;idle('')}
+                  s.spinMode=false;s.feederMode=true;s.feederRod=0;s.basket=baskets.findIndex((_,j)=>basketFits(j,0));s.feedMix=0;render();
+                  const fp=findPoint(14+feederRods[s.feederRod][2]*.38);const g=s.groundbait[s.feedMix],b=s.bait[s.selected];tap(fp);ok(phase==='wait','Feeder cast '+i+' '+notice);ok(s.bait[s.selected]===b-1&&s.groundbait[s.feedMix]===g-baskets[s.basket][2],'Feeder debit '+i);result.feederCasts++;idle('');s.feederMode=false;render();
+                }
+                s.spinMode=s.feederMode=false;travel(0);
+                for(const name of ['menu','loc','shop','gear','settings','records','orders','achievements','medals','avatars','ency','faq','saves','quicknet','feedQuick','waterTools']){
+                  showPanel(name);ok(modal===name&&$('panel').textContent.trim().length>0,'Panel '+name);result.menus++;closePanel();
+                }
+                for(const group of ['float','spin','feeder','common']){
+                  showPanel('shop');shopSetGroup(group);
+                  for(const [k] of shopGroups[group]){tab(k);ok($('panel').textContent.trim().length>0,'Shop '+group+' '+k);result.menus++}
+                  closePanel();
+                }
+                showPanel('shop');let n=baits.findIndex(q=>q[0]!=='Хробак');let name=baits[n][0],cash=s.money,stock=s.bait[name],price=shopPrice(baits[n][1]*10);buyBait(n);ok(s.money===cash-price&&s.bait[name]===stock+10,'Bait purchase');closePanel();
+                let worms=s.bait['Хробак'];dig();ok(s.bait['Хробак']===worms+5,'Digging');
+                const oldMoney=s.money,oldXP=s.xp,oldLoc=s.loc;save();await autoSaveWrite;
+                const parsed=parseImportedSave(JSON.stringify(s));ok(parsed.money===oldMoney&&parsed.xp===oldXP&&parsed.loc===oldLoc,'Save roundtrip');
+                let malformed=false;try{parseImportedSave('<html>bad</html>')}catch(_){malformed=true}ok(malformed,'Bad import rejection');
+                const pt=findPoint();x=pt[0];y=pt[1];fightPathCache=[];const t0=performance.now();prepareFightMotion();const first=JSON.stringify(fightMotion.to),cold=performance.now()-t0;
+                const t1=performance.now();for(let i=0;i<100;i++){prepareFightMotion();ok(JSON.stringify(fightMotion.to)===first,'Cached route differs')}const warm=(performance.now()-t1)/100;result.cacheMs={cold,warm};
+                fightMotion=null;render();
+                for(const g of ['auto','eco','high']){s.graphics=g;WaterFX.invalidate();render()}s.graphics='auto';
+                save();await autoSaveWrite;
+                s.minutes=720;result.rosMasks=[];
+                for(const i of [0,5,6,7]){travel(i);await WaterFX.whenReady();WaterFX.draw(.04);const d=WaterFX.debug();ok(d.leafActive&&!d.leafFailed&&d.leafPixels>0&&d.leafBands>0,'Ros leaves '+i+' '+JSON.stringify(d));result.rosMasks.push({i,pixels:d.leafPixels,bands:d.leafBands});}
+                travel(1);await WaterFX.whenReady();WaterFX.draw(.04);ok(!WaterFX.debug().leafActive,'Leaves leaked to another water');travel(0);await WaterFX.whenReady();save();await autoSaveWrite;
+                const samples=WaterFX.currentSample(10),later=WaterFX.currentSample(11);for(let i=0;i<samples.length;i++){const a=samples[i],b=later[i],delta=((b.x-a.x)%a.span+a.span)%a.span;ok(a.velocity>0&&Math.abs(delta-a.velocity)<.0001,'Current direction '+i);ok(a.velocity<=12.1*WaterFX.debug().ratio,'Current speed '+i)}result.directionChecks=samples.length;
+                return result;
+              });
+              console.log('FULL_REGRESSION',JSON.stringify(report));
+              assert.equal(report.directionChecks,26);assert.equal(report.rosMasks.length,4);assert.equal(report.locations,20);assert.equal(report.floatCasts,20);assert.equal(report.feederCasts,20);assert.ok(report.spinCasts>=1);assert.ok(report.menus>=16);
+              await page.evaluate(()=>{goHome();s.minutes=720;WaterFX.invalidate()});await page.waitForTimeout(250);
+              const t0=await page.evaluate(()=>WaterFX.debug().animationTime);
+              await page.waitForTimeout(450);assert.ok(await page.evaluate(t=>WaterFX.debug().animationTime>t+.1,t0),'Home animation advances');
+              assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('#homegrid [data-home]')].map(b=>b.dataset.home)),['loc','shop','gear','records','settings','saves']);
+              assert.equal(await page.locator('#homeExit').count(),0);
+              await page.evaluate(()=>{window.testConfirm=openGameConfirm('Тест');});
+              assert.equal(await page.locator('#gameConfirmCancel').isVisible(),true);await page.locator('#gameConfirmCancel').click();
+              await page.evaluate(()=>{$('intro').style.display='none';showPanel('menu')});
+              assert.equal(await page.locator('[data-action="requestGameExit()"]').count(),0);
+              assert.ok(await page.evaluate(()=>!Object.prototype.hasOwnProperty.call(actions,'requestGameExit')));
+              await page.evaluate(()=>{closePanel();goHome();save()});
+              console.log('PASS animated home, menu order, exit controls absent, ordinary confirmation and save');
+              await page.evaluate(()=>{$('intro').style.display='none';if(modal)closePanel();s.spinMode=s.feederMode=false;travel(0);render()});
+              async function forceBite(mode){
+                await page.evaluate(mode=>{
+                  if(phase!=='idle')idle('');s.spinMode=mode==='spin';s.feederMode=mode==='feeder';render();
+                  const f=fish.find(f=>f.permit!=='trash'&&Number.isFinite(f.avg)&&f.avg>0);
+                  target=f;weight=Math.min(.15,f.avg);x=.5;y=.60;castHabitat=bottomAt(x,y);phase='bite';biteAt=performance.now();syncBiteHUD();deferFishingRig();
+                },mode);
+                await page.waitForTimeout(70);
+                assert.ok(await page.locator('#reel').isVisible(),'Reel visible while biting '+mode);
+                assert.equal(await page.locator('#msg').evaluate(el=>getComputedStyle(el).pointerEvents),'none');
+                assert.equal(await page.locator('#bitePrompt').evaluate(el=>getComputedStyle(el).pointerEvents),'none');
+              }
+              for(const mode of ['float','spin','feeder']){
+                await forceBite(mode);
+                const r=await page.locator('#reel').boundingBox();assert.ok(r&&r.width>0&&r.height>0);
+                assert.ok(await page.evaluate(([x,y])=>!!document.elementFromPoint(x,y)?.closest('#reel'),[r.x+r.width/2,r.y+r.height/2]),'Reel not covered '+mode);
+                await page.mouse.move(r.x+r.width/2,r.y+r.height/2);await page.mouse.down();
+                assert.ok(await page.evaluate(()=>phase==='fight'&&hold),'First reel press hooks and holds '+mode);
+                await page.mouse.up();assert.ok(await page.evaluate(()=>!hold));
+                await page.evaluate(()=>idle(''));
+              }
+              await forceBite('float');
+              await page.touchscreen.tap(190,350);assert.ok(await page.evaluate(()=>phase==='fight'),'Real touch on water hooks');
+              await page.evaluate(()=>idle(''));console.log('PASS three modes: visible reel, unblocked hit testing, first press hooks and holds, touch on water');
+              for(const viewport of [{width:393,height:852},{width:360,height:640},{width:320,height:568},{width:430,height:932}]){
+                await page.setViewportSize(viewport);await forceBite('float');
+                await page.evaluate(()=>hook());await page.waitForTimeout(100);
+                const layout=await page.evaluate(()=>{
+                  const p=$('bitePrompt'),a=p.getBoundingClientRect(),m=document.querySelector('.sideMeters').getBoundingClientRect(),top=$('top').getBoundingClientRect();
+                  const overlap=Math.max(0,Math.min(a.right,m.right)-Math.max(a.left,m.left))*Math.max(0,Math.min(a.bottom,m.bottom)-Math.max(a.top,m.top));
+                  let ref=$('quickKeepnet');while(ref&&ref!==$('app')){const c=getComputedStyle(ref);if(c.backgroundImage!=='none'||!['transparent','rgba(0, 0, 0, 0)'].includes(c.backgroundColor))break;ref=ref.parentElement;}if(!ref||ref===$('app'))ref=$('quickKeepnet');
+                  return {overlap,top:a.top,bottom:a.bottom,hudBottom:top.bottom,background:getComputedStyle(p).backgroundColor,reference:getComputedStyle(ref).backgroundColor};
+                });
+                assert.equal(layout.overlap,0,JSON.stringify({viewport,layout}));assert.equal(layout.background,layout.reference);assert.ok(layout.bottom<=viewport.height,JSON.stringify(layout));
+                await page.evaluate(()=>idle(''));
+              }
+              console.log('PASS message placement and matched HUD transparency across four mobile viewports');
+              await page.setViewportSize({width:360,height:640});
+              await page.evaluate(()=>{if(modal)closePanel();s.xp=xpThreshold(4);showPanel('shop')});
+              for(const group of ['float','spin','feeder','common']){
+                await page.evaluate(g=>shopSetGroup(g),group);
+                const rows=page.locator('#panel .shopCategory');
+                const expected=await page.evaluate(g=>shopGroups[g].map(([k])=>k),group);
+                assert.equal(await rows.count(),expected.length);
+                assert.equal(await page.locator('#panel .shopCategory .thumbBox,#panel .shopCategory .gearThumb,#panel .shopCategory .shopCategoryFallback').count(),expected.length);
+                assert.ok(!(await page.locator('#panel').innerText()).includes('Можна використати вже придбане спорядження.'));
+                for(let i=0;i<expected.length;i++){
+                  await rows.nth(i).click();assert.equal(await page.evaluate(()=>shopTab),expected[i]);
+                  await page.locator('#panel .shopBack').click();assert.equal(await page.evaluate(()=>shopTab),'guide');
+                }
+              }
+              assert.ok((await page.locator('#panel').innerText()).includes('Рівень 50'));
+              assert.ok((await page.locator('#panel').innerText()).includes('Рівень 15'));
+              await page.evaluate(()=>{closePanel();s.xp=xpThreshold(100);save()});
+              console.log('PASS all four compact categories, clickable rows and back navigation, locked common categories');
+              for(const mode of ['float','spin','feeder']){
+                await page.evaluate(mode=>{
+                  if(modal)closePanel();s.feederMode=mode==='feeder';s.spinMode=mode==='spin';s.spinRod=0;s.feederRod=0;s.basket=baskets.findIndex((_,i)=>basketFits(i,0));s.feedMix=0;
+                  s.lureIndex=matchingLures(0)[0]??0;s.spinKit={reel:1,line:1};s.feederKit={reel:1,line:1,hook:1};
+                  showPanel('gear');modeRequest=null;drawPanel();
+                },mode);
+                assert.equal(await page.locator('.compactGearSummary').count(),1);
+                const expected=await page.evaluate(()=>activeKeys().length+(spinning()||feeder()?1:0));
+                assert.equal(await page.locator('.compactGearCard [role="meter"]').count(),expected);
+                assert.ok(await page.locator('[data-gear-key="reel"]').isVisible());
+                await page.locator('[data-gear-key="reel"]').click();
+                assert.equal(await page.evaluate(()=>modal),'equip');
+                await page.locator('#panel [data-action="showPanel(\'gear\')"]').last().click();
+                assert.equal(await page.evaluate(()=>modal),'gear');
+                await page.evaluate(()=>{setActiveWear('line',18);drawPanel()});
+                assert.equal(await page.locator('[data-gear-key="line"] [role="meter"]').getAttribute('aria-valuenow'),'18');
+                assert.equal(await page.locator('[data-gear-key="line"] .gearCondition.low').count(),1);
+                const before=await page.evaluate(()=>({money:s.money,cost:repairCost()}));
+                assert.ok(before.cost>0);
+                await page.locator('.compactRepair [data-action="repair()"]').click();
+                assert.ok(await page.evaluate(before=>s.money===before.money-before.cost&&activeWear('line')===100&&repairCost()===0,before));
+                assert.equal(await page.locator('[data-gear-key="line"] [role="meter"]').getAttribute('aria-valuenow'),'100');
+                await page.evaluate(()=>{setActiveWear('line',0);drawPanel()});
+                assert.equal(await page.locator('[data-gear-key="line"] .gearCondition.broken').count(),1);
+                await page.locator('.compactRepair [data-action="repair()"]').click();
+                await page.evaluate(()=>closePanel());
+              }
+              await page.evaluate(()=>{s.feederMode=s.spinMode=false;showPanel('gear');magnetMode=true;drawPanel()});
+              assert.equal(await page.locator('.compactGearCard').count(),3);
+              assert.equal(await page.locator('.compactGearSummary [role="meter"]').count(),1);
+              await page.evaluate(()=>{magnetLeave();closePanel();save()});
+              console.log('PASS compact equipment in all three modes, selection navigation, damaged and broken condition bars, exact repair cost, magnet equipment');
+              await page.setViewportSize({width:360,height:640});
+              await page.evaluate(()=>{if(modal)closePanel();s.feederMode=s.spinMode=false;showPanel('shop');shopSetGroup('float');tab('reel')});
+              assert.ok(await page.locator('.compareToggle').count()>1);
+              const snapshot=await page.evaluate(()=>JSON.stringify(s));
+              const current=await page.evaluate(()=>groupCurrent(shopGroup,shopTab));
+              assert.equal(await page.locator('[data-action="toggleShopComparison('+current+')"]').count(),0);
+              assert.equal(await page.locator('.rowActions .compareToggle').count(),await page.locator('.compareToggle').count());
+              const candidate=current===1?2:1;
+              await page.locator('.rowActions [data-action="toggleShopComparison('+candidate+')"]').click();
+              assert.equal(await page.locator('.shopComparePanel').count(),1);
+              assert.equal(await page.evaluate(()=>JSON.stringify(s)),snapshot);
+              assert.ok((await page.locator('.shopComparePanel').innerText()).includes('Міцність комплекту після заміни'));
+              assert.ok((await page.locator('.shopComparePanel').innerText()).includes('Обмежує:'));
+              const metrics=await page.evaluate(()=>{const a=compareKit('float','reel',null),b=compareKit('float','reel',1);return {a,b,cap:cap()}});
+              assert.equal(metrics.a.value,metrics.cap);
+              if(await page.locator('.compareInstall').count()){await page.locator('.compareInstall').click();assert.equal(await page.evaluate(()=>s.items.reel),candidate);assert.equal(await page.locator('[data-action="toggleShopComparison('+candidate+')"]').count(),0)}
+              await page.evaluate(()=>tab('line'));
+              assert.equal(await page.locator('.shopComparePanel').count(),0);
+              for(const [g,k] of [['spin','spin'],['spin','lures'],['feeder','feeder'],['feeder','baskets'],['common','keepnet'],['common','sonar']]){
+                await page.evaluate(([g,k])=>{shopSetGroup(g);tab(k)},[g,k]);
+                assert.ok(await page.locator('.compareToggle').count()>0,k);
+                assert.equal(await page.locator('.rowActions .compareToggle').count(),await page.locator('.compareToggle').count(),k);
+                const cur=await page.evaluate(()=>groupCurrent(shopGroup,shopTab));
+                if(cur!==null)assert.equal(await page.locator('[data-action="toggleShopComparison('+cur+')"]').count(),0,k);
+                await page.locator('.compareToggle').first().click();
+                assert.equal(await page.locator('.shopComparePanel').count(),1,k);
+              }
+              await page.evaluate(()=>{closePanel();save()});
+              console.log('PASS shop comparison across categories; read-only preview, actual strength, equip and navigation');
+              const noShopLinks=async()=>assert.equal(await page.locator('#panel [data-action^="openFloatShop("],#panel [data-action^="openSpinShop("],#panel [data-action^="openFeederShop("],#panel [data-action^="openBasketShop("],#panel [data-action^="openSonarShop("],#panel [data-action^="openArtifactShop("],#panel [data-action^="openModeShop("]').count(),0);
+              for(const g of ['float','spin','feeder','common']){
+                await page.evaluate(g=>{showPanel('shop');shopSetGroup(g)},g);
+                assert.equal(await page.locator('#panel [data-action="shopEquipMode()"]').count(),0);
+                const tabs=await page.evaluate(g=>shopGroups[g].map(v=>v[0]),g);
+                for(const k of tabs){await page.evaluate(k=>tab(k),k);assert.equal(await page.locator('#panel [data-action="shopEquipMode()"]').count(),0)}
+              }
+              await page.evaluate(()=>{s.spinMode=s.feederMode=false;showPanel('gear');modeRequest=null;drawPanel()});
+              await noShopLinks();
+              await page.locator('[data-gear-key="rod"]').click();await noShopLinks();assert.equal(await page.evaluate(()=>modal),'spinRodGear');
+              await page.evaluate(()=>{s.sonarOwned=[0,1];s.sonarActive=0;showPanel('gear')});
+              await page.locator('[data-gear-key="sonar"]').click();await noShopLinks();assert.equal(await page.evaluate(()=>modal),'ownedSonars');
+              await page.locator('[data-action="equipSonar(1)"]').click();assert.equal(await page.evaluate(()=>s.sonarActive),1);
+              await page.evaluate(()=>{s.spinMode=false;s.feederMode=true;showPanel('gear');modeRequest=null;drawPanel()});
+              await noShopLinks();
+              await page.locator('[data-gear-key="feeder"]').click();await noShopLinks();
+              await page.evaluate(()=>{showPanel('gear');modeRequest=null;drawPanel();feederChoose(1)});
+              await noShopLinks();assert.equal(await page.locator('#panel [data-action^="buyFeed("]').count(),0);
+              await page.evaluate(()=>{closePanel();s.spinMode=s.feederMode=false;save()});
+              console.log('PASS independent shop and equipment screens, owned sonar selection and feeder submenus');
+              await page.setViewportSize({width:360,height:640});
+              await page.evaluate(()=>{if(modal)closePanel();s.feederMode=s.spinMode=false;magnetLeave();travel(0);s.tutorial=null;normalizeTutorial();$('intro').style.display='none';render()});
+              assert.equal(await page.locator('#tutorialStrip').isVisible(),false,'Existing player not forced into lessons');
+              await page.evaluate(()=>{s.started=false;tutorialFirstStart();s.started=true;render()});
+              assert.ok(await page.locator('#tutorialStart').isVisible());
+              await page.locator('#tutorialLater').click();assert.equal(await page.locator('#tutorialStrip').isVisible(),false);
+              await page.evaluate(()=>{showPanel('faq')});
+              assert.equal(await page.locator('.tutorialLesson').count(),4);
+              await page.locator('[data-action="tutorialAccept(\'float\')"]').click();
+              await page.evaluate(()=>closePanel());
+              assert.ok(await page.locator('#tutorialStrip').isVisible());
+              assert.equal(await page.locator('#tutorialStrip').evaluate(e=>getComputedStyle(e).pointerEvents),'none');
+              await page.evaluate(()=>{tutorialEvent('cast');save()});
+              await forceBite('float');await page.evaluate(()=>hook());
+              assert.equal(await page.locator('#tutorialStrip').isVisible(),false);
+              assert.equal(await page.evaluate(()=>tutorialData().step.float),2);
+              await page.evaluate(()=>{tutorialEvent('catch');tutorialEvent('finish');idle('');save()});
+              assert.ok(await page.evaluate(()=>tutorialData().done.float&&achievementProgress(lessonAchievementStart)===1));
+              await page.evaluate(()=>{s.spinOwned=[];s.spinMode=false;s.lureStock=spinLures.map(()=>0);s.tutorial.offered.spin=false;showPanel('shop');shopSetGroup('spin');tab('spin');tutorialPurchaseAction('buySpin',[0]);tab('lures');const i=spinLures.findIndex(l=>l[1]>=spinRods[0][1]&&l[1]<=spinRods[0][2]);if(i<0)throw Error('No compatible lure');tutorialPurchaseAction('buyLure',[i])});
+              assert.equal(await page.evaluate(()=>tutorialData().offers.spin),true);
+              assert.equal(await page.locator('[data-action="tutorialAccept(\'spin\')"]').count(),1);
+              await page.locator('[data-action="tutorialDismiss(\'spin\')"]').click();
+              assert.equal(await page.evaluate(()=>tutorialData().offers.spin),false);
+              assert.equal(await page.evaluate(()=>tutorialData().offered.spin),true);
+              await page.evaluate(()=>{closePanel();for(const k of ['spin','feeder','magnet']){const t=tutorialData();t.active=k;t.step[k]=0;s.feederMode=k==='feeder';s.spinMode=k==='spin';magnetMode=k==='magnet';tutorialEvent('cast');if(k==='magnet')tutorialEvent('search');else{tutorialEvent('hook');tutorialEvent('catch');tutorialEvent('finish')}}magnetLeave();s.spinMode=s.feederMode=false;save()});
+              assert.ok(await page.evaluate(()=>lessonKeys.every(k=>tutorialData().done[k])&&achievementProgress(lessonAchievementStart+4)===4&&themedMedals[lessonMedalId][1].length===5));
+              await page.evaluate(()=>{showPanel('achievements');for(const i of lessonAchievementIds)claimAchievement(i);if(!earnedMedals().includes(lessonMedalId))throw Error('School medal missing');closePanel();save()});
+              console.log('PASS optional school, old-save opt-out, real hook progression, one-time kit offer, four lessons and school medal');
+              await page.setViewportSize({width:360,height:640});
+              await page.evaluate(()=>{s.feederMode=s.spinMode=false;magnetLeave();travel(0);showPanel('shop');shopSetGroup('float');tab('rod')});
+              assert.equal(await page.locator('#panel').evaluate(e=>getComputedStyle(e).backdropFilter),'none');
+              assert.equal(await page.locator('#app').evaluate(e=>e.classList.contains('menuOpen')),true);
+              await page.evaluate(()=>{const p=$('panel');p.scrollTop=100;window._stableRow=p.querySelector('.gearRow');window._stableScroll=p.scrollTop;drawPanel()});
+              assert.ok(await page.evaluate(()=>$('panel').querySelector('.gearRow')===window._stableRow&&$('panel').scrollTop===window._stableScroll),'Identical draw preserves list node and scroll');
+              const beforeWater=await page.evaluate(()=>WaterFX.debug().animationTime);
+              await page.evaluate(()=>WaterFX.invalidate());await page.waitForTimeout(300);
+              assert.equal(await page.evaluate(()=>WaterFX.debug().animationTime),beforeWater,'Water paused behind menu even when invalidated');
+              const session=await page.context().newCDPSession(page);await session.send('Emulation.setCPUThrottlingRate',{rate:4});
+              const timings=await page.evaluate(async()=>{
+                const frames=[],changes=[],p=$('panel');let prev=performance.now();
+                for(let i=0;i<24;i++){const t=performance.now();tab(['rod','reel','line','hook'][i%4]);changes.push(performance.now()-t);await new Promise(requestAnimationFrame);p.scrollTop=80;const now=performance.now();frames.push(now-prev);prev=now}
+                const percentile=(a,p)=>a.slice().sort((x,y)=>x-y)[Math.floor((a.length-1)*p)];
+                return {switchMedianMs:percentile(changes,.5),switchP95Ms:percentile(changes,.95),frameP95Ms:percentile(frames,.95),imageCache:menuImageCache.size}
+              });
+              console.log('THROTTLED MENU MEASUREMENTS',JSON.stringify(timings));
+              await session.send('Emulation.setCPUThrottlingRate',{rate:1});await session.detach();
+              await page.evaluate(()=>{closePanel();save()});await page.waitForTimeout(350);
+              assert.ok(await page.evaluate(t=>WaterFX.debug().animationTime>t,beforeWater),'Water resumes after menu');
+              assert.equal(await page.locator('#app').evaluate(e=>e.classList.contains('menuOpen')),false);
+              console.log('PASS menu scroll stability, paused background, 24 throttled tab transitions and full regressions');
+              await page.evaluate(()=>goHome());
+              const glass=await page.locator('#intro .homeCard').evaluate(e=>({image:getComputedStyle(e).backgroundImage,color:getComputedStyle(e).backgroundColor,blur:getComputedStyle(e).backdropFilter}));
+              assert.match(glass.image,/rgba\(18, 47, 35, 0\.5(?:0\d*)?\)/);
+              assert.match(glass.image,/rgba\(8, 29, 21, 0\.58\d*\)/);
+              assert.equal(glass.blur,'none');assert.equal(glass.color,'rgba(0, 0, 0, 0)');
+              await page.evaluate(()=>$('start').click());
+              for(const section of ['menu','shop','gear','records','faq','settings']){
+                await page.evaluate(k=>showPanel(k),section);
+                const css=await page.locator('#panel').evaluate(e=>({image:getComputedStyle(e).backgroundImage,color:getComputedStyle(e).backgroundColor,blur:getComputedStyle(e).backdropFilter}));
+                assert.match(css.image,/rgba\(18, 47, 35, 0\.5(?:0\d*)?\)/);
+                assert.match(css.image,/rgba\(8, 29, 21, 0\.58\d*\)/);
+                assert.equal(css.blur,'none');assert.equal(css.color,'rgba(0, 0, 0, 0)');
+              }
+              await page.evaluate(()=>{closePanel();save()});
+              console.log('PASS original glass gradients on home and six panels, no backdrop blur');
+              await page.evaluate(()=>{for(const [id,name,latin] of [[52,'Бичок-цуцик','Proterorhinus semilunaris'],[57,'Судак волзький','Sander volgensis'],[59,'Пічкур білоперий','Romanogobio albipinnatus'],[67,'Ласкир','Diplodus annularis'],[82,'Морська собачка-павич','Salaria pavo'],[91,'Смарида','Spicara smaris'],[92,'Морський окунь лаврак','Dicentrarchus labrax']]){if(fish[id].n!==name||fish[id].latin!==latin)throw Error('Species mismatch '+id);if(!packEntry('f'+id)?.credit?.generated)throw Error('Missing new artwork '+id)}});
+              const catalogAudit=await page.evaluate(async()=>{
+                const missing=[],seen=new Set(),names=new Set();let raster=0,hd=0;
+                const canvas=document.createElement('canvas');canvas.width=240;canvas.height=180;const ctx=canvas.getContext('2d',{willReadFrequently:true});
+                for(let id=0;id<fish.length;id++){
+                  const f=fish[id],entry=packEntry('f'+id),src=fishSrc(id);
+                  if(f.id!==id||!f.n||names.has(f.n)||!src)throw Error('Invalid catalogue entry '+id);
+                  names.add(f.n);
+                  const im=new Image();im.src=src;await im.decode();
+                  if(!im.naturalWidth||!im.naturalHeight)throw Error('Missing image '+id);
+                  if(!entry){missing.push(id);if(!src.startsWith('data:image/svg+xml'))throw Error('Wrong fallback '+id);continue}
+                  if(seen.has(src))throw Error('Duplicate image '+id);seen.add(src);raster++;
+                  if(im.naturalWidth===1280&&im.naturalHeight===960)hd++;
+                  const thumb=new Image();thumb.src=thumbnail(src);await thumb.decode();
+                  if(thumb.naturalWidth!==240||thumb.naturalHeight!==180||thumbnail(src)===src)throw Error('Missing optimized thumbnail '+id);
+                  ctx.clearRect(0,0,240,180);ctx.drawImage(thumb,0,0);
+                  for(const [x,y] of [[0,0],[239,0],[0,179],[239,179]])if(ctx.getImageData(x,y,1,1).data[3]!==0)throw Error('Opaque thumbnail corner '+id);
+                }
+                return {total:fish.length,raster,hd,missing};
+              });
+              assert.deepEqual(catalogAudit,{total:103,raster:103,hd:59,missing:[]});
+              await page.evaluate(async()=>{for(const id of [49,50,65,9]){const im=new Image();im.src=fishSrc(id);await im.decode();if(im.naturalWidth!==1280||im.naturalHeight!==960||!packEntry('f'+id)?.credit?.generated)throw Error('New artwork '+id)}});
+              console.log('PASS full catalog decode and 103 transparent thumbnails',JSON.stringify(catalogAudit));
+              const fishTransparency=await page.evaluate(async()=>{
+                const ids=[0,1,2,3,5,6,7,8,9,45,4,10,12,24,25,29,43,11,13,14,16,17,18,19,20,26,27,15,28,30,32,33,42,44,56,64,93,94,98,97,34,35,36,46,62,52,57,59,67,82,91,92];
+                const canvas=document.createElement('canvas');canvas.width=240;canvas.height=180;const ctx=canvas.getContext('2d',{willReadFrequently:true});
+                for(const id of ids){
+                  const im=new Image();im.src=thumbnail(fishSrc(id));await im.decode();
+                  if(im.naturalWidth!==240||im.naturalHeight!==180)throw Error('Thumbnail resolution '+id);
+                  ctx.clearRect(0,0,240,180);ctx.drawImage(im,0,0);
+                  for(const [x,y] of [[0,0],[239,0],[0,179],[239,179]])if(ctx.getImageData(x,y,1,1).data[3]!==0)throw Error('Opaque fish thumb corner '+id);
+                }
+                showPanel('ency');s.records[2]=1;setAlbum(0,0);
+                const thumbEl=$('panel').querySelector('.fishCutout');
+                if(!thumbEl)throw Error('Rendered fish thumbnail missing');
+                for(const el of [thumbEl,thumbEl.querySelector('img')]){
+                  const css=getComputedStyle(el);if(css.backgroundColor!=='rgba(0, 0, 0, 0)'||css.backgroundImage!=='none')throw Error('Opaque CSS fish background '+css.backgroundColor+' '+css.backgroundImage);
+                }
+                closePanel();save();return ids.length;
+              });
+              assert.equal(fishTransparency,52);
+              console.log('PASS 52 transparent HD thumbnails and rendered encyclopedia fish backgrounds');
+              await page.reload({waitUntil:'load'});await page.waitForFunction(()=>autoSaveReady);assert.ok(await page.evaluate(()=>s.money>1000000&&s.xp===xpThreshold(100)));
+              await page.waitForTimeout(300);assert.ok(await page.evaluate(()=>lessonKeys.every(k=>tutorialData().done[k])&&earnedMedals().includes(lessonMedalId)));assert.deepEqual(errors,[]);
+              console.log('PASS save reload, no uncaught browser errors');
+            } finally {await browser.close()}
+          })().catch(e=>{console.error(e);process.exit(1)});
+          JS
+          node /tmp/fish-tests/full.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fishing-0.40.31-regression-tested
+          path: game-0.40.31.html
+      - name: Sign and publish only after successful checks
+        env:
+          FISH_SIGNING_KEY: ${{ secrets.FISH_SIGNING_KEY }}
+        run: |
+          python - <<'PY'
+          import base64,hashlib,json,os,re,subprocess,tempfile
+          from pathlib import Path
+          public=base64.b64decode(re.search(r"public\s*=\s*base64.b64decode\('([^']+)'",Path('.github/workflows/fix-hd-fish-0403.yml').read_text()).group(1),validate=True)
+          key=os.environ['FISH_SIGNING_KEY'].strip()
+          assert key
+          previous=json.loads(base64.b64decode(json.loads(Path('update.json').read_text())['payload']))
+          assert previous['version']=='0.40.30'
+          data=Path('game-0.40.31.html').read_bytes()
+          target=dict(previous,version='0.40.31',url=previous['url'].replace('0.40.30','0.40.31'),sha256=hashlib.sha256(data).hexdigest(),notes='Оновлено моделі луфаря, двох бичків та сома. 59 із 103 текстур у форматі HD. Механіка та збереження без змін.')
+          raw=json.dumps(target,ensure_ascii=False,separators=(',',':')).encode()
+          with tempfile.TemporaryDirectory() as d:
+              p=Path(d)
+              (p/'key.pem').write_text(key+'\n');(p/'key.pem').chmod(0o600)
+              (p/'pub.der').write_bytes(public);(p/'payload').write_bytes(raw)
+              subprocess.run(['openssl','dgst','-sha256','-sign',str(p/'key.pem'),'-out',str(p/'sig'),str(p/'payload')],check=True)
+              subprocess.run(['openssl','dgst','-sha256','-verify',str(p/'pub.der'),'-keyform','DER','-signature',str(p/'sig'),str(p/'payload')],check=True)
+              sig=(p/'sig').read_bytes()
+          Path('update.json').write_text(json.dumps({'payload':base64.b64encode(raw).decode(),'signature':base64.b64encode(sig).decode()},indent=2)+'\n')
+          subprocess.run(['git','config','user.name','github-actions[bot]'],check=True)
+          subprocess.run(['git','config','user.email','41898282+github-actions[bot]@users.noreply.github.com'],check=True)
+          subprocess.run(['git','add','game-0.40.31.html','update.json'],check=True)
+          subprocess.run(['git','commit','-m','Publish tested signed 0.40.31 four fish artwork updates'],check=True)
+          subprocess.run(['git','push','origin','HEAD:main'],check=True)
+          PY
