@@ -20,4 +20,14 @@ Status: tested candidate, not published. The live channel remains 0.40.33.
 3. Approved signing and publication process must be available and must retain existing signature and checksum verification. No key changes.
 4. Verify live update manifest and test in the Android app, with a progress backup.
 
+## GitHub Actions
+
+After the workflow has been reviewed and merged, the repository owner can run **Publish fish update 0.40.34** from `main` in the Actions tab.
+
+1. Leave `publish` unchecked to verify the original candidate ZIP, the tested HTML checksum, and the signature and HTML checksum of the current 0.40.33 update. This run uses read-only access.
+2. After reviewing the candidate and the verification result, run the workflow again with `publish` checked to approve release. The workflow repeats the checks, signs the new manifest with the existing `FISH_SIGNING_KEY`, verifies the signature with the existing public key, and pushes `game-0.40.34.html` and `update.json` together in one commit.
+3. Check the [live update manifest](https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/main/update.json), then test the Android update with a progress backup. Confirm the app reports 0.40.34 and reloads the existing save.
+
+The candidate artifact expires on 2027-02-26. If it becomes unavailable, test a new candidate and record its run, artifact ID, source commit, and ZIP checksum for review.
+
 No publication or signing is performed by this document. Owner approval alone does not publish the candidate. Continue development and read-only tests while publication is unavailable.
