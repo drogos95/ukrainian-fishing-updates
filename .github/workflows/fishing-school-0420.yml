@@ -1,0 +1,492 @@
+name: Optional interactive fishing school 0.40.20
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/fishing-school-0420.yml']
+permissions:
+  contents: write
+concurrency:
+  group: publish-html
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Optional interactive fishing school
+        run: |
+          python - <<'PY'
+          import base64,hashlib,json,re,subprocess,tempfile,io
+          from pathlib import Path
+          envelope=json.loads(Path('update.json').read_text())
+          payload=base64.b64decode(envelope['payload'],validate=True)
+          m=json.loads(payload)
+          assert m['version']=='0.40.19'
+          public=re.search(r"public\s*=\s*base64.b64decode\('([^']+)'",Path('.github/workflows/fix-hd-fish-0403.yml').read_text()).group(1)
+          with tempfile.TemporaryDirectory() as d:
+              p=Path(d)
+              (p/'pub').write_bytes(base64.b64decode(public,validate=True))
+              (p/'payload').write_bytes(payload)
+              (p/'sig').write_bytes(base64.b64decode(envelope['signature'],validate=True))
+              subprocess.run(['openssl','dgst','-sha256','-verify',str(p/'pub'),'-keyform','DER','-signature',str(p/'sig'),str(p/'payload')],check=True)
+          raw=Path('game-0.40.19.html').read_bytes()
+          assert hashlib.sha256(raw).hexdigest()==m['sha256']
+          s=raw.decode()
+          def edit(old,new):
+              global s
+              assert s.count(old)==1,(old[:120],s.count(old))
+              s=s.replace(old,new,1)
+          # Append to existing achievement IDs; do not renumber any saved rewards.
+          edit('function medalProgress(i){',"""const lessonNames={float:'Вудочка',spin:'Спінінг',feeder:'Фідер',magnet:'Пошук артефактів'};
+          const lessonKeys=['float','spin','feeder','magnet'];
+          const lessonAchievementStart=achievementCatalog.length;
+          const lessonAchievementGroup=achievementGroups.length;
+          achievementGroups.push('Навчання');
+          for(const [i,name,icon] of [[0,'Перші кроки','🎣'],[1,'Мисливець на хижаків','🐟'],[2,'Майстер дна','⚓'],[3,'Шукач скарбів','🧭']]){
+            const key=lessonKeys[i];addAchievement(lessonAchievementGroup,icon,name,'Завершити навчання: '+lessonNames[key]+'.',1,()=>tutorialData().done[key]?1:0,0);
+          }
+          addAchievement(lessonAchievementGroup,'🎓','Випускник школи','Завершити всі чотири навчання.',4,()=>lessonKeys.filter(k=>tutorialData().done[k]).length,1);
+          const schoolMedalSvg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 100"><path d="M16 2H35L42 38 26 48Z" fill="#406c53" stroke="#b9c899"/><path d="M45 2H64L54 48 38 38Z" fill="#a65b43" stroke="#d6bb85"/><circle cx="40" cy="62" r="33" fill="#79532d" stroke="#ecd28b" stroke-width="3"/><circle cx="40" cy="62" r="27" fill="#c6a25b" stroke="#f5df9e" stroke-width="2"/><path d="M19 70Q31 54 52 45M52 45Q66 58 52 71Q47 76 42 70" fill="none" stroke="#294635" stroke-width="3" stroke-linecap="round"/><path d="M25 67Q38 56 49 66L56 60V74L49 69Q35 77 25 67Z" fill="#294635"/><circle cx="30" cy="66" r="1.5" fill="#f5df9e"/><path d="M20 81H60" stroke="#f5df9e" stroke-width="2"/></svg>';
+          const lessonMedalId=themedMedals.length,lessonAchievementIds=Array.from({length:5},(_,i)=>lessonAchievementStart+i);
+          themedMedals.push(['Школа рибалки',lessonAchievementIds,'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(schoolMedalSvg)]);
+          for(const i of lessonAchievementIds)medalByAchievement[i]=lessonMedalId;
+          function medalProgress(i){""")
+          edit("earnedMedals().length+' / 20'","earnedMedals().length+' / '+themedMedals.length")
+          # Save schema is additive. Missing fields in older saves mean no completed lessons,
+          # not a forced tutorial on the first launch after updating.
+          edit("const fresh=()=>({money:500,","const fresh=()=>({tutorial:null,money:500,")
+          edit("function normalizeQuests(){normalizeArtifacts();","function normalizeQuests(){normalizeTutorial();normalizeArtifacts();")
+          edit("function locationCard(i,title,desc){","""function normalizeTutorial(){
+            const old=s.tutorial&&typeof s.tutorial==='object'?s.tutorial:{},keys=['float','spin','feeder','magnet'];
+            s.tutorial={active:keys.includes(old.active)?old.active:null,step:{},done:{},offered:{},offers:{}};
+            for(const k of keys){
+              const max=k==='magnet'?2:4;
+              s.tutorial.step[k]=Number.isInteger(old.step?.[k])?clamp(old.step[k],0,max):0;
+              s.tutorial.done[k]=old.done?.[k]===true;
+              s.tutorial.offered[k]=old.offered?.[k]===true;
+              s.tutorial.offers[k]=!s.tutorial.done[k]&&old.offers?.[k]===true;
+              if(s.tutorial.active===k&&s.tutorial.step[k]>=max)s.tutorial.active=null;
+            }
+            return s.tutorial;
+          }
+          function tutorialData(){return s.tutorial&&s.tutorial.step&&s.tutorial.done&&s.tutorial.offered&&s.tutorial.offers?s.tutorial:normalizeTutorial()}
+          function tutorialMode(){return magnetMode?'magnet':feeder()?'feeder':spinning()?'spin':'float'}
+          function tutorialReady(k){
+            if(k==='magnet')return anglerLevel()>=50&&s.artifacts.wear>=2&&(magnetToolReady(0)||magnetToolReady(1));
+            if(k==='spin')return anglerLevel()>=3&&!modeNeeds(true).length;
+            if(k==='feeder')return anglerLevel()>=5&&!modeNeeds('f').length;
+            return !modeNeeds(false).length;
+          }
+          function tutorialFirstStart(){
+            if(s.started)return;
+            const t=tutorialData();
+            if(!t.offered.float&&!t.done.float){t.offered.float=true;t.offers.float=true}
+          }
+          function tutorialPurchaseAction(name,args){
+            const purchase=modal==='shop'&&['buyGear','buySpin','buyFeederRod','buyBasket','buyLure','buyBait','buyFeed','artifactBuy'].includes(name);
+            if(!purchase)return actions[name](...args);
+            const keys=['spin','feeder','magnet'],before=keys.map(tutorialReady),money=s.money;
+            const result=actions[name](...args);
+            if(s.money<money){
+              const t=tutorialData();let changed=false;
+              for(let i=0;i<keys.length;i++){const k=keys[i];if(!before[i]&&tutorialReady(k)&&!t.done[k]&&!t.offered[k]&&t.active!==k){t.offered[k]=t.offers[k]=true;changed=true}}
+              if(changed){save();if(modal==='shop')drawPanel()}
+            }
+            return result;
+          }
+          function tutorialAccept(k){
+            if(!lessonKeys.includes(k)||!tutorialReady(k))return;
+            const t=tutorialData();if(t.step[k]>=(k==='magnet'?2:4))t.step[k]=0;
+            t.active=k;t.offers[k]=false;t.offered[k]=true;save();
+            if(modal)drawPanel();else tutorialHud();
+          }
+          function tutorialDismiss(k){
+            if(!lessonKeys.includes(k))return;
+            const t=tutorialData();t.offers[k]=false;t.offered[k]=true;save();
+            if(modal)drawPanel();else tutorialHud();
+          }
+          function tutorialPause(){
+            const t=tutorialData();t.active=null;save();
+            if(modal)drawPanel();else tutorialHud();
+          }
+          function tutorialEvent(event){
+            const t=tutorialData(),k=t.active;
+            if(!k||k!==tutorialMode())return false;
+            let n=t.step[k];
+            if(event==='cast'&&n===0)n=1;
+            else if(k==='magnet'&&event==='search'&&n===1)n=2;
+            else if(k!=='magnet'&&event==='hook'&&n===1)n=2;
+            else if(k!=='magnet'&&event==='catch'&&n===2)n=3;
+            else if(k!=='magnet'&&event==='finish'&&n===3)n=4;
+            if(n===t.step[k])return false;
+            t.step[k]=n;
+            if(n===(k==='magnet'?2:4)){t.done[k]=true;t.active=null;t.offers[k]=false}
+            // The existing cast/catch/idle/result save writes these fields.
+            // Hooking does not perform extra synchronous storage work.
+            return true;
+          }
+          function tutorialShopOffer(){
+            const t=tutorialData();
+            return ['spin','feeder','magnet'].filter(k=>t.offers[k]&&tutorialReady(k)).map(k=>'<div class="tutorialOffer"><strong>'+lessonNames[k]+': комплект готовий!</strong><small>Хочеш розібратися з новим способом ловлі? Коротка практика на водоймі, без примусу.</small><div class="action tight">'+b('Пройти навчання',"tutorialAccept('"+k+"')",false,'primary')+b('Пізніше',"tutorialDismiss('"+k+"')")+'</div></div>').join('');
+          }
+          function tutorialFAQ(){
+            const t=tutorialData();
+            return '<section class="tutorialOffer"><h3>Школа рибалки</h3><small>Підказки під час звичайної риболовлі. Можна припинити або повторити будь-коли.</small>'+lessonKeys.map(k=>'<div class="tutorialLesson"><div><strong>'+lessonNames[k]+'</strong><small>'+(t.done[k]?'✓ Пройдено':t.active===k?'Триває · '+t.step[k]+'/'+(k==='magnet'?2:4):t.step[k]?'Прогрес '+t.step[k]+'/'+(k==='magnet'?2:4):tutorialReady(k)?'Доступне':'Потрібен повний комплект')+'</small></div>'+b(t.done[k]?'Повторити':t.step[k]?'Продовжити':'Почати',"tutorialAccept('"+k+"')",!tutorialReady(k)||t.active===k)+'</div>').join('')+(t.active?b('Призупинити навчання','tutorialPause()'):'')+'</section>';
+          }
+          function tutorialHint(k){
+            if(k==='magnet')return !questWater()?'Вирушай на Прут. Обери пошукове спорядження та доступний сектор.':tutorialMode()!==k?'Обери пошукове спорядження в меню способів ловлі.':'Обери сектор і торкнися води. Коли снасть на дні, утримуй кнопку витягування.';
+            if(tutorialMode()!==k)return 'У спорядженні обери комплект «'+lessonNames[k]+'».';
+            if(!tutorialReady(k))return 'Перевір комплект, стан снастей і запас наживки або прикормки.';
+            const step=tutorialData().step[k];
+            if(step===3)return 'Залиш улов у садку, продай або відпусти рибу.';
+            if(k==='spin')return step===0?'Обери приманку під тест спінінга. Торкнися води для закиду.':'Торкнися води для закиду. Підмотуй котушкою, роби короткі паузи.';
+            if(k==='feeder')return step===0?'Обери годівницю під тест і суміш. Закидай ближче до берега.':'Закинь і стеж за кінчиком вудилища. При клюванні підсікай.';
+            return phase==='wait'?'Стеж за поплавком. При клюванні торкнися води або котушки.':'Обери наживку та глибину. Торкнися води для закиду; хробаків можна накопати.';
+          }
+          function tutorialHud(){
+            const el=$('tutorialStrip');if(!el)return;
+            const t=tutorialData(),k=t.active,offer=!k&&t.offers.float;
+            const show=autoSaveReady&&s.started&&!modal&&!pending&&!document.hidden&&$('intro').style.display==='none'&&['idle','wait'].includes(phase)&&(!!k||offer);
+            el.hidden=!show;if(!show)return;
+            const title=offer?'Школа рибалки':lessonNames[k]+' · '+Math.min(t.step[k]+1,k==='magnet'?2:4)+'/'+(k==='magnet'?2:4);
+            const msg=offer?'Показати, як закидати, підсікати та витягувати рибу?':tutorialHint(k);
+            if($('tutorialTitle').textContent!==title)$('tutorialTitle').textContent=title;
+            if($('tutorialText').textContent!==msg)$('tutorialText').textContent=msg;
+            $('tutorialStart').hidden=!offer;$('tutorialLater').hidden=!offer;$('tutorialPause').hidden=offer;
+            const app=$('app').getBoundingClientRect(),top=$('top').getBoundingClientRect(),net=$('quickKeepnet').getBoundingClientRect();
+            el.style.top=Math.max(8,Math.max(top.bottom,net.bottom)-app.top+7)+'px';
+          }
+          function tutorialFightHint(){
+            const t=tutorialData();if(!t.active||t.active!==tutorialMode()||t.active==='magnet'||phase!=='fight')return null;
+            return energy<=0?'Риба втомилась. Підтягуй до берега!':tension>78?'Відпусти котушку — натяг завеликий.':tension<25?'Утримуй котушку — не допускай провисання.':'Підмотуй і стеж за натягом.';
+          }
+          function tutorialFightHUD(){
+            const msg=tutorialFightHint(),el=$('bitePrompt');if(msg&&el&&el.textContent!==msg){el.textContent=msg;scheduleBiteLayout()}
+          }
+          function locationCard(i,title,desc){""")
+          # Existing real actions record learning progress; no changes to odds, gear or timers.
+          edit("phase='wait';castAt=performance.now()+castDelay;","phase='wait';tutorialEvent('cast');castAt=performance.now()+castDelay;")
+          edit("phase='spin';notice='Утримуй котушку","phase='spin';tutorialEvent('cast');notice='Утримуй котушку")
+          edit("phase='magnet';notice=magnetMethod","phase='magnet';tutorialEvent('cast');notice=magnetMethod")
+          edit("phase='fight';hold=false;tension=22;","phase='fight';tutorialEvent('hook');hold=false;tension=22;")
+          edit("achievementCatch(f,w);populationCatch(f,castHabitat);","achievementCatch(f,w);if(f.permit!=='trash')tutorialEvent('catch');populationCatch(f,castHabitat);")
+          edit("pending=null;s.pendingCatch=null;save();closePanel()}","if(fish[pending.id].permit!=='trash')tutorialEvent('finish');pending=null;s.pendingCatch=null;save();closePanel()}")
+          edit("let n=sold(f,caught.w,a);pending=null;","let n=sold(f,caught.w,a);if(f.permit!=='trash')tutorialEvent('finish');pending=null;")
+          edit("magnetResult=result;artifactFeedback='';magnetReset();","tutorialEvent('search');magnetResult=result;artifactFeedback='';magnetReset();")
+          edit("$('start').onclick=()=>{s.started=true;","$('start').onclick=()=>{tutorialFirstStart();s.started=true;")
+          edit("actions[m[1]](...args)});","tutorialPurchaseAction(m[1],args)});")
+          edit("const actions={openOwnedSonars,","const actions={tutorialAccept,tutorialDismiss,tutorialPause,openOwnedSonars,")
+          edit("+shopHeader();if(shopTab==='guide')","+shopHeader()+tutorialShopOffer();if(shopTab==='guide')")
+          edit("journalTabs()+fishingFAQ()","journalTabs()+tutorialFAQ()+fishingFAQ()")
+          edit("function drawPanel(){let p=$('panel'), html='';","function drawPanel(){tutorialHud();let p=$('panel'), html='';")
+          edit("prompt.hidden=!text;if(text)scheduleBiteLayout();","prompt.hidden=!text;if(text)scheduleBiteLayout();tutorialHud();")
+          edit("$('tension').classList.toggle('danger',tension>78)}","$('tension').classList.toggle('danger',tension>78);tutorialFightHUD()}")
+          edit("function goHome(){if(phase!=='idle')idle('');magnetLeave();homeOrigin=false;closePanel();$('intro').style.display='flex';}","function goHome(){if(phase!=='idle')idle('');magnetLeave();homeOrigin=false;closePanel();$('intro').style.display='flex';tutorialHud();}")
+          edit("Підсікай дотиком до води після удару.","Підсікай дотиком до води або котушки після удару.")
+          edit("Коли з’явиться повідомлення «КЛЮЄ!», торкнися води.","Коли з’явиться повідомлення «КЛЮЄ!», торкнися води або затисни котушку.")
+          edit('</head><body><main id="app">','''<style id="fishing-school-0420">
+          #tutorialStrip{position:absolute;z-index:4;left:12%;right:12%;padding:6px 9px;border:1px solid #b6c5a54d;border-radius:10px;background:#14372a9c;color:#f2efdf;text-align:left;font-size:12px;line-height:1.25;pointer-events:none;box-sizing:border-box}
+          #tutorialStrip[hidden],#tutorialStrip button[hidden]{display:none!important}
+          #tutorialStrip .tutorialHead{display:flex;align-items:center;justify-content:space-between;gap:6px}
+          #tutorialTitle{color:#d2e4b3;font-size:12px}#tutorialText{display:block;margin:3px 0}
+          #tutorialStrip button{pointer-events:auto;font-size:11px;padding:4px 8px;border-radius:7px;min-height:28px}
+          #tutorialStrip .tutorialButtons{display:flex;gap:6px;justify-content:flex-end}
+          .tutorialOffer{margin:8px 0 10px;padding:10px 12px;background:#14372a80;border:1px solid #b6c5a54d;border-radius:12px}
+          .tutorialOffer>small{display:block;color:#c2ccb8;margin:5px 0}.tutorialOffer h3{margin:0 0 4px}.tutorialLesson{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid #b6c5a52e}.tutorialLesson div{display:flex;flex-direction:column;gap:3px}.tutorialLesson small{color:#c2ccb8}.tutorialLesson button{flex-shrink:0}
+          </style></head><body><main id="app"><div id="tutorialStrip" hidden><div class="tutorialHead"><strong id="tutorialTitle"></strong><button type="button" id="tutorialPause" aria-label="Призупинити навчання">✕</button></div><span id="tutorialText" role="status"></span><div class="tutorialButtons"><button type="button" class="primary" id="tutorialStart">Навчитися</button><button type="button" id="tutorialLater">Пізніше</button></div></div>''')
+          edit("$('start').onclick=()=>{tutorialFirstStart();","$('tutorialStart').onclick=()=>tutorialAccept('float');$('tutorialLater').onclick=()=>tutorialDismiss('float');$('tutorialPause').onclick=tutorialPause;window.addEventListener('resize',tutorialHud);document.addEventListener('visibilitychange',tutorialHud);$('start').onclick=()=>{tutorialFirstStart();")
+          s,n=re.subn(r'(?<![A-Za-z0-9.])0\.40\.19(?![A-Za-z0-9.])','0.40.20',s)
+          assert n>0
+          Path('game-0.40.20.html').write_bytes(s.encode())
+          for i,j in enumerate(re.findall(r'<script\b[^>]*>([\s\S]*?)</script\s*>',s,re.I)):
+              p=Path('/tmp/fish-script-'+str(i)+'.js');p.write_text(j);subprocess.run(['node','--check',str(p)],check=True)
+          print('Optional school, progress, first complete-kit offers and five appended achievements')
+          PY
+      - name: Install browser test harness
+        run: npm install --prefix /tmp/fish-tests playwright
+      - name: Regression tests on mobile viewport
+        run: |
+          cat > /tmp/fish-tests/full.cjs <<'JS'
+          const {chromium}=require('playwright');
+          const assert=require('node:assert/strict');
+          const {execFileSync}=require('node:child_process');
+          const {pathToFileURL}=require('node:url');
+          const path=require('node:path');
+          (async()=>{
+            const browser=await chromium.launch({executablePath:execFileSync('which',['google-chrome']).toString().trim(),headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
+            try {
+              const page=await browser.newPage({viewport:{width:393,height:852},hasTouch:true,isMobile:true,deviceScaleFactor:1});
+              const errors=[];page.on('pageerror',e=>errors.push(e.message));
+              await page.goto(pathToFileURL(path.resolve('game-0.40.20.html')).href,{waitUntil:'load',timeout:90000});
+              await page.waitForFunction(()=>typeof autoSaveReady!=='undefined'&&autoSaveReady,undefined,{timeout:20000});
+              const report=await page.evaluate(async()=>{
+                const ok=(v,msg)=>{if(!v)throw Error(msg)};
+                const result={locations:0,floatCasts:0,spinCasts:0,feederCasts:0,menus:0,weightChecks:0,fishSpecies:fish.length,cacheMs:null};
+                s.started=true;$('intro').style.display='none';if(modal)closePanel();
+                s.xp=xpThreshold(100);s.money=10000000;s.bait=Object.fromEntries(baits.map(([n])=>[n,1000]));
+                for(const k of Object.keys(gear)){s.owned[k]=gear[k].map((_,i)=>i);s.items[k]=0;s.wear[k]=100;s.condition[k]={}}
+                s.spinOwned=spinRods.map((_,i)=>i);s.spinWear=spinRods.map(()=>100);s.spinKit={reel:1,line:1};s.lureStock=spinLures.map(()=>100);
+                s.feederOwned=feederRods.map((_,i)=>i);s.feederWear=feederRods.map(()=>100);s.basketOwned=baskets.map((_,i)=>i);s.feederKit={reel:1,line:1,hook:1};s.groundbait=feeds.map(()=>1000);
+                s.feederMode=false;s.spinMode=false;render();
+                const findPoint=(maxDistance=Infinity)=>{
+                  for(let yy=.86;yy>.10;yy-=.03)for(let xx=.15;xx<.86;xx+=.045)if(waterAt(xx,yy)&&castDistance(xx,yy)<=maxDistance)return [xx,yy];
+                  throw Error('No cast point at location '+s.loc);
+                };
+                const tap=pt=>{const r=$('scene').getBoundingClientRect();$('scene').dispatchEvent(new PointerEvent('pointerdown',{clientX:r.left+pt[0]*r.width,clientY:r.top+pt[1]*r.height,isPrimary:true,pointerId:1,bubbles:true,cancelable:true}))};
+                for(let i=0;i<locs.length;i++){
+                  if(phase!=='idle')idle('');if(modal)closePanel();s.spinMode=s.feederMode=false;travel(i);ok(s.loc===i,'Travel '+i);result.locations++;
+                  const pt=findPoint(),h=bottomAt(...pt);ok(Number.isFinite(h.depth)&&h.depth>0,'Depth '+i);populationSchools();
+                  for(const [n] of baits){s.selected=n;const w=floatWeights(h,s.depth);ok(Number.isFinite(w.quality)&&w.pool.every(v=>Number.isFinite(v[1])&&v[1]>=0),'Float weights '+i+' '+n);result.weightChecks++}
+                  const bait=baits.find(([n])=>{s.selected=n;return currentBaitPool().length>0});ok(bait,'No local bait '+i);s.selected=bait[0];
+                  let stock=s.bait[s.selected];tap(pt);ok(phase==='wait','Float cast '+i+' '+notice);ok(s.bait[s.selected]===stock-1,'Bait debit '+i);result.floatCasts++;idle('');
+                  s.spinMode=true;s.spinRod=5;
+                  const l=spinLures.findIndex((_,j)=>lureFits(j)&&lurePools[parentWater(s.loc)][j].length);
+                  if(l>=0){s.lureIndex=l;render();tap(pt);ok(phase==='spin','Spin cast '+i+' '+notice);hold=true;spinMotion.remaining=.01;spinTick(performance.now()+100);ok(['idle','bite'].includes(phase),'Spin completion '+i);result.spinCasts++;idle('')}
+                  s.spinMode=false;s.feederMode=true;s.feederRod=0;s.basket=baskets.findIndex((_,j)=>basketFits(j,0));s.feedMix=0;render();
+                  const fp=findPoint(14+feederRods[s.feederRod][2]*.38);const g=s.groundbait[s.feedMix],b=s.bait[s.selected];tap(fp);ok(phase==='wait','Feeder cast '+i+' '+notice);ok(s.bait[s.selected]===b-1&&s.groundbait[s.feedMix]===g-baskets[s.basket][2],'Feeder debit '+i);result.feederCasts++;idle('');s.feederMode=false;render();
+                }
+                s.spinMode=s.feederMode=false;travel(0);
+                for(const name of ['menu','loc','shop','gear','settings','records','orders','achievements','medals','avatars','ency','faq','saves','quicknet','feedQuick','waterTools']){
+                  showPanel(name);ok(modal===name&&$('panel').textContent.trim().length>0,'Panel '+name);result.menus++;closePanel();
+                }
+                for(const group of ['float','spin','feeder','common']){
+                  showPanel('shop');shopSetGroup(group);
+                  for(const [k] of shopGroups[group]){tab(k);ok($('panel').textContent.trim().length>0,'Shop '+group+' '+k);result.menus++}
+                  closePanel();
+                }
+                showPanel('shop');let n=baits.findIndex(q=>q[0]!=='Хробак');let name=baits[n][0],cash=s.money,stock=s.bait[name],price=shopPrice(baits[n][1]*10);buyBait(n);ok(s.money===cash-price&&s.bait[name]===stock+10,'Bait purchase');closePanel();
+                let worms=s.bait['Хробак'];dig();ok(s.bait['Хробак']===worms+5,'Digging');
+                const oldMoney=s.money,oldXP=s.xp,oldLoc=s.loc;save();await autoSaveWrite;
+                const parsed=parseImportedSave(JSON.stringify(s));ok(parsed.money===oldMoney&&parsed.xp===oldXP&&parsed.loc===oldLoc,'Save roundtrip');
+                let malformed=false;try{parseImportedSave('<html>bad</html>')}catch(_){malformed=true}ok(malformed,'Bad import rejection');
+                const pt=findPoint();x=pt[0];y=pt[1];fightPathCache=[];const t0=performance.now();prepareFightMotion();const first=JSON.stringify(fightMotion.to),cold=performance.now()-t0;
+                const t1=performance.now();for(let i=0;i<100;i++){prepareFightMotion();ok(JSON.stringify(fightMotion.to)===first,'Cached route differs')}const warm=(performance.now()-t1)/100;result.cacheMs={cold,warm};
+                fightMotion=null;render();
+                for(const g of ['auto','eco','high']){s.graphics=g;WaterFX.invalidate();render()}s.graphics='auto';
+                save();await autoSaveWrite;
+                s.minutes=720;result.rosMasks=[];
+                for(const i of [0,5,6,7]){travel(i);await WaterFX.whenReady();WaterFX.draw(.04);const d=WaterFX.debug();ok(d.leafActive&&!d.leafFailed&&d.leafPixels>0&&d.leafBands>0,'Ros leaves '+i+' '+JSON.stringify(d));result.rosMasks.push({i,pixels:d.leafPixels,bands:d.leafBands});}
+                travel(1);await WaterFX.whenReady();WaterFX.draw(.04);ok(!WaterFX.debug().leafActive,'Leaves leaked to another water');travel(0);await WaterFX.whenReady();save();await autoSaveWrite;
+                const samples=WaterFX.currentSample(10),later=WaterFX.currentSample(11);for(let i=0;i<samples.length;i++){const a=samples[i],b=later[i],delta=((b.x-a.x)%a.span+a.span)%a.span;ok(a.velocity>0&&Math.abs(delta-a.velocity)<.0001,'Current direction '+i);ok(a.velocity<=12.1*WaterFX.debug().ratio,'Current speed '+i)}result.directionChecks=samples.length;
+                return result;
+              });
+              console.log('FULL_REGRESSION',JSON.stringify(report));
+              assert.equal(report.directionChecks,26);assert.equal(report.rosMasks.length,4);assert.equal(report.locations,20);assert.equal(report.floatCasts,20);assert.equal(report.feederCasts,20);assert.ok(report.spinCasts>=1);assert.ok(report.menus>=16);
+              await page.evaluate(()=>{goHome();s.minutes=720;WaterFX.invalidate()});await page.waitForTimeout(250);
+              const t0=await page.evaluate(()=>WaterFX.debug().animationTime);
+              await page.waitForTimeout(450);assert.ok(await page.evaluate(t=>WaterFX.debug().animationTime>t+.1,t0),'Home animation advances');
+              assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('#homegrid [data-home]')].map(b=>b.dataset.home)),['loc','shop','gear','records','settings','saves']);
+              assert.equal(await page.locator('#homeExit').count(),0);
+              await page.evaluate(()=>{window.testConfirm=openGameConfirm('Тест');});
+              assert.equal(await page.locator('#gameConfirmCancel').isVisible(),true);await page.locator('#gameConfirmCancel').click();
+              await page.evaluate(()=>{$('intro').style.display='none';showPanel('menu')});
+              assert.equal(await page.locator('[data-action="requestGameExit()"]').count(),0);
+              assert.ok(await page.evaluate(()=>!Object.prototype.hasOwnProperty.call(actions,'requestGameExit')));
+              await page.evaluate(()=>{closePanel();goHome();save()});
+              console.log('PASS animated home, menu order, exit controls absent, ordinary confirmation and save');
+              await page.evaluate(()=>{$('intro').style.display='none';if(modal)closePanel();s.spinMode=s.feederMode=false;travel(0);render()});
+              async function forceBite(mode){
+                await page.evaluate(mode=>{
+                  if(phase!=='idle')idle('');s.spinMode=mode==='spin';s.feederMode=mode==='feeder';render();
+                  const f=fish.find(f=>f.permit!=='trash'&&Number.isFinite(f.avg)&&f.avg>0);
+                  target=f;weight=Math.min(.15,f.avg);x=.5;y=.60;castHabitat=bottomAt(x,y);phase='bite';biteAt=performance.now();syncBiteHUD();deferFishingRig();
+                },mode);
+                await page.waitForTimeout(70);
+                assert.ok(await page.locator('#reel').isVisible(),'Reel visible while biting '+mode);
+                assert.equal(await page.locator('#msg').evaluate(el=>getComputedStyle(el).pointerEvents),'none');
+                assert.equal(await page.locator('#bitePrompt').evaluate(el=>getComputedStyle(el).pointerEvents),'none');
+              }
+              for(const mode of ['float','spin','feeder']){
+                await forceBite(mode);
+                const r=await page.locator('#reel').boundingBox();assert.ok(r&&r.width>0&&r.height>0);
+                assert.ok(await page.evaluate(([x,y])=>!!document.elementFromPoint(x,y)?.closest('#reel'),[r.x+r.width/2,r.y+r.height/2]),'Reel not covered '+mode);
+                await page.mouse.move(r.x+r.width/2,r.y+r.height/2);await page.mouse.down();
+                assert.ok(await page.evaluate(()=>phase==='fight'&&hold),'First reel press hooks and holds '+mode);
+                await page.mouse.up();assert.ok(await page.evaluate(()=>!hold));
+                await page.evaluate(()=>idle(''));
+              }
+              await forceBite('float');
+              await page.touchscreen.tap(190,350);assert.ok(await page.evaluate(()=>phase==='fight'),'Real touch on water hooks');
+              await page.evaluate(()=>idle(''));console.log('PASS three modes: visible reel, unblocked hit testing, first press hooks and holds, touch on water');
+              for(const viewport of [{width:393,height:852},{width:360,height:640},{width:320,height:568},{width:430,height:932}]){
+                await page.setViewportSize(viewport);await forceBite('float');
+                await page.evaluate(()=>hook());await page.waitForTimeout(100);
+                const layout=await page.evaluate(()=>{
+                  const p=$('bitePrompt'),a=p.getBoundingClientRect(),m=document.querySelector('.sideMeters').getBoundingClientRect(),top=$('top').getBoundingClientRect();
+                  const overlap=Math.max(0,Math.min(a.right,m.right)-Math.max(a.left,m.left))*Math.max(0,Math.min(a.bottom,m.bottom)-Math.max(a.top,m.top));
+                  let ref=$('quickKeepnet');while(ref&&ref!==$('app')){const c=getComputedStyle(ref);if(c.backgroundImage!=='none'||!['transparent','rgba(0, 0, 0, 0)'].includes(c.backgroundColor))break;ref=ref.parentElement;}if(!ref||ref===$('app'))ref=$('quickKeepnet');
+                  return {overlap,top:a.top,bottom:a.bottom,hudBottom:top.bottom,background:getComputedStyle(p).backgroundColor,reference:getComputedStyle(ref).backgroundColor};
+                });
+                assert.equal(layout.overlap,0,JSON.stringify({viewport,layout}));assert.equal(layout.background,layout.reference);assert.ok(layout.bottom<=viewport.height,JSON.stringify(layout));
+                await page.evaluate(()=>idle(''));
+              }
+              console.log('PASS message placement and matched HUD transparency across four mobile viewports');
+              await page.setViewportSize({width:360,height:640});
+              await page.evaluate(()=>{if(modal)closePanel();s.xp=xpThreshold(4);showPanel('shop')});
+              for(const group of ['float','spin','feeder','common']){
+                await page.evaluate(g=>shopSetGroup(g),group);
+                const rows=page.locator('#panel .shopCategory');
+                const expected=await page.evaluate(g=>shopGroups[g].map(([k])=>k),group);
+                assert.equal(await rows.count(),expected.length);
+                assert.equal(await page.locator('#panel .shopCategory .thumbBox,#panel .shopCategory .gearThumb,#panel .shopCategory .shopCategoryFallback').count(),expected.length);
+                assert.ok(!(await page.locator('#panel').innerText()).includes('Можна використати вже придбане спорядження.'));
+                for(let i=0;i<expected.length;i++){
+                  await rows.nth(i).click();assert.equal(await page.evaluate(()=>shopTab),expected[i]);
+                  await page.locator('#panel .shopBack').click();assert.equal(await page.evaluate(()=>shopTab),'guide');
+                }
+              }
+              assert.ok((await page.locator('#panel').innerText()).includes('Рівень 50'));
+              assert.ok((await page.locator('#panel').innerText()).includes('Рівень 15'));
+              await page.evaluate(()=>{closePanel();s.xp=xpThreshold(100);save()});
+              console.log('PASS all four compact categories, clickable rows and back navigation, locked common categories');
+              for(const mode of ['float','spin','feeder']){
+                await page.evaluate(mode=>{
+                  if(modal)closePanel();s.feederMode=mode==='feeder';s.spinMode=mode==='spin';s.spinRod=0;s.feederRod=0;s.basket=baskets.findIndex((_,i)=>basketFits(i,0));s.feedMix=0;
+                  s.lureIndex=matchingLures(0)[0]??0;s.spinKit={reel:1,line:1};s.feederKit={reel:1,line:1,hook:1};
+                  showPanel('gear');modeRequest=null;drawPanel();
+                },mode);
+                assert.equal(await page.locator('.compactGearSummary').count(),1);
+                const expected=await page.evaluate(()=>activeKeys().length+(spinning()||feeder()?1:0));
+                assert.equal(await page.locator('.compactGearCard [role="meter"]').count(),expected);
+                assert.ok(await page.locator('[data-gear-key="reel"]').isVisible());
+                await page.locator('[data-gear-key="reel"]').click();
+                assert.equal(await page.evaluate(()=>modal),'equip');
+                await page.locator('#panel [data-action="showPanel(\'gear\')"]').last().click();
+                assert.equal(await page.evaluate(()=>modal),'gear');
+                await page.evaluate(()=>{setActiveWear('line',18);drawPanel()});
+                assert.equal(await page.locator('[data-gear-key="line"] [role="meter"]').getAttribute('aria-valuenow'),'18');
+                assert.equal(await page.locator('[data-gear-key="line"] .gearCondition.low').count(),1);
+                const before=await page.evaluate(()=>({money:s.money,cost:repairCost()}));
+                assert.ok(before.cost>0);
+                await page.locator('.compactRepair [data-action="repair()"]').click();
+                assert.ok(await page.evaluate(before=>s.money===before.money-before.cost&&activeWear('line')===100&&repairCost()===0,before));
+                assert.equal(await page.locator('[data-gear-key="line"] [role="meter"]').getAttribute('aria-valuenow'),'100');
+                await page.evaluate(()=>{setActiveWear('line',0);drawPanel()});
+                assert.equal(await page.locator('[data-gear-key="line"] .gearCondition.broken').count(),1);
+                await page.locator('.compactRepair [data-action="repair()"]').click();
+                await page.evaluate(()=>closePanel());
+              }
+              await page.evaluate(()=>{s.feederMode=s.spinMode=false;showPanel('gear');magnetMode=true;drawPanel()});
+              assert.equal(await page.locator('.compactGearCard').count(),3);
+              assert.equal(await page.locator('.compactGearSummary [role="meter"]').count(),1);
+              await page.evaluate(()=>{magnetLeave();closePanel();save()});
+              console.log('PASS compact equipment in all three modes, selection navigation, damaged and broken condition bars, exact repair cost, magnet equipment');
+              await page.setViewportSize({width:360,height:640});
+              await page.evaluate(()=>{if(modal)closePanel();s.feederMode=s.spinMode=false;showPanel('shop');shopSetGroup('float');tab('reel')});
+              assert.ok(await page.locator('.compareToggle').count()>1);
+              const snapshot=await page.evaluate(()=>JSON.stringify(s));
+              const current=await page.evaluate(()=>groupCurrent(shopGroup,shopTab));
+              assert.equal(await page.locator('[data-action="toggleShopComparison('+current+')"]').count(),0);
+              assert.equal(await page.locator('.rowActions .compareToggle').count(),await page.locator('.compareToggle').count());
+              const candidate=current===1?2:1;
+              await page.locator('.rowActions [data-action="toggleShopComparison('+candidate+')"]').click();
+              assert.equal(await page.locator('.shopComparePanel').count(),1);
+              assert.equal(await page.evaluate(()=>JSON.stringify(s)),snapshot);
+              assert.ok((await page.locator('.shopComparePanel').innerText()).includes('Міцність комплекту після заміни'));
+              assert.ok((await page.locator('.shopComparePanel').innerText()).includes('Обмежує:'));
+              const metrics=await page.evaluate(()=>{const a=compareKit('float','reel',null),b=compareKit('float','reel',1);return {a,b,cap:cap()}});
+              assert.equal(metrics.a.value,metrics.cap);
+              if(await page.locator('.compareInstall').count()){await page.locator('.compareInstall').click();assert.equal(await page.evaluate(()=>s.items.reel),candidate);assert.equal(await page.locator('[data-action="toggleShopComparison('+candidate+')"]').count(),0)}
+              await page.evaluate(()=>tab('line'));
+              assert.equal(await page.locator('.shopComparePanel').count(),0);
+              for(const [g,k] of [['spin','spin'],['spin','lures'],['feeder','feeder'],['feeder','baskets'],['common','keepnet'],['common','sonar']]){
+                await page.evaluate(([g,k])=>{shopSetGroup(g);tab(k)},[g,k]);
+                assert.ok(await page.locator('.compareToggle').count()>0,k);
+                assert.equal(await page.locator('.rowActions .compareToggle').count(),await page.locator('.compareToggle').count(),k);
+                const cur=await page.evaluate(()=>groupCurrent(shopGroup,shopTab));
+                if(cur!==null)assert.equal(await page.locator('[data-action="toggleShopComparison('+cur+')"]').count(),0,k);
+                await page.locator('.compareToggle').first().click();
+                assert.equal(await page.locator('.shopComparePanel').count(),1,k);
+              }
+              await page.evaluate(()=>{closePanel();save()});
+              console.log('PASS shop comparison across categories; read-only preview, actual strength, equip and navigation');
+              const noShopLinks=async()=>assert.equal(await page.locator('#panel [data-action^="openFloatShop("],#panel [data-action^="openSpinShop("],#panel [data-action^="openFeederShop("],#panel [data-action^="openBasketShop("],#panel [data-action^="openSonarShop("],#panel [data-action^="openArtifactShop("],#panel [data-action^="openModeShop("]').count(),0);
+              for(const g of ['float','spin','feeder','common']){
+                await page.evaluate(g=>{showPanel('shop');shopSetGroup(g)},g);
+                assert.equal(await page.locator('#panel [data-action="shopEquipMode()"]').count(),0);
+                const tabs=await page.evaluate(g=>shopGroups[g].map(v=>v[0]),g);
+                for(const k of tabs){await page.evaluate(k=>tab(k),k);assert.equal(await page.locator('#panel [data-action="shopEquipMode()"]').count(),0)}
+              }
+              await page.evaluate(()=>{s.spinMode=s.feederMode=false;showPanel('gear');modeRequest=null;drawPanel()});
+              await noShopLinks();
+              await page.locator('[data-gear-key="rod"]').click();await noShopLinks();assert.equal(await page.evaluate(()=>modal),'spinRodGear');
+              await page.evaluate(()=>{s.sonarOwned=[0,1];s.sonarActive=0;showPanel('gear')});
+              await page.locator('[data-gear-key="sonar"]').click();await noShopLinks();assert.equal(await page.evaluate(()=>modal),'ownedSonars');
+              await page.locator('[data-action="equipSonar(1)"]').click();assert.equal(await page.evaluate(()=>s.sonarActive),1);
+              await page.evaluate(()=>{s.spinMode=false;s.feederMode=true;showPanel('gear');modeRequest=null;drawPanel()});
+              await noShopLinks();
+              await page.locator('[data-gear-key="feeder"]').click();await noShopLinks();
+              await page.evaluate(()=>{showPanel('gear');modeRequest=null;drawPanel();feederChoose(1)});
+              await noShopLinks();assert.equal(await page.locator('#panel [data-action^="buyFeed("]').count(),0);
+              await page.evaluate(()=>{closePanel();s.spinMode=s.feederMode=false;save()});
+              console.log('PASS independent shop and equipment screens, owned sonar selection and feeder submenus');
+              await page.setViewportSize({width:360,height:640});
+              await page.evaluate(()=>{if(modal)closePanel();s.feederMode=s.spinMode=false;magnetLeave();travel(0);s.tutorial=null;normalizeTutorial();$('intro').style.display='none';render()});
+              assert.equal(await page.locator('#tutorialStrip').isVisible(),false,'Existing player not forced into lessons');
+              await page.evaluate(()=>{s.started=false;tutorialFirstStart();s.started=true;render()});
+              assert.ok(await page.locator('#tutorialStart').isVisible());
+              await page.locator('#tutorialLater').click();assert.equal(await page.locator('#tutorialStrip').isVisible(),false);
+              await page.evaluate(()=>{showPanel('faq')});
+              assert.equal(await page.locator('.tutorialLesson').count(),4);
+              await page.locator('[data-action="tutorialAccept(\'float\')"]').click();
+              await page.evaluate(()=>closePanel());
+              assert.ok(await page.locator('#tutorialStrip').isVisible());
+              assert.equal(await page.locator('#tutorialStrip').evaluate(e=>getComputedStyle(e).pointerEvents),'none');
+              await page.evaluate(()=>{tutorialEvent('cast');save()});
+              await forceBite('float');await page.evaluate(()=>hook());
+              assert.equal(await page.locator('#tutorialStrip').isVisible(),false);
+              assert.equal(await page.evaluate(()=>tutorialData().step.float),2);
+              await page.evaluate(()=>{tutorialEvent('catch');tutorialEvent('finish');idle('');save()});
+              assert.ok(await page.evaluate(()=>tutorialData().done.float&&achievementProgress(lessonAchievementStart)===1));
+              await page.evaluate(()=>{s.spinOwned=[];s.spinMode=false;s.lureStock=spinLures.map(()=>0);s.tutorial.offered.spin=false;showPanel('shop');shopSetGroup('spin');tab('spin');tutorialPurchaseAction('buySpin',[0]);tab('lures');const i=spinLures.findIndex(l=>l[1]>=spinRods[0][1]&&l[1]<=spinRods[0][2]);if(i<0)throw Error('No compatible lure');tutorialPurchaseAction('buyLure',[i])});
+              assert.equal(await page.evaluate(()=>tutorialData().offers.spin),true);
+              assert.equal(await page.locator('[data-action="tutorialAccept(\'spin\')"]').count(),1);
+              await page.locator('[data-action="tutorialDismiss(\'spin\')"]').click();
+              assert.equal(await page.evaluate(()=>tutorialData().offers.spin),false);
+              assert.equal(await page.evaluate(()=>tutorialData().offered.spin),true);
+              await page.evaluate(()=>{closePanel();for(const k of ['spin','feeder','magnet']){const t=tutorialData();t.active=k;t.step[k]=0;s.feederMode=k==='feeder';s.spinMode=k==='spin';magnetMode=k==='magnet';tutorialEvent('cast');if(k==='magnet')tutorialEvent('search');else{tutorialEvent('hook');tutorialEvent('catch');tutorialEvent('finish')}}magnetLeave();s.spinMode=s.feederMode=false;save()});
+              assert.ok(await page.evaluate(()=>lessonKeys.every(k=>tutorialData().done[k])&&achievementProgress(lessonAchievementStart+4)===4&&themedMedals[lessonMedalId][1].length===5));
+              await page.evaluate(()=>{showPanel('achievements');for(const i of lessonAchievementIds)claimAchievement(i);if(!earnedMedals().includes(lessonMedalId))throw Error('School medal missing');closePanel();save()});
+              console.log('PASS optional school, old-save opt-out, real hook progression, one-time kit offer, four lessons and school medal');
+              await page.reload({waitUntil:'load'});await page.waitForFunction(()=>autoSaveReady);assert.ok(await page.evaluate(()=>s.money>1000000&&s.xp===xpThreshold(100)));
+              await page.waitForTimeout(300);assert.ok(await page.evaluate(()=>lessonKeys.every(k=>tutorialData().done[k])&&earnedMedals().includes(lessonMedalId)));assert.deepEqual(errors,[]);
+              console.log('PASS save reload, no uncaught browser errors');
+            } finally {await browser.close()}
+          })().catch(e=>{console.error(e);process.exit(1)});
+          JS
+          node /tmp/fish-tests/full.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fishing-0.40.20-regression-tested
+          path: game-0.40.20.html
+      - name: Sign and publish only after successful checks
+        env:
+          FISH_SIGNING_KEY: ${{ secrets.FISH_SIGNING_KEY }}
+        run: |
+          python - <<'PY'
+          import base64,hashlib,json,os,re,subprocess,tempfile
+          from pathlib import Path
+          public=base64.b64decode(re.search(r"public\s*=\s*base64.b64decode\('([^']+)'",Path('.github/workflows/fix-hd-fish-0403.yml').read_text()).group(1),validate=True)
+          key=os.environ['FISH_SIGNING_KEY'].strip()
+          assert key
+          previous=json.loads(base64.b64decode(json.loads(Path('update.json').read_text())['payload']))
+          assert previous['version']=='0.40.19'
+          data=Path('game-0.40.20.html').read_bytes()
+          target=dict(previous,version='0.40.20',url=previous['url'].replace('0.40.19','0.40.20'),sha256=hashlib.sha256(data).hexdigest(),notes='Школа рибалки: добровільні інтерактивні підказки для вудочки, спінінга, фідера й пошуку артефактів; одноразові пропозиції після складання комплекту, збереження прогресу, 5 досягнень і медаль.')
+          raw=json.dumps(target,ensure_ascii=False,separators=(',',':')).encode()
+          with tempfile.TemporaryDirectory() as d:
+              p=Path(d)
+              (p/'key.pem').write_text(key+'\n');(p/'key.pem').chmod(0o600)
+              (p/'pub.der').write_bytes(public);(p/'payload').write_bytes(raw)
+              subprocess.run(['openssl','dgst','-sha256','-sign',str(p/'key.pem'),'-out',str(p/'sig'),str(p/'payload')],check=True)
+              subprocess.run(['openssl','dgst','-sha256','-verify',str(p/'pub.der'),'-keyform','DER','-signature',str(p/'sig'),str(p/'payload')],check=True)
+              sig=(p/'sig').read_bytes()
+          Path('update.json').write_text(json.dumps({'payload':base64.b64encode(raw).decode(),'signature':base64.b64encode(sig).decode()},indent=2)+'\n')
+          subprocess.run(['git','config','user.name','github-actions[bot]'],check=True)
+          subprocess.run(['git','config','user.email','41898282+github-actions[bot]@users.noreply.github.com'],check=True)
+          subprocess.run(['git','add','game-0.40.20.html','update.json'],check=True)
+          subprocess.run(['git','commit','-m','Publish tested signed 0.40.20 Ros animation update'],check=True)
+          subprocess.run(['git','push','origin','HEAD:main'],check=True)
+          PY
