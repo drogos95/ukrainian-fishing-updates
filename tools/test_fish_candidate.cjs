@@ -371,12 +371,12 @@ const path=require('node:path');
       if(bulk){
         await page.evaluate(()=>{for(const k of Object.keys(gear)){s.owned[k]=gear[k].map((_,i)=>i);s.items[k]=0;s.condition[k]={}}s.spinOwned=[0,1];s.spinRod=0;s.feederOwned=[0,1];s.feederRod=0;s.basketOwned=[0,1];s.basket=0;s.sonarOwned=[0,1];s.sonarActive=0;showPanel('gearResale')});
         const before=await page.evaluate(()=>s.money);
-        assert.ok(await page.getByRole('button',{name:'Продати вибране',exact:true}).isDisabled());
+        if(await page.locator('.resaleCompact').count())assert.equal(await page.getByRole('button',{name:'Продати вибране',exact:true}).count(),0);else assert.ok(await page.getByRole('button',{name:'Продати вибране',exact:true}).isDisabled());
         await page.evaluate(()=>resaleToggleGroup('rod'));
         await page.locator('[data-action="resaleToggleItem(\'rod\',1)"]').click();
         assert.equal(await page.locator('[data-action="resaleToggleItem(\'rod\',1)"]').getAttribute('aria-checked'),'true');
         await page.getByRole('button',{name:'Очистити',exact:true}).click();
-        assert.ok(await page.getByRole('button',{name:'Продати вибране',exact:true}).isDisabled());
+        if(await page.locator('.resaleCompact').count())assert.equal(await page.getByRole('button',{name:'Продати вибране',exact:true}).count(),0);else assert.ok(await page.getByRole('button',{name:'Продати вибране',exact:true}).isDisabled());
         await page.getByRole('button',{name:'Вибрати всі',exact:true}).click();
         const selected=await page.evaluate(()=>resalePlan([...resaleSelected]).map(r=>({k:r.k,i:r.i,value:r.value})));
         assert.ok(selected.length>10);
@@ -392,6 +392,18 @@ const path=require('node:path');
         assert.ok(await page.evaluate(()=>resaleGroups.every(([k])=>resaleOwned(k).length>=1)));
         assert.ok(await page.evaluate(()=>s.owned.rod.includes(0)&&s.owned.reel.includes(1)&&s.spinOwned.includes(0)&&s.feederOwned.includes(0)));
         assert.equal(await page.evaluate(()=>resaleSelected.size),0);
+        if(await page.locator('.resaleCompact').count()){
+          assert.equal(await page.locator('.resaleEmpty').count(),1);
+          assert.equal(await page.locator('.resaleCheckout').count(),0);
+          assert.equal(await page.getByRole('button',{name:'Вибрати всі',exact:true}).count(),0);
+          assert.equal(await page.getByRole('button',{name:'Продати вибране',exact:true}).count(),0);
+          assert.ok(await page.locator('.resaleCompact').evaluate(e=>e.getBoundingClientRect().height<280),'Compact empty state');
+          await page.getByRole('button',{name:'Показати захищені',exact:true}).click();
+          assert.ok(await page.locator('.resaleGroup').count()>0);
+          await page.getByRole('button',{name:'Приховати захищені',exact:true}).click();
+          assert.equal(await page.locator('.resaleGroup').count(),0);
+          console.log('PASS compact resale empty state and protected toggle');
+        }
         await page.evaluate(async()=>{await resaleCommit(['rod:1','rod:1']);save();await autoSaveWrite});
         assert.equal(await page.evaluate(()=>s.money),before+total);
         await page.reload({waitUntil:'load'});await page.waitForFunction(()=>autoSaveReady);

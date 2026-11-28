@@ -32,7 +32,8 @@ assert tuple(map(int,target.split('.')))>tuple(map(int,base.split('.')))
 gameplay=f.name=='gameplay-'+target+'.json'
 assert gameplay or f.name=='fish-hd-'+target+'.json'
 if gameplay:
-    assert request==dict(base_version=base,version=target,feature='bulk_equipment_resale')
+    assert set(request)=={'base_version','version','feature'}
+    assert request['feature'] in ('bulk_equipment_resale','compact_resale_ui')
 s=raw.decode()
 anchor='const embeddedPhotoPack='
 assert s.count(anchor+'{')==1
@@ -66,9 +67,12 @@ s,n=re.subn(r'(?<![A-Za-z0-9.])'+re.escape(base)+r'(?![A-Za-z0-9.])',target,s)
 assert n>0
 from add_equipment_resale import patch
 s=patch(s) if 'function resaleEntry(' not in s else s
-if gameplay:
+if gameplay and request['feature']=='bulk_equipment_resale':
     from add_bulk_resale import patch as bulk_patch
     s=bulk_patch(s)
+if gameplay and request['feature']=='compact_resale_ui':
+    from compact_resale_ui import patch as ui_patch
+    s=ui_patch(s)
 out=Path('/tmp/fish-candidate');out.mkdir()
 (out/'game.html').write_bytes(s.encode())
 (out/'report.json').write_text(json.dumps(dict(base=base,target=target,hd=hd,ids=sorted(int(k[1:]) for k in expected),package=f.name,sha256=hashlib.sha256(s.encode()).hexdigest()),indent=2))
