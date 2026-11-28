@@ -57,6 +57,8 @@ hd=sum(Image.open(io.BytesIO(base64.b64decode(pack[k]['src'].split(',',1)[1]))).
 s=s[:start]+json.dumps(pack,ensure_ascii=False,separators=(',',':'))+s[start+used:]
 s,n=re.subn(r'(?<![A-Za-z0-9.])'+re.escape(base)+r'(?![A-Za-z0-9.])',target,s)
 assert n>0
+from add_equipment_resale import patch
+s=patch(s) if 'function resaleEntry(' not in s else s
 out=Path('/tmp/fish-candidate');out.mkdir()
 (out/'game.html').write_bytes(s.encode())
 (out/'report.json').write_text(json.dumps(dict(base=base,target=target,hd=hd,ids=sorted(int(k[1:]) for k in expected),package=f.name,sha256=hashlib.sha256(s.encode()).hexdigest()),indent=2))

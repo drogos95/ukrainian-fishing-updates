@@ -322,5 +322,48 @@ const path=require('node:path');
     await page.reload({waitUntil:'load'});await page.waitForFunction(()=>autoSaveReady);assert.ok(await page.evaluate(()=>s.money>1000000&&s.xp===xpThreshold(100)));
     await page.waitForTimeout(300);assert.ok(await page.evaluate(()=>lessonKeys.every(k=>tutorialData().done[k])&&earnedMedals().includes(lessonMedalId)));assert.deepEqual(errors,[]);
     console.log('PASS save reload, no uncaught browser errors');
+
+      await page.evaluate(()=>{
+        s.started=true;$('intro').style.display='none';if(modal)closePanel();if(phase!=='idle')idle('');
+        s.spinMode=s.feederMode=false;
+        for(const k of Object.keys(gear)){s.owned[k]=gear[k].map((_,i)=>i);s.items[k]=0;s.wear[k]=100;s.condition[k]={}}
+        s.spinOwned=[0,1];s.spinRod=0;s.spinWear=spinRods.map(()=>75);s.spinKit={reel:1,line:1};
+        s.feederOwned=[0,1];s.feederRod=0;s.feederWear=feederRods.map(()=>75);s.feederKit={reel:1,line:1,hook:1};
+        s.basketOwned=[0,1];s.basket=0;s.sonarOwned=[0,1];s.sonarActive=0;
+        render();showPanel('shop');
+      });
+      const saleMenu=page.getByRole('button',{name:'Продати спорядження',exact:true});
+      await saleMenu.click();
+      assert.equal(await page.evaluate(()=>modal),'gearResale');
+      const sales=[['rod',1,225],['reel',2,700],['line',2,175],['hook',2,55],['float',1,null],['spin',1,1100],['feeder',1,1600],['baskets',1,60],['sonar',1,12500]];
+      const buttonFor=(k,i)=>page.locator('[data-action="sellEquipment('+ "'" +k+ "'" +','+i+')"]');
+      assert.equal(await buttonFor('reel',1).isDisabled(),true,'Shared active reel must be protected');
+      assert.equal(await buttonFor('spin',0).isDisabled(),true,'Active spin rod must be protected');
+      const initial=await page.evaluate(()=>s.money);
+      await buttonFor('rod',1).click();await page.locator('#gameConfirmCancel').click();
+      assert.equal(await page.evaluate(()=>s.money),initial,'Cancelled sale changes no money');
+      assert.equal(await page.evaluate(()=>s.owned.rod.includes(1)),true);
+      let earned=0;
+      for(const [k,i,expectedPrice] of sales){
+        const price=await page.evaluate(([k,i])=>Math.floor(resaleEntry(k,i).price/2),[k,i]);
+        if(expectedPrice!==null)assert.equal(price,expectedPrice,k+' price');
+        assert.ok(price>0,k+' positive value');
+        await buttonFor(k,i).click();await page.locator('#gameConfirmOk').click();
+        await page.waitForFunction(([k,i])=>!resaleEntry(k,i).owned.includes(i),[k,i]);
+        earned+=price;
+        assert.equal(await page.evaluate(()=>s.money),initial+earned,k+' balance');
+        assert.equal(await buttonFor(k,i).count(),0,k+' sold item disappears');
+      }
+      await page.evaluate(async()=>{await sellEquipment('rod',1);await sellEquipment('reel',1);await sellEquipment('rod',0);save();await autoSaveWrite;});
+      assert.equal(await page.evaluate(()=>s.money),initial+earned,'Duplicate, equipped and free sales must not credit money');
+      assert.equal(await page.evaluate(()=>s.owned.reel.includes(1)&&s.owned.rod.includes(0)),true);
+      await page.reload({waitUntil:'load'});await page.waitForFunction(()=>autoSaveReady);
+      assert.equal(await page.evaluate(()=>s.money),initial+earned,'Sale balance persists');
+      for(const [k,i] of sales)assert.equal(await page.evaluate(([k,i])=>resaleEntry(k,i).owned.includes(i),[k,i]),false,'Sold inventory stays removed '+k);
+      await page.evaluate(()=>{$('intro').style.display='none';showPanel('gear')});
+      assert.equal(await page.getByRole('button',{name:'Продати спорядження',exact:true}).count(),1,'Equipment menu entry');
+      assert.deepEqual(errors,[]);
+      console.log('PASS nine equipment resale categories, active item protection, cancellation, duplicate protection and saved inventory');
+
   } finally {await browser.close()}
 })().catch(e=>{console.error(e);process.exit(1)});
