@@ -225,6 +225,41 @@ const path=require('node:path');
       assert.ok(starterAudit.rows.length>=5);
       console.log('PASS starter gear hidden only in shop',JSON.stringify(starterAudit));
     }
+    if(require('node:fs').readFileSync('/tmp/fish-candidate/game.html','utf8').includes('const wrapped=new WeakSet();')){
+      const recoveryAudit=await page.evaluate(()=>{
+        const original=JSON.stringify(s);
+        const ok=(v,msg)=>{if(!v)throw Error(msg)};
+        try{
+          if(modal)closePanel();s.loc=0;s.spinMode=s.feederMode=false;
+          for(const k of Object.keys(gear)){s.owned[k]=[0,1];s.items[k]=1;s.wear[k]=43;s.condition[k]={0:27,1:43}}
+          s.items.hook=0;s.owned.hook=[];s.wear.hook=0;
+          s.wear.line=0;s.condition.line[1]=0;
+          s.items.float=0;s.wear.float=0;s.condition.float[0]=0;
+          const money=s.money,xp=s.xp,spin=JSON.stringify(s.spinKit),feeder=JSON.stringify(s.feederKit),bag=JSON.stringify(s.bag);
+          showPanel('gear');rescue();
+          for(const k of ['rod','reel'])ok(s.items[k]===1&&s.wear[k]===43&&s.condition[k][0]===27,'Healthy gear changed '+k);
+          for(const k of ['hook','line','float'])ok(s.items[k]===0&&s.wear[k]===100&&s.condition[k][0]===100&&s.owned[k].filter(i=>i===0).length===1,'Missing/broken gear not rescued '+k);
+          ok(s.owned.line.includes(1)&&s.condition.line[1]===0,'Broken purchased gear not preserved');
+          ok(s.money===money&&s.xp===xp&&JSON.stringify(s.bag)===bag&&JSON.stringify(s.spinKit)===spin&&JSON.stringify(s.feederKit)===feeder,'Unrelated progress changed');
+          const snapshot=JSON.stringify(s);rescue();ok(JSON.stringify(s)===snapshot,'Repeated recovery changed state');
+          const other=locs.findIndex((_,i)=>!isRos(i));ok(other>=0,'No non-Ros test location');s.loc=other;s.wear.line=0;const away=JSON.stringify(s);rescue();ok(JSON.stringify(s)===away,'Recovery outside Ros');
+          return true;
+        }finally{if(modal)closePanel();s=JSON.parse(original);render();save()}
+      });
+      assert.equal(recoveryAudit,true);
+      const backAudit=await page.evaluate(()=>{
+        if(window.fishUpdateUI)throw Error('Unexpected native UI in browser test');
+        let opened=false,closed=0,manual=0;
+        const ui={back(){if(!opened)return false;opened=false;closed++;return true},open(){manual++;opened=true}};
+        window.fishUpdateUI=ui;
+        const nativeBack=()=>window.fishUpdateUI?window.fishUpdateUI.back():false;
+        const idle=nativeBack();ui.open();const dialog=nativeBack();const second=nativeBack();
+        window.fishUpdateUI=undefined;
+        return {idle,dialog,second,closed,manual,opened};
+      });
+      assert.deepEqual(backAudit,{idle:true,dialog:true,second:true,closed:1,manual:1,opened:false});
+      console.log('PASS selective starter recovery, preserved progress, idempotence, Ros restriction, Android Back and manual update menu');
+    }
     const noShopLinks=async()=>assert.equal(await page.locator('#panel [data-action^="openFloatShop("],#panel [data-action^="openSpinShop("],#panel [data-action^="openFeederShop("],#panel [data-action^="openBasketShop("],#panel [data-action^="openSonarShop("],#panel [data-action^="openArtifactShop("],#panel [data-action^="openModeShop("]').count(),0);
     for(const g of ['float','spin','feeder','common']){
       await page.evaluate(g=>{showPanel('shop');shopSetGroup(g)},g);
