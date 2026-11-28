@@ -1,0 +1,114 @@
+const {chromium}=require('/tmp/fish-tests/node_modules/playwright');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const {execFileSync}=require('node:child_process');
+const {pathToFileURL}=require('node:url');
+const path=require('node:path');
+(async()=>{
+ const meta=JSON.parse(fs.readFileSync('/tmp/fish-candidate/report.json'));
+ if(!fs.readFileSync('/tmp/fish-candidate/game.html','utf8').includes('function comparisonEntry(')){console.log('Keepnet performance tests not applicable');return}
+ const browser=await chromium.launch({executablePath:execFileSync('which',['google-chrome']).toString().trim(),headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
+ const out='/tmp/keepnet-performance';fs.mkdirSync(out,{recursive:true});
+ const errors=[];
+ async function open(file){
+  const page=await browser.newPage({viewport:{width:393,height:852},hasTouch:true,isMobile:true,deviceScaleFactor:1});
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.goto(pathToFileURL(file).href,{waitUntil:'load',timeout:90000});await page.waitForFunction(()=>typeof autoSaveReady!=='undefined'&&autoSaveReady);
+  await page.evaluate(()=>{s.started=true;$('intro').style.display='none';if(modal)closePanel();s.xp=xpThreshold(100);s.money=1000000;s.keepnet=0;s.bag=[];s.spinMode=s.feederMode=false;render()});
+  return page;
+ }
+ async function measure(page){
+  const session=await page.context().newCDPSession(page);
+  await session.send('Emulation.setCPUThrottlingRate',{rate:4});
+  const data=await page.evaluate(async()=>{
+   showPanel('shop');shopSetGroup('common');tab('keepnet');
+   let allocations=0;const original=comparisonCatalog;
+   comparisonCatalog=function(k){allocations++;return original(k)};
+   const keys=['keepnet','sonar','rod','reel','line','hook'];
+   const times=[];
+   try{
+    // Deterministic comparison lookups, no DOM or frame timing.
+    let checksum=0;
+    for(let run=0;run<7;run++){
+     const start=performance.now();
+     for(let i=0;i<1500;i++)for(const k of keys){const x=groupCurrent(k==='keepnet'||k==='sonar'?'common':'float',k);checksum+=x===null?0:x+1}
+     times.push(performance.now()-start);
+    }
+    const lookupCalls=allocations;allocations=0;
+    const samples=[];
+    for(let i=0;i<36;i++){
+     const start=performance.now();if(i%6===0)shopSetGroup(i%12===0?'common':'float');
+     tab(shopGroup==='common'?['keepnet','sonar','permits'][i%3]:['rod','reel','line','hook'][i%4]);
+     samples.push(performance.now()-start);
+     await new Promise(requestAnimationFrame);
+    }
+    const percentile=(a,p)=>a.slice().sort((x,y)=>x-y)[Math.floor((a.length-1)*p)];
+    return {lookupMedianMs:percentile(times,.5),lookupCatalogCalls:lookupCalls,menuCatalogCalls:allocations,menuMedianMs:percentile(samples,.5),menuP95Ms:percentile(samples,.95),checksum,imageCache:menuImageCache.size,heap:performance.memory?.usedJSHeapSize||null};
+   }finally{comparisonCatalog=original;closePanel()}
+  });
+  await session.send('Emulation.setCPUThrottlingRate',{rate:1});await session.detach();return data;
+ }
+ try{
+  const base=await open(path.resolve('game-'+meta.base+'.html'));
+  const before=await measure(base);
+  await base.close();
+  const page=await open('/tmp/fish-candidate/game.html');
+  const after=await measure(page);
+  assert.equal(after.checksum,before.checksum,'Current comparison results changed');
+  if(meta.target==='0.40.54'){assert.ok(before.lookupCatalogCalls>0);assert.equal(after.lookupCatalogCalls,0,'Still builds comparison arrays for single lookups');assert.ok(after.menuCatalogCalls<before.menuCatalogCalls,'Menu catalog calls not reduced')}
+  console.log('PERFORMANCE_BEFORE_AFTER',JSON.stringify({before,after}));
+  const setup=await page.evaluate(()=>{
+   s.keepnet=0;s.xp=xpThreshold(1);s.money=1000000;s.bag=[{id:0,w:1.25},{id:1,w:.75}];
+   showPanel('shop');shopSetGroup('common');tab('keepnet');
+   return {capacity:bagCapacity(),bag:JSON.stringify(s.bag),money:s.money,tiers:keepnets.map((v,i)=>({i,cap:v[1],level:requiredLevel('keepnet',i),price:v[2]}))};
+  });
+  assert.equal(setup.capacity,30);
+  assert.equal(await page.locator('[data-keepnet-current="0"]').count(),1);
+  assert.equal(await page.locator('[data-keepnet-tier="0"]').count(),0);
+  assert.ok(await page.locator('[data-action="buyKeepnet(1)"]').isDisabled());
+  await page.evaluate(()=>buyKeepnet(1));
+  assert.equal(await page.evaluate(()=>s.keepnet),0);
+  await page.evaluate(()=>{s.xp=xpThreshold(5);s.money=0;drawPanel()});
+  assert.ok(await page.locator('[data-action="buyKeepnet(1)"]').isDisabled());
+  await page.evaluate(()=>buyKeepnet(1));assert.equal(await page.evaluate(()=>s.keepnet),0);
+  const cash=await page.evaluate(()=>{s.money=1000000;drawPanel();return {money:s.money,price:shopPrice(keepnets[1][2])}});
+  await page.locator('[data-action="buyKeepnet(1)"]').click();
+  assert.equal(await page.evaluate(()=>s.money),cash.money-cash.price);
+  assert.equal(await page.evaluate(()=>bagCapacity()),60);
+  assert.equal(await page.evaluate(()=>JSON.stringify(s.bag)),setup.bag);
+  assert.equal(await page.locator('[data-keepnet-current="1"]').count(),1);
+  assert.equal(await page.locator('[data-action="buyKeepnet(0)"]').count(),0);
+  const locked=await page.evaluate(()=>s.money);
+  await page.evaluate(()=>{buyKeepnet(0);buyKeepnet(1);buyKeepnet(-1);buyKeepnet(99)});
+  assert.equal(await page.evaluate(()=>s.money),locked);
+  for(const viewport of [{width:320,height:568},{width:360,height:640},{width:393,height:852},{width:430,height:932}]){
+   await page.setViewportSize(viewport);
+   assert.ok(await page.locator('[data-keepnet-current="1"]').isVisible());
+   const overflow=await page.evaluate(()=>{const p=$('panel').getBoundingClientRect();return [...$('panel').querySelectorAll('.keepnetShopCurrent,[data-keepnet-tier]')].some(e=>{const r=e.getBoundingClientRect();return r.left<p.left-1||r.right>p.right+1})});
+   assert.equal(overflow,false);
+  }
+  await page.setViewportSize({width:393,height:852});await page.screenshot({path:path.join(out,'shop-keepnet.jpg'),type:'jpeg',quality:85});
+  const max=await page.evaluate(()=>{s.xp=xpThreshold(100);drawPanel();return {money:s.money,price:shopPrice(keepnets.at(-1)[2]),index:keepnets.length-1}});
+  await page.locator('[data-action="buyKeepnet('+max.index+')"]').click();
+  assert.equal(await page.evaluate(()=>s.money),max.money-max.price);
+  assert.equal(await page.evaluate(()=>bagCapacity()),500);
+  assert.equal(await page.evaluate(()=>JSON.stringify(s.bag)),setup.bag);
+  assert.ok(await page.evaluate(()=>fitsBag(498)&&!fitsBag(498.001)));
+  await page.evaluate(async()=>{closePanel();save();await autoSaveWrite});
+  await page.reload({waitUntil:'load'});await page.waitForFunction(()=>autoSaveReady);
+  assert.deepEqual(await page.evaluate(()=>({keepnet:s.keepnet,bag:JSON.stringify(s.bag),money:s.money})),{keepnet:max.index,bag:setup.bag,money:max.money-max.price});
+  await page.evaluate(()=>{$('intro').style.display='none';showPanel('quicknet')});
+  const expected=await page.evaluate(()=>({money:s.money,total:s.bag.reduce((a,c)=>a+marketValue(fish[c.id],c.w),0)}));
+  await page.evaluate(()=>{window.testKeepnetSale=sellAll()});
+  await page.locator('#gameConfirmCancel').click();await page.evaluate(()=>window.testKeepnetSale);
+  assert.equal(await page.evaluate(()=>JSON.stringify(s.bag)),setup.bag);
+  await page.evaluate(()=>{window.testKeepnetSale=sellAll()});
+  await page.locator('#gameConfirmOk').click();await page.evaluate(()=>window.testKeepnetSale);
+  assert.equal(await page.evaluate(()=>s.bag.length),0);assert.equal(await page.evaluate(()=>s.money),expected.money+expected.total);
+  assert.equal(await page.evaluate(()=>bagCapacity()),500);
+  assert.deepEqual(errors,[]);
+  const report={version:meta.target,tiers:setup.tiers,locked:true,insufficientFunds:true,upgradePreservesCatch:true,skipUpgrade:true,duplicatePurchaseBlocked:true,capacityBoundary:true,saveReload:true,saleCancellation:true,saleValue:true,viewports:4,before,after,errors};
+  fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(report,null,2));
+  console.log('PASS keepnet transactions and performance',JSON.stringify(report));
+ }finally{await browser.close()}
+})().catch(e=>{console.error(e);process.exit(1)});

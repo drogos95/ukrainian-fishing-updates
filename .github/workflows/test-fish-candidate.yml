@@ -10,6 +10,7 @@ on:
       - '.github/workflows/test-fish-candidate.yml'
       - 'tools/test_fish_candidate.cjs'
       - 'tools/test_water_animation.cjs'
+      - 'tools/test_keepnet_performance.cjs'
 permissions:
   contents: read
 jobs:
@@ -39,6 +40,15 @@ jobs:
         with:
           name: water-clarity
           path: /tmp/water-clarity/
+          if-no-files-found: ignore
+      - name: Keepnet transactions and comparative performance
+        run: node tools/test_keepnet_performance.cjs
+      - name: Upload keepnet and performance report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: keepnet-performance
+          path: /tmp/keepnet-performance/
           if-no-files-found: ignore
       - name: Upload test artifact
         uses: actions/upload-artifact@v4
