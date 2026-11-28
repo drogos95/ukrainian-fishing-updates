@@ -45,6 +45,7 @@ CSS = r'''/* Penguin Games: structural kit cards V2 */
   font-size:clamp(12px,3.5vw,15px);line-height:1.2;white-space:nowrap;
 }
 #panel[data-section] .kitV2 button.kitV2Buy{width:100%!important;max-width:none!important}
+#panel[data-section] .gearKitNotice{line-height:1.35;font-size:.85em;color:#e5d5aa}
 #panel[data-section] .kitV2 .kitV2Status{
   display:grid;place-items:center;min-width:0;min-height:34px;
   padding:5px 3px;box-sizing:border-box;text-align:center;
@@ -77,6 +78,7 @@ JS = r'''function kitRequirementIcon(label){
   return '<svg viewBox="0 0 32 32" aria-hidden="true" focusable="false">'+art+'</svg>';
 }
 function modeSetupPanel(){
+  if(modal==='gear')return '';
   const raw=originalModeSetupPanel.apply(this,arguments);
   if(typeof raw!=='string'||!raw.includes('modeSetup'))return raw;
   const template=document.createElement('template');
@@ -86,7 +88,7 @@ function modeSetupPanel(){
   const all=[...card.querySelectorAll('button')];
   const buys=all.filter(b=>b.textContent.trim().startsWith('Купити'));
   const cancel=all.find(b=>b.textContent.trim()==='Скасувати');
-  if(!cancel||all.length!==buys.length+1)return raw;
+  if(!buys.length||!cancel||all.length!==buys.length+1)return raw;
   const title=card.textContent.match(/Потрібно для комплекту:\s*(Вудочка|Спінінг|Фідер)/i);
   if(!title)return raw;
   const requirements=[];
@@ -101,30 +103,6 @@ function modeSetupPanel(){
     if(!row||row===card||!label)return raw;
     requirements.push({button,label,source:row});
   }
-  // Equipment uses read-only status rows rather than shop actions. Locate
-  // their original row and keep its status verbatim, never create a shop link.
-  const statusPattern=/^(?:Не придбано|Не куплено|Зламано|Немає|Відсутн[яєій]|Не вистачає|Несумісн|Не підходить|Потрібн|Нема|Обрати|Немає в запасі)/i;
-  const compactText=e=>e.textContent.replace(/\s+/g,' ').trim();
-  for(const el of card.querySelectorAll('*')){
-    const status=compactText(el);
-    if(!statusPattern.test(status)||el.querySelector('button')||
-       [...el.children].some(c=>statusPattern.test(compactText(c))))continue;
-    let row=el.parentElement,label='';
-    while(row&&row!==card&&!row.querySelector('button')){
-      const copy=row.cloneNode(true);
-      const walker=document.createTreeWalker(copy,NodeFilter.SHOW_ELEMENT);
-      let match=null,n;
-      while(n=walker.nextNode()){
-        if(compactText(n)===status)match=n;
-      }
-      if(match){match.remove();label=compactText(copy);}
-      if(label)break;
-      row=row.parentElement;
-    }
-    if(!row||row===card||row.querySelector('button')||!label)continue;
-    if(requirements.some(item=>item.source===row||item.source.contains(row)||row.contains(item.source)))continue;
-    requirements.push({label,status,source:row});
-  }
   if(!requirements.length)return raw;
   requirements.sort((a,b)=>a.source===b.source?0:a.source.compareDocumentPosition(b.source)&Node.DOCUMENT_POSITION_FOLLOWING?-1:1);
   card.classList.add('kitV2');card.replaceChildren();
@@ -136,9 +114,7 @@ function modeSetupPanel(){
     const row=document.createElement('div');row.className='kitV2Row';
     const icon=document.createElement('span');icon.className='kitV2Icon';icon.innerHTML=kitRequirementIcon(item.label);
     const label=document.createElement('span');label.className='kitV2Label';label.textContent=item.label;
-    let action=item.button;
-    if(action){action.classList.add('kitV2Buy');}
-    else{action=document.createElement('span');action.className='kitV2Status';action.textContent=item.status;}
+    const action=item.button;action.classList.add('kitV2Buy');
     row.append(icon,label,action);card.append(row);
   }
   cancel.classList.add('kitV2Cancel');card.append(cancel);
@@ -148,6 +124,15 @@ function modeSetupPanel(){
 def patch(source):
     assert source.count(OLD_CSS)==1 and source.count(OLD_SCRIPT)==1
     source=source.replace(OLD_CSS,'',1).replace(OLD_SCRIPT,'',1)
+    # Render the actual active gear, not a second checklist. Do not switch
+    # fishing modes when the requested kit is incomplete.
+    old = """else if(modal==='gear'){html='<div class="gearSticky">'+head('Спорядження')+gearModeTabs()+'</div>'+(magnetMode?compactMagnetGear():modeRequest!==null?'<p class="pill">'+modeDescription(modeRequest)+'</p>'+modeSetupPanel():compactGearPanel())}"""
+    new = """else if(modal==='gear'){const incomplete=modeRequest!==null&&!magnetMode;if(incomplete)modeRequest=null;html='<div class="gearSticky">'+head('Спорядження')+gearModeTabs()+'</div>'+(magnetMode?compactMagnetGear():(incomplete?'<p class="pill gearKitNotice">Комплект ще не готовий. Тут показано активне спорядження. Зібрати інший комплект можна в меню риболовлі.</p>':'')+compactGearPanel())}"""
+    assert source.count(old)==1, 'Unexpected gear menu markup'
+    source=source.replace(old,new,1)
+    old = """+(missing.length?'<small class="gearMissing">'+esc(missing.join(' · '))+'</small>':'')"""
+    assert source.count(old)==1, 'Unexpected duplicate gear summary'
+    source=source.replace(old,'',1)
     anchor='function modeSetupPanel('
     assert source.count(anchor)==1
     source=source.replace(anchor,JS+'function originalModeSetupPanel(',1)

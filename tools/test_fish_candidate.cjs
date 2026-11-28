@@ -405,6 +405,16 @@ const path=require('node:path');
               },{section,label});
               const tab=page.locator('#panel .modeHint').filter({hasText:label}).first();
               await tab.click();
+              if(section==='gear'){
+                assert.equal(await page.locator('#panel .modeSetup,#panel .kitV2Row,#panel .gearMissing').count(),0,label+' no duplicate missing-items checklist');
+                assert.equal(await page.locator('#panel .compactGearSummary').count(),1,label+' actual equipment management remains');
+                assert.ok(await page.locator('#panel .compactGearCard').count()>0,label+' gear slots remain available');
+                assert.ok(await page.locator('#panel .gearKitNotice').isVisible(),label+' short notice instead of checklist');
+                assert.equal(await page.locator('#panel [data-action^="openModeShop("]').count(),0,label+' no purchase shortcuts');
+                assert.ok(await page.evaluate(label=>s.feederMode===false&&s.spinMode===(label==='Вудочка')&&modeRequest===null,label),label+' incomplete kit must not change active mode');
+                checked.push(section+' '+label+' '+size.width);
+                continue;
+              }
               const card=page.locator('#panel .modeSetup.kitV2');
               assert.equal(await card.count(),1,section+' '+label+' must render redesigned missing-kit card: '+(await page.locator('#panel').innerText()).slice(0,800));
               const rows=card.locator('.kitV2Row');
@@ -412,8 +422,7 @@ const path=require('node:path');
               assert.equal(await rows.locator('.kitV2Icon svg').count(),await rows.count(),label+' every row has icon');
               assert.equal(await rows.locator('.kitV2Label').count(),await rows.count());
               assert.equal(await rows.locator('.kitV2Buy,.kitV2Status').count(),await rows.count());
-              if(section==='menu')assert.equal(await rows.locator('.kitV2Buy').count(),await rows.count());
-              else assert.equal(await rows.locator('.kitV2Status').count(),await rows.count());
+              assert.equal(await rows.locator('.kitV2Buy').count(),await rows.count());
               const expected=await tab.innerText();
               const missing=expected.match(/Не вистачає:\s*(\d+)/);
               assert.ok(missing,label+' missing count on tab');
@@ -448,7 +457,7 @@ const path=require('node:path');
         assert.equal(checked.length,12);
         await page.evaluate(raw=>{if(modal)closePanel();Object.assign(s,JSON.parse(raw));modeRequest=null;render();save()},snapshot);
         await page.setViewportSize({width:360,height:640});
-        console.log('PASS 12 real missing-kit cards: '+checked.join(', '));
+        console.log('PASS 6 fishing-menu purchase cards and 6 equipment views without duplicate checklist: '+checked.join(', '));
       }
     }
     if(await page.evaluate(()=>[...document.styleSheets].some(s=>{try{return [...s.cssRules].some(r=>r.selectorText?.includes('#app.menuOpen > :is(#top'))}catch(e){return false}}))){
