@@ -20,6 +20,7 @@ const fs=require('node:fs');
  try{
   const page=await browser.newPage({viewport:{width:393,height:852},isMobile:true,hasTouch:true});
   page.on('pageerror',e=>errors.push(e.message));
+  page.on('console',m=>{if(m.text().startsWith('CATALOG_PROGRESS'))console.log(m.text())});
   await page.goto('file:///tmp/live-game.html',{waitUntil:'load',timeout:90000});
   await page.waitForFunction(()=>typeof autoSaveReady!=='undefined'&&autoSaveReady);
   const result=await page.evaluate(async()=>{
@@ -27,10 +28,16 @@ const fs=require('node:fs');
    const panel=$('panel');
    const canvas=document.createElement('canvas');canvas.width=240;canvas.height=180;
    const ctx=canvas.getContext('2d',{willReadFrequently:true});
+   async function decode(im){
+    im.loading='eager';
+    let timer;
+    try{await Promise.race([im.decode(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Image decode timeout: '+(im.getAttribute('src')||'').slice(0,60))),5000)})]);}
+    finally{clearTimeout(timer)}
+   }
    async function pixels(input){
     const im=typeof input==='string'?new Image():input;
     if(typeof input==='string')im.src=input;
-    await im.decode();
+    await decode(im);
     ctx.clearRect(0,0,240,180);ctx.drawImage(im,0,0,240,180);
     return ctx.getImageData(0,0,240,180).data;
    }
@@ -46,7 +53,9 @@ const fs=require('node:fs');
     known.push({id:f.id,pixels:await pixels(thumbSrc)});
     s.records[f.id]=1;
    }
+   console.log('CATALOG_PROGRESS reference thumbnails '+known.length);
    showPanel('ency');setAlbum(0,0);
+   for(const im of panel.querySelectorAll('img'))im.loading='eager';
    const found=[];
    for(const el of panel.querySelectorAll('.fishCutout img')){
     const rgba=await pixels(el);
@@ -56,6 +65,7 @@ const fs=require('node:fs');
     found.push({id:k.id,w:el.naturalWidth,h:el.naturalHeight});
    }
    if(!found.length)throw Error('No encyclopedia fish rendered');
+   console.log('CATALOG_PROGRESS encyclopedia visible records '+found.length);
    const test=document.createElement('div');test.style.cssText='position:absolute;left:-10000px;top:0;width:320px;';panel.append(test);
    try{
     for(const f of fish){
@@ -70,9 +80,10 @@ const fs=require('node:fs');
      test.innerHTML=fishArt(f);
      const art=test.querySelector('.fishphoto img');
      if(!art||art.getAttribute('src')!==fishSrc(f.id))throw Error('Full artwork source mismatch '+f.id);
-     await art.decode();
+     await decode(art);
      if(art.naturalWidth!==1280||art.naturalHeight!==960||!transparent(art))throw Error('Full artwork dimensions/background '+f.id);
      artResults.push(f.id);
+     if(artResults.length%10===0||artResults.length===fish.length)console.log('CATALOG_PROGRESS row and artwork '+artResults.length+'/'+fish.length);
     }
    }finally{test.remove()}
    return {catalog:fish.length,encyclopedia:found,rows:rowResults.length,fullArtwork:artResults.length,source:fishSrc.toString().slice(0,1200),thumbSource:thumbnail.toString().slice(0,1200)};
