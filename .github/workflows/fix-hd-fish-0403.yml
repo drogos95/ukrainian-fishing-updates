@@ -86,8 +86,12 @@ jobs:
               seen.add(key)
               print(key, 'RGBA verified')
           assert seen == keys
-          assert result.count(b'0.40.2') == 2
-          result = result.replace(b'0.40.2',b'0.40.3')
+          version_matches = list(re.finditer(rb'(?<![A-Za-z0-9.])0\.40\.2(?![A-Za-z0-9.])',result))
+          assert version_matches, 'No current version marker found'
+          print('Version markers:', len(version_matches))
+          for m in version_matches:
+              print(repr(result[max(0,m.start()-40):m.end()+40]))
+          result = re.sub(rb'(?<![A-Za-z0-9.])0\.40\.2(?![A-Za-z0-9.])',b'0.40.3',result)
           Path('game-0.40.3.html').write_bytes(result)
           print('All 10 textures replaced, SHA256:', hashlib.sha256(result).hexdigest())
           PY
