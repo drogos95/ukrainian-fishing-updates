@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['fish-hd-0.40.24.json']
+    paths: ['fish-hd-0.40.24.json', '.github/workflows/publish-fish-0424.yml']
 permissions:
   contents: write
 concurrency:
@@ -70,7 +70,7 @@ jobs:
               assert obj['w']==1280 and obj['h']==960
               s=s[:start]+json.dumps(obj,ensure_ascii=False,separators=(',',':'))+s[start+n:]
               print(k,a['name'],'HD RGBA verified')
-          s,n=re.subn(r'(?<![A-Za-z0-9.])0\.40\.22(?![A-Za-z0-9.])','0.40.24',s)
+          s,n=re.subn(r'(?<![A-Za-z0-9.])0\.40\.23(?![A-Za-z0-9.])','0.40.24',s)
           assert n>0
           Path('game-0.40.24.html').write_bytes(s.encode())
           for i,j in enumerate(re.findall(r'<script\b[^>]*>([\s\S]*?)</script\s*>',s,re.I)):
