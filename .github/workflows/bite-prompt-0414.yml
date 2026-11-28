@@ -1,0 +1,245 @@
+name: Align bite message with transparent upper HUD 0.40.14
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/bite-prompt-0414.yml']
+permissions:
+  contents: write
+concurrency:
+  group: publish-html
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Align bite message with transparent upper HUD
+        run: |
+          python - <<'PY'
+          import base64,hashlib,json,re,subprocess,tempfile,io
+          from pathlib import Path
+          envelope=json.loads(Path('update.json').read_text())
+          payload=base64.b64decode(envelope['payload'],validate=True)
+          m=json.loads(payload)
+          assert m['version']=='0.40.13'
+          public=re.search(r"public\s*=\s*base64.b64decode\('([^']+)'",Path('.github/workflows/fix-hd-fish-0403.yml').read_text()).group(1)
+          with tempfile.TemporaryDirectory() as d:
+              p=Path(d)
+              (p/'pub').write_bytes(base64.b64decode(public,validate=True))
+              (p/'payload').write_bytes(payload)
+              (p/'sig').write_bytes(base64.b64decode(envelope['signature'],validate=True))
+              subprocess.run(['openssl','dgst','-sha256','-verify',str(p/'pub'),'-keyform','DER','-signature',str(p/'sig'),str(p/'payload')],check=True)
+          raw=Path('game-0.40.13.html').read_bytes()
+          assert hashlib.sha256(raw).hexdigest()==m['sha256']
+          s=raw.decode()
+          def edit(old,new):
+              global s
+              assert s.count(old)==1,(old[:120],s.count(old))
+              s=s.replace(old,new,1)
+          # Reuse the exact computed visual style of the upper keepnet panel.
+          edit('left:12%;right:12%;top:43%;transform:translateY(-50%);padding:8px 12px;border:1px solid #bed39c88;border-radius:12px;text-align:center;color:#f5f4dd;background:#102b20c9;font-size:clamp(14px,4.2vw,19px);','left:12%;right:12%;top:27%;transform:none;padding:6px 10px;border:1px solid #d8e5dc26;border-radius:12px;text-align:center;color:#f5f4dd;background:#253c3750;font-size:clamp(13px,3.8vw,17px);')
+          edit("function syncBiteHUD(){","""let biteLayoutPending=false;
+          function layoutBitePrompt(){
+            biteLayoutPending=false;
+            const p=$('bitePrompt');if(p.hidden)return;
+            const app=$('app').getBoundingClientRect(),hud=$('top').getBoundingClientRect();
+            let ref=$('quickKeepnet');
+            // If the clickable element is transparent, use its actual visible panel.
+            while(ref&&ref!==$('app')){
+              const c=getComputedStyle(ref);
+              if(c.backgroundImage!=='none'||!['transparent','rgba(0, 0, 0, 0)'].includes(c.backgroundColor))break;
+              ref=ref.parentElement;
+            }
+            if(!ref||ref===$('app'))ref=$('quickKeepnet');
+            if(ref){
+              const c=getComputedStyle(ref);
+              for(const k of ['backgroundColor','backgroundImage','borderTopColor','borderRightColor','borderBottomColor','borderLeftColor','borderRadius','boxShadow','backdropFilter','webkitBackdropFilter'])if(c[k]!==undefined)p.style[k]=c[k];
+            }
+            const keep=$('quickKeepnet').getBoundingClientRect();
+            const hudBottom=Math.max(hud.bottom,keep.bottom)-app.top;
+            const meter=document.querySelector('.sideMeters');
+            const m=meter?.getBoundingClientRect();
+            const top=Math.max(8,hudBottom+10);
+            p.style.top=top+'px';p.style.left='12%';p.style.right='12%';
+            // On very short or narrow displays use the free column to the right
+            // of the meters rather than allowing a visual collision.
+            if(m&&m.width&&m.height&&app.top+top+p.offsetHeight+8>m.top){
+              p.style.left=Math.max(app.width*.12,m.right-app.left+9)+'px';p.style.right='4%';
+            }
+          }
+          function scheduleBiteLayout(){
+            if(biteLayoutPending)return;
+            biteLayoutPending=true;requestAnimationFrame(layoutBitePrompt);
+          }
+          window.addEventListener('resize',scheduleBiteLayout);
+          window.visualViewport?.addEventListener('resize',scheduleBiteLayout);
+          function syncBiteHUD(){""")
+          edit("prompt.hidden=!text;\n", "prompt.hidden=!text;if(text)scheduleBiteLayout();\n")
+          s,n=re.subn(r'(?<![A-Za-z0-9.])0\.40\.13(?![A-Za-z0-9.])','0.40.14',s)
+          assert n>0
+          Path('game-0.40.14.html').write_bytes(s.encode())
+          for i,j in enumerate(re.findall(r'<script\b[^>]*>([\s\S]*?)</script\s*>',s,re.I)):
+              p=Path('/tmp/fish-script-'+str(i)+'.js');p.write_text(j);subprocess.run(['node','--check',str(p)],check=True)
+          print('Bite prompt lifted and restyled using upper HUD; gameplay unchanged')
+          PY
+      - name: Install browser test harness
+        run: npm install --prefix /tmp/fish-tests playwright
+      - name: Regression tests on mobile viewport
+        run: |
+          cat > /tmp/fish-tests/full.cjs <<'JS'
+          const {chromium}=require('playwright');
+          const assert=require('node:assert/strict');
+          const {execFileSync}=require('node:child_process');
+          const {pathToFileURL}=require('node:url');
+          const path=require('node:path');
+          (async()=>{
+            const browser=await chromium.launch({executablePath:execFileSync('which',['google-chrome']).toString().trim(),headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
+            try {
+              const page=await browser.newPage({viewport:{width:393,height:852},hasTouch:true,isMobile:true,deviceScaleFactor:1});
+              const errors=[];page.on('pageerror',e=>errors.push(e.message));
+              await page.goto(pathToFileURL(path.resolve('game-0.40.14.html')).href,{waitUntil:'load',timeout:90000});
+              await page.waitForFunction(()=>typeof autoSaveReady!=='undefined'&&autoSaveReady,undefined,{timeout:20000});
+              const report=await page.evaluate(async()=>{
+                const ok=(v,msg)=>{if(!v)throw Error(msg)};
+                const result={locations:0,floatCasts:0,spinCasts:0,feederCasts:0,menus:0,weightChecks:0,fishSpecies:fish.length,cacheMs:null};
+                s.started=true;$('intro').style.display='none';if(modal)closePanel();
+                s.xp=xpThreshold(100);s.money=10000000;s.bait=Object.fromEntries(baits.map(([n])=>[n,1000]));
+                for(const k of Object.keys(gear)){s.owned[k]=gear[k].map((_,i)=>i);s.items[k]=0;s.wear[k]=100;s.condition[k]={}}
+                s.spinOwned=spinRods.map((_,i)=>i);s.spinWear=spinRods.map(()=>100);s.spinKit={reel:1,line:1};s.lureStock=spinLures.map(()=>100);
+                s.feederOwned=feederRods.map((_,i)=>i);s.feederWear=feederRods.map(()=>100);s.basketOwned=baskets.map((_,i)=>i);s.feederKit={reel:1,line:1,hook:1};s.groundbait=feeds.map(()=>1000);
+                s.feederMode=false;s.spinMode=false;render();
+                const findPoint=(maxDistance=Infinity)=>{
+                  for(let yy=.86;yy>.10;yy-=.03)for(let xx=.15;xx<.86;xx+=.045)if(waterAt(xx,yy)&&castDistance(xx,yy)<=maxDistance)return [xx,yy];
+                  throw Error('No cast point at location '+s.loc);
+                };
+                const tap=pt=>{const r=$('scene').getBoundingClientRect();$('scene').dispatchEvent(new PointerEvent('pointerdown',{clientX:r.left+pt[0]*r.width,clientY:r.top+pt[1]*r.height,isPrimary:true,pointerId:1,bubbles:true,cancelable:true}))};
+                for(let i=0;i<locs.length;i++){
+                  if(phase!=='idle')idle('');if(modal)closePanel();s.spinMode=s.feederMode=false;travel(i);ok(s.loc===i,'Travel '+i);result.locations++;
+                  const pt=findPoint(),h=bottomAt(...pt);ok(Number.isFinite(h.depth)&&h.depth>0,'Depth '+i);populationSchools();
+                  for(const [n] of baits){s.selected=n;const w=floatWeights(h,s.depth);ok(Number.isFinite(w.quality)&&w.pool.every(v=>Number.isFinite(v[1])&&v[1]>=0),'Float weights '+i+' '+n);result.weightChecks++}
+                  const bait=baits.find(([n])=>{s.selected=n;return currentBaitPool().length>0});ok(bait,'No local bait '+i);s.selected=bait[0];
+                  let stock=s.bait[s.selected];tap(pt);ok(phase==='wait','Float cast '+i+' '+notice);ok(s.bait[s.selected]===stock-1,'Bait debit '+i);result.floatCasts++;idle('');
+                  s.spinMode=true;s.spinRod=5;
+                  const l=spinLures.findIndex((_,j)=>lureFits(j)&&lurePools[parentWater(s.loc)][j].length);
+                  if(l>=0){s.lureIndex=l;render();tap(pt);ok(phase==='spin','Spin cast '+i+' '+notice);hold=true;spinMotion.remaining=.01;spinTick(performance.now()+100);ok(['idle','bite'].includes(phase),'Spin completion '+i);result.spinCasts++;idle('')}
+                  s.spinMode=false;s.feederMode=true;s.feederRod=0;s.basket=baskets.findIndex((_,j)=>basketFits(j,0));s.feedMix=0;render();
+                  const fp=findPoint(14+feederRods[s.feederRod][2]*.38);const g=s.groundbait[s.feedMix],b=s.bait[s.selected];tap(fp);ok(phase==='wait','Feeder cast '+i+' '+notice);ok(s.bait[s.selected]===b-1&&s.groundbait[s.feedMix]===g-baskets[s.basket][2],'Feeder debit '+i);result.feederCasts++;idle('');s.feederMode=false;render();
+                }
+                s.spinMode=s.feederMode=false;travel(0);
+                for(const name of ['menu','loc','shop','gear','settings','records','orders','achievements','medals','avatars','ency','faq','saves','quicknet','feedQuick','waterTools']){
+                  showPanel(name);ok(modal===name&&$('panel').textContent.trim().length>0,'Panel '+name);result.menus++;closePanel();
+                }
+                for(const group of ['float','spin','feeder','common']){
+                  showPanel('shop');shopSetGroup(group);
+                  for(const [k] of shopGroups[group]){tab(k);ok($('panel').textContent.trim().length>0,'Shop '+group+' '+k);result.menus++}
+                  closePanel();
+                }
+                showPanel('shop');let n=baits.findIndex(q=>q[0]!=='Хробак');let name=baits[n][0],cash=s.money,stock=s.bait[name],price=shopPrice(baits[n][1]*10);buyBait(n);ok(s.money===cash-price&&s.bait[name]===stock+10,'Bait purchase');closePanel();
+                let worms=s.bait['Хробак'];dig();ok(s.bait['Хробак']===worms+5,'Digging');
+                const oldMoney=s.money,oldXP=s.xp,oldLoc=s.loc;save();await autoSaveWrite;
+                const parsed=parseImportedSave(JSON.stringify(s));ok(parsed.money===oldMoney&&parsed.xp===oldXP&&parsed.loc===oldLoc,'Save roundtrip');
+                let malformed=false;try{parseImportedSave('<html>bad</html>')}catch(_){malformed=true}ok(malformed,'Bad import rejection');
+                const pt=findPoint();x=pt[0];y=pt[1];fightPathCache=[];const t0=performance.now();prepareFightMotion();const first=JSON.stringify(fightMotion.to),cold=performance.now()-t0;
+                const t1=performance.now();for(let i=0;i<100;i++){prepareFightMotion();ok(JSON.stringify(fightMotion.to)===first,'Cached route differs')}const warm=(performance.now()-t1)/100;result.cacheMs={cold,warm};
+                fightMotion=null;render();
+                for(const g of ['auto','eco','high']){s.graphics=g;WaterFX.invalidate();render()}s.graphics='auto';
+                save();await autoSaveWrite;
+                s.minutes=720;result.rosMasks=[];
+                for(const i of [0,5,6,7]){travel(i);await WaterFX.whenReady();WaterFX.draw(.04);const d=WaterFX.debug();ok(d.leafActive&&!d.leafFailed&&d.leafPixels>0&&d.leafBands>0,'Ros leaves '+i+' '+JSON.stringify(d));result.rosMasks.push({i,pixels:d.leafPixels,bands:d.leafBands});}
+                travel(1);await WaterFX.whenReady();WaterFX.draw(.04);ok(!WaterFX.debug().leafActive,'Leaves leaked to another water');travel(0);await WaterFX.whenReady();save();await autoSaveWrite;
+                const samples=WaterFX.currentSample(10),later=WaterFX.currentSample(11);for(let i=0;i<samples.length;i++){const a=samples[i],b=later[i],delta=((b.x-a.x)%a.span+a.span)%a.span;ok(a.velocity>0&&Math.abs(delta-a.velocity)<.0001,'Current direction '+i);ok(a.velocity<=12.1*WaterFX.debug().ratio,'Current speed '+i)}result.directionChecks=samples.length;
+                return result;
+              });
+              console.log('FULL_REGRESSION',JSON.stringify(report));
+              assert.equal(report.directionChecks,26);assert.equal(report.rosMasks.length,4);assert.equal(report.locations,20);assert.equal(report.floatCasts,20);assert.equal(report.feederCasts,20);assert.ok(report.spinCasts>=1);assert.ok(report.menus>=16);
+              await page.evaluate(()=>{goHome();s.minutes=720;WaterFX.invalidate()});await page.waitForTimeout(250);
+              const t0=await page.evaluate(()=>WaterFX.debug().animationTime);
+              await page.waitForTimeout(450);assert.ok(await page.evaluate(t=>WaterFX.debug().animationTime>t+.1,t0),'Home animation advances');
+              assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('#homegrid [data-home]')].map(b=>b.dataset.home)),['loc','shop','gear','records','settings','saves']);
+              assert.equal(await page.locator('#homeExit').count(),0);
+              await page.evaluate(()=>{window.testConfirm=openGameConfirm('Тест');});
+              assert.equal(await page.locator('#gameConfirmCancel').isVisible(),true);await page.locator('#gameConfirmCancel').click();
+              await page.evaluate(()=>{$('intro').style.display='none';showPanel('menu')});
+              assert.equal(await page.locator('[data-action="requestGameExit()"]').count(),0);
+              assert.ok(await page.evaluate(()=>!Object.prototype.hasOwnProperty.call(actions,'requestGameExit')));
+              await page.evaluate(()=>{closePanel();goHome();save()});
+              console.log('PASS animated home, menu order, exit controls absent, ordinary confirmation and save');
+              await page.evaluate(()=>{$('intro').style.display='none';if(modal)closePanel();s.spinMode=s.feederMode=false;travel(0);render()});
+              async function forceBite(mode){
+                await page.evaluate(mode=>{
+                  if(phase!=='idle')idle('');s.spinMode=mode==='spin';s.feederMode=mode==='feeder';render();
+                  const f=fish.find(f=>f.permit!=='trash'&&Number.isFinite(f.avg)&&f.avg>0);
+                  target=f;weight=Math.min(.15,f.avg);x=.5;y=.60;castHabitat=bottomAt(x,y);phase='bite';biteAt=performance.now();syncBiteHUD();deferFishingRig();
+                },mode);
+                await page.waitForTimeout(70);
+                assert.ok(await page.locator('#reel').isVisible(),'Reel visible while biting '+mode);
+                assert.equal(await page.locator('#msg').evaluate(el=>getComputedStyle(el).pointerEvents),'none');
+                assert.equal(await page.locator('#bitePrompt').evaluate(el=>getComputedStyle(el).pointerEvents),'none');
+              }
+              for(const mode of ['float','spin','feeder']){
+                await forceBite(mode);
+                const r=await page.locator('#reel').boundingBox();assert.ok(r&&r.width>0&&r.height>0);
+                assert.ok(await page.evaluate(([x,y])=>!!document.elementFromPoint(x,y)?.closest('#reel'),[r.x+r.width/2,r.y+r.height/2]),'Reel not covered '+mode);
+                await page.mouse.move(r.x+r.width/2,r.y+r.height/2);await page.mouse.down();
+                assert.ok(await page.evaluate(()=>phase==='fight'&&hold),'First reel press hooks and holds '+mode);
+                await page.mouse.up();assert.ok(await page.evaluate(()=>!hold));
+                await page.evaluate(()=>idle(''));
+              }
+              await forceBite('float');
+              await page.touchscreen.tap(190,350);assert.ok(await page.evaluate(()=>phase==='fight'),'Real touch on water hooks');
+              await page.evaluate(()=>idle(''));console.log('PASS three modes: visible reel, unblocked hit testing, first press hooks and holds, touch on water');
+              for(const viewport of [{width:393,height:852},{width:360,height:640},{width:320,height:568},{width:430,height:932}]){
+                await page.setViewportSize(viewport);await forceBite('float');
+                await page.evaluate(()=>hook());await page.waitForTimeout(100);
+                const layout=await page.evaluate(()=>{
+                  const p=$('bitePrompt'),a=p.getBoundingClientRect(),m=document.querySelector('.sideMeters').getBoundingClientRect(),top=$('top').getBoundingClientRect();
+                  const overlap=Math.max(0,Math.min(a.right,m.right)-Math.max(a.left,m.left))*Math.max(0,Math.min(a.bottom,m.bottom)-Math.max(a.top,m.top));
+                  let ref=$('quickKeepnet');while(ref&&ref!==$('app')){const c=getComputedStyle(ref);if(c.backgroundImage!=='none'||!['transparent','rgba(0, 0, 0, 0)'].includes(c.backgroundColor))break;ref=ref.parentElement;}if(!ref||ref===$('app'))ref=$('quickKeepnet');
+                  return {overlap,top:a.top,bottom:a.bottom,hudBottom:top.bottom,background:getComputedStyle(p).backgroundColor,reference:getComputedStyle(ref).backgroundColor};
+                });
+                assert.equal(layout.overlap,0,JSON.stringify({viewport,layout}));assert.equal(layout.background,layout.reference);assert.ok(layout.bottom<=viewport.height,JSON.stringify(layout));
+                await page.evaluate(()=>idle(''));
+              }
+              console.log('PASS message placement and matched HUD transparency across four mobile viewports');
+              await page.reload({waitUntil:'load'});await page.waitForFunction(()=>autoSaveReady);assert.ok(await page.evaluate(()=>s.money>1000000&&s.xp===xpThreshold(100)));
+              await page.waitForTimeout(300);assert.deepEqual(errors,[]);
+              console.log('PASS save reload, no uncaught browser errors');
+            } finally {await browser.close()}
+          })().catch(e=>{console.error(e);process.exit(1)});
+          JS
+          node /tmp/fish-tests/full.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fishing-0.40.14-regression-tested
+          path: game-0.40.14.html
+      - name: Sign and publish only after successful checks
+        env:
+          FISH_SIGNING_KEY: ${{ secrets.FISH_SIGNING_KEY }}
+        run: |
+          python - <<'PY'
+          import base64,hashlib,json,os,re,subprocess,tempfile
+          from pathlib import Path
+          public=base64.b64decode(re.search(r"public\s*=\s*base64.b64decode\('([^']+)'",Path('.github/workflows/fix-hd-fish-0403.yml').read_text()).group(1),validate=True)
+          key=os.environ['FISH_SIGNING_KEY'].strip()
+          assert key
+          previous=json.loads(base64.b64decode(json.loads(Path('update.json').read_text())['payload']))
+          assert previous['version']=='0.40.13'
+          data=Path('game-0.40.14.html').read_bytes()
+          target=dict(previous,version='0.40.14',url=previous['url'].replace('0.40.13','0.40.14'),sha256=hashlib.sha256(data).hexdigest(),notes='Повідомлення клювання та витягування піднято вище шкал; прозорість і стиль відповідають верхнім панелям. Механіка без змін.')
+          raw=json.dumps(target,ensure_ascii=False,separators=(',',':')).encode()
+          with tempfile.TemporaryDirectory() as d:
+              p=Path(d)
+              (p/'key.pem').write_text(key+'\n');(p/'key.pem').chmod(0o600)
+              (p/'pub.der').write_bytes(public);(p/'payload').write_bytes(raw)
+              subprocess.run(['openssl','dgst','-sha256','-sign',str(p/'key.pem'),'-out',str(p/'sig'),str(p/'payload')],check=True)
+              subprocess.run(['openssl','dgst','-sha256','-verify',str(p/'pub.der'),'-keyform','DER','-signature',str(p/'sig'),str(p/'payload')],check=True)
+              sig=(p/'sig').read_bytes()
+          Path('update.json').write_text(json.dumps({'payload':base64.b64encode(raw).decode(),'signature':base64.b64encode(sig).decode()},indent=2)+'\n')
+          subprocess.run(['git','config','user.name','github-actions[bot]'],check=True)
+          subprocess.run(['git','config','user.email','41898282+github-actions[bot]@users.noreply.github.com'],check=True)
+          subprocess.run(['git','add','game-0.40.14.html','update.json'],check=True)
+          subprocess.run(['git','commit','-m','Publish tested signed 0.40.14 Ros animation update'],check=True)
+          subprocess.run(['git','push','origin','HEAD:main'],check=True)
+          PY
