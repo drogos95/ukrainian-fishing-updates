@@ -1,0 +1,264 @@
+name: iPhone PWA beta
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-pwa.yml']
+permissions:
+  contents: read
+concurrency:
+  group: fishing-pwa-pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Build shared signed game PWA
+        run: |
+          mkdir -p site/bootstrap
+          cat > site/index.html <<'EOF'
+          <!doctype html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#142f22"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><link rel="manifest" href="./manifest.webmanifest"><link rel="apple-touch-icon" href="./icon-180.png"><title>Українська риболовля</title><style>html,body{margin:0;min-height:100%;background:#10291e;color:#eee9d5;font:16px system-ui}body{display:grid;place-items:center;min-height:100dvh;text-align:center}main{max-width:340px;padding:24px}img{width:96px;border-radius:22px}button{font:inherit;padding:12px 22px;border:0;border-radius:12px;background:#b5ce8c;color:#182b1c}small{display:block;margin-top:14px;opacity:.75}</style><script src="./pwa.js" defer></script></head><body><main><img src="./icon-180.png" alt=""><h1>Українська риболовля</h1><p id="bootStatus" role="status">Завантаження гри…</p><button id="bootRetry" hidden>Повторити</button><small>Penguin Games · iPhone beta</small></main></body></html>
+          EOF
+          cat > site/manifest.webmanifest <<'EOF'
+          {
+            "id": "./",
+            "name": "Українська риболовля",
+            "short_name": "Риболовля",
+            "lang": "uk",
+            "start_url": "./",
+            "scope": "./",
+            "display": "standalone",
+            "orientation": "portrait",
+            "theme_color": "#142f22",
+            "background_color": "#10291e",
+            "icons": [
+              {
+                "src": "./icon-192.png",
+                "sizes": "192x192",
+                "type": "image/png",
+                "purpose": "any"
+              },
+              {
+                "src": "./icon-512.png",
+                "sizes": "512x512",
+                "type": "image/png",
+                "purpose": "any"
+              }
+            ]
+          }
+          EOF
+          cat > site/sw.js <<'EOF'
+          const SHELL='ua-fishing-pwa-shell-v1', GAME='ua-fishing-pwa-game-v1';
+          const root=new URL('./',self.location.href), url=p=>new URL(p,root).href;
+          const assets=['./','index.html','pwa.js','manifest.webmanifest','icon-180.png','icon-192.png','icon-512.png'];
+          self.addEventListener('install',e=>e.waitUntil((async()=>{const c=await caches.open(SHELL);await c.addAll(assets.map(url));await self.skipWaiting()})()));
+          self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));
+          self.addEventListener('fetch',e=>{
+           const u=new URL(e.request.url);if(e.request.method!=='GET'||u.origin!==root.origin)return;
+           if(u.pathname===new URL('play.html',root).pathname){e.respondWith((async()=>await (await caches.open(GAME)).match(url('play.html'))||Response.redirect(url('./'),302))());return}
+           if(assets.some(a=>new URL(a,root).pathname===u.pathname)){
+             e.respondWith((async()=>{const c=await caches.open(SHELL);return await c.match(url(u.pathname===root.pathname?'./':u.pathname.split('/').pop()))||fetch(e.request)})());
+           }
+          });
+          EOF
+          cat > site/pwa.js <<'EOF'
+          (()=>{
+          'use strict';
+          const ROOT=new URL('./',location.href), GAME='ua-fishing-pwa-game-v1', PLAY=new URL('play.html',ROOT).href;
+          const CHANNEL='https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/main/';
+          const PUBLIC='MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAmsUp5nZotqQKDpIFv+qRV2rIf/eVw/hPowQROFM9EyU8ZD9qsFGwNzyCkBb8eVbRJWcEliUz4r8D6qFCrRy181BrVaHfAll/c8IWKV+ltme0rMpoxZnLio+Qm400LG9cc8QPlD+lday3u9Vlw30/pXbpcrDK5fpOzrihwaLGiqy867LMZoadBUv5ibDiKIlQTI2Pa1Yy+FJuehozHpFYhW6onHLkJ2IEf6bSco6hyosh3uzk6zFVMz7Lv7bH1UhbbLibluSD5jXHjkIYVamVlJCUe5qV4IBsWKrT97x4uKjDbFABuEycSEhBL1v1z7vJXnnPxWC7nAUO0BFa/xX/crrUyKsRmNO9VobP6dA6ClGsLWJTDSrXwg1/DC0s7P6XhKc3KPMHM/PoSiZgA92BVyvjVClLVrcTNQfQJaf7nmrgLsyy8zdCfaar7SU1sgbP9+o3eO+jQVaXDunzx+KIHw7B0TUIF40nUKEShMe+k59H1VcYKSVy8UoYz8JHb9ajAgMBAAE=';
+          const $p=id=>document.getElementById(id);
+          let keyPromise,busy=false,available=null,installed=null;
+          const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+          const versionRE=/^\d+\.\d+\.\d+$/;
+          function newer(a,b){const x=a.split('.').map(Number),y=b.split('.').map(Number);for(let i=0;i<3;i++)if(x[i]!==y[i])return x[i]>y[i];return false}
+          async function checkedFetch(url,timeout=30000){const c=new AbortController(),timer=setTimeout(()=>c.abort(),timeout);try{const r=await fetch(url,{cache:'no-store',signal:c.signal});if(!r.ok)throw Error('HTTP '+r.status);return r}finally{clearTimeout(timer)}}
+          async function verifyEnvelope(envelope){
+           const raw=bytes(envelope.payload),sig=bytes(envelope.signature);
+           keyPromise??=crypto.subtle.importKey('spki',bytes(PUBLIC),{name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['verify']);
+           if(!await crypto.subtle.verify('RSASSA-PKCS1-v1_5',await keyPromise,sig,raw))throw Error('Підпис оновлення недійсний');
+           const m=JSON.parse(new TextDecoder().decode(raw));
+           if(!versionRE.test(m.version)||! /^[a-f0-9]{64}$/.test(m.sha256)||m.url!==CHANNEL+'game-'+m.version+'.html'||Number(m.minShell||1)>6)throw Error('Несумісне оновлення');
+           return m;
+          }
+          async function manifest(local=false){const u=local?new URL('bootstrap/update.json',ROOT):new URL('update.json',CHANNEL);u.searchParams.set('_',Date.now());return verifyEnvelope(await (await checkedFetch(u)).json())}
+          async function current(){const r=await (await caches.open(GAME)).match(PLAY);const v=r?.headers.get('X-Fishing-Version');return v&&versionRE.test(v)?v:null}
+          async function download(m,local=false,progress=()=>{}){
+           const u=local?new URL('bootstrap/game-'+m.version+'.html',ROOT):new URL(m.url);u.searchParams.set('_',Date.now());
+           progress('Завантажуємо '+m.version+'…');
+           const c=new AbortController(),timer=setTimeout(()=>c.abort(),120000);
+           let data;try{const r=await fetch(u,{cache:'no-store',signal:c.signal});if(!r.ok)throw Error('HTTP '+r.status);data=await r.arrayBuffer()}finally{clearTimeout(timer)}
+           if(!data.byteLength||data.byteLength>50*1024*1024)throw Error('Некоректний розмір гри');
+           progress('Перевіряємо цифровий підпис і файл…');
+           const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),x=>x.toString(16).padStart(2,'0')).join('');
+           if(hash!==m.sha256)throw Error('Контрольна сума не збігається');
+           let html=new TextDecoder('utf-8',{fatal:true}).decode(data);
+           if(!html.includes('</head>')||!html.includes('id="homegrid"'))throw Error('Некоректний HTML');
+           html=html.replace('</head>','<meta name="apple-mobile-web-app-capable" content="yes"><meta name="theme-color" content="#142f22"><link rel="manifest" href="./manifest.webmanifest"><link rel="apple-touch-icon" href="./icon-180.png"><script src="./pwa.js" defer></script></head>');
+           return new Response(html,{headers:{'Content-Type':'text/html; charset=utf-8','X-Fishing-Version':m.version}});
+          }
+          async function commit(m,response){const old=await current();if(old&&!newer(m.version,old))return false;await (await caches.open(GAME)).put(PLAY,response);return true}
+          async function controller(){
+           if(!isSecureContext||!navigator.serviceWorker||!window.caches||!crypto.subtle)throw Error('Потрібен сучасний Safari та HTTPS');
+           await navigator.serviceWorker.register(new URL('sw.js',ROOT),{scope:ROOT.pathname});
+           if(navigator.serviceWorker.controller)return;
+           await new Promise((resolve,reject)=>{const end=()=>{if(navigator.serviceWorker.controller){clearTimeout(timer);navigator.serviceWorker.removeEventListener('controllerchange',end);resolve()}};const timer=setTimeout(()=>{navigator.serviceWorker.removeEventListener('controllerchange',end);reject(Error('Не вдалося активувати офлайн-режим'))},20000);navigator.serviceWorker.addEventListener('controllerchange',end);end()});
+          }
+          async function boot(){
+           const status=$p('bootStatus'),retry=$p('bootRetry');retry.hidden=true;
+           const progress=t=>status.textContent=t;
+           try{
+            await controller();let v=await current();
+            if(!v){
+             let m,response;
+             try{m=await manifest();response=await download(m,false,progress)}catch(e){m=await manifest(true);response=await download(m,true,progress)}
+             await commit(m,response);v=await current();
+            }
+            if(!v)throw Error('Гру не вдалося зберегти');
+            location.replace(PLAY);
+           }catch(e){progress('Не вдалося запустити гру: '+(e.message||'невідома помилка'));retry.hidden=false;retry.onclick=boot}
+          }
+          function installUI(){
+           const grid=$p('homegrid');if(!grid)return;
+           const btn=document.createElement('button');btn.type='button';btn.id='pwaUpdateBtn';
+           const title=document.createElement('span');title.className='homeBtnT';title.textContent='Оновлення';const sub=document.createElement('small');sub.textContent='Перевірити версію';btn.append(title,sub);grid.append(btn);
+           const style=document.createElement('style');style.textContent='#pwaUpdateBtn.available{border-color:#d9c58b!important;box-shadow:inset 0 0 0 1px #d9c58b88}#pwaUpdateBtn.available small{color:#e6d49b!important}#pwaUpdateBtn:disabled{opacity:.7}';document.head.append(style);
+           function refresh(){btn.classList.toggle('available',!!available);sub.textContent=available?'Доступна '+available.version:installed?'Версія '+installed:'Перевірити версію'}
+           const notify=async(msg,heading='Оновлення')=>{if(typeof gameNotice==='function')await gameNotice(msg,heading);else alert(msg)};
+           async function check(interactive=false){
+            if(busy||document.hidden)return;busy=true;btn.disabled=interactive;
+            try{
+             installed=await current();const m=await manifest();
+             available=installed&&newer(m.version,installed)?m:null;refresh();
+             if(interactive&&!available)await notify('Встановлено актуальну версію '+installed+'.');
+            }catch(e){if(interactive)await notify('Не вдалося перевірити оновлення. Збережена гра працює офлайн.')}
+            finally{busy=false;btn.disabled=false}
+           }
+           async function update(){
+            if(busy)return;
+            if(!available){await check(true);if(!available)return}
+            if(typeof openGameConfirm!=='function')return;
+            const m=available;busy=true;btn.disabled=true;
+            try{
+             if(!await openGameConfirm('Доступна версія '+m.version+'\n'+String(m.notes||'')+'\nПрогрес буде збережено.','Оновлення','Оновити','Пізніше'))return;
+             if(typeof autoSaveReady==='undefined'||!autoSaveReady||typeof save!=='function')throw Error('Збереження ще не готове');
+             if(typeof phase!=='undefined'&&phase!=='idle')throw Error('Спочатку заверши риболовлю');
+             if($p('intro')?.style.display==='none')throw Error('Повернися в головне меню');
+             const response=await download(m,false,t=>{sub.textContent=t});
+             save();const persisted=await autoSaveWrite;
+             if(!storage&&!persisted)throw Error('Не вдалося записати прогрес. Оновлення скасовано.');
+             await commit(m,response);location.replace(PLAY);
+            }catch(e){await notify(e.message||'Оновлення не встановлено. Стара версія збережена.','Помилка оновлення')}
+            finally{busy=false;btn.disabled=false;refresh()}
+           }
+           btn.addEventListener('click',update);
+           current().then(v=>{installed=v;refresh();check(false)});
+           setInterval(()=>check(false),90000);
+           document.addEventListener('visibilitychange',()=>{if(!document.hidden)check(false)});
+           window.addEventListener('online',()=>check(false));
+          }
+          if($p('bootStatus'))boot();else installUI();
+          })();
+          EOF
+          node --check site/sw.js
+          node --check site/pwa.js
+          pip install Pillow
+          python - <<'PY'
+          import base64,hashlib,json,io,subprocess,tempfile,re
+          from pathlib import Path
+          from PIL import Image
+          root=Path('site')
+          public=base64.b64decode('MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAmsUp5nZotqQKDpIFv+qRV2rIf/eVw/hPowQROFM9EyU8ZD9qsFGwNzyCkBb8eVbRJWcEliUz4r8D6qFCrRy181BrVaHfAll/c8IWKV+ltme0rMpoxZnLio+Qm400LG9cc8QPlD+lday3u9Vlw30/pXbpcrDK5fpOzrihwaLGiqy867LMZoadBUv5ibDiKIlQTI2Pa1Yy+FJuehozHpFYhW6onHLkJ2IEf6bSco6hyosh3uzk6zFVMz7Lv7bH1UhbbLibluSD5jXHjkIYVamVlJCUe5qV4IBsWKrT97x4uKjDbFABuEycSEhBL1v1z7vJXnnPxWC7nAUO0BFa/xX/crrUyKsRmNO9VobP6dA6ClGsLWJTDSrXwg1/DC0s7P6XhKc3KPMHM/PoSiZgA92BVyvjVClLVrcTNQfQJaf7nmrgLsyy8zdCfaar7SU1sgbP9+o3eO+jQVaXDunzx+KIHw7B0TUIF40nUKEShMe+k59H1VcYKSVy8UoYz8JHb9ajAgMBAAE=')
+          icon=Image.open(io.BytesIO(base64.b64decode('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'))).convert('RGBA')
+          for size in (180,192,512):
+              icon.resize((size,size),Image.Resampling.LANCZOS).save(root/f'icon-{size}.png')
+          envelope=Path('update.json').read_bytes()
+          e=json.loads(envelope);payload=base64.b64decode(e['payload']);m=json.loads(payload)
+          with tempfile.TemporaryDirectory() as d:
+              p=Path(d);(p/'pub').write_bytes(public);(p/'sig').write_bytes(base64.b64decode(e['signature']));(p/'payload').write_bytes(payload)
+              subprocess.run(['openssl','dgst','-sha256','-verify',str(p/'pub'),'-keyform','DER','-signature',str(p/'sig'),str(p/'payload')],check=True)
+          game=Path('game-'+m['version']+'.html').read_bytes()
+          assert hashlib.sha256(game).hexdigest()==m['sha256']
+          (root/'bootstrap'/'update.json').write_bytes(envelope)
+          (root/'bootstrap'/('game-'+m['version']+'.html')).write_bytes(game)
+          # Keep a signed older release for browser-only regression tests.
+          for sha in subprocess.check_output(['git','log','--format=%H','--','update.json'],text=True).splitlines():
+              try:
+                  data=subprocess.check_output(['git','show',sha+':update.json'],stderr=subprocess.DEVNULL)
+                  prev=json.loads(base64.b64decode(json.loads(data)['payload']))
+                  if prev['version']=='0.40.13':
+                      Path('/tmp/pwa-old.json').write_bytes(data);break
+              except Exception:pass
+          assert Path('/tmp/pwa-old.json').exists()
+          print('Verified bootstrap',m['version'],len(game))
+          PY
+      - name: Install browser test tools
+        run: |
+          npm install --prefix /tmp/fish-pwa-tests playwright
+          /tmp/fish-pwa-tests/node_modules/.bin/playwright install --with-deps webkit
+      - name: Test installation, offline play, signature rejection and update
+        run: |
+          cat > /tmp/fish-pwa-tests/test.cjs <<'JS'
+          const {chromium,webkit}=require('playwright'),assert=require('node:assert/strict'),fs=require('node:fs');
+          const {execFileSync}=require('node:child_process');
+          const latest=fs.readFileSync('site/bootstrap/update.json','utf8'),previous=fs.readFileSync('/tmp/pwa-old.json','utf8');
+          const parse=e=>JSON.parse(Buffer.from(JSON.parse(e).payload,'base64').toString());
+          const cors={'access-control-allow-origin':'*','content-type':'application/json'};
+          (async()=>{
+           for(const [name,type] of [['Chromium',chromium],['WebKit',webkit]]){
+            const options=name==='Chromium'?{executablePath:execFileSync('which',['google-chrome']).toString().trim(),args:['--no-sandbox','--disable-dev-shm-usage']}:{};
+            const browser=await type.launch(options);
+            try{
+             const c=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true});
+             let channel=previous,tamper=false;const errors=[];
+             await c.route('https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/main/**',async route=>{
+               const u=new URL(route.request().url());
+               if(u.pathname.endsWith('/update.json')){let data=channel;if(tamper){const e=JSON.parse(data);e.signature='AAAA';data=JSON.stringify(e)}return route.fulfill({body:data,headers:cors})}
+               const path=u.pathname.split('/').pop();if(!/^game-\d+\.\d+\.\d+\.html$/.test(path))return route.abort();
+               return route.fulfill({path,headers:{'access-control-allow-origin':'*','content-type':'text/html'}});
+             });
+             const p=await c.newPage();p.on('pageerror',e=>errors.push(e.message));
+             await p.goto('http://localhost:8765/',{waitUntil:'domcontentloaded'});
+             await p.waitForURL('**/play.html',{timeout:120000});await p.waitForFunction(()=>typeof autoSaveReady!=='undefined'&&autoSaveReady,undefined,{timeout:60000});
+             await p.locator('#pwaUpdateBtn').waitFor({state:'attached'});
+             assert.equal(await p.evaluate(async()=>{const c=await caches.open('ua-fishing-pwa-game-v1');return (await c.match(new URL('play.html',location.href))).headers.get('X-Fishing-Version')}),parse(previous).version);
+             await p.evaluate(()=>{s.money=12345;save()});
+             await c.setOffline(true);await p.reload({waitUntil:'domcontentloaded'});await p.waitForFunction(()=>typeof autoSaveReady!=='undefined'&&autoSaveReady);assert.equal(await p.evaluate(()=>s.money),12345);
+             await c.setOffline(false);channel=latest;tamper=true;
+             await p.locator('#pwaUpdateBtn').click();await p.locator('#gameConfirmOk').click();
+             assert.equal(await p.evaluate(async()=>{const c=await caches.open('ua-fishing-pwa-game-v1');return (await c.match(new URL('play.html',location.href))).headers.get('X-Fishing-Version')}),parse(previous).version);
+             tamper=false;await p.locator('#pwaUpdateBtn').click();await p.locator('#gameConfirmOk').click();
+             await p.waitForFunction(async(targetVersion)=>{const c=await caches.open('ua-fishing-pwa-game-v1');return (await c.match(new URL('play.html',location.href))).headers.get('X-Fishing-Version')===targetVersion},parse(latest).version,{timeout:120000});
+             await p.waitForLoadState('domcontentloaded');await p.waitForFunction(()=>typeof autoSaveReady!=='undefined'&&autoSaveReady);assert.equal(await p.evaluate(()=>s.money),12345);
+             assert.deepEqual(errors,[]);console.log('PASS',name,'signed install, offline, invalid signature rejection, update, progress preserved');
+            }finally{await browser.close()}
+           }
+          })().catch(e=>{console.error(e);process.exit(1)});
+          JS
+          python -m http.server 8765 --directory site >/tmp/pwa-http.log 2>&1 &
+          node /tmp/fish-pwa-tests/test.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fishing-pwa-tested
+          path: site
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@v5
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4
