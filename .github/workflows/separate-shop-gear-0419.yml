@@ -45,7 +45,13 @@ jobs:
           edit("+b('Магазин','openFeederShop()')+b('До комплекту',","+b('До комплекту',")
           edit("+'</div><div class=\"action tight\">'+b('Магазин вудилищ','openFloatShop()')+b('Магазин спінінгів','openSpinShop()')+'</div>'","+'</div>'")
           edit("'<div class=\"action tight\">'+b('Магазин годівниць','openBasketShop()')+'</div><h3 style=\"margin-top:16px\">","'<h3 style=\"margin-top:16px\">")
-          edit("+(s.money>=shopPrice(f.cost)?b('Купити +5 · '+fmt(shopPrice(f.cost)),","+(feederBasketFromWater&&s.money>=shopPrice(f.cost)?b('Купити +5 · '+fmt(shopPrice(f.cost)),")
+          a=s.index('function feederBasketPanel(){')
+          z=s.index('\n}',a)+2
+          part=s[a:z]
+          old=" +(s.money>=shopPrice(f.cost)?b('Купити +5 · '+fmt(shopPrice(f.cost)),".lstrip()
+          assert part.count(old)==1
+          part=part.replace(old,"+(feederBasketFromWater&&s.money>=shopPrice(f.cost)?b('Купити +5 · '+fmt(shopPrice(f.cost)),")
+          s=s[:a]+part+s[z:]
           edit("haveRod?'feederChoose(0)':'openFeederShop()'","haveRod?'feederChoose(0)':null")
           edit("haveBasket?'feederChoose(1)':'openBasketShop()'","haveBasket?'feederChoose(1)':null")
           edit("if(f)html+='<div class=\"action tight\">'+b('Фідерний магазин','openFeederShop()')+'</div>';","")
