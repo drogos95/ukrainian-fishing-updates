@@ -1,0 +1,174 @@
+name: Harden fishing controls and verify 0.40.5
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/fix-game-mechanics-0405.yml']
+permissions:
+  contents: write
+concurrency:
+  group: publish-html
+  cancel-in-progress: false
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply targeted stability changes
+        run: |
+          python - <<'PY'
+          import base64,hashlib,json,re,subprocess,tempfile
+          from pathlib import Path
+          envelope=json.loads(Path('update.json').read_text())
+          raw=base64.b64decode(envelope['payload'],validate=True)
+          current=json.loads(raw)
+          assert current['version']=='0.40.4',current['version']
+          public=re.search(r"public\s*=\s*base64.b64decode\('([^']+)'",Path('.github/workflows/fix-hd-fish-0403.yml').read_text()).group(1)
+          with tempfile.TemporaryDirectory() as d:
+              p=Path(d)
+              (p/'pub.der').write_bytes(base64.b64decode(public,validate=True))
+              (p/'payload').write_bytes(raw)
+              (p/'sig').write_bytes(base64.b64decode(envelope['signature'],validate=True))
+              subprocess.run(['openssl','dgst','-sha256','-verify',str(p/'pub.der'),'-keyform','DER','-signature',str(p/'sig'),str(p/'payload')],check=True)
+          raw=Path('game-0.40.4.html').read_bytes()
+          assert hashlib.sha256(raw).hexdigest()==current['sha256']
+          s=raw.decode('utf-8')
+          def edit(old,new):
+              global s
+              assert s.count(old)==1,(old[:150],s.count(old))
+              s=s.replace(old,new,1)
+          edit('let lastRigFrame=0,nextRigTick=0;function tick(now){','''let lastRigFrame=0,nextRigTick=0;
+          let lastFishingFault=0;
+          function recoverFishing(err){
+            const now=performance.now(),fault=phase;
+            if(now-lastFishingFault>2000||!lastFishingFault)console.warn('Fishing recovery',fault,err);
+            lastFishingFault=now;
+            hold=false;magnetHeld=false;liveSonarPointer=null;
+            if(phase==='magnet')try{magnetReset()}catch(_){}
+            if(phase==='bite')try{stopBiteVibration()}catch(_){}
+            phase='idle';fightMotion=null;spinMotion=null;feederCastAnim=null;target=null;weight=0;waterMode=null;pauseAt=0;
+            last=spinLast=reelLast=now;nextRigTick=0;lastRigLayoutKey='';
+            notice='Снасть відновлено. Закинь знову.';
+            try{render()}catch(_){const e=$('msg');if(e){e.textContent=notice;e.classList.remove('quiet')}const c=$('castCancel');if(c)c.hidden=false}
+            try{save()}catch(_){}
+          }
+          function tick(now){try{tickStep(now)}catch(err){try{recoverFishing(err)}finally{setTimeout(()=>requestAnimationFrame(tick),150)}}}
+          function tickStep(now){''')
+          edit("else if(phase==='wait'&&now>biteAt){","else if(phase==='wait'&&now>=castAt+48000){idle('Клювання немає. Спробуй іншу точку або наживку.');}else if(phase==='wait'&&now>biteAt){")
+          edit("function spinTick(now){let m=spinMotion;if(!m)return idle('Закинь приманку знову.');","function spinTick(now){let m=spinMotion;if(!m||!validLure()||!Number.isFinite(m.distance)||m.distance<=0||!Number.isFinite(m.remaining))return idle('Перевір приманку та закинь знову.');")
+          edit("else if(phase==='fight'){let dt=Math.min(.15,(now-last)/1000);","else if(phase==='fight'){if(!target||!fightMotion||!Number.isFinite(weight)||weight<=0||!Number.isFinite(fightMotion.remaining)||!Number.isFinite(tension)||!Number.isFinite(energy)){idle('Снасть відновлено. Закинь знову.');requestAnimationFrame(tick);return}let dt=clamp((now-last)/1000,0,.15);")
+          edit("s.bait[s.selected]--;target=null;weight=0;const firstPool=floatWeights(castHabitat,feederDepth()).pool;const likely=firstPool.reduce((best,v)=>!best||v[1]>best[1]?v:best,null);phase='wait';castAt=performance.now()+castDelay;biteAt=castAt+(likely?biteDelay(likely[0]):12000);","const firstPool=floatWeights(castHabitat,feederDepth()).pool;const likely=firstPool.reduce((best,v)=>!best||v[1]>best[1]?v:best,null);const delay=likely?biteDelay(likely[0]):12000;s.bait[s.selected]--;target=null;weight=0;phase='wait';castAt=performance.now()+castDelay;biteAt=castAt+(Number.isFinite(delay)?delay:12000);")
+          edit("$('scene').addEventListener('pointerdown',e=>{if(waterMode===-2","$('scene').addEventListener('pointerdown',e=>{if(e.isPrimary===false)return;try{if(waterMode===-2")
+          edit("LakeAudio.play('cast');render();save()});\n$('scene').addEventListener('pointermove'","LakeAudio.play('cast');render();save()}catch(err){recoverFishing(err)}});\n$('scene').addEventListener('pointermove'")
+          edit("if(phase!=='idle')return;let r=$('scene').getBoundingClientRect();x=clamp","if(phase!=='idle')return;let r=$('scene').getBoundingClientRect();if(!r.width||!r.height)return;x=clamp")
+          edit("function hook(){if(phase!=='bite'||!target)return;stopBiteVibration();LakeAudio.play('hook');phase='fight';tension=22;energy=100;slack=0;over=0;notice='Утримуй котушку';prepareFightMotion();render();hookAt=last=performance.now();bars()}","function hook(){if(phase!=='bite'||!target)return;stopBiteVibration();prepareFightMotion();phase='fight';hold=false;tension=22;energy=100;slack=0;over=0;notice='Утримуй котушку';hookAt=last=performance.now();LakeAudio.play('hook');render();bars()}")
+          edit("last=now;pauseAt=0}modal='';","hookAt+=d;last=spinLast=reelLast=now;if(fightMotion)fightMotion.last=now;nextRigTick=0;pauseAt=0}modal='';")
+          edit("function pauseMobile(){hold=false;if(backgroundAt!==null)return;","function pauseMobile(){hold=false;magnetHeld=false;liveSonarPointer=null;if(backgroundAt!==null)return;")
+          edit("last=spinLast=reelLast=now;backgroundAt=null;WaterFX.invalidate()}","hold=false;last=spinLast=reelLast=now;if(fightMotion)fightMotion.last=now;if(magnetMotion)magnetMotion.last=now;nextRigTick=0;backgroundAt=null;WaterFX.invalidate()}")
+          edit("const key=[W,H,feeder()?'f':spinning()?'s':'p',phase,active?x:0,ri,fi,li,activeItem('reel')].join('|');","const aimX=phase==='spin'&&spinMotion?spinMotion.from[0]:phase==='fight'&&fightMotion?fightMotion.from[0]:x;const key=[W,H,feeder()?'f':spinning()?'s':'p',phase,active?aimX:0,ri,fi,li,activeItem('reel')].join('|');")
+          edit("tip[0]=W*clamp(.66+(x-.5)*.20,.54,.78);","tip[0]=W*clamp(.66+(aimX-.5)*.20,.54,.78);")
+          s,n=re.subn(r'(?<![A-Za-z0-9.])0\.40\.4(?![A-Za-z0-9.])','0.40.5',s)
+          assert n>0
+          Path('game-0.40.5.html').write_bytes(s.encode('utf-8'))
+          for i,j in enumerate(re.findall(r'<script\b[^>]*>([\s\S]*?)</script\s*>',s,re.I)):
+              p=Path('/tmp/fish-script-'+str(i)+'.js');p.write_text(j);subprocess.run(['node','--check',str(p)],check=True)
+          print('All exact patches applied, JavaScript syntax validated.')
+          PY
+      - name: Install browser test harness
+        run: npm install --prefix /tmp/fish-tests playwright
+      - name: Exercise real game on mobile-sized browser
+        run: |
+          cat > /tmp/fish-tests/smoke.cjs <<'JS'
+          const {chromium}=require('playwright');
+          const assert=require('node:assert/strict');
+          const {execFileSync}=require('node:child_process');
+          const {pathToFileURL}=require('node:url');
+          const path=require('node:path');
+          (async()=>{
+            const browser=await chromium.launch({executablePath:execFileSync('which',['google-chrome']).toString().trim(),headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
+            try{
+              const page=await browser.newPage({viewport:{width:393,height:852},hasTouch:true,isMobile:true,deviceScaleFactor:1});
+              const errors=[];
+              page.on('pageerror',e=>errors.push(e.message));
+              await page.goto(pathToFileURL(path.resolve('game-0.40.5.html')).href,{waitUntil:'load',timeout:90000});
+              await page.waitForFunction(()=>typeof autoSaveReady!=='undefined'&&autoSaveReady,undefined,{timeout:20000});
+              await page.evaluate(()=>{s.started=true;$('intro').style.display='none';if(modal)closePanel();render()});
+              const cast=async()=>{
+                const pt=await page.evaluate(()=>{
+                  const r=$('scene').getBoundingClientRect();
+                  for(let y=.65;y<.88;y+=.025)for(let x=.18;x<.75;x+=.03)if(waterAt(x,y))return [r.left+x*r.width,r.top+y*r.height];
+                  for(let y=.1;y<.95;y+=.025)for(let x=.05;x<.95;x+=.03)if(waterAt(x,y))return [r.left+x*r.width,r.top+y*r.height];
+                  throw Error('No valid cast point');
+                });
+                await page.evaluate(([cx,cy])=>$('scene').dispatchEvent(new PointerEvent('pointerdown',{clientX:cx,clientY:cy,isPrimary:true,pointerId:1,bubbles:true,cancelable:true})),pt);
+              };
+              const state=()=>page.evaluate(()=>({phase,hold,notice,selected:s.selected,stock:s.bait[s.selected]}));
+              const before=await state();
+              await cast();
+              let st=await state();
+              assert.equal(st.phase,'wait',JSON.stringify(st));assert.equal(st.stock,before.stock-1);
+              await page.evaluate(()=>{castAt=performance.now()-48001;biteAt=performance.now()+100000});
+              await page.waitForFunction(()=>phase==='idle');assert.equal((await state()).stock,before.stock-1);
+              console.log('PASS float casting, single bait debit, no-bite timeout');
+              await cast();assert.equal((await state()).phase,'wait');
+              await page.evaluate(()=>{window.testOldUpdateReel=updateReel;updateReel=function(now){updateReel=window.testOldUpdateReel;throw Error('injected one-frame fault')}});
+              await page.waitForFunction(()=>phase==='idle'&&notice.includes('відновлено'));
+              await cast();assert.equal((await state()).phase,'wait');
+              console.log('PASS frame-fault recovery and recast');
+              await page.evaluate(()=>{const f=currentBaitPool()[0][0];target=f;weight=Math.max(.025,Math.min(f.avg,.25));phase='bite';biteAt=performance.now();render()});
+              await cast();assert.equal((await state()).phase,'fight');
+              await page.evaluate(()=>{$('reel').dispatchEvent(new PointerEvent('pointerdown',{isPrimary:true,pointerId:1,button:0,bubbles:true,cancelable:true}))});
+              assert.equal((await state()).hold,true);
+              await page.evaluate(()=>{$('reel').dispatchEvent(new PointerEvent('pointercancel',{isPrimary:true,pointerId:1,bubbles:true}))});
+              assert.equal((await state()).hold,false);
+              await page.evaluate(()=>{showPanel('menu');closePanel();pauseMobile();resumeMobile()});
+              assert.equal((await state()).phase,'fight');
+              await page.evaluate(()=>{energy=0;tension=35;fightMotion.remaining=0});
+              await page.waitForFunction(()=>phase==='idle'&&!!pending&&modal==='catch');
+              await page.evaluate(()=>finishCatch(false));
+              assert.equal(await page.evaluate(()=>!!pending),false);
+              console.log('PASS hooking, reel hold/cancel, menu/background resume, catch/release');
+              await page.evaluate(()=>{s.owned.reel=[...new Set([...s.owned.reel,1])];s.spinOwned=[0];s.spinRod=0;s.spinWear[0]=100;s.spinKit={reel:1,line:s.items.line};s.lureStock[0]=5;s.lureIndex=0;s.spinMode=true;s.feederMode=false;render()});
+              await cast();assert.equal((await state()).phase,'spin',JSON.stringify(await state()));
+              await page.evaluate(()=>{hold=true;spinMotion.remaining=.01});
+              await page.waitForFunction(()=>phase==='idle'||phase==='bite');
+              await page.evaluate(()=>idle(''));
+              console.log('PASS spinning cast, retrieve and return to idle');
+              assert.deepEqual(errors,[]);
+            }finally{await browser.close()}
+          })().catch(e=>{console.error(e);process.exit(1)});
+          JS
+          node /tmp/fish-tests/smoke.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fishing-0.40.5-stability-tested
+          path: game-0.40.5.html
+      - name: Sign and publish only after successful checks
+        env:
+          FISH_SIGNING_KEY: ${{ secrets.FISH_SIGNING_KEY }}
+        run: |
+          python - <<'PY'
+          import base64,hashlib,json,os,re,subprocess,tempfile
+          from pathlib import Path
+          public=base64.b64decode(re.search(r"public\s*=\s*base64.b64decode\('([^']+)'",Path('.github/workflows/fix-hd-fish-0403.yml').read_text()).group(1),validate=True)
+          key=os.environ['FISH_SIGNING_KEY'].strip()
+          assert key
+          previous=json.loads(base64.b64decode(json.loads(Path('update.json').read_text())['payload']))
+          assert previous['version']=='0.40.4'
+          data=Path('game-0.40.5.html').read_bytes()
+          target=dict(previous,version='0.40.5',url=previous['url'].replace('0.40.4','0.40.5'),sha256=hashlib.sha256(data).hexdigest(),notes='Стабільність риболовлі: відновлення циклу після помилки, керування після меню, таймер очікування, зменшення навантаження спінінга. Баланс та збереження без змін.')
+          raw=json.dumps(target,ensure_ascii=False,separators=(',',':')).encode()
+          with tempfile.TemporaryDirectory() as d:
+              p=Path(d)
+              (p/'key.pem').write_text(key+'\n');(p/'key.pem').chmod(0o600)
+              (p/'pub.der').write_bytes(public);(p/'payload').write_bytes(raw)
+              subprocess.run(['openssl','dgst','-sha256','-sign',str(p/'key.pem'),'-out',str(p/'sig'),str(p/'payload')],check=True)
+              subprocess.run(['openssl','dgst','-sha256','-verify',str(p/'pub.der'),'-keyform','DER','-signature',str(p/'sig'),str(p/'payload')],check=True)
+              sig=(p/'sig').read_bytes()
+          Path('update.json').write_text(json.dumps({'payload':base64.b64encode(raw).decode(),'signature':base64.b64encode(sig).decode()},indent=2)+'\n')
+          subprocess.run(['git','config','user.name','github-actions[bot]'],check=True)
+          subprocess.run(['git','config','user.email','41898282+github-actions[bot]@users.noreply.github.com'],check=True)
+          subprocess.run(['git','add','game-0.40.5.html','update.json'],check=True)
+          subprocess.run(['git','commit','-m','Publish tested signed 0.40.5 fishing stability update'],check=True)
+          subprocess.run(['git','push','origin','HEAD:main'],check=True)
+          PY
