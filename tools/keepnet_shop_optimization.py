@@ -32,18 +32,16 @@ function comparisonCatalog(k){return comparisonList(k).map((_,i)=>comparisonEntr
     # Keepnet upgrades are permanent replacements, not an inventory of old nets.
     replace_function('keepnetShop','buyKeepnet',"""function keepnetShop(){
   const level=anglerLevel();
-  return '<p class="muted">Новий садок замінює попередній. Увесь улов зберігається. Ціна — за повне розширення.</p>'+keepnets.map(([n,cap,c],i)=>{
-    if(i===s.keepnet)return '';
-    const old=i<s.keepnet,price=shopPrice(c),locked=level<requiredLevel('keepnet',i),short=Math.max(0,price-s.money);
-    const status=old?'Замінено':locked?'Від рівня '+requiredLevel('keepnet',i):short?'Не вистачає '+fmt(short):'Доступно';
-    const sub=cap+' кг'+(old?'':' · '+fmt(price))+'<br>'+status;
-    const btn=old?'<small>Замінено</small>':levelBuy('keepnet',i,c,'buyKeepnet('+i+')');
-    return '<div data-keepnet-tier="'+i+'">'+assetRow(itemPhoto('k'+i)||keepnetArt(i),n,sub,btn)+'</div>';
+  const upgrades=keepnets.map(([n,cap,c],i)=>{
+    if(i<=s.keepnet)return '';
+    const price=shopPrice(c),min=requiredLevel('keepnet',i),locked=level<min,short=Math.max(0,price-s.money);
+    const status=locked?'Від рівня '+min:short?'Не вистачає '+fmt(short):'Доступно';
+    const sub=cap+' кг · '+fmt(price)+'<br>'+status;
+    return '<div data-keepnet-tier="'+i+'">'+assetRow(itemPhoto('k'+i)||keepnetArt(i),n,sub,levelBuy('keepnet',i,c,'buyKeepnet('+i+')'))+'</div>';
   }).join('');
+  return upgrades?'<p class="muted">Улов зберігається при розширенні садка.</p>'+upgrades:'<p class="pill">Максимальну місткість досягнуто.</p>';
 }""")
-    replace_function('currentKeepnet','quickKeepnetPanel',"""function currentKeepnet(){
-  const total=bagWeight(),cap=bagCapacity(),free=Math.max(0,cap-total);
-  return '<div class="netSummary keepnetShopCurrent" data-keepnet-current="'+s.keepnet+'"><div style="display:flex;align-items:center;gap:10px">'+thumb(itemPhoto('k'+s.keepnet)||keepnetArt(s.keepnet))+'<div style="flex:1;min-width:0"><small>Поточний садок</small><strong style="display:block">'+keepnets[s.keepnet][0]+'</strong><div class="netSummaryLine"><span>Заповнення</span><strong>'+kg(total)+' / '+cap+' кг</strong></div></div></div><div class="track"><div class="fill '+(total>=cap?'danger':'')+'" style="width:'+Math.min(100,100*total/cap)+'%"></div></div><div class="netSummaryLine" style="margin:7px 0 0"><small>'+s.bag.length+' шт.</small><small>Вільно: '+kg(free)+'</small></div></div>';
-}""")
+    # The shop sells upgrades only. Keep all fishing-menu information intact.
+    edit("function currentKeepnet(){","function currentKeepnet(){if(modal==='shop'&&shopTab==='keepnet')return '';")
     edit("s.money-=shopPrice(c);s.keepnet=i;save();render();drawPanel()","s.money-=shopPrice(c);s.keepnet=i;shopComparison=null;save();render();drawPanel()")
     return source
