@@ -276,6 +276,39 @@ const path=require('node:path');
     }
     await page.evaluate(()=>{closePanel();save()});
     console.log('PASS original glass gradients on home and six panels, no backdrop blur');
+    if(await page.evaluate(()=>getComputedStyle($('panel')).getPropertyValue('--menu-card-bg').trim()!=='')){
+      const screens=['menu','loc','shop','gear','gearResale','settings','records','orders','achievements','medals','avatars','ency','faq','saves','quicknet','feedQuick','waterTools'];
+      for(const viewport of [{width:320,height:568},{width:393,height:852},{width:430,height:932}]){
+        await page.setViewportSize(viewport);
+        let reference=null;
+        for(const screen of screens){
+          await page.evaluate(k=>{if(modal)closePanel();showPanel(k)},screen);
+          const style=await page.evaluate(()=>{
+            const panel=$('panel'),head=panel.querySelector('.head'),sticky=panel.querySelector('.gearSticky');
+            if(!head)throw Error('Missing common menu header');
+            const h=getComputedStyle(head),r=head.getBoundingClientRect(),p=panel.getBoundingClientRect();
+            return {color:h.backgroundColor,image:h.backgroundImage,height:h.minHeight,padding:h.padding,position:h.position,overflow:r.left<p.left-1||r.right>p.right+1,sticky:sticky?{image:getComputedStyle(sticky).backgroundImage,color:getComputedStyle(sticky).backgroundColor}:null};
+          });
+          assert.equal(style.color,'rgba(0, 0, 0, 0)',screen);
+          assert.equal(style.image,'none',screen);
+          assert.equal(style.height,'60px',screen);
+          assert.equal(style.position,'relative',screen);
+          assert.equal(style.overflow,false,screen);
+          if(style.sticky)assert.deepEqual(style.sticky,{image:'none',color:'rgba(0, 0, 0, 0)'});
+          if(reference===null)reference=style.padding;else assert.equal(style.padding,reference,screen);
+        }
+      }
+      await page.evaluate(()=>{if(modal)closePanel();showPanel('shop');shopSetGroup('float')});
+      const cardStyles=await page.evaluate(()=>[...$('panel').querySelectorAll('.shopBalance,.shopCompactSummary,.shopCategory')].map(e=>{const c=getComputedStyle(e);return [c.backgroundColor,c.borderRadius,c.borderTopColor]}));
+      assert.ok(cardStyles.length>3);
+      assert.ok(cardStyles.every(x=>JSON.stringify(x)===JSON.stringify(cardStyles[0])),'Shared shop card colors and borders');
+      await page.evaluate(()=>{closePanel();showPanel('gear')});
+      const modeStyles=await page.evaluate(()=>[...$('panel').querySelectorAll('.modeHint:not(.active)')].map(e=>getComputedStyle(e).backgroundColor));
+      assert.ok(modeStyles.every(x=>x===cardStyles[0][0]),'Inactive mode tabs share glass surface');
+      await page.evaluate(()=>closePanel());
+      await page.setViewportSize({width:360,height:640});
+      console.log('PASS unified transparent headers, gear wrapper, card colors and inactive tabs across 17 menus and 3 viewports');
+    }
     if(await page.evaluate(()=>[...document.styleSheets].some(s=>{try{return [...s.cssRules].some(r=>r.selectorText?.includes('#app.menuOpen > :is(#top'))}catch(e){return false}}))){
       const hud=['top','bottom','fight','bitePrompt','tutorialStrip','waterTools','liveSonar','sonarCursor','calHelp'];
       const allHidden=()=>page.evaluate(ids=>ids.every(id=>getComputedStyle($(id)).display==='none'),hud);
