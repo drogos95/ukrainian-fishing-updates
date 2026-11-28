@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['.github/workflows/fish-hd-0.40.23.json']
+    paths: ['fish-hd-0.40.23.json', '.github/workflows/publish-fish-0423.yml']
 permissions:
   contents: write
 concurrency:
