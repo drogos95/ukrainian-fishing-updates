@@ -388,6 +388,32 @@ const path=require('node:path');
       await page.evaluate(()=>closePanel());
       await page.setViewportSize({width:360,height:640});
       console.log('PASS unified transparent headers, gear wrapper, card colors and inactive tabs across 17 menus and 3 viewports');
+      if(await page.evaluate(()=>[...document.styleSheets].some(s=>{try{return [...s.cssRules].some(r=>r.selectorText?.includes('.kitBuyAction'))}catch(e){return false}}))){
+        const snapshot=await page.evaluate(()=>JSON.stringify(s));
+        await page.evaluate(()=>{s.feederOwned=[];s.basketOwned=[];s.spinOwned=[];s.groundbait=feeds.map(()=>0);s.lureStock=spinLures.map(()=>0);for(const k of Object.keys(gear))s.wear[k]=0;for(const k of Object.keys(s.bait))s.bait[k]=0;});
+        for(const size of [{width:320,height:568},{width:393,height:852}]){
+          await page.setViewportSize(size);
+          for(const section of ['menu','gear']){
+            for(const label of ['Вудочка','Спінінг','Фідер']){
+              await page.evaluate(()=>{if(modal)closePanel();s.feederMode=s.spinMode=false;showPanel('menu')});
+              if(section==='gear')await page.evaluate(()=>{closePanel();showPanel('gear')});
+              const tab=page.locator('#panel .modeHint').filter({hasText:label}).first();
+              await tab.click();
+              const card=page.locator('#panel .modeSetup');
+              if(!(await card.count()))continue;
+              const buttons=card.locator('.kitBuyAction');
+              if(!(await buttons.count()))continue;
+              await buttons.first().waitFor({state:'visible'});
+              const styles=await buttons.evaluateAll(es=>es.map(e=>{const c=getComputedStyle(e),r=e.getBoundingClientRect(),p=e.closest('.modeSetup').getBoundingClientRect();return {width:r.width,inside:r.left>=p.left-1&&r.right<=p.right+1,bg:c.backgroundColor}}));
+              assert.ok(styles.every(x=>x.inside&&Math.abs(x.width-styles[0].width)<1&&x.bg===styles[0].bg),label+' aligned kit actions '+JSON.stringify(styles));
+              assert.ok(await card.locator('.kitCancelAction').isVisible(),label+' cancel');
+            }
+          }
+        }
+        await page.evaluate(raw=>{if(modal)closePanel();Object.assign(s,JSON.parse(raw));modeRequest=null;render();save()},snapshot);
+        await page.setViewportSize({width:360,height:640});
+        console.log('PASS missing-kit card alignment on compact and regular viewports');
+      }
     }
     if(await page.evaluate(()=>[...document.styleSheets].some(s=>{try{return [...s.cssRules].some(r=>r.selectorText?.includes('#app.menuOpen > :is(#top'))}catch(e){return false}}))){
       const hud=['top','bottom','fight','bitePrompt','tutorialStrip','waterTools','liveSonar','sonarCursor','calHelp'];
