@@ -1,29 +1,24 @@
 {
-  "base_sha256": "705092e057b69b195c9ed1b2be0bfd9f991eebef8a218aed5ac28d2b51c25f75",
+  "base_sha256": "896d4054118e35bc44cb804ad50f3963acfa7eb1ba12a0bd827f83b749079071",
   "edits": [
     {
-      "old": "0.36.41",
-      "new": "0.40.0",
+      "old": "0.40.0",
+      "new": "0.40.1",
       "count": 2
     },
     {
-      "old": "ALPHA 0.40.0",
-      "new": "BETA 0.40.0",
+      "old": "function prepareFightMotion(){\n const r=$('scene').getBoundingClientRect();\n const visible=.87;\n const nearY=clamp(Math.max(y+.10,visible),.10,.94), nearX=clamp(.67+(x-.5)*.22,.12,.88);\n let best=[x,y], score=-Infinity;\n for(let yy=nearY;yy>=Math.max(.08,y-.015);yy-=.025){\n  for(let xx=.08;xx<=.92;xx+=.04){\n   if(!waterAt(xx,yy))continue;\n   let valid=true;for(let i=1;i<=64;i++){let t=i/64;if(!waterAt(x+(xx-x)*t,y+(yy-y)*t)){valid=false;break}}\n   if(!valid)continue;\n   let v=(yy-y)*3-Math.abs(xx-nearX)*.35-Math.max(0,yy-visible)*1.7;\n   if(v>score){score=v;best=[xx,yy]}\n  }\n }\n const distance=castDistance(x,y);\n fightMotion={from:[x,y],to:best,progress:0,distance,remaining:distance,last:performance.now()};\n}",
+      "new": "function prepareFightMotion(){\n const r=$('scene').getBoundingClientRect(),[w,h]=sceneDim,scale=Math.max(r.width/w,r.height/h),dw=w*scale,dh=h*scale;\n const entry=photoLocation(s.loc),native=entry?.src===embeddedPhotoPack['l'+s.loc]?.src,spec=native?waterVisualMasks[s.loc]:null,poly=activePoly;\n function inWater(nx,ny){const pt=[(nx*r.width+(dw-r.width)/2)/dw,(ny*r.height+(dh-r.height)/2)/dh];return inside(pt,poly)&&(!spec||(spec.include.some(p=>inside(pt,p))&&!spec.exclude.some(p=>inside(pt,p))))}\n const visible=.87,nearY=clamp(Math.max(y+.10,visible),.10,.94),nearX=clamp(.67+(x-.5)*.22,.12,.88);\n const candidates=[];\n for(let yy=nearY;yy>=Math.max(.08,y-.015);yy-=.025)for(let xx=.08;xx<=.92;xx+=.04){\n  if(inWater(xx,yy))candidates.push([xx,yy,(yy-y)*3-Math.abs(xx-nearX)*.35-Math.max(0,yy-visible)*1.7]);\n }\n candidates.sort((a,b)=>b[2]-a[2]);\n let best=[x,y];\n for(const [xx,yy] of candidates){let valid=true;for(let i=1;i<=64;i++){let t=i/64;if(!inWater(x+(xx-x)*t,y+(yy-y)*t)){valid=false;break}}if(valid){best=[xx,yy];break}}\n const distance=castDistance(x,y);\n fightMotion={from:[x,y],to:best,progress:0,distance,remaining:distance,last:performance.now()};\n}",
       "count": 1
     },
     {
-      "old": "<strong>Автозбереження увімкнено</strong><br>Прогрес зберігається автоматично.",
-      "new": "<strong>${!autoSaveReady?'Завантаження прогресу…':storage||autoSaveDbOK?'Автозбереження увімкнено':'Автозбереження недоступне'}</strong><br>${!autoSaveReady?'Зачекай трохи.':storage||autoSaveDbOK?'Прогрес зберігається автоматично.':'Експортуй прогрес, щоб не втратити його.'}",
-      "count": 1
-    },
-    {
-      "old": "if(card){const buttons=Array.from(card.querySelectorAll('button'));const status=",
-      "new": "if(card){for(const el of card.querySelectorAll('.version')){const m=el.textContent.match(/^ALPHA (\\d+)\\.(\\d+)\\.(\\d+)$/);if(m&&(Number(m[1])>0||Number(m[2])>=40))el.textContent='BETA '+m.slice(1).join('.')}const buttons=Array.from(card.querySelectorAll('button'));const status=",
+      "old": "function hook(){stopBiteVibration();LakeAudio.play('hook');phase='fight';hookAt=performance.now();tension=22;energy=100;slack=0;over=0;last=performance.now();notice='Утримуй котушку';render();prepareFightMotion();bars()}",
+      "new": "function hook(){if(phase!=='bite'||!target)return;stopBiteVibration();LakeAudio.play('hook');phase='fight';tension=22;energy=100;slack=0;over=0;notice='Утримуй котушку';prepareFightMotion();render();hookAt=last=performance.now();bars()}",
       "count": 1
     }
   ],
   "manifest": {
-    "payload": "eyJ2ZXJzaW9uIjoiMC40MC4wIiwidXJsIjoiaHR0cHM6Ly9yYXcuZ2l0aHVidXNlcmNvbnRlbnQuY29tL2Ryb2dvczk1L3VrcmFpbmlhbi1maXNoaW5nLXVwZGF0ZXMvbWFpbi9nYW1lLTAuNDAuMC5odG1sIiwic2hhMjU2IjoiODk2ZDQwNTQxMThlMzViYzQ0Y2I4MDRhZDUwZjM5NjNhY2ZhN2ViMWJhMTJhMGJkODI3ZjgzYjc0OTA3OTA3MSIsIm5vdGVzIjoi0J/QtdGA0YjQsCDQsdC10YLQsDog0YDQtdCy0ZbQt9GW0Y8g0YDQuNCxLCDQstC+0LTQvtC50LwsINGB0L3QsNGB0YLQtdC5LCDRgNGW0LLQvdGW0LIsINC00L7RgdGP0LPQvdC10L3RjCDRliDQvNC10LTQsNC70LXQuS4g0KPRgtC+0YfQvdC10L3QviDRgdGC0LDRgtGD0YEg0LDQstGC0L7Qt9Cx0LXRgNC10LbQtdC90L3Rjy4g0JHQsNC70LDQvdGBINGWINC/0YDQvtCz0YDQtdGBINCx0LXQtyDQt9C80ZbQvS4iLCJtaW5TaGVsbCI6MX0=",
-    "signature": "hB05wUs4CLfDEHteJWYC3vV+YpRTwuLtr2s682QvaTNzmmnjP0M+lDb0piYksDjnTFDrbceGDyMW52vhYUVyYn/orMWo3NBLS5W4AZSXRzv7zQ7AVmpVZ6Y3wtDOa6hjTc9nKYjySlzXVqWEnTRZYtx5IPquD7pwGUyQ5TWSSzAHYo3CSUwYkMDHsqUjypwFshSnM9spJJiKGp1NfLi3OxbZt3Wy0KCgLy51VUhdE/YhOH6MLzWnQh/ERtDbAkZHhU6gwtcb1Y/YeElfcAERE3n12kA0ZK6w9N3+pI+YxicPsVwGTY3eiQCEiKMEm5h/NZybT5TFcHrxuu9oDVaEnR55N3bTzcSQxeACBI2EsiOI3dC8Sn7rG093HCOZRPyOb8kdWf/auIwJthB8X7NGhHfGHvi0iyyowr870A4b3iPjWu/09dX9lIxD00E3TMicVLkGWA4596Dlq7/OQMKIZ7PYD2MswET4tNda5vOnmC/hqCjqyF0N+PwI6rXNisXd"
+    "payload": "eyJ2ZXJzaW9uIjoiMC40MC4xIiwidXJsIjoiaHR0cHM6Ly9yYXcuZ2l0aHVidXNlcmNvbnRlbnQuY29tL2Ryb2dvczk1L3VrcmFpbmlhbi1maXNoaW5nLXVwZGF0ZXMvbWFpbi9nYW1lLTAuNDAuMS5odG1sIiwic2hhMjU2IjoiMDFkOTdjMDgxZDI1M2I5OTA5MThmZWU1YTkzNzM0NjM4MzRlOGNkNWYwYjc0ODU3ODUwNTg0NzJhYTNlNmYwNiIsIm5vdGVzIjoi0J7Qv9GC0LjQvNGW0LfQvtCy0LDQvdC+INC/0ZbQtNGB0ZbQutCw0L3QvdGPINGC0LAg0YDQvtC30YDQsNGF0YPQvdC+0Log0LzQsNGA0YjRgNGD0YLRgyDQstC40LLQsNC20YPQstCw0L3QvdGPLiDQndCw0YLRj9CzLCDQstC40YLRgNC40LLQsNC70ZbRgdGC0Ywg0YDQuNCx0LgsINCx0LDQu9Cw0L3RgSDRliDQt9Cx0LXRgNC10LbQtdC90L3RjyDQsdC10Lcg0LfQvNGW0L0uIiwibWluU2hlbGwiOjF9",
+    "signature": "lkuJISkrHE0Tm8vbuPyi4mdLM//aaFp1z4PtFtEYwb06jx/QTZjRekDaer6IwdXdaqA3sMNr8zuD+UV3wqXXhik96R32iFrafxWoJJCKlAJAfb6jNbq8xjK0LFia5KLOt057PrXIHejwRbjDNloOGNiUqsRmdIPf4gbfSbPM25Plp5IOCpE4nzwuQBalQskfnbEitlPxNww4TaZrl6Xpp8LI0MylqiuaBQmTc5pe1sQ9XtkkbRw0F1tuscicYQbqIOZk4/0Nelv7gN+BYI2hZyQMwxEDKj2r3a5x9I1Oh8SpbnNANPQ2UkNKkL7r1D19RK7Myld7ViLn3QV0FgH2gjtjTtg/yE6cm3v8+Eb5PKrM2LBy9RrbAQ5/q5IxFN4UDALkbFfEMNNfcCH3AAdtUUH10gP3zeRAbNlH8e+FT7uJUBd2GCCLOzHj3hIW3k/YmGzWK+gpXkf9bIJgrnB4qZmasHuchEKqYGXyXYhf2h3/vkAhBHdWtcXvenk0ufYV"
   }
 }
