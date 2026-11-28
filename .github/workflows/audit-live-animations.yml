@@ -1,0 +1,93 @@
+name: Audit live location animations
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/audit-live-animations.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify live game and inspect renderer
+        run: |
+          python - <<'PY'
+          import base64, hashlib, json, re
+          from pathlib import Path
+          m=json.loads(base64.b64decode(json.loads(Path('update.json').read_text())['payload'],validate=True))
+          v=m['version']
+          assert re.fullmatch(r'\d+\.\d+\.\d+',v)
+          p=Path('game-'+v+'.html')
+          raw=p.read_bytes()
+          assert hashlib.sha256(raw).hexdigest()==m['sha256']
+          print('LIVE',v,m['sha256'])
+          Path('/tmp/live-game.html').write_bytes(raw)
+          s=raw.decode()
+          start=s.index('const WaterFX=')
+          end=s.index('const _refreshScene_water=',start)
+          print('RENDERER',s[start:end])
+          PY
+      - run: npm install --prefix /tmp/animation-audit playwright
+      - name: Sample actual canvas pixels at each location
+        run: |
+          cat >/tmp/animation-audit/audit.cjs <<'JS'
+          const {chromium}=require('playwright');
+          const {execFileSync}=require('node:child_process');
+          const fs=require('node:fs');
+          (async()=>{
+            const browser=await chromium.launch({executablePath:execFileSync('which',['google-chrome']).toString().trim(),headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
+            const rows=[],errors=[];
+            try{
+              const page=await browser.newPage({viewport:{width:393,height:852},hasTouch:true,isMobile:true,deviceScaleFactor:1});
+              page.on('pageerror',e=>errors.push(e.message));
+              page.on('console',m=>{if(m.type()==='warning'&&/Water rendering|Ros leaves/.test(m.text()))errors.push(m.text())});
+              await page.goto('file:///tmp/live-game.html',{waitUntil:'load',timeout:90000});
+              await page.waitForFunction(()=>typeof autoSaveReady!=='undefined'&&autoSaveReady,undefined,{timeout:20000});
+              await page.evaluate(()=>{s.started=true;$('intro').style.display='none';if(modal)closePanel();s.xp=xpThreshold(100);s.money=10000000;s.graphics='auto';render()});
+              const count=await page.evaluate(()=>locs.length);
+              for(const viewport of [{width:393,height:852},{width:360,height:640}]){
+                await page.setViewportSize(viewport);
+                for(const minutes of [720,120]){
+                  for(let i=0;i<count;i++){
+                    const row=await page.evaluate(async({i,minutes})=>{
+                      if(modal)closePanel();if(phase!=='idle')idle('');
+                      travel(i);if(s.loc!==i)throw Error('Travel '+i);
+                      s.minutes=minutes;refreshScene();WaterFX.invalidate();await WaterFX.whenReady();
+                      const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+                      await sleep(250);
+                      const c=$('waterFx'),ctx=c.getContext('2d');
+                      function snap(){return {d:WaterFX.debug(),data:ctx.getImageData(0,0,c.width,c.height).data,w:c.width,h:c.height}}
+                      let a=snap();await sleep(450);let b=snap();
+                      if(a.w!==b.w||a.h!==b.h){await sleep(200);a=snap();await sleep(450);b=snap()}
+                      let opaque=0,changed=0,mean=0,n=0;
+                      if(a.data.length===b.data.length){for(let p=0;p<b.data.length;p+=4){if(b.data[p+3]>8)opaque++;if(a.data[p+3]>8&&b.data[p+3]>8){let delta=Math.abs(a.data[p]-b.data[p])+Math.abs(a.data[p+1]-b.data[p+1])+Math.abs(a.data[p+2]-b.data[p+2]);if(delta>6)changed++;mean+=delta/3;n++}}}
+                      return {i,name:locs[i].name||locs[i].n||String(locs[i][0]||i),parent:parentWater(i),minutes,w:b.w,h:b.h,opaque,changed,mean:n?+(mean/n).toFixed(3):0,dt:+(b.d.animationTime-a.d.animationTime).toFixed(3),leaves:b.d.leafActive,leafPixels:b.d.leafPixels,leafFailed:b.d.leafFailed,paused:b.d.paused,weather:weatherState().w};
+                    },{i,minutes});
+                    row.viewport=viewport;rows.push(row);console.log('LOCATION',JSON.stringify(row));
+                  }
+                }
+              }
+              await page.evaluate(()=>{travel(0);s.minutes=720;refreshScene();WaterFX.invalidate()});await page.waitForTimeout(300);
+              const a=await page.evaluate(()=>WaterFX.debug().animationTime);
+              await page.evaluate(()=>showPanel('gear'));await page.waitForTimeout(300);
+              const b=await page.evaluate(()=>WaterFX.debug().animationTime);await page.waitForTimeout(400);
+              const c=await page.evaluate(()=>WaterFX.debug().animationTime);
+              await page.evaluate(()=>closePanel());await page.waitForTimeout(400);
+              const d=await page.evaluate(()=>WaterFX.debug().animationTime);
+              const report={rows,errors,menu:{a,b,c,d},static:rows.filter(r=>r.changed===0||r.dt<.1||r.opaque===0)};
+              fs.writeFileSync('/tmp/animations.json',JSON.stringify(report,null,2));
+              console.log('SUMMARY',JSON.stringify({total:rows.length,errors,menu:report.menu,static:report.static}));
+            }finally{await browser.close()}
+          })().catch(e=>{console.error(e);process.exit(1)});
+          JS
+          node /tmp/animation-audit/audit.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: live-animation-audit
+          path: /tmp/animations.json
+          if-no-files-found: error
