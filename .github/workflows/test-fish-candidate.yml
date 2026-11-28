@@ -9,6 +9,7 @@ on:
       - 'tools/*.py'
       - '.github/workflows/test-fish-candidate.yml'
       - 'tools/test_fish_candidate.cjs'
+      - 'tools/test_water_animation.cjs'
 permissions:
   contents: read
 jobs:
@@ -30,6 +31,15 @@ jobs:
         run: python tools/build_fish_candidate.py
       - name: Test candidate
         run: node tools/test_fish_candidate.cjs
+      - name: Verify water animation clarity across locations
+        run: node tools/test_water_animation.cjs
+      - name: Upload animation screenshots and report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: water-clarity
+          path: /tmp/water-clarity/
+          if-no-files-found: ignore
       - name: Upload test artifact
         uses: actions/upload-artifact@v4
         with:
