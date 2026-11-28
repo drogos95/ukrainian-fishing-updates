@@ -276,6 +276,23 @@ const path=require('node:path');
     }
     await page.evaluate(()=>{closePanel();save()});
     console.log('PASS original glass gradients on home and six panels, no backdrop blur');
+    if(await page.evaluate(()=>[...document.styleSheets].some(s=>{try{return [...s.cssRules].some(r=>r.selectorText?.includes('#app.menuOpen > :is(#top'))}catch(e){return false}}))){
+      const hud=['top','bottom','fight','bitePrompt','tutorialStrip','waterTools','liveSonar','sonarCursor','calHelp'];
+      const allHidden=()=>page.evaluate(ids=>ids.every(id=>getComputedStyle($(id)).display==='none'),hud);
+      await page.evaluate(()=>{if(modal)closePanel();$('intro').style.display='none';s.spinMode=s.feederMode=false;render()});
+      assert.ok(await page.locator('#top').isVisible());assert.ok(await page.locator('#bottom').isVisible());
+      for(const section of ['menu','loc','shop','gear','gearResale','settings','records','orders','achievements','medals','avatars','ency','faq','saves','quicknet','feedQuick','waterTools']){
+        await page.evaluate(k=>showPanel(k),section);
+        assert.ok(await allHidden(),'Fishing HUD behind '+section);
+        assert.ok(await page.locator('#scene').isVisible(),'Landscape behind '+section);
+        assert.ok(await page.locator('#panel').isVisible(),'Menu visible '+section);
+      }
+      await page.evaluate(()=>{closePanel();render()});
+      assert.ok(await page.locator('#top').isVisible());assert.ok(await page.locator('#bottom').isVisible());
+      await page.evaluate(()=>goHome());assert.ok(await allHidden(),'HUD hidden on home');
+      await page.evaluate(()=>$('start').click());assert.ok(await page.locator('#top').isVisible());assert.ok(await page.locator('#bottom').isVisible());
+      console.log('PASS fishing HUD hidden behind all 17 menus and home, restored on return');
+    }
     await page.evaluate(()=>{for(const [id,name,latin] of [[52,'Бичок-цуцик','Proterorhinus semilunaris'],[57,'Судак волзький','Sander volgensis'],[59,'Пічкур білоперий','Romanogobio albipinnatus'],[67,'Ласкир','Diplodus annularis'],[82,'Морська собачка-павич','Salaria pavo'],[91,'Смарида','Spicara smaris'],[92,'Морський окунь лаврак','Dicentrarchus labrax']]){if(fish[id].n!==name||fish[id].latin!==latin)throw Error('Species mismatch '+id);if(!packEntry('f'+id)?.credit?.generated)throw Error('Missing new artwork '+id)}});
     const catalogAudit=await page.evaluate(async()=>{
       const missing=[],seen=new Set(),names=new Set();let raster=0,hd=0;
