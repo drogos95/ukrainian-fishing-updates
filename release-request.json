@@ -1,29 +1,59 @@
 {
-  "base_sha256": "7baa8fd13a78696723fa8325cfcef4da4f20659358ff18595431b7e511f60ae6",
+  "base_sha256": "ec21f8125a7ea25e0763304edcae5bf244b66b92c72e66d6361b78fc7d097f50",
   "edits": [
     {
-      "old": "0.36.39",
-      "new": "0.36.40",
+      "old": "0.36.40",
+      "new": "0.36.41",
       "count": 2
     },
     {
-      "old": "+row('Офлайн-фотографії','З галереї телефона',",
-      "new": "+'<details class=\"profileHelp\" style=\"margin-top:14px\"><summary>Додаткові зображення та джерела</summary>'+row('Власні фотографії','Необов’язково · з галереї телефона',",
+      "old": "Прогрес на цьому пристрої</strong><br>Автозбереження працює окремо від ручної копії.",
+      "new": "Автозбереження увімкнено</strong><br>Прогрес зберігається автоматично.",
       "count": 1
     },
     {
-      "old": "Джерела фотографій Wikimedia Commons (для ручного завантаження):",
-      "new": "Джерела для необов’язкового ручного завантаження фотографій:",
+      "old": "Зберегти ручну копію",
+      "new": "Зберегти",
       "count": 1
     },
     {
-      "old": "Усі характеристики, ціни й ліцензії — ігрові. Вбудовані початкові фони та ілюстрації — концептуальна графіка, не справжні фото. Завантажені зображення мають джерела у фотопакеті. Якщо додав власне фото, перевір його ліцензію перед публікацією.</small>'",
-      "new": "Вбудовані зображення — згенеровані ілюстрації. Для доданих фотографій відомості про авторів та ліцензії зберігаються у фотопакеті.</small></details>'",
+      "old": "Відновити ручну копію",
+      "new": "Завантажити",
+      "count": 1
+    },
+    {
+      "old": "Ручна копія зберігається всередині гри.",
+      "new": "",
+      "count": 1
+    },
+    {
+      "old": "<p class=\"pill\"><strong>Перенесення прогресу між HTML та APK</strong><br>Обери файл ua-fishing-save.json, а не файл гри HTML.</p>",
+      "new": "<details class=\"profileHelp saveTransfer\"><summary>Перенесення прогресу</summary><div class=\"saveMenu\" style=\"margin-top:10px\">",
+      "count": 1
+    },
+    {
+      "old": "Експортувати JSON",
+      "new": "Експортувати",
+      "count": 1
+    },
+    {
+      "old": "Імпортувати JSON із файлу",
+      "new": "Імпортувати",
+      "count": 2
+    },
+    {
+      "old": "<small>Перед імпортом гра попросить підтвердження. Експорт зберігає окремий файл, який можна перенести на інший пристрій.</small></div>`}",
+      "new": "<small>Файл збереження (.json) для перенесення на інший пристрій.</small></div></details></div>`}",
+      "count": 1
+    },
+    {
+      "old": "</head>",
+      "new": "<style id=\"save41\">#saveMenuStatus:empty{display:none}#panel .saveTransfer{margin-top:4px;padding:8px 2px}#panel .saveMenu>p:first-child{font-size:13px;line-height:1.45}#panel .saveMenu>p:first-child strong{color:#d4e8ac}</style></head>",
       "count": 1
     }
   ],
   "manifest": {
-    "payload": "eyJ2ZXJzaW9uIjoiMC4zNi40MCIsInVybCI6Imh0dHBzOi8vcmF3LmdpdGh1YnVzZXJjb250ZW50LmNvbS9kcm9nb3M5NS91a3JhaW5pYW4tZmlzaGluZy11cGRhdGVzL21haW4vZ2FtZS0wLjM2LjQwLmh0bWwiLCJzaGEyNTYiOiJlYzIxZjgxMjVhN2VhMjVlMDc2MzMwNGVkY2FlNWJmMjQ0YjY2YjkyYzcyZTY2ZDYzNjFiNzhmYzdkMDk3ZjUwIiwibm90ZXMiOiLQp9C40YHRgtGWINC90LDQu9Cw0YjRgtGD0LLQsNC90L3Rjzog0LTQvtC00LDRgtC60L7QstGWINGE0L7RgtC+INGC0LAg0LTQttC10YDQtdC70LAg0YMg0LfQs9C+0YDQvdGD0YLQvtC80YMg0YDQvtC30LTRltC70ZYuINCT0YDQsNGE0ZbQutCwLCDQvNC10YXQsNC90ZbQutC4INGC0LAg0L/RgNC+0LPRgNC10YEg0LHQtdC3INC30LzRltC9LiIsIm1pblNoZWxsIjoxfQ==",
-    "signature": "PuHPyDJ4mZiFKMDnU0U5+FDlC3MmV2F1YvqBDPffzIGEJNbzEGVtdt7LD4PFQusAJF5T1syGIvE++/f2tBOyTu/MNgvU4vhqP/TRNTvUisooWiR+7GgEHM9R8DnLuCOdzacwmOJZli9M/AaQ/zACDIJ0WeanSI8OEmM/a1+tyOnDW5jN7uw/mBtWnlpiHNK00Qk+dZgPykNcVYso1JrWttvHo4ye3dMfTsb9zvxJ5e4rejUhwWPMiQAL4DgWH1s5jsYgwrD0K1+dQJAstMl3XIB0uewL11W8nZHOLZZH0HKMRYxxKElwSQ+VXM3R1qthVWb6aWENeRlotIw1TTzmEa+XQn1es5KM9TIvSVeV1ZkZPGAi5K7h/g6v5vb42qaYYh9JmsqmmWmvxGPp7PbbG12CAV4Fm/m6I1jwvCF+nT+xFgoYN/KK+7mJuUMPozFXTKw1IyCQrWr1cYqfdPfDJc2hOfUlh264aWTotSN0DzEKgIC1/ShTzKLjJmPwgfE/"
+    "payload": "eyJ2ZXJzaW9uIjoiMC4zNi40MSIsInVybCI6Imh0dHBzOi8vcmF3LmdpdGh1YnVzZXJjb250ZW50LmNvbS9kcm9nb3M5NS91a3JhaW5pYW4tZmlzaGluZy11cGRhdGVzL21haW4vZ2FtZS0wLjM2LjQxLmh0bWwiLCJzaGEyNTYiOiI3MDUwOTJlMDU3YjY5YjE5NWM5ZWQxYjJiZTBiZmQ5Zjk5MWVlYmVmOGEyMThhZWQ1YWMyOGQyYjUxYzI1Zjc1Iiwibm90ZXMiOiLQodC/0YDQvtGJ0LXQvdC1INC80LXQvdGOINC30LHQtdGA0LXQttC10L3RjC4g0J/QtdGA0LXQvdC10YHQtdC90L3RjyDQv9GA0L7Qs9GA0LXRgdGDIOKAlCDRgyDQtNC+0LTQsNGC0LrQvtCy0L7QvNGDINGA0L7Qt9C00ZbQu9GWLiIsIm1pblNoZWxsIjoxfQ==",
+    "signature": "f2lseYJTR+h9f0q+U56hcjss8AdMGiKdpOe0Trzwr1CqnwB12ks2izL1da0CYPDZVFzUSHn6KL3qWdkSV4hzDk03O8OM37rItonSW3laMIohc+eIc2ihD7nk88fFcY5RT2uTiSAu6E18EM6gOeyxqrQkIrdBXLxHgAVVZE7MX38d20geRKuzLnBs4air+UfUM55PSjbfRI2i8ZGewt3cjS6fXmKqamCPJgmbwuzE38ycQw0AnlyXA4WiVJv/7IHTA8QBVqsU26gkgXPgcX6mv62fRatw4bxBqNOwNhITbV9BfOGz79mXo+icIgd5f/pvcuVfTguDePXYzAeETSJXj0LcgMxcCVAsTpQI5I8JTYpUf5xWCIusiApHfm2pKBK0q9ZNh1Xbkn54pkzw2up61LbeJ/TuNiAon1ewYyg8I102+pCWbTVaEKxXSF3V7DgDCM9jOC56rymPnAVPFTAqtH3ZhIIgvNYOL2jSP7CCf4rk6sz52DClx+Ls2HqxzrEo"
   }
 }
