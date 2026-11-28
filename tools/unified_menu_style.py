@@ -46,7 +46,7 @@ CSS = '''
   border-radius:var(--menu-radius);padding:var(--menu-pad);
   margin:0 0 var(--menu-gap);box-shadow:none;
 }
-#panel[data-section] :is(.row,.compactGearCard,button.shopCategory){
+#panel[data-section] :is(.row,.compactGearCard,.shopCategory){
   background:var(--menu-card-bg);border:1px solid var(--menu-border);
   border-radius:var(--menu-radius);box-shadow:none;
 }
@@ -67,6 +67,18 @@ CSS = '''
   border-radius:var(--menu-radius);box-shadow:none;
 }
 #panel[data-section] .loc{border-radius:var(--menu-radius)}
+/* Neutral card surfaces must override legacy per-screen rules, including inline backgrounds. */
+#panel[data-section] :is(.shopBalance,.shopCompactSummary,.shopCategory,.compactGearSummary,.compactGearCard){
+  background:var(--menu-card-bg)!important;
+  border:1px solid var(--menu-border)!important;
+  border-radius:var(--menu-radius)!important;
+  box-shadow:none!important;
+}
+#panel[data-section] .modeHint:not(.active){
+  background:var(--menu-card-bg)!important;
+  border-color:var(--menu-border)!important;
+}
+#panel[data-section] .modeHint.active{background:var(--menu-active)!important}
 /* Preserve photograph gradients, cutouts, active buttons and status colors. */
 '''
 def patch(source):
