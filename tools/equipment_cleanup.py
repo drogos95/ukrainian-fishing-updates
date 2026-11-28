@@ -15,5 +15,5 @@ def patch(source):
          "for(const {k,label,entries,eligible} of groups){\n    const visible=resaleHideProtected?eligible:entries;")
     # Repeatedly setting identical inline styles/attributes on hidden groundbait zones is needless.
     edit("layer.toggleAttribute('hidden',!on);layer.style.display=on?'block':'none';",
-         "if(layer.hidden===!!on)layer.toggleAttribute('hidden',!on);const zoneDisplay=on?'block':'none';if(layer.style.display!==zoneDisplay)layer.style.display=zoneDisplay;")
+         "if(layer.hasAttribute('hidden')===!!on)layer.toggleAttribute('hidden',!on);const zoneDisplay=on?'block':'none';if(layer.style.display!==zoneDisplay)layer.style.display=zoneDisplay;")
     return source
