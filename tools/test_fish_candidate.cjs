@@ -383,8 +383,25 @@ const path=require('node:path');
         render();showPanel('shop');
       });
       const saleMenu=page.getByRole('button',{name:'Продати спорядження',exact:true});
+      const equipmentOnly=await page.evaluate(()=>gearResalePanel.toString().includes('‹ Спорядження'));
+      if(equipmentOnly){
+        for(const group of ['float','spin','feeder','common']){
+          await page.evaluate(g=>{showPanel('shop');shopSetGroup(g)},group);
+          assert.equal(await saleMenu.count(),0,'No sale entry in shop '+group);
+          for(const tabName of await page.evaluate(g=>shopGroups[g].map(x=>x[0]),group)){
+            await page.evaluate(k=>tab(k),tabName);
+            assert.equal(await saleMenu.count(),0,'No sale entry in shop subcategory '+tabName);
+          }
+        }
+        await page.evaluate(()=>{showPanel('gear');modeRequest=null;drawPanel()});
+        assert.equal(await saleMenu.count(),1,'Sale entry only in equipment');
+        await saleMenu.click();
+        await page.getByRole('button',{name:'‹ Спорядження',exact:true}).click();
+        assert.equal(await page.evaluate(()=>modal),'gear','Return to equipment');
+        console.log('PASS equipment-only resale entry and back navigation');
+      }
       if(await page.evaluate(()=>typeof setChangedText==='function')){
-        assert.deepEqual(await saleMenu.evaluate(el=>{const tab=document.querySelector('.shopGroups button:not(.primary)');const a=getComputedStyle(el),b=getComputedStyle(tab);return [a.backgroundColor===b.backgroundColor,a.backgroundImage===b.backgroundImage,a.borderColor===b.borderColor,el.classList.contains('primary')]}),[true,true,true,false],'Sale entry matches transparent inactive tabs');
+        if(!equipmentOnly)assert.deepEqual(await saleMenu.evaluate(el=>{const tab=document.querySelector('.shopGroups button:not(.primary)');const a=getComputedStyle(el),b=getComputedStyle(tab);return [a.backgroundColor===b.backgroundColor,a.backgroundImage===b.backgroundImage,a.borderColor===b.borderColor,el.classList.contains('primary')]}),[true,true,true,false],'Sale entry matches transparent inactive tabs');
         const hud=await page.evaluate(()=>{
           const el=$('netWeight'),bait=$('baitName'),initial=el.firstChild,baitInitial=bait.firstChild;
           for(let i=0;i<20;i++){updateQuickKeepnet();updateBaitFace()}

@@ -5,8 +5,9 @@ on:
     branches: [main]
     paths:
       - 'fish-hd-*.json'
+      - 'gameplay-*.json'
+      - 'tools/*.py'
       - '.github/workflows/test-fish-candidate.yml'
-      - 'tools/build_fish_candidate.py'
       - 'tools/test_fish_candidate.cjs'
 permissions:
   contents: read
