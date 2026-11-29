@@ -64,6 +64,10 @@ const path=require('node:path');
         save();
         console.log('PASS digging grants worms without skipping time or consuming permits');
       }
+      if(typeof retrieveDistance==='function'){
+        ok(retrieveDistance(.5,.70,.5,.74)<2,'Near shore distance');ok(retrieveDistance(.5,.40,.5,.85)>18,'Far shore distance');ok(retrieveDistance(.5,.7,.5,.7)===.5,'Bounded zero length route');
+        const old=s.profileAvatar;showPanel('avatars');ok(profileAvatars.length===9&&document.querySelectorAll('.avatarTile').length===9,'Nine portraits');chooseAvatar(8);ok(s.profileAvatar===8&&parseImportedSave(JSON.stringify(s)).profileAvatar===8,'New otter selection persists');const im=$('panel').querySelector('[data-action="chooseAvatar(8)"] img');await im.decode();ok(im.naturalWidth===320,'Otter portrait decoded');s.profileAvatar=old;closePanel();console.log('PASS shore distance and ninth profile portrait');
+      }
       const oldMoney=s.money,oldXP=s.xp,oldLoc=s.loc;save();await autoSaveWrite;
       const parsed=parseImportedSave(JSON.stringify(s));ok(parsed.money===oldMoney&&parsed.xp===oldXP&&parsed.loc===oldLoc,'Save roundtrip');
       let malformed=false;try{parseImportedSave('<html>bad</html>')}catch(_){malformed=true}ok(malformed,'Bad import rejection');
@@ -430,7 +434,8 @@ const path=require('node:path');
     const glass=await page.locator('#intro .homeCard').evaluate(e=>({image:getComputedStyle(e).backgroundImage,color:getComputedStyle(e).backgroundColor,blur:getComputedStyle(e).backdropFilter}));
     const clearGlass=await page.locator('#intro .homeCard').evaluate(e=>!!getComputedStyle(e).getPropertyValue('--clear-menu-surface').trim());
     if(clearGlass){
-      assert.equal(glass.image,'linear-gradient(145deg, rgba(20, 55, 42, 0.18), rgba(20, 55, 42, 0.18))');
+      const shoreContrast=await page.evaluate(()=>typeof retrieveDistance==='function');
+      const alpha=shoreContrast?'0.74':'0.18';assert.equal(glass.image,`linear-gradient(145deg, rgba(20, 55, 42, ${alpha}), rgba(20, 55, 42, ${alpha}))`);
     }else{
       assert.match(glass.image,/rgba\(18, 47, 35, 0\.5(?:0\d*)?\)/);
       assert.match(glass.image,/rgba\(8, 29, 21, 0\.58\d*\)/);

@@ -27,10 +27,11 @@ const {pathToFileURL}=require('node:url');
      openGameConfirm('Тест');const card=$('gameConfirm').querySelector('.confirmCard,.confirmBox,.confirmPanel')||$('gameConfirm').querySelector('div:has(.confirmActions)');const dialog=card?read(card):null;closeGameConfirm();
      return {home,intro,confirm,dialog,panels};
     });
-    assert.match(report.home.image,/rgba\(20, 55, 42, 0\.18\)/);
+    const contrast=candidateSource.includes('Shore feedback v1');assert.match(report.home.image,contrast?/rgba\(20, 55, 42, 0\.74\)/:/rgba\(20, 55, 42, 0\.18\)/);
     for(const surface of [...report.panels,report.dialog]){assert.ok(surface);assert.equal(surface.image,report.home.image,JSON.stringify(surface));assert.equal(surface.color,report.home.color);assert.equal(surface.filter,'none')}
     for(const wrapper of [report.intro,report.confirm]){assert.equal(wrapper.image,'none');assert.equal(wrapper.color,'rgba(0, 0, 0, 0)')}
-    console.log('PASS',name,'uniform 18% glass on home, all 16 panels and confirmation',JSON.stringify(report));
+    if(contrast){const lum=rgb=>rgb.map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4}).reduce((sum,v,k)=>sum+v*[.2126,.7152,.0722][k],0);const worst=[20,55,42].map(v=>v*.74+255*.26);assert.ok((lum([236,242,230])+.05)/(lum(worst)+.05)>=4.5,'Worst-case menu text contrast');}
+    console.log('PASS',name,'uniform glass on home, all 16 panels and confirmation',JSON.stringify(report));
    }
    // Shell injects update-ui.js and its legacy CSS after the signed game loads.
    if(await page.evaluate(()=>document.documentElement.innerHTML.includes('Penguin Games: clear shell updater'))){
