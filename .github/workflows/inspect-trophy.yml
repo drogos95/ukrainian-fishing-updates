@@ -1,0 +1,27 @@
+name: Inspect night and trophy sales
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/inspect-trophy.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /game-0.41.1.html
+      - run: |
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          s=Path('game-0.41.1.html').read_text()
+          for key in ['function applyLighting(', 'function applyWeather(', 'function quickKeepnetPanel(', 'function sellAll(', 'function sellOne(', 'function appraisal(', 'function directSell(', 'function sold(', 'function refreshScene(', 'function openGameConfirm(', '#light', 'function groupedKeepnetRows(']:
+              print('ANCHOR',key,s.count(key))
+              for m in list(re.finditer(re.escape(key),s))[:2]:
+                  print(re.sub(r'[A-Za-z0-9+/=]{100,}', '[embedded]',s[max(0,m.start()-150):m.start()+3500]))
+          PY
