@@ -15,12 +15,13 @@ on:
       - 'tools/tackle_3d_engine.js'
       - 'tools/tackle_3d_bridge.js'
       - 'tools/test_tackle_3d.cjs'
+      - 'tools/test_ios_touch.cjs'
 permissions:
   contents: read
 jobs:
   candidate:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -58,6 +59,12 @@ jobs:
           name: keepnet-performance
           path: /tmp/keepnet-performance/
           if-no-files-found: ignore
+      - name: Verify iOS touch and reel controls
+        run: |
+          if grep -q 'id="iosTouchGuard"' /tmp/fish-candidate/game.html; then
+            /tmp/fish-tests/node_modules/.bin/playwright install --with-deps webkit
+            node tools/test_ios_touch.cjs
+          fi
       - name: Upload test artifact
         uses: actions/upload-artifact@v4
         with:
