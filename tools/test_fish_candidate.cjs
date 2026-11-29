@@ -353,6 +353,11 @@ const path=require('node:path');
     await page.evaluate(()=>{s.spinOwned=[];s.spinMode=false;s.lureStock=spinLures.map(()=>0);s.tutorial.offered.spin=false;showPanel('shop');shopSetGroup('spin');tab('spin');tutorialPurchaseAction('buySpin',[0]);tab('lures');const i=spinLures.findIndex(l=>l[1]>=spinRods[0][1]&&l[1]<=spinRods[0][2]);if(i<0)throw Error('No compatible lure');tutorialPurchaseAction('buyLure',[i])});
     assert.equal(await page.evaluate(()=>tutorialData().offers.spin),true);
     assert.equal(await page.locator('[data-action="tutorialAccept(\'spin\')"]').count(),1);
+    if(await page.locator('#menuReadabilityAudit').count()){
+      const offer=await page.locator('.tutorialOffer').first().evaluate(e=>({color:getComputedStyle(e).backgroundColor,stroke:getComputedStyle(e.querySelector('strong')).webkitTextStrokeWidth}));
+      assert.equal(offer.color,'rgba(20, 55, 42, 0.18)');assert.equal(offer.stroke,'0.3px');
+    }
+
     await page.locator('[data-action="tutorialDismiss(\'spin\')"]').click();
     assert.equal(await page.evaluate(()=>tutorialData().offers.spin),false);
     assert.equal(await page.evaluate(()=>tutorialData().offered.spin),true);
@@ -383,6 +388,22 @@ const path=require('node:path');
     assert.equal(await page.locator('#app').evaluate(e=>e.classList.contains('menuOpen')),false);
     console.log('PASS menu scroll stability, paused background, 24 throttled tab transitions and full regressions');
     await page.evaluate(()=>goHome());
+    if(await page.locator('#menuReadabilityAudit').count()){
+      for(const viewport of [{width:360,height:800},{width:390,height:844},{width:320,height:568}]){
+        await page.setViewportSize(viewport);
+        const placement=await page.evaluate(()=>{
+          const overlay=document.createElement('div');overlay.id='fishUpdateOverlay';overlay.className='open';overlay.style.cssText='position:fixed;inset:0;display:flex;justify-content:center;';
+          const card=document.createElement('section');card.id='fishUpdateCard';card.style.cssText='width:90%;overflow:auto;';card.innerHTML='<h2>Оновлення</h2><p>Встановлена актуальна версія.</p><button>Добре</button>';
+          overlay.append(card);document.body.append(overlay);window.fishPositionUpdate();
+          const intro=$('intro'),title=[...intro.querySelectorAll('h1,h2,div,span')].find(e=>e.textContent.replace(/\s+/g,' ').trim()==='Українська риболовля'&&e.getBoundingClientRect().height>0)||intro.querySelector('.homeCard');
+          const r=card.getBoundingClientRect(),top=title.getBoundingClientRect().top;
+          const result={bottom:r.bottom,top,stroke:getComputedStyle(card).webkitTextStrokeWidth};overlay.remove();return result;
+        });
+        assert.ok(placement.bottom<=placement.top+1,JSON.stringify({viewport,placement}));assert.equal(placement.stroke,'0.3px');
+      }
+      await page.setViewportSize({width:360,height:640});
+      console.log('PASS top update placement above home title, three screen sizes and readable lettering');
+    }
     const glass=await page.locator('#intro .homeCard').evaluate(e=>({image:getComputedStyle(e).backgroundImage,color:getComputedStyle(e).backgroundColor,blur:getComputedStyle(e).backdropFilter}));
     const clearGlass=await page.locator('#intro .homeCard').evaluate(e=>!!getComputedStyle(e).getPropertyValue('--clear-menu-surface').trim());
     if(clearGlass){
