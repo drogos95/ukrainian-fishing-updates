@@ -384,19 +384,23 @@ const path=require('node:path');
     console.log('PASS menu scroll stability, paused background, 24 throttled tab transitions and full regressions');
     await page.evaluate(()=>goHome());
     const glass=await page.locator('#intro .homeCard').evaluate(e=>({image:getComputedStyle(e).backgroundImage,color:getComputedStyle(e).backgroundColor,blur:getComputedStyle(e).backdropFilter}));
-    assert.match(glass.image,/rgba\(18, 47, 35, 0\.5(?:0\d*)?\)/);
-    assert.match(glass.image,/rgba\(8, 29, 21, 0\.58\d*\)/);
+    const clearGlass=await page.locator('#intro .homeCard').evaluate(e=>!!getComputedStyle(e).getPropertyValue('--clear-menu-surface').trim());
+    if(clearGlass){
+      assert.equal(glass.image,'linear-gradient(145deg, rgba(20, 55, 42, 0.18), rgba(20, 55, 42, 0.18))');
+    }else{
+      assert.match(glass.image,/rgba\(18, 47, 35, 0\.5(?:0\d*)?\)/);
+      assert.match(glass.image,/rgba\(8, 29, 21, 0\.58\d*\)/);
+    }
     assert.equal(glass.blur,'none');assert.equal(glass.color,'rgba(0, 0, 0, 0)');
     await page.evaluate(()=>$('start').click());
     for(const section of ['menu','shop','gear','records','faq','settings']){
       await page.evaluate(k=>showPanel(k),section);
       const css=await page.locator('#panel').evaluate(e=>({image:getComputedStyle(e).backgroundImage,color:getComputedStyle(e).backgroundColor,blur:getComputedStyle(e).backdropFilter}));
-      assert.match(css.image,/rgba\(18, 47, 35, 0\.5(?:0\d*)?\)/);
-      assert.match(css.image,/rgba\(8, 29, 21, 0\.58\d*\)/);
+      assert.equal(css.image,glass.image,'Panel and home glass must match: '+section);
       assert.equal(css.blur,'none');assert.equal(css.color,'rgba(0, 0, 0, 0)');
     }
     await page.evaluate(()=>{closePanel();save()});
-    console.log('PASS original glass gradients on home and six panels, no backdrop blur');
+    console.log('PASS matching glass gradients on home and six panels, no backdrop blur');
     if(await page.evaluate(()=>getComputedStyle($('panel')).getPropertyValue('--menu-card-bg').trim()!=='')){
       const screens=['menu','loc','shop','gear','gearResale','settings','records','orders','achievements','medals','avatars','ency','faq','saves','quicknet','feedQuick','waterTools'];
       const sharedGlass=await page.locator('#intro .homeCard').evaluate(e=>({image:getComputedStyle(e).backgroundImage,size:getComputedStyle(e).backgroundSize,repeat:getComputedStyle(e).backgroundRepeat}));
