@@ -1,5 +1,5 @@
 /* Approved tackle_smooth.html 3D model and materials; game integration. */
-function createTackleRenderer(forceSoftware=false){
+function createTackleRenderer(forceSoftware){
 'use strict';
 const C=document.createElement('canvas');
 const gl=forceSoftware?null:C.getContext('webgl',{alpha:true,antialias:true,preserveDrawingBuffer:true});
