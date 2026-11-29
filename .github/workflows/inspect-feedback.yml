@@ -23,9 +23,9 @@ jobs:
           import re
           from pathlib import Path
           s=Path('game-0.40.98.html').read_text()
-          for key in ['500 хроб','500 черв','хробаків у запасі','function achievementProgress(', 'function quickNet', 'function quicknet', "modal==='quicknet'", "case 'quicknet'", 'function sellFish(', 'function sellOne(', 'function releaseFish(', 'function bagPanel(', 'function bagRows(', 'function sellAll(', 'function drawPanel(', 'function showPanel(', 'function currentKeepnet(', 'function fishRow(', 'function catchRow(']:
+          for key in ['function quickKeepnetPanel(', 'function addAchievement(', 'function kg(', 'data-action', 'function dispatchAction(', 'function runAction(', 'function fishCutout(']:
               print('ANCHOR',key,'count',s.count(key))
               for m in list(re.finditer(re.escape(key),s))[:3]:
-                  a=max(0,m.start()-200); b=min(len(s),m.start()+3000)
+                  a=max(0,m.start()-200); b=min(len(s),m.start()+6000)
                   print(re.sub(r'[A-Za-z0-9+/=]{100,}', '[embedded]',s[a:b]))
           PY
