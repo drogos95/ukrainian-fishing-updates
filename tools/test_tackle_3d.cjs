@@ -127,6 +127,28 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
       const noOverlay=html.includes('Reel overlay cleanup v12');
       for(const row of leadCheck)assert.ok(row.frames.every(f=>f.contact<.001&&f.model<.001&&(noOverlay?f.overlayAbsent&&f.guideStart.length===2&&Math.hypot(f.guideStart[0]-f.roller[0],f.guideStart[1]-f.roller[1])<.02:f.drawn)&&Number.isFinite(f.span)&&f.span>.01),JSON.stringify(row));
       if(noOverlay)console.log('PASS reel overlay absent; main guide starts at roller in 72 samples');
+      if(html.includes('Reel line occlusion v13')){
+        const frames=await page.evaluate(()=>{
+          const report=[];
+          for(const mode of ['float','spin','feeder'])for(let e=0;e<6;e++){
+            if(modal)closePanel();phase='idle';s.spinMode=mode==='spin';s.feederMode=mode==='feeder';
+            s.items.reel=e;s.spinKit.reel=e;s.feederKit.reel=e;
+            phase=mode==='spin'?'spin':'wait';hold=true;castAt=performance.now();biteAt=castAt+45000;x=.34;y=.64;lastRigLayoutKey='';drawRig();
+            for(let j=0;j<12;j++){
+              Tackle3D.wind(.05,600);updateFloatRig(performance.now());
+              const r=Tackle3D.debug().route,front=$('tackleUnifiedPath'),rear=$('tackleRearSpan'),layer=$('tackleRearLayer'),canvas=$('tackle3dCanvas');
+              const a=r.points[0],b=r.points[1],length=Math.hypot(b[0]-a[0],b[1]-a[1]),d=rear.getAttribute('d'),nums=d.match(/[-+]?(?:\d*\.\d+|\d+)/g).map(Number);
+              const style=getComputedStyle(front),dash=style.strokeDasharray.split(/[, ]+/).map(parseFloat);
+              report.push({mode,e,j,active:$('app').classList.contains('tackleUnifiedActive'),order:layer.nextElementSibling===canvas&&canvas.nextElementSibling===$('tackleGuideLayer'),sameZ:getComputedStyle(layer).zIndex===getComputedStyle(canvas).zIndex,behind:rear.parentNode===layer,visible:getComputedStyle(rear).visibility==='visible',offset:parseFloat(style.strokeDashoffset),dash, length,points:nums.every((v,i)=>Math.abs(v-[...a,...b][i])<.001),end:front.getAttribute('d').endsWith($('thread').getAttribute('d').slice($('thread').getAttribute('d').indexOf('C')))});
+            }
+          }
+          phase='idle';hold=false;s.spinMode=s.feederMode=false;lastRigLayoutKey='';drawRig();
+          return {report,idleHidden:getComputedStyle($('tackleRearSpan')).visibility==='hidden'};
+        });
+        assert.equal(frames.report.length,216);
+        assert.ok(frames.idleHidden&&frames.report.every(f=>f.active&&f.order&&f.sameZ&&f.behind&&f.visible&&f.points&&f.end&&Math.abs(f.offset+f.length)<.003&&f.dash.length===2&&f.dash[0]===100000&&Math.abs(f.dash[1]-f.length)<.003),JSON.stringify(frames.report.filter(f=>!f.active||!f.order||!f.points||!f.end||Math.abs(f.offset+f.length)>=.003).slice(0,3)));
+        console.log('PASS reel occlusion in 216 rotating poses; rear span below canvas, foreground starts at first guide');
+      }
       console.log('REEL_ROLLER_CONTACT',JSON.stringify(leadCheck));
     }
 

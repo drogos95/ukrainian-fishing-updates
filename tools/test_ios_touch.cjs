@@ -1,5 +1,6 @@
 const {chromium,webkit}=require('/tmp/fish-tests/node_modules/playwright');
-const noReelOverlay=require('node:fs').readFileSync('/tmp/fish-candidate/game.html','utf8').includes('Reel overlay cleanup v12');
+const candidateSource=require('node:fs').readFileSync('/tmp/fish-candidate/game.html','utf8');
+const noReelOverlay=candidateSource.includes('Reel overlay cleanup v12'),reelOcclusion=candidateSource.includes('Reel line occlusion v13');
 const assert=require('node:assert/strict');
 const {execFileSync}=require('node:child_process');
 const {pathToFileURL}=require('node:url');
@@ -82,6 +83,7 @@ const {pathToFileURL}=require('node:url');
      // Verify the live game advances while held, rather than just the button animation.
      await page.waitForFunction(initial=>phase==='fight'&&Number.isFinite(fightMotion?.remaining)&&Math.abs(fightMotion.remaining-initial)>0.00001,before.remaining,{timeout:5000});
      if(noReelOverlay){const line=await page.evaluate(()=>{updateFloatRig(performance.now());return {absent:!$('tackleReelLead'),active:$('app').classList.contains('tackleUnifiedActive'),path:$('tackleUnifiedPath')?.getAttribute('d')||'',water:$('thread').getAttribute('d')||''}});assert.ok(line.absent&&line.active&&line.path.length>0&&line.water.includes('C')&&line.path.endsWith(line.water.slice(line.water.indexOf('C'))),name+' '+mode+' line overlay regression');}
+     if(reelOcclusion){const occlusion=await page.evaluate(()=>{const a=$('tackleRearLayer'),b=$('tackle3dCanvas'),c=$('tackleUnifiedPath'),r=$('tackleRearSpan'),style=getComputedStyle(c);return {behind:a.nextElementSibling===b&&b.nextElementSibling===$('tackleGuideLayer'),visible:getComputedStyle(r).visibility==='visible',offset:parseFloat(style.strokeDashoffset),dash:style.strokeDasharray.split(/[, ]+/).map(parseFloat)}});assert.ok(occlusion.behind&&occlusion.visible&&occlusion.offset<0&&Math.abs(occlusion.dash[1]+occlusion.offset)<.003,name+' '+mode+' reel occlusion '+JSON.stringify(occlusion));}
      await page.evaluate(repeat=>{const el=repeat?$('reel'):window;el.dispatchEvent(new PointerEvent(repeat?'lostpointercapture':'pointercancel',{pointerType:'touch',pointerId:7,isPrimary:true,bubbles:true}))},repeat);
      assert.equal(await page.evaluate(()=>hold),false);
      await page.evaluate(()=>{$('reel').dispatchEvent(new PointerEvent('pointerdown',{pointerType:'touch',pointerId:8,isPrimary:true,button:0,bubbles:true,cancelable:true}))});
