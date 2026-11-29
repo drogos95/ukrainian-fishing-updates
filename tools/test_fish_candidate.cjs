@@ -293,6 +293,43 @@ const path=require('node:path');
     await noShopLinks();assert.equal(await page.locator('#panel [data-action^="buyFeed("]').count(),0);
     await page.evaluate(()=>{closePanel();s.spinMode=s.feederMode=false;save()});
     console.log('PASS independent shop and equipment screens, owned sonar selection and feeder submenus');
+    if(await page.evaluate(()=>gear.reel[0][0]==='Стартова безінерційна 1000')){
+      const snapshot=await page.evaluate(()=>JSON.stringify(s));
+      await page.evaluate(()=>{
+        const ok=(v,m)=>{if(!v)throw Error(m)};
+        ok(gear.reel.length===6&&gear.reel[0][1]===0&&gear.reel[0][2]===2,'Starter reel price and strength');
+        ok(requiredLevel('reel',0)===1&&gearTraits.reel[0]===0,'Starter level and drag unchanged');
+        ok(rigReelTextures[0].body!==rigReelTextures[1].body,'Unique starter texture');
+        ok(JSON.stringify(rigReelTextures[0].anchor)===JSON.stringify(rigReelTextures[1].anchor),'Spinning reel mounting');
+        ok(embeddedPhotoPack['greel-0'].src!==embeddedPhotoPack['greel-1'].src,'Distinct catalog image');
+        s.owned.reel=[0,1];s.items.reel=0;s.wear.reel=43;s.condition.reel={1:100};
+        s.spinOwned=[0];s.spinRod=0;s.spinWear[0]=100;s.spinKit={reel:0,line:0};
+        s.feederOwned=[0];s.feederRod=0;s.feederWear[0]=100;s.basketOwned=[0];s.basket=0;s.feederKit={reel:0,line:0,hook:0};
+        s.spinMode=s.feederMode=false;normalizeSpin();normalizeFeeder();
+        ok(s.spinKit.reel===0&&s.feederKit.reel===0&&s.wear.reel===43,'Existing save indices and wear preserved');
+        ok(usableGear('reel',0,true),'Starter permitted on spinning/feeder');
+        ok(!modeNeeds(true).some(x=>x.key==='reel')&&!modeNeeds('f').some(x=>x.key==='reel'),'No redundant reel purchase requirement');
+        for(const mode of ['float','spin','feeder']){
+          s.spinMode=mode==='spin';s.feederMode=mode==='feeder';
+          ok(activeItem('reel')===0&&cap()>0,mode+' starter capacity');
+          ok(groupCurrent(mode,'reel')===0,mode+' comparison');
+          assignGear('reel',1);assignGear('reel',0);
+          ok(activeItem('reel')===0,mode+' can select starter');
+          s.wear.reel=43;
+          ok(repairCost()>0,mode+' starter repair cost');
+          repair();ok(activeWear('reel')===100,mode+' starter repaired');
+          render();
+          ok(!!$('rod').querySelector('#rodReel .windingPart'),'Starter winding handle '+mode);
+          ok(rigGeometry.reelExit.every(Number.isFinite),'Starter line roller '+mode);
+        }
+        if(modal)closePanel();s.spinMode=s.feederMode=false;
+        showPanel('gear');equipMenu('reel');
+      });
+      assert.ok((await page.locator('#panel').innerText()).includes('Стартова безінерційна 1000'));
+      await page.evaluate(raw=>{if(modal)closePanel();Object.assign(s,JSON.parse(raw));modeRequest=null;render();save()},snapshot);
+      console.log('PASS replacement starter reel: preserved tier, legacy ownership, wear, all three modes, repair and rig');
+    }
+
     await page.setViewportSize({width:360,height:640});
     await page.evaluate(()=>{if(modal)closePanel();s.feederMode=s.spinMode=false;magnetLeave();travel(0);s.tutorial=null;normalizeTutorial();$('intro').style.display='none';render()});
     assert.equal(await page.locator('#tutorialStrip').isVisible(),false,'Existing player not forced into lessons');

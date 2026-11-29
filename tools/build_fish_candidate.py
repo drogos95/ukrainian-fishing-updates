@@ -33,7 +33,7 @@ gameplay=f.name=='gameplay-'+target+'.json'
 assert gameplay or f.name=='fish-hd-'+target+'.json'
 if gameplay:
     assert set(request)=={'base_version','version','feature'}
-    assert request['feature'] in ('bulk_equipment_resale','compact_resale_ui','polish_performance','clean_menu_background','unified_menu_style','equipment_cleanup','water_animation_clarity','water_animation_visible','restore_natural_animation','directional_current_foreground','continuous_river_flow','keepnet_shop_optimization','hide_starter_shop_gear','selective_starter_recovery_back','ornament_glass_menus','polished_kit_requirements','kit_cards_v2','frame_pacing_audit','dig_without_time')
+    assert request['feature'] in ('bulk_equipment_resale','compact_resale_ui','polish_performance','clean_menu_background','unified_menu_style','equipment_cleanup','water_animation_clarity','water_animation_visible','restore_natural_animation','directional_current_foreground','continuous_river_flow','keepnet_shop_optimization','hide_starter_shop_gear','selective_starter_recovery_back','ornament_glass_menus','polished_kit_requirements','kit_cards_v2','frame_pacing_audit','dig_without_time','starter_spinning_reel')
 s=raw.decode()
 anchor='const embeddedPhotoPack='
 assert s.count(anchor+'{')==1
@@ -125,6 +125,9 @@ if gameplay and request['feature']=='frame_pacing_audit':
 if gameplay and request['feature']=='dig_without_time':
     from dig_without_time import patch as dig_patch
     s=dig_patch(s)
+if gameplay and request['feature']=='starter_spinning_reel':
+    from starter_spinning_reel import patch as reel_patch
+    s=reel_patch(s)
 out=Path('/tmp/fish-candidate');out.mkdir()
 (out/'game.html').write_bytes(s.encode())
 (out/'report.json').write_text(json.dumps(dict(base=base,target=target,hd=hd,ids=sorted(int(k[1:]) for k in expected),package=f.name,sha256=hashlib.sha256(s.encode()).hexdigest()),indent=2))
