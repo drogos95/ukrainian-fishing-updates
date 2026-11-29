@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node:url');
 (async()=>{
  const meta=JSON.parse(fs.readFileSync('/tmp/fish-candidate/report.json'));
- if(!['0.40.60','0.40.66','0.40.73','0.40.74','0.40.75','0.40.76','0.40.77','0.40.78','0.40.79'].includes(meta.target))return;
+ if(!['0.40.60','0.40.66','0.40.73','0.40.74','0.40.75','0.40.76','0.40.77','0.40.78','0.40.79','0.40.80'].includes(meta.target))return;
  const browser=await chromium.launch({executablePath:execFileSync('which',['google-chrome']).toString().trim(),headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
  const errors=[];
  async function run(file,verify){

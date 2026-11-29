@@ -270,12 +270,28 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
                   const ga=a.contacts[k],gb=b.contacts[k],guideCross=cross2(ga.phaseVector,gb.phaseVector);
                   assert.ok(rotorCross*guideCross>0,'Opposite 3D rotation at ring '+k);
                   const rc=cross2(offset(a.rollerPhase.point,a.rollerPhase.center),offset(b.rollerPhase.point,b.rollerPhase.center));
-                  const gc=cross2(offset(ga.point,ga.center),offset(gb.point,gb.center));
+                  const gc=cross2(offset(ga.rawOrbit||ga.point,ga.center),offset(gb.rawOrbit||gb.point,gb.center));
                   if(Math.abs(rc)>.01&&Math.abs(gc)>.0001){assert.ok(rc*gc>0,'Opposite projected rotation at ring '+k);comparisons++}
                 }
               }
               assert.ok(comparisons>0,'No projected phase samples');
               console.log('RING_PHASE_ALIGNMENT',JSON.stringify({comparisons,minAlignment:Math.min(...frames.flatMap(v=>v.contacts.map(g=>g.phaseAlignment)))}));
+              if(html.includes('Ring gravity clearance v8')){
+                assert.ok(check.initial.every(g=>g.orbitMix===0&&g.actual[0]>=.40&&Math.hypot(...g.actual)>.90),JSON.stringify(check.initial));
+                assert.ok(frames.every(v=>v.contacts.every(g=>Math.hypot(...g.actual)<=1.000001&&g.resting[0]>=.45&&g.blank.every(Number.isFinite)&&g.blankPx>=0)),JSON.stringify(frames));
+                assert.ok(frames.some(v=>v.contacts[0].orbitMix>.5),'Winding envelope did not engage');
+                const settled=await page.evaluate(async()=>{
+                  s.feederMode=s.spinMode=false;s.items.rod=s.items.reel=s.items.float=0;phase='wait';hold=false;castAt=performance.now();biteAt=castAt+45000;x=.34;y=.64;lastRigLayoutKey='';drawRig();
+                  for(let i=0;i<6;i++){Tackle3D.wind(.04,520);updateFloatRig(performance.now())}
+                  const moving=Tackle3D.debug().route.apertureContacts;
+                  for(let i=0;i<35;i++){await new Promise(r=>setTimeout(r,24));updateFloatRig(performance.now())}
+                  const rest=Tackle3D.debug().route.apertureContacts;
+                  phase='idle';lastRigLayoutKey='';drawRig();
+                  return {moving,rest};
+                });
+                assert.ok(settled.moving[0].orbitMix>.5&&settled.rest.every(g=>g.orbitMix<.02&&g.actual[0]>=.40&&Math.hypot(...g.actual)>.90),JSON.stringify(settled));
+                console.log('RING_GRAVITY_CLEARANCE',JSON.stringify(settled));
+              }
             }
           }
         }
