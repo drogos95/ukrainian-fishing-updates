@@ -20,12 +20,19 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
         assert.ok(r.stemExtensionMm>=30,'Stem extension');
         assert.ok(r.clearanceMm>=15,'Full rotor/handle sweep clearance against widest rod '+JSON.stringify(r));
         assert.equal(r.guideAudit.length,r.route.points.length-1);
+        if(html.includes('radius:R,inner,contact')){
+          const radii=r.guideAudit.map(g=>g.radius);
+          const expected=(m==='float'?.015+i*.0012:m==='spin'?.014+i*.0014:.017+i*.0015)+.0045;
+          assert.ok(Math.abs(radii[0]-expected)<1e-9 && Math.abs(radii.at(-1)-.0045)<1e-9 && radii.every((v,j)=>v>0&&(!j||v<radii[j-1])),'Model-specific compact tapered guides '+JSON.stringify({m,i,radii}));
+          assert.ok(await page.evaluate(()=>{const a=getComputedStyle($('tackleGuidePath')),b=getComputedStyle($('thread'));return ['stroke','strokeWidth','opacity','strokeLinecap','strokeLinejoin','vectorEffect'].every(k=>a[k]===b[k])&&parseFloat(a.strokeWidth)===.44&&parseFloat(a.opacity)===.61}),'Identical line appearance along the rod and in the water');
+        }
         for(const guide of r.guideAudit){
           assert.ok(guide.down<0&&guide.contact>0&&Math.abs(guide.inner-guide.contact-.0004)<1e-8,'Line on bottom inner liner '+JSON.stringify(guide));
         }
         assert.ok(await page.evaluate(()=>{const a=$('tackleGuideLayer'),b=$('tackle3dCanvas'),c=$('line'),p=$('tackleGuidePath');return !!a&&!!b&&a.nextElementSibling===b&&b.nextElementSibling===c&&p.getAttribute('d').includes('L')&&!$('thread').getAttribute('d').includes('L')&&parseFloat(getComputedStyle(p).strokeWidth)<.65&&parseFloat(getComputedStyle(p).opacity)<.85}),'Layer order, thin guide line, separate water line');
       }
-      checks.push({m,i,backend:r.backend,triangles:r.triangles,clearanceMm:r.clearanceMm,stemExtensionMm:r.stemExtensionMm,scale:r.projectionScale});
+      if(html.includes('radius:R,inner,contact')){const dir='/tmp/keepnet-performance/guide-models';fs.mkdirSync(dir,{recursive:true});await page.screenshot({path:dir+'/'+m+'-'+i+'.png'});}
+      checks.push({m,i,guideRadii:r.guideAudit.map(g=>g.radius),backend:r.backend,triangles:r.triangles,clearanceMm:r.clearanceMm,stemExtensionMm:r.stemExtensionMm,scale:r.projectionScale});
     }
   }
   // The starter is selectable in all three modes. Geometry is uploaded once,
