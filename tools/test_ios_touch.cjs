@@ -27,10 +27,22 @@ const {pathToFileURL}=require('node:url');
      openGameConfirm('Тест');const card=$('gameConfirm').querySelector('.confirmCard,.confirmBox,.confirmPanel')||$('gameConfirm').querySelector('div:has(.confirmActions)');const dialog=card?read(card):null;closeGameConfirm();
      return {home,intro,confirm,dialog,panels};
     });
-    const contrast=candidateSource.includes('Shore feedback v1');assert.match(report.home.image,contrast?/rgba\(20, 55, 42, 0\.74\)/:/rgba\(20, 55, 42, 0\.18\)/);
+    const contrast=candidateSource.includes('Shore feedback v1'),clearInk=candidateSource.includes('Clear glass otter v1');assert.match(report.home.image,contrast&&!clearInk?/rgba\(20, 55, 42, 0\.74\)/:/rgba\(20, 55, 42, 0\.18\)/);
     for(const surface of [...report.panels,report.dialog]){assert.ok(surface);assert.equal(surface.image,report.home.image,JSON.stringify(surface));assert.equal(surface.color,report.home.color);assert.equal(surface.filter,'none')}
     for(const wrapper of [report.intro,report.confirm]){assert.equal(wrapper.image,'none');assert.equal(wrapper.color,'rgba(0, 0, 0, 0)')}
-    if(contrast){const lum=rgb=>rgb.map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4}).reduce((sum,v,k)=>sum+v*[.2126,.7152,.0722][k],0);const worst=[20,55,42].map(v=>v*.74+255*.26);assert.ok((lum([236,242,230])+.05)/(lum(worst)+.05)>=4.5,'Worst-case menu text contrast');}
+    if(contrast&&!clearInk){const lum=rgb=>rgb.map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4}).reduce((sum,v,k)=>sum+v*[.2126,.7152,.0722][k],0);const worst=[20,55,42].map(v=>v*.74+255*.26);assert.ok((lum([236,242,230])+.05)/(lum(worst)+.05)>=4.5,'Worst-case menu text contrast');}
+    if(clearInk){
+      const result=await page.evaluate(async()=>{
+       showPanel('avatars');const old=s.profileAvatar;chooseAvatar(8);
+       const im=$('panel').querySelector('[data-action="chooseAvatar(8)"] img');await im.decode();
+       const ordinary=$('panel').querySelector('.avatarTile:not(.primary) small'),selected=$('panel').querySelector('.avatarTile.primary small');
+       const ink=getComputedStyle(ordinary).textShadow,selectedInk=getComputedStyle(selected).textShadow;
+       const result={count:profileAvatars.length,width:im.naturalWidth,selected:s.profileAvatar,ink,selectedInk,grid:getComputedStyle($('panel')).getPropertyValue('--unified-ornament').trim()};
+       chooseAvatar(old);closePanel();return result;
+      });
+      assert.equal(result.count,9);assert.equal(result.width,160);assert.equal(result.selected,8);assert.ok(result.ink.includes('rgb(3, 21, 14)')&&result.ink.split('rgb(').length>=7);assert.equal(result.selectedInk,'none');assert.equal(result.grid,'');
+      console.log('PASS',name,'approved photo avatar and glyph-only contrast on 18% glass');
+    }
     console.log('PASS',name,'uniform glass on home, all 16 panels and confirmation',JSON.stringify(report));
    }
    // Shell injects update-ui.js and its legacy CSS after the signed game loads.
