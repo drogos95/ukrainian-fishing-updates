@@ -291,6 +291,31 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
                 });
                 assert.ok(settled.moving[0].orbitMix>.5&&settled.rest.every(g=>g.orbitMix<.02&&g.actual[0]>=.40&&Math.hypot(...g.actual)>.90),JSON.stringify(settled));
                 console.log('RING_GRAVITY_CLEARANCE',JSON.stringify(settled));
+                if(html.includes('Taut guide line v9')){
+                  const result=await page.evaluate(()=>{
+                    const points=[[20,30],[80,40],[140,65],[200,83]],route={points,apertureContacts:[{orbitMix:0,blank:[80,30],center:[80,40],blankPx:2},{orbitMix:0,blank:[140,55],center:[140,65],blankPx:1},{orbitMix:0,blank:[200,73],center:[200,83],blankPx:1}]};
+                    const water='M 200 83 C 220 90 250 100 280 110';
+                    phase='wait';hold=false;
+                    const rest=Tackle3D.smoothGuideChain(route,.92,.4,water);
+                    phase='fight';hold=true;
+                    const taut=Tackle3D.smoothGuideChain(route,.07,.4,water);
+                    function deviation(d){
+                      const nums=z=>z.match(/[-+]?(?:\d*\.\d+|\d+\.?\d*)/g).map(Number);
+                      const segments=d.match(/C[^C]+/g).map(nums);
+                      return points.slice(1).map((b,i)=>{
+                        const a=points[i],dx=b[0]-a[0],dy=b[1]-a[1],len=Math.hypot(dx,dy);
+                        return Math.max(...segments.slice(i*2,i*2+2).flatMap(seg=>[0,2,4].map(k=>Math.abs(dx*(seg[k+1]-a[1])-dy*(seg[k]-a[0]))/len)));
+                      });
+                    }
+                    phase='wait';hold=false;const released=Tackle3D.smoothGuideChain(route,.92,.4,water);
+                    phase='idle';
+                    return {rest:deviation(rest),taut:deviation(taut),restored:released===rest};
+                  });
+                  assert.ok(result.restored&&result.taut.every((v,i)=>v<=.20&&v<=result.rest[i]+.001)&&result.rest.some((v,i)=>v>result.taut[i]+.1),JSON.stringify(result));
+                  const adjusted=frames.flatMap(v=>v.contacts.filter(g=>g.originalActual));
+                  assert.ok(adjusted.length>0&&adjusted.every(g=>Math.hypot(...g.actual)<=.990001&&g.actual[0]>=-.301),JSON.stringify(adjusted));
+                  console.log('TAUT_GUIDE_LINE',JSON.stringify(result));
+                }
               }
             }
           }
