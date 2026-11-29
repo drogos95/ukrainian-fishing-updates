@@ -149,5 +149,6 @@ from audit_candidate_assets import run as asset_audit
 asset_audit(out/'game.html')
 if gameplay and request['feature']=='full_revision':
     from full_revision import audit
-    audit(raw.decode(),s,out/'revision-audit.json')
+    audit_dir=Path('/tmp/keepnet-performance');audit_dir.mkdir(parents=True,exist_ok=True)
+    audit(raw.decode(),s,audit_dir/'revision-audit.json')
 print((out/'report.json').read_text())
