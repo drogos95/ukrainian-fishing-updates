@@ -10,7 +10,7 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
  try{
   await page.goto(pathToFileURL('/tmp/fish-candidate/game.html').href,{waitUntil:'load',timeout:90000});await page.waitForFunction(()=>typeof autoSaveReady!=='undefined'&&autoSaveReady);
   await page.evaluate(()=>{s.started=true;$('intro').style.display='none';if(modal)closePanel();s.xp=xpThreshold(100);s.money=10000000;for(const k of Object.keys(gear)){s.owned[k]=gear[k].map((_,i)=>i);s.items[k]=0;s.wear[k]=100;s.condition[k]={}}s.spinOwned=spinRods.map((_,i)=>i);s.spinWear=spinRods.map(()=>100);s.feederOwned=feederRods.map((_,i)=>i);s.feederWear=feederRods.map(()=>100);s.basketOwned=baskets.map((_,i)=>i);s.spinKit={reel:0,line:0};s.feederKit={reel:0,line:0,hook:0};s.bait=Object.fromEntries(baits.map(([n])=>[n,100]));s.groundbait=feeds.map(()=>1000);s.lureStock=spinLures.map(()=>100);s.feederMode=s.spinMode=false;render()});
-  const checks=[],allPairs=[],responsive=[];const refined=html.includes('proportionAudit'),reelVisualScale=html.includes('REEL_VISUAL_SCALE=1.20')?1.2:1,starterRatio=html.includes("['Стартова 1000','424b50','718451',.432]");
+  const checks=[],allPairs=[],responsive=[];const reframe=html.includes('starterView=mode'),refined=html.includes('proportionAudit'),reelVisualScale=html.includes('REEL_VISUAL_SCALE=1.20')?1.2:1,starterRatio=html.includes("['Стартова 1000','424b50','718451',.432]");
   for(const m of ['float','spin','feeder']){
     const n=m==='feeder'?4:6;
     for(let i=0;i<n;i++){
@@ -45,7 +45,8 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
       assert.ok(Math.abs(p.spoolDiameterMm-[starterRatio?39.744:39.56,44.16,48.76,53.36,62.56,78.2][e]*reelVisualScale)<.001,JSON.stringify(p));
       assert.ok(r.clearanceMm>=15&&r.route.points.every(v=>v.every(Number.isFinite)),JSON.stringify(r));
       assert.ok(p.tipDiameterMm<=(m==='feeder'?1.6:2.4)+1e-8);
-      allPairs.push({m,i,e,...p,clearanceMm:r.clearanceMm});
+      if(reframe){const a=r.perspectiveAudit;assert.equal(a.active,m==='float'&&i===0);assert.ok(a.anchorError<.00001,JSON.stringify(a));if(a.active){assert.ok(a.reelWidthGain>1.04&&a.reelHeightGain>1.08,JSON.stringify(a));}else assert.ok(Math.abs(a.reelWidthGain-1)<1e-9&&Math.abs(a.reelHeightGain-1)<1e-9);}
+      allPairs.push({m,i,e,...p,clearanceMm:r.clearanceMm,perspective:r.perspectiveAudit});
       if(m==='spin'&&i===2){const dir='/tmp/keepnet-performance/reel-models';fs.mkdirSync(dir,{recursive:true});await page.screenshot({path:dir+'/reel-'+e+'.png'});}
     }
     assert.equal(allPairs.length,96);
@@ -54,7 +55,7 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
       await page.setViewportSize(v);
       for(const m of ['float','spin','feeder'])for(const [i,e] of [[0,0],[m==='feeder'?3:5,5]]){
         const r=await inspect(m,i,e);assert.ok(!r.failed&&r.route.tip[0]>=0&&r.route.tip[0]<=v.width&&r.route.tip[1]>=0&&r.route.tip[1]<=v.height,JSON.stringify({v,m,i,e,r}));
-        responsive.push({v,m,i,e,tip:r.route.tip});
+        if(reframe)assert.ok(r.perspectiveAudit.anchorError<.00001);responsive.push({v,m,i,e,tip:r.route.tip,perspective:r.perspectiveAudit});
       }
     }
     await page.setViewportSize({width:393,height:852});
