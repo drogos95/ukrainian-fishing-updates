@@ -207,6 +207,27 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
         assert.ok(audit.visible&&audit.same&&audit.restored&&audit.tipUnchanged&&audit.waterJoin,JSON.stringify(audit));
         assert.ok(audit.changed>=Math.max(2,audit.spanCount-2)&&audit.insideShift.some(x=>x>.1),JSON.stringify(audit));
         console.log('GUIDE_APERTURE_PILOT',JSON.stringify(audit));
+        if(html.includes('Unified line render v5')){
+          const shared=await page.evaluate(()=>{
+            const read=d=>d.match(/[-+]?(?:\d*\.\d+|\d+\.?\d*)(?:e[-+]?\d+)?/ig).map(Number);
+            s.feederMode=s.spinMode=false;s.items.rod=s.items.reel=s.items.float=0;
+            phase='wait';hold=false;castAt=performance.now();biteAt=castAt+45000;x=.34;y=.64;lastRigLayoutKey='';drawRig();
+            const samples=[];
+            for(let j=0;j<16;j++){
+              if(j===4)phase='bite';if(j===10){phase='fight';hold=true}
+              const now=castAt+j*40;updateFloatRig(now);
+              const path=$('tackleUnifiedPath'),guide=$('tackleGuidePath'),water=$('thread'),r=Tackle3D.debug().route;
+              const combined=path.getAttribute('d')||'',gd=guide.getAttribute('d'),wd=water.getAttribute('d');
+              samples.push({active:$('app').classList.contains('tackleUnifiedActive'),visible:getComputedStyle(path).visibility==='visible',hidden:getComputedStyle(guide).visibility==='hidden'&&getComputedStyle(water).visibility==='hidden',joined:combined===gd+' '+wd.slice(wd.indexOf('C')),oneMove:(combined.match(/M/g)||[]).length===1,sameGuide:gd===naturalGuidePath(r,starterLineMotion.slack,Math.sin(now/460)),slack:starterLineMotion.slack,endpoint:combined&&read(combined).slice(-2).join(' ')===read(wd).slice(-2).join(' ')});
+            }
+            phase='idle';hold=false;lastRigLayoutKey='';drawRig();updateFloatRig(castAt+700);
+            const restored=!$('app').classList.contains('tackleUnifiedActive')&&getComputedStyle($('tackleUnifiedPath')).visibility==='hidden';
+            return {samples,restored};
+          });
+          assert.ok(shared.restored&&shared.samples.every(v=>v.active&&v.visible&&v.hidden&&v.joined&&v.oneMove&&v.sameGuide&&v.endpoint),JSON.stringify(shared));
+          assert.ok(shared.samples[0].slack>shared.samples.at(-1).slack,JSON.stringify(shared));
+          console.log('UNIFIED_LINE_RENDER',JSON.stringify(shared));
+        }
       }
     }
     if(html.includes('Pilot line visibility v2')){
