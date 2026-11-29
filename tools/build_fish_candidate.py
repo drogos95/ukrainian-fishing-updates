@@ -33,7 +33,7 @@ gameplay=f.name=='gameplay-'+target+'.json'
 assert gameplay or f.name=='fish-hd-'+target+'.json'
 if gameplay:
     assert set(request)=={'base_version','version','feature'}
-    assert request['feature'] in ('bulk_equipment_resale','compact_resale_ui','polish_performance','clean_menu_background','unified_menu_style','equipment_cleanup','water_animation_clarity','water_animation_visible','restore_natural_animation','directional_current_foreground','continuous_river_flow','keepnet_shop_optimization','hide_starter_shop_gear','selective_starter_recovery_back','ornament_glass_menus','polished_kit_requirements','kit_cards_v2','frame_pacing_audit','dig_without_time','starter_spinning_reel','tackle_scale_clearance','tackle_right_cleanup','full_revision','tackle_proportions','reel_visual_scale','starter_reel_ratio','compact_starter_rod','unified_rod_proportions','float_visual_audit','starter_line_physics','starter_line_visibility','natural_line_dynamics','guide_line_visibility','unified_line_render','ring_line_kinematics','ring_phase_alignment','ring_gravity_clearance','taut_guide_line','all_tackle_line_physics')
+    assert request['feature'] in ('bulk_equipment_resale','compact_resale_ui','polish_performance','clean_menu_background','unified_menu_style','equipment_cleanup','water_animation_clarity','water_animation_visible','restore_natural_animation','directional_current_foreground','continuous_river_flow','keepnet_shop_optimization','hide_starter_shop_gear','selective_starter_recovery_back','ornament_glass_menus','polished_kit_requirements','kit_cards_v2','frame_pacing_audit','dig_without_time','starter_spinning_reel','tackle_scale_clearance','tackle_right_cleanup','full_revision','tackle_proportions','reel_visual_scale','starter_reel_ratio','compact_starter_rod','unified_rod_proportions','float_visual_audit','starter_line_physics','starter_line_visibility','natural_line_dynamics','guide_line_visibility','unified_line_render','ring_line_kinematics','ring_phase_alignment','ring_gravity_clearance','taut_guide_line','all_tackle_line_physics','runtime_revision_v2')
 s=raw.decode()
 anchor='const embeddedPhotoPack='
 assert s.count(anchor+'{')==1
@@ -188,6 +188,9 @@ if gameplay and request['feature']=='taut_guide_line':
 if gameplay and request['feature']=='all_tackle_line_physics':
     from all_tackle_line_physics import patch as all_tackle_patch
     s=all_tackle_patch(s)
+if gameplay and request['feature']=='runtime_revision_v2':
+    from runtime_revision_v2 import patch as runtime_patch
+    s=runtime_patch(s)
 out=Path('/tmp/fish-candidate');out.mkdir()
 (out/'game.html').write_bytes(s.encode())
 (out/'report.json').write_text(json.dumps(dict(base=base,target=target,hd=hd,ids=sorted(int(k[1:]) for k in expected),package=f.name,sha256=hashlib.sha256(s.encode()).hexdigest()),indent=2))
@@ -199,4 +202,8 @@ if gameplay and request['feature']=='full_revision':
     from full_revision import audit
     audit_dir=Path('/tmp/keepnet-performance');audit_dir.mkdir(parents=True,exist_ok=True)
     audit(raw.decode(),s,audit_dir/'revision-audit.json')
+if gameplay and request['feature']=='runtime_revision_v2':
+    from runtime_revision_v2 import audit
+    audit_dir=Path('/tmp/keepnet-performance');audit_dir.mkdir(parents=True,exist_ok=True)
+    audit(raw.decode(),s,audit_dir/'runtime-revision.json')
 print((out/'report.json').read_text())

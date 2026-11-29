@@ -105,6 +105,13 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
     assert.equal(result.after.uploadCount,result.before.uploadCount,'No GPU buffer upload during winding');
     assert.notDeepEqual(result.first,result.final,'Line roller moves');
     assert.notEqual(result.after.theta,result.before.theta,'Rotor advances');
+    if(html.includes('Runtime revision v2')){
+      const a=result.before.runtimeRevision,b=result.after.runtimeRevision;
+      assert.ok(b.motionHits>a.motionHits,'Rendered rotor matrices reused');
+      assert.equal(b.guideProjectionBuilds,a.guideProjectionBuilds,'Static guide projection reused while flexing');
+      assert.ok(b.guideProjectionHits>a.guideProjectionHits,'Guide projection cache used');
+      console.log('RUNTIME_REVISION_COUNTERS',JSON.stringify({backend:before.backend,before:a,after:b}));
+    }
     if(html.includes('TACKLE_SCALE=1.30')){
       assert.ok(result.after.clearanceMm>=15);
       assert.ok(await page.evaluate(()=>{const p=$('tackleGuidePath'),r=Tackle3D.debug().route;return p.getAttribute('d').endsWith(r.tip.map(x=>x.toFixed(2)).join(' '))}),'Guide path tracks animated roller and flex');
