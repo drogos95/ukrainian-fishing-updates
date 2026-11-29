@@ -27,6 +27,26 @@ const {pathToFileURL}=require('node:url');
     assert.equal(await page.locator('#msg').innerText(),'');
     await page.evaluate(()=>showPanel('settings'));await toggle.tap();assert.equal(await toggle.getAttribute('aria-pressed'),'true');await page.evaluate(()=>closePanel());
     console.log('PASS',name,'global hints touch toggle and reload persistence');
+    if(await page.evaluate(()=>typeof vibrationSettings==='function')){
+     await page.evaluate(()=>showPanel('settings'));
+     const vibration=page.locator('[data-vibration-toggle]'),test=page.locator('[data-action="testVibration()"]');
+     const real=await page.evaluate(()=>vibrationSupported());
+     assert.equal(await vibration.isDisabled(),!real);
+     if(!real){assert.equal(await test.isDisabled(),true);assert.match(await page.locator('#vibStatus').innerText(),/Недоступно/);}
+     await page.evaluate(()=>{window.originalVibrationDescriptor=Object.getOwnPropertyDescriptor(navigator,'vibrate');window.vibCalls=[];Object.defineProperty(navigator,'vibrate',{configurable:true,value:p=>{window.vibCalls.push(p);return true}});s.vibrate=true;drawPanel()});
+     assert.equal(await vibration.getAttribute('aria-pressed'),'true');
+     assert.equal(await vibration.isDisabled(),false);
+     assert.equal(await test.isDisabled(),false);
+     assert.equal(await vibration.getAttribute('class'),await toggle.getAttribute('class'));
+     await test.tap();assert.deepEqual(await page.evaluate(()=>window.vibCalls.at(-1)),[180,100,180,100,220]);
+     await vibration.tap();assert.equal(await vibration.getAttribute('aria-pressed'),'false');assert.equal(await test.isDisabled(),true);
+     const off=await page.evaluate(async()=>{await autoSaveWrite;const n=window.vibCalls.length;biteVibration();return {saved:JSON.parse(localStorage.getItem(SAVE_KEY)).vibrate,silent:window.vibCalls.length===n}});
+     assert.deepEqual(off,{saved:false,silent:true});
+     await vibration.tap();assert.equal(await vibration.getAttribute('aria-pressed'),'true');
+     assert.deepEqual(await page.evaluate(()=>{biteVibration();return window.vibCalls.at(-1)}),[180,100,180,100,220]);
+     await page.evaluate(()=>{const d=window.originalVibrationDescriptor;if(d)Object.defineProperty(navigator,'vibrate',d);else delete navigator.vibrate;drawPanel();closePanel()});
+     console.log('PASS',name,'matching settings switches, unsupported vibration state, saved preference and simulated three pulses');
+    }
    }
    if(await page.evaluate(()=>!!getComputedStyle($('panel')).getPropertyValue('--clear-menu-surface').trim())){
     const report=await page.evaluate(()=>{

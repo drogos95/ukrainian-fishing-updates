@@ -49,13 +49,25 @@ function toggleControlHints(){
  if(modal!=='settings')return;
  s.controlHints=!hintsEnabled();save();render();drawPanel();
 }
+// Settings switches v1: identical styling and accessible state for both preferences.
+function preferenceSwitch(key,title,on,disabled=false){
+ return '<button type="button" class="preferenceSwitch" data-'+key+' aria-label="'+title+'" aria-pressed="'+String(!!on)+'" '+(disabled?'disabled':'')+'><span aria-hidden="true" class="preferenceTrack"><span class="preferenceKnob"></span></span></button>';
+}
 function controlHintsSettings(){
- return row('Підказки',hintsEnabled()?'Увімкнено · навчальні та контекстні':'Вимкнено · тільки стан гри та важливі повідомлення',
- '<button type="button" data-control-hints aria-pressed="'+String(hintsEnabled())+'">'+(hintsEnabled()?'Вимкнути':'Увімкнути')+'</button>');
+ return row('Підказки',hintsEnabled()?'Увімкнено · навчальні та контекстні':'Вимкнено · тільки стан гри та важливі повідомлення',preferenceSwitch('control-hints','Підказки',hintsEnabled()));
+}
+function vibrationSettings(){
+ const supported=vibrationSupported();
+ const status=supported?(s.vibrate?'Увімкнено · 3 імпульси':'Вимкнено'):'Недоступно у цьому браузері · скористайся звуком клювання';
+ return row('Вібрація при клюванні','<span id="vibStatus">'+status+'</span>',preferenceSwitch('vibration-toggle','Вібрація при клюванні',supported&&s.vibrate,!supported)+b('Тест','testVibration()',!s.vibrate||!supported));
 }
 $('panel').addEventListener('click',e=>{
- const button=e.target.closest?.('[data-control-hints]');
- if(button){e.preventDefault();e.stopImmediatePropagation();toggleControlHints()}
+ const button=e.target.closest?.('[data-control-hints],[data-vibration-toggle]');
+ if(!button)return;
+ e.preventDefault();e.stopImmediatePropagation();
+ if(button.disabled||modal!=='settings')return;
+ if(button.hasAttribute('data-control-hints'))toggleControlHints();
+ else if(vibrationSupported())toggleVib();
 },true);
 function toggleVib(){""")
     # JS word boundaries are ASCII; use whitespace/punctuation for Ukrainian prefixes.
@@ -71,6 +83,17 @@ function toggleVib(){""")
     assert s.count("$('msg').textContent=notice")==4
     s=s.replace("$('msg').textContent=notice","setGameNotice(notice)")
     edit("setGameNotice(notice);$('msg').classList.remove('quiet');return}armSonar()", "setGameNotice(notice);return}armSonar()")
+    edit("""row('Вібрація при клюванні',`<span id="vibStatus">${vibrationSupported()?(s.vibrate?'Увімкнено · 3 імпульси':'Вимкнено'):'Браузер не підтримує вібрацію'}</span>`,b(s.vibrate?'Вимкнути':'Увімкнути','toggleVib()')+b('Тест','testVibration()',!s.vibrate||!vibrationSupported()))""","vibrationSettings()")
     # Explicitly requested lessons remain available via FAQ; hide unsolicited offers.
     idx=s.rfind('</style>');assert idx>=0
-    return s[:idx]+"\n#app.noControlHints .tutorialOffer,#app.noControlHints #tutorialStrip{display:none!important}\n"+s[idx:]
+    css="""
+#app.noControlHints .tutorialOffer,#app.noControlHints #tutorialStrip{display:none!important}
+#panel button.preferenceSwitch{display:inline-flex;align-items:center;justify-content:center;min-width:48px;width:54px;max-width:54px;min-height:44px;height:44px;padding:4px;border:0;background:transparent;box-shadow:none;flex:0 0 auto;touch-action:manipulation}
+#panel .preferenceSwitch .preferenceTrack{display:flex;align-items:center;justify-content:flex-start;width:46px;height:26px;box-sizing:border-box;padding:3px;border:1px solid #b1c5a270;border-radius:20px;background:#52635c}
+#panel .preferenceSwitch .preferenceKnob{display:block;width:18px;height:18px;border-radius:50%;background:#f1f0e4;flex:none;transition:transform .12s}
+#panel .preferenceSwitch[aria-pressed="true"] .preferenceTrack{background:#5e864e;border-color:#c0d69a}
+#panel .preferenceSwitch[aria-pressed="true"] .preferenceKnob{transform:translateX(20px)}
+#panel .preferenceSwitch:disabled{opacity:.45;cursor:default}
+#panel .preferenceSwitch:focus-visible{outline:2px solid #c0d69a;outline-offset:2px}
+"""
+    return s[:idx]+css+s[idx:]
