@@ -36,16 +36,24 @@ function ring(c,axis,R,r,m,n=32,k=8,start=0,end=TAU){let [t,u,v]=basis(axis);fun
 function path(points,r,m,n=10){for(let i=1;i<points.length;i++)tube(points[i-1],points[i],r,r,m,n,false)}function segment(a,b,r,m){tube(a,b,r,r,m,12)}
 const rods={float:[['Бамбукова 3 м','b28742',3,.012,0],['Flagman Start','5c5b48',3.1,.012,1],['Salmo Classic','2c7354',3.3,.013,1],['Mikado River','8c282d',3.6,.014,1],['Shimano Carp','78602e',3.7,.015,1],['Daiwa Sea','164d86',3.8,.018,2]],spin:[['Ultralight','2c3a3f',2.05,.009,1],['Light','346478',2.2,.010,1],['Medium','245987',2.4,.012,1],['Medium Heavy','69463e',2.55,.014,2],['Heavy','293c38',2.7,.016,2],['Морський','123c6d',2.9,.020,2]],feeder:[['Picker 2,7 м','455442',2.7,.012,1],['Medium Feeder 3,6 м','2c424f',3.6,.014,1],['Heavy Feeder 3,9 м','47484c',3.9,.016,2],['Extra Heavy 4,2 м','344557',4.2,.019,2]]};
 const reels=[['Стартова 1000','424b50','718451',.73],['Flagman 2000','a7afb1','9bab48',.84],['Salmo 3000','3d6250','7aa55c',.94],['Shimano 4000','a8a8a3','c0a13c',1],['Daiwa 6000','3d4149','bba04d',1.13],['Морська 10000','354c66','4ca0c5',1.27]];
-const defaultFit=()=>({rx:0,ry:0,rz:0,tilt:0,along:0,side:0,depth:0,scale:100,exitX:0,exitY:0,exitZ:0,rotor:0,bail:0,handle:0,spool:0});const fits=reels.map(()=>defaultFit());fits[0].scale=120;fits[1].scale=120;let mode='float',ri=0,ei=0,fit=fits[ei],rodRot={x:0,y:0,z:0,bend:0},cam={yaw:-7.04,pitch:34.02,zoom:100,panX:-40,panY:11},cameraTarget='all',winding=false,showLine=false,theta=0;let guidePoints=[],currentVP=null,currentEye=null,viewKey='',renderKey='',drawnTheta=0,lastRaster=0,lastCost=0,renderMs=0,renderCount=0,cpuRatio=.85,viewW=0,viewH=0,offsetY=0,lastComposite='',lost=false;
+const defaultFit=()=>({rx:0,ry:0,rz:0,tilt:0,along:0,side:0,depth:0,scale:100,exitX:0,exitY:0,exitZ:0,rotor:0,bail:0,handle:0,spool:0});const fits=reels.map(()=>defaultFit());fits[0].scale=120;fits[1].scale=120;let mode='float',ri=0,ei=0,fit=fits[ei],rodRot={x:0,y:0,z:0,bend:0},cam={yaw:-7.04,pitch:34.02,zoom:100,panX:-40,panY:11},cameraTarget='all',winding=false,showLine=false,theta=0;const TACKLE_SCALE=1.30,STEM_EXTENSION=.035;let clearanceMm=0,guideAudit=[],projectionScale=1;let guidePoints=[],currentVP=null,currentEye=null,viewKey='',renderKey='',drawnTheta=0,lastRaster=0,lastCost=0,renderMs=0,renderCount=0,cpuRatio=.85,viewW=0,viewH=0,offsetY=0,lastComposite='',lost=false;
 let rodLength=2.4, mountPoint=[.42,0,0],rollerPoint=[0,0,0];function rodP(t){return [rodLength*t,-rodRot.bend/100*rodLength*.28*Math.pow(t,2.4),0]}function tangent(t){return norm(sub(rodP(Math.min(1,t+.001)),rodP(Math.max(0,t-.001))))}function rodWorld(p){return rot(p,[rodRot.x,rodRot.y,rodRot.z])}function build(){buildCount++;meshes=[];motion='static';softwareCache=null;let info=rods[mode][ri];rodLength=info[2];let thick=info[3],wood=mode==='float'&&ri===0;let blank=material(info[1],wood?20:70,wood?.15:.40,wood?3:2),grip=info[4]===2?rubber:cork;part='rod';transform=rodWorld;transformNormal=rodWorld;const handleLen=mode==='feeder'?.46:mode==='spin'?.32:.36,seat=handleLen+.105;const taper=t=>thick*(1-t)*.8+.0014;for(let j=0;j<65;j++){let a=j/65,b=(j+1)/65;let m=blank;if(wood&&j%10===0)m=material('765331',24,.2,3);tube(rodP(a),rodP(b),taper(a),taper(b),m,14,false)}
 // handle, screw reel seat, butt cap, cork banding
 let gr=.020+thick*.42;tube([0,0,0],[.025,0,0],gr*.96,gr,dark);tube([.025,0,0],[handleLen,0,0],gr,gr*.86,grip,24);for(let i=1;i<17;i++){let x=.025+(handleLen-.025)*i/17;tube([x,0,0],[x+.0007,0,0],gr*(1-.14*i/17)*1.018,gr*(1-.14*i/17)*1.018,info[4]===2?black:material('9e7c54',10,.04,1),20,false)}tube([handleLen,0,0],[handleLen+.17,0,0],gr*.79,gr*.74,dark,24);for(let i=0;i<12;i++){let x=handleLen+.014+i*.009;tube([x,0,0],[x+.0022,0,0],gr*.83,gr*.83,steel,20,false)}for(let x of [handleLen+.008,handleLen+.142])tube([x,0,0],[x+.016,0,0],gr*.92,gr*.86,polishedMetal,24);tube([handleLen+.17,0,0],[handleLen+.24,0,0],gr*.80,gr*.48,grip,24);mountPoint=[seat,-gr*.81,0];
 // guides: ring planes perpendicular to local rod tangent, hanging below blank.
-let centers=[],start=Math.min(.53,(seat+.40)/rodLength),N=mode==='feeder'?10:mode==='spin'?8:7;for(let i=0;i<N;i++){let t=start+(1-start)*i/(N-1),p=rodP(t),axis=tangent(t),down=norm(cross(axis,Z)),R=(mode==='float'?.024:.033)*(1-i/(N-1))**1.7+.004,offset=taper(t)+R+.004,c=add(p,mul(down,offset));let frame=steel;ring(c,axis,R,.0015+i*.00004,frame,30,7);ring(c,axis,R-.002,.0012,black,28,6);let foot1=add(p,mul(axis,-.021*(1-i/N))),foot2=add(p,mul(axis,.013*(1-i/N)));let rim=add(c,mul(down,-R));segment(foot1,rim,.0018,steel);segment(foot2,add(c,mul(down,-R*.65)),.0015,steel);for(let f of [foot1,foot2])tube(add(f,mul(axis,-.007)),add(f,mul(axis,.007)),taper(t)*1.18,taper(t)*1.18,dark,14,false);centers.push(c)}
+let centers=[];guideAudit=[];let start=Math.min(.53,(seat+.40)/rodLength),N=mode==='feeder'?10:mode==='spin'?8:7;for(let i=0;i<N;i++){let t=start+(1-start)*i/(N-1),p=rodP(t),axis=tangent(t),down=norm(cross(axis,Z)),R=(mode==='float'?.024:.033)*(1-i/(N-1))**1.7+.004,offset=taper(t)+R+.004,c=add(p,mul(down,offset));let frame=steel;ring(c,axis,R,.0015+i*.00004,frame,30,7);ring(c,axis,R-.002,.0012,black,28,6);let foot1=add(p,mul(axis,-.021*(1-i/N))),foot2=add(p,mul(axis,.013*(1-i/N)));let rim=add(c,mul(down,-R));segment(foot1,rim,.0018,steel);segment(foot2,add(c,mul(down,-R*.65)),.0015,steel);for(let f of [foot1,foot2])tube(add(f,mul(axis,-.007)),add(f,mul(axis,.007)),taper(t)*1.18,taper(t)*1.18,dark,14,false);// The ceramic liner is at R-.002 with tube radius .0012.
+ // Leave .0004 m for the line radius so it rests on the lower inner lip.
+ const inner=R-.0032,contact=Math.max(0,inner-.0004),point=add(c,mul(down,contact));
+ centers.push(point);guideAudit.push({inner,contact,down:sub(point,c)[1]});
+}
 // Reel: origin at foot on rod. Shared transform for every component.
 part='reel';let sc=reels[ei][3]*fit.scale/100;let anchor=add(mountPoint,[fit.along/1000,-fit.side/1000,fit.depth/1000]);let angles=[fit.rx,fit.ry,fit.rz+fit.tilt];function local(p){return add(anchor,rot(mul(p,sc),angles))}transform=p=>rodWorld(local(p));transformNormal=n=>rodWorld(rot(n,angles));let color=material(reels[ei][1],88,.83,7),fill=material(reels[ei][2],19,.19,6),a=rad(fit.rotor),h=rad(fit.handle);
 // reel foot and stem: foot stays at origin; entire body rotates around foot.
-tube([-.055,-.004,0],[.050,-.004,0],.010,.010,dark,16);tube([-.040,-.008,0],[.036,-.008,0],.013,.012,steel,18);path([[.0,-.009,0],[-.012,-.031,0],[-.033,-.079,0],[-.036,-.11,0]],.012,color,16);
+tube([-.055,-.004,0],[.050,-.004,0],.010,.010,dark,16);tube([-.040,-.008,0],[.036,-.008,0],.013,.012,steel,18);path([[.0,-.009,0],[-.012,-.031,0],[-.033,-.079-STEM_EXTENSION*.55,0],[-.036,-.11-STEM_EXTENSION,0]],.012,color,16);
+ // Keep the foot fixed; move the entire body AND animation pivots down
+ // along the local stem direction. No component is scaled independently.
+ anchor=add(anchor,rot([0,-STEM_EXTENSION*sc,0],angles));
+
 { // Spinning reel: gear body, rotor, spool, bail wire and transverse crank.
 let body=[-.055,-.139,0];sphere(body,[.047,.058,.036],color,40,24);
 const finishDark=material(ei===0?'30383d':ei===2?'263e35':ei===5?'23354a':'353b40',90,.72,7),edgeMetal=ei===3||ei===4?gold:steel;
@@ -75,7 +83,20 @@ motion='static';let hub=[-.059,-.151,-.036],hubEnd=[-.059,-.151,-.057];tube(hub,
 for(let j=0;j<9;j++){let z=-.003-j*.0027;ring(add(B,[0,0,z]),Z,.0113+j*.00017,.00055,black,20,5)}
 motion='static';ring(hubEnd,Z,.010,.0016,polishedMetal,24,7);motionRig={anchor,angles,sc,cy,front,hubEnd,rollerLocal:rollerPoint.slice()};
 }
-rollerPoint=local(add(rollerPoint,[fit.exitX/1000,fit.exitY/1000,fit.exitZ/1000]));motionRig.lineStart=rodWorld(rollerPoint);motionRig.lineEnd=rodWorld(centers[0]);guidePoints=centers.map(rodWorld);part='line';transform=rodWorld;transformNormal=rodWorld;if(showLine){motion='line';path([rollerPoint,centers[0]],.00085,lineMat,7);motion='static';path([...centers,add(centers.at(-1),[.05,-.23,0])],.00085,lineMat,7)}transform=p=>p;transformNormal=n=>n;motion='static';prepareBatches();
+// All game fits have zero rotation. Bound each moving vertex over its
+ // complete revolution, including the full axial stroke of the spool.
+ // Use the largest grip radius of ANY rod in the catalogue, not just this rod.
+ const maxRodRadius=Math.max(...Object.values(rods).flat().map(r=>(.020+r[3]*.42)*1.03));
+ let nearest=-Infinity;
+ for(const mesh of meshes){
+   if(mesh.part!=='reel'||!['rotor','handle','spool','shaft'].includes(mesh.motion))continue;
+   for(const p of mesh.local){
+     const high=mesh.motion==='rotor'?motionRig.cy+Math.hypot(p[1]-motionRig.cy,p[2]):mesh.motion==='handle'?motionRig.hubEnd[1]+Math.hypot(p[0]-motionRig.hubEnd[0],p[1]-motionRig.hubEnd[1]):p[1];
+     nearest=Math.max(nearest,anchor[1]+sc*high);
+   }
+ }
+ clearanceMm=(-nearest-maxRodRadius)*1000;
+ rollerPoint=local(add(rollerPoint,[fit.exitX/1000,fit.exitY/1000,fit.exitZ/1000]));motionRig.lineStart=rodWorld(rollerPoint);motionRig.lineEnd=rodWorld(centers[0]);guidePoints=centers.map(rodWorld);part='line';transform=rodWorld;transformNormal=rodWorld;if(showLine){motion='line';path([rollerPoint,centers[0]],.00085,lineMat,7);motion='static';path([...centers,add(centers.at(-1),[.05,-.23,0])],.00085,lineMat,7)}transform=p=>p;transformNormal=n=>n;motion='static';prepareBatches();
 }
 const ID4=[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];
 function affine(fn){const o=fn([0,0,0]),x=sub(fn(X),o),y=sub(fn(Y),o),z=sub(fn(Z),o);return [...x,0,...y,0,...z,0,...o,1]}
@@ -95,12 +116,21 @@ function matmul(a,b){let o=[];for(let c=0;c<4;c++)for(let r=0;r<4;r++)o[c*4+r]=a
 
 // Preserve the approved camera and portrait framing, anchored at the bottom.
 function view(W,H){
- viewW=W;viewH=Math.min(H,Math.round(W/.85));offsetY=H-viewH;
+ const baseH=Math.min(H,Math.round(W/.85));
+ viewW=W;viewH=Math.min(H,Math.ceil(baseH*TACKLE_SCALE));offsetY=H-viewH;
  V.style.height=viewH+'px';V.style.width=W+'px';
  let focus=rodWorld([rodLength*.40,0,0]),yaw=rad(cam.yaw),pitch=rad(cam.pitch),d=rodLength*1.06*100/cam.zoom;
  let eye=add(focus,[-Math.cos(yaw)*Math.cos(pitch)*d,Math.sin(pitch)*d,Math.sin(yaw)*Math.cos(pitch)*d]);
  let direction=norm(sub(focus,eye)),right=norm(cross(direction,Y)),up=cross(right,direction),pan=add(mul(right,cam.panX/100*d*.38),mul(up,cam.panY/100*d*.38));
- eye=add(eye,pan);focus=add(focus,pan);currentEye=eye;currentVP=matmul(projection(W/viewH),look(eye,focus));
+ eye=add(eye,pan);focus=add(focus,pan);currentEye=eye;
+ const baseVP=matmul(projection(W/baseH),look(eye,focus));
+ // Uniform pixel-space enlargement around the original bottom-right
+ // grip anchor, without changing the approved camera perspective.
+ const sx=TACKLE_SCALE,sy=TACKLE_SCALE*baseH/viewH;
+ currentVP=matmul([sx,0,0,0,0,sy,0,0,0,0,1,0,1-sx,sy-1,0,1],baseVP);
+ const basePoint=p=>{let [x,y,z]=p,m=baseVP,a=m[0]*x+m[4]*y+m[8]*z+m[12],b=m[1]*x+m[5]*y+m[9]*z+m[13],c=m[3]*x+m[7]*y+m[11]*z+m[15];return [(a/c+1)*W/2,(1-b/c)*baseH/2]};
+ const a=rodWorld([0,0,0]),b=rodWorld([rodLength,0,0]),oldA=basePoint(a),oldB=basePoint(b),newA=point(a),newB=point(b);
+ projectionScale=Math.hypot(newA[0]-newB[0],newA[1]-newB[1])/Math.hypot(oldA[0]-oldB[0],oldA[1]-oldB[1]);
 }
 function point(p){let m=currentVP,[x,y,z]=p,a=m[0]*x+m[4]*y+m[8]*z+m[12],b=m[1]*x+m[5]*y+m[9]*z+m[13],c=m[3]*x+m[7]*y+m[11]*z+m[15];return [(a/c+1)*viewW/2,(1-b/c)*viewH/2]}
 function flexParams(bend,start){const bottom=point(rodWorld([0,0,0]))[1],top=point(guidePoints.at(-1))[1];return {bottom,top,amount:bend,start}}
@@ -184,7 +214,7 @@ function advance(dt,rate){theta=(theta+dt*rate)%1800}
 function hide(){V.style.visibility='hidden'}
 function show(){V.style.visibility='visible'}
 function dispose(){V.remove();if(gl){gl.deleteBuffer(buffer);gl.getExtension('WEBGL_lose_context')?.loseContext()}meshes=[];batches=[];softwareCache=null;C.width=C.height=1}
-function debug(){return {backend:gl?'webgl':'software',mode,rod:ri,reel:ei,theta:drawnTheta,requestedTheta:theta,buildCount,uploadCount,drawCount,renderMs,triangles:meshes.length,view:[viewW,viewH,offsetY],lost}}
+function debug(){return {backend:gl?'webgl':'software',mode,rod:ri,reel:ei,theta:drawnTheta,requestedTheta:theta,buildCount,uploadCount,drawCount,renderMs,triangles:meshes.length,view:[viewW,viewH,offsetY],projectionScale,clearanceMm,stemExtensionMm:STEM_EXTENSION*reels[ei][3]*fit.scale*10,guideAudit,lost}}
 V.addEventListener('webglcontextlost',e=>{e.preventDefault();lost=true;V.style.visibility='hidden'});
 return {V,setGear,advance,sample,hide,show,dispose,debug};
 

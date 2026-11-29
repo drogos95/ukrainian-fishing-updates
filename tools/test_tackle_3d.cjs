@@ -15,7 +15,17 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
     const n=m==='feeder'?4:6;
     for(let i=0;i<n;i++){
       const r=await page.evaluate(({m,i})=>{s.feederMode=m==='feeder';s.spinMode=m==='spin';s.items.rod=m==='float'?i:0;s.spinRod=m==='spin'?i:0;s.feederRod=m==='feeder'?i:0;const e=i%6;s.items.reel=e;s.spinKit.reel=e;s.feederKit.reel=e;lastRigLayoutKey='';drawRig();return Tackle3D.debug()},{m,i});
-      assert.ok(r.backend!=='legacy'&&!r.failed,JSON.stringify(r));assert.equal(r.mode,m);assert.equal(r.rod,i);assert.equal(r.reel,i%6);assert.equal(r.route.points.length,m==='float'?8:m==='spin'?9:11);assert.ok(r.route.points.every(p=>p.every(Number.isFinite)));checks.push({m,i,backend:r.backend,triangles:r.triangles});
+      assert.ok(r.backend!=='legacy'&&!r.failed,JSON.stringify(r));assert.equal(r.mode,m);assert.equal(r.rod,i);assert.equal(r.reel,i%6);assert.equal(r.route.points.length,m==='float'?8:m==='spin'?9:11);assert.ok(r.route.points.every(p=>p.every(Number.isFinite)));if(html.includes('TACKLE_SCALE=1.30')){
+        assert.ok(Math.abs(r.projectionScale-1.30)<.000001,'Uniform scale '+JSON.stringify(r));
+        assert.ok(r.stemExtensionMm>=30,'Stem extension');
+        assert.ok(r.clearanceMm>=15,'Full rotor/handle sweep clearance against widest rod '+JSON.stringify(r));
+        assert.equal(r.guideAudit.length,r.route.points.length-1);
+        for(const guide of r.guideAudit){
+          assert.ok(guide.down<0&&guide.contact>0&&Math.abs(guide.inner-guide.contact-.0004)<1e-8,'Line on bottom inner liner '+JSON.stringify(guide));
+        }
+        assert.ok(await page.evaluate(()=>{const a=$('tackleGuideLayer'),b=$('tackle3dCanvas'),c=$('line'),p=$('tackleGuidePath');return !!a&&!!b&&a.nextElementSibling===b&&b.nextElementSibling===c&&p.getAttribute('d').includes('L')&&!$('thread').getAttribute('d').includes('L')&&parseFloat(getComputedStyle(p).strokeWidth)<.65&&parseFloat(getComputedStyle(p).opacity)<.85}),'Layer order, thin guide line, separate water line');
+      }
+      checks.push({m,i,backend:r.backend,triangles:r.triangles,clearanceMm:r.clearanceMm,stemExtensionMm:r.stemExtensionMm,scale:r.projectionScale});
     }
   }
   // The starter is selectable in all three modes. Geometry is uploaded once,
@@ -42,6 +52,10 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
     assert.equal(result.after.uploadCount,result.before.uploadCount,'No GPU buffer upload during winding');
     assert.notDeepEqual(result.first,result.final,'Line roller moves');
     assert.notEqual(result.after.theta,result.before.theta,'Rotor advances');
+    if(html.includes('TACKLE_SCALE=1.30')){
+      assert.ok(result.after.clearanceMm>=15);
+      assert.ok(await page.evaluate(()=>{const p=$('tackleGuidePath'),r=Tackle3D.debug().route;return p.getAttribute('d').endsWith(r.tip.map(x=>x.toFixed(2)).join(' '))}),'Guide path tracks animated roller and flex');
+    }
     timing.push({backend:before.backend,median:result.median,p95:result.p95,max:result.max,drawCount:result.after.drawCount-result.before.drawCount});
   }
   const out='/tmp/keepnet-performance';fs.mkdirSync(out,{recursive:true});
