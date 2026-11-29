@@ -80,6 +80,16 @@ const {pathToFileURL}=require('node:url');
     }
     console.log('PASS',name,'grid-free menu and projected tackle hit rejection');
    }
+   if(await page.evaluate(()=>typeof groupedKeepnetRows==='function')){
+    await page.evaluate(()=>{window.keepnetTouchOriginal=s.bag;s.bag=[{id:0,w:.35},{id:0,w:.38},{id:0,w:.5},{id:1,w:.75}];showPanel('quicknet')});
+    const group=page.locator('details.netSpecies[data-species="0"]');
+    assert.equal(await page.locator('details.netSpecies').count(),2);
+    assert.equal(await group.locator('.netIndividual:visible').count(),0);
+    await group.locator('summary').tap();assert.equal(await group.locator('.netIndividual:visible').count(),3);
+    await group.locator('summary').tap();assert.equal(await group.locator('.netIndividual:visible').count(),0);
+    await page.evaluate(()=>{s.bag=window.keepnetTouchOriginal;closePanel()});
+    console.log('PASS',name,'grouped keepnet native touch disclosure');
+   }
    const css=await page.evaluate(()=>{const e=$('msg'),c=getComputedStyle(e),r=getComputedStyle($('reel'));const f=document.createElement('textarea');$('app').append(f);const editable=getComputedStyle(f).userSelect;f.remove();return [c.userSelect,c.webkitUserSelect,r.touchAction,editable]});
    assert.ok(css[0]==='none'||css[1]==='none',name+' selection style '+css);
    assert.equal(css[2],'none');assert.equal(css[3],'text');

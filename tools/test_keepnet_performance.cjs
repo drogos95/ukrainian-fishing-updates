@@ -112,6 +112,34 @@ const path=require('node:path');
   assert.match(await page.locator('#panel').innerText(),/Вільно:/);
   assert.match(await page.locator('#panel').innerText(),/Вартість улову/);
   assert.ok(await page.locator('#panel .fishCutout').count()>=2,'Fishing keepnet still shows catch');
+  if(await page.evaluate(()=>typeof groupedKeepnetRows==='function')){
+    const fixture=await page.evaluate(()=>{
+     const saved={bag:s.bag.slice(),money:s.money,earned:s.earned,unlocked:s.achievementUnlocked.slice(),claims:s.achievementClaims.slice(),worms:s.bait['Хробак']};
+     const a=achievementCatalog.findIndex(v=>v[0]==='Завжди є запас');if(a<0||achievementCatalog[a][2]!==50)throw Error('Wrong achievement goal');
+     s.achievementUnlocked=s.achievementUnlocked.filter(i=>i!==a);s.achievementClaims=s.achievementClaims.filter(i=>i!==a);
+     s.bait['Хробак']=49;if(achievementProgress(a)!==49)throw Error('Premature unlock');
+     s.bait['Хробак']=50;persistAchievementUnlocks();if(!s.achievementUnlocked.includes(a))throw Error('50 worms not unlocked');
+     s.bag=[{id:0,w:.35},{id:1,w:.75},{id:0,w:.38},{id:0,w:.50}];drawPanel();
+     window.groupedFixture=saved;return {sale:marketValue(fish[0],.38),money:s.money,total:s.bag.reduce((n,c)=>n+marketValue(fish[c.id],c.w),0)};
+    });
+    const group=page.locator('details.netSpecies[data-species="0"]');
+    assert.equal(await page.locator('details.netSpecies').count(),2);
+    assert.equal(await page.locator('.netSpecies summary .fishCutout').count(),2);
+    assert.match(await group.locator('summary').innerText(),/3 шт\./);
+    assert.equal(await group.locator('.netIndividual:visible').count(),0);
+    await group.locator('summary').click();
+    assert.equal(await group.locator('.netIndividual:visible').count(),3);
+    assert.deepEqual(await group.locator('.netIndividual').evaluateAll(rows=>rows.map(e=>+e.dataset.catchIndex)),[0,2,3]);
+    await group.locator('[data-action="sellOne(2,false)"]').click();await page.locator('#gameConfirmCancel').click();
+    assert.equal(await page.evaluate(()=>s.bag.length),4);
+    await group.locator('[data-action="sellOne(2,false)"]').click();await page.locator('#gameConfirmOk').click();
+    await page.waitForFunction(()=>s.bag.length===3);
+    assert.equal(await page.evaluate(()=>s.money),fixture.money+fixture.sale);
+    assert.deepEqual(await page.evaluate(()=>s.bag.map(c=>[c.id,c.w])),[[0,.35],[1,.75],[0,.50]]);
+    assert.equal(await group.locator('.netIndividual:visible').count(),2);
+    await page.evaluate(()=>{const v=window.groupedFixture;s.bag=v.bag;s.money=v.money;s.earned=v.earned;s.achievementUnlocked=v.unlocked;s.achievementClaims=v.claims;s.bait['Хробак']=v.worms;drawPanel();save()});
+    console.log('PASS grouped catch weights, original indices, individual sale and 50 worm achievement');
+  }
   const expected=await page.evaluate(()=>({money:s.money,total:s.bag.reduce((a,c)=>a+marketValue(fish[c.id],c.w),0)}));
   await page.evaluate(()=>{window.testKeepnetSale=sellAll()});
   await page.locator('#gameConfirmCancel').click();await page.evaluate(()=>window.testKeepnetSale);
