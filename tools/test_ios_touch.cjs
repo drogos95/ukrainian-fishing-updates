@@ -85,8 +85,9 @@ const {pathToFileURL}=require('node:url');
     const group=page.locator('details.netSpecies[data-species="0"]');
     assert.equal(await page.locator('details.netSpecies').count(),2);
     assert.equal(await group.locator('.netIndividual:visible').count(),0);
-    await group.locator('summary').tap();assert.equal(await group.locator('.netIndividual:visible').count(),3);
+    await group.locator('summary').tap();await page.waitForFunction(()=>document.querySelector('details.netSpecies[data-species="0"] .netIndividual'));assert.equal(await group.locator('.netIndividual:visible').count(),3);
     await group.locator('summary').tap();assert.equal(await group.locator('.netIndividual:visible').count(),0);
+    if(await page.evaluate(()=>typeof netIndividualMarkup==='function'))await page.waitForFunction(()=>document.querySelectorAll('.netIndividual').length===0);
     await page.evaluate(()=>{s.bag=window.keepnetTouchOriginal;closePanel()});
     console.log('PASS',name,'grouped keepnet native touch disclosure');
    }

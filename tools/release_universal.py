@@ -35,10 +35,7 @@ def version(value):
 
 
 def public_key():
-    reference = Path(".github/workflows/fix-hd-fish-0403.yml").read_text()
-    match = re.search(r"public\s*=\s*base64.b64decode\('([^']+)'", reference)
-    require(match is not None, "Existing trusted public key not found.")
-    return base64.b64decode(match.group(1), validate=True)
+    return base64.b64decode(Path("tools/update-public-key.b64").read_text().strip(), validate=True)
 
 
 def verify_signature(key, payload, signature):

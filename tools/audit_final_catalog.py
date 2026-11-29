@@ -10,7 +10,7 @@ payload=base64.b64decode(env['payload'],validate=True)
 m=json.loads(payload)
 version=m['version']
 assert re.fullmatch(r'\d+\.\d+\.\d+',version)
-public=re.search(r"public\s*=\s*base64.b64decode\('([^']+)'",Path('.github/workflows/fix-hd-fish-0403.yml').read_text()).group(1)
+public=Path('tools/update-public-key.b64').read_text().strip()
 with tempfile.TemporaryDirectory() as d:
     p=Path(d)
     (p/'pub').write_bytes(base64.b64decode(public,validate=True))

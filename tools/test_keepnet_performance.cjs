@@ -128,6 +128,7 @@ const path=require('node:path');
     assert.match(await group.locator('summary').innerText(),/3 шт\./);
     assert.equal(await group.locator('.netIndividual:visible').count(),0);
     await group.locator('summary').click();
+    await page.waitForFunction(()=>document.querySelector('details.netSpecies[data-species="0"] .netIndividual'));
     assert.equal(await group.locator('.netIndividual:visible').count(),3);
     assert.deepEqual(await group.locator('.netIndividual').evaluateAll(rows=>rows.map(e=>+e.dataset.catchIndex)),[0,2,3]);
     await group.locator('[data-action="sellOne(2,false)"]').click();await page.locator('#gameConfirmCancel').click();
@@ -139,6 +140,19 @@ const path=require('node:path');
     assert.equal(await group.locator('.netIndividual:visible').count(),2);
     await page.evaluate(()=>{const v=window.groupedFixture;s.bag=v.bag;s.money=v.money;s.earned=v.earned;s.achievementUnlocked=v.unlocked;s.achievementClaims=v.claims;s.bait['Хробак']=v.worms;drawPanel();save()});
     console.log('PASS grouped catch weights, original indices, individual sale and 50 worm achievement');
+    if(await page.evaluate(()=>typeof netIndividualMarkup==='function')){
+      await page.evaluate(()=>{window.largeBagBackup=s.bag;closePanel();s.bag=Array.from({length:1000},(_,i)=>({id:i%2,w:.01}));showPanel('quicknet')});
+      assert.equal(await page.locator('.netSpecies').count(),2);
+      assert.equal(await page.locator('.netIndividual').count(),0);
+      const openGroup=page.locator('details.netSpecies[data-species="0"]');
+      await openGroup.locator('summary').click();
+      await page.waitForFunction(()=>document.querySelectorAll('details.netSpecies[data-species="0"] .netIndividual').length===500);
+      assert.equal(await page.locator('.netIndividual').count(),500);
+      await openGroup.locator('summary').click();
+      await page.waitForFunction(()=>document.querySelectorAll('.netIndividual').length===0);
+      await page.evaluate(()=>{s.bag=window.largeBagBackup;closePanel();showPanel('quicknet')});
+      console.log('PASS lazy keepnet 1000 catches: zero closed individual rows, 500 open, zero after collapse');
+    }
   }
   const expected=await page.evaluate(()=>({money:s.money,total:s.bag.reduce((a,c)=>a+marketValue(fish[c.id],c.w),0)}));
   await page.evaluate(()=>{window.testKeepnetSale=sellAll()});

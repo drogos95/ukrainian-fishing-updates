@@ -6,7 +6,7 @@ payload=base64.b64decode(envelope['payload'],validate=True)
 m=json.loads(payload)
 base=m['version']
 assert re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+',base)
-public=re.search(r"public\s*=\s*base64.b64decode\('([^']+)'",Path('.github/workflows/fix-hd-fish-0403.yml').read_text()).group(1)
+public=Path('tools/update-public-key.b64').read_text().strip()
 with tempfile.TemporaryDirectory() as d:
     p=Path(d)
     (p/'pub').write_bytes(base64.b64decode(public,validate=True))
@@ -33,7 +33,7 @@ gameplay=f.name=='gameplay-'+target+'.json'
 assert gameplay or f.name=='fish-hd-'+target+'.json'
 if gameplay:
     assert set(request)=={'base_version','version','feature'}
-    assert request['feature'] in ('bulk_equipment_resale','compact_resale_ui','polish_performance','clean_menu_background','unified_menu_style','equipment_cleanup','water_animation_clarity','water_animation_visible','restore_natural_animation','directional_current_foreground','continuous_river_flow','keepnet_shop_optimization','hide_starter_shop_gear','selective_starter_recovery_back','ornament_glass_menus','polished_kit_requirements','kit_cards_v2','frame_pacing_audit','dig_without_time','starter_spinning_reel','tackle_scale_clearance','tackle_right_cleanup','full_revision','tackle_proportions','reel_visual_scale','starter_reel_ratio','compact_starter_rod','unified_rod_proportions','float_visual_audit','starter_line_physics','starter_line_visibility','natural_line_dynamics','guide_line_visibility','unified_line_render','ring_line_kinematics','ring_phase_alignment','ring_gravity_clearance','taut_guide_line','all_tackle_line_physics','runtime_revision_v2','feeder_flight_visuals','ios_touch_guard','clean_grid_tackle_touch','uniform_clear_glass','clear_update_dialog','menu_readability_audit','anchor_update_title','actual_title_anchor','reel_roller_contact','cross_platform_audit','mobile_feedback','reel_overlay_cleanup','reel_line_occlusion','shore_profile_contrast','clear_glass_otter','grouped_keepnet')
+    assert request['feature'] in ('bulk_equipment_resale','compact_resale_ui','polish_performance','clean_menu_background','unified_menu_style','equipment_cleanup','water_animation_clarity','water_animation_visible','restore_natural_animation','directional_current_foreground','continuous_river_flow','keepnet_shop_optimization','hide_starter_shop_gear','selective_starter_recovery_back','ornament_glass_menus','polished_kit_requirements','kit_cards_v2','frame_pacing_audit','dig_without_time','starter_spinning_reel','tackle_scale_clearance','tackle_right_cleanup','full_revision','tackle_proportions','reel_visual_scale','starter_reel_ratio','compact_starter_rod','unified_rod_proportions','float_visual_audit','starter_line_physics','starter_line_visibility','natural_line_dynamics','guide_line_visibility','unified_line_render','ring_line_kinematics','ring_phase_alignment','ring_gravity_clearance','taut_guide_line','all_tackle_line_physics','runtime_revision_v2','feeder_flight_visuals','ios_touch_guard','clean_grid_tackle_touch','uniform_clear_glass','clear_update_dialog','menu_readability_audit','anchor_update_title','actual_title_anchor','reel_roller_contact','cross_platform_audit','mobile_feedback','reel_overlay_cleanup','reel_line_occlusion','shore_profile_contrast','clear_glass_otter','grouped_keepnet','maintenance_041')
 s=raw.decode()
 anchor='const embeddedPhotoPack='
 assert s.count(anchor+'{')==1
@@ -239,6 +239,9 @@ if gameplay and request['feature']=='clear_glass_otter':
 if gameplay and request['feature']=='grouped_keepnet':
     from grouped_keepnet import patch as keepnet_group_patch
     s=keepnet_group_patch(s)
+if gameplay and request['feature']=='maintenance_041':
+    from maintenance_041 import patch as maintenance_patch
+    s=maintenance_patch(s)
 out=Path('/tmp/fish-candidate');out.mkdir()
 (out/'game.html').write_bytes(s.encode())
 (out/'report.json').write_text(json.dumps(dict(base=base,target=target,hd=hd,ids=sorted(int(k[1:]) for k in expected),package=f.name,sha256=hashlib.sha256(s.encode()).hexdigest()),indent=2))
@@ -256,6 +259,10 @@ if gameplay and request['feature']=='runtime_revision_v2':
     audit(raw.decode(),s,audit_dir/'runtime-revision.json')
 if gameplay and request['feature']=='cross_platform_audit':
     from cross_platform_audit import audit
+    audit_dir=Path('/tmp/maintenance-audit');audit_dir.mkdir(parents=True,exist_ok=True)
+    audit(raw.decode(),s,audit_dir/'report.json')
+if gameplay and request['feature']=='maintenance_041':
+    from maintenance_041 import audit
     audit_dir=Path('/tmp/maintenance-audit');audit_dir.mkdir(parents=True,exist_ok=True)
     audit(raw.decode(),s,audit_dir/'report.json')
 print((out/'report.json').read_text())
