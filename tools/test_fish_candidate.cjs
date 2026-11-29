@@ -360,10 +360,13 @@ const path=require('node:path');
       await page.evaluate(()=>{closePanel();s.started=false;tutorialFirstStart();s.started=true;notice='Утримуй котушку для проводки. Відпускай для паузи.';render()});
       assert.equal(await page.locator('#tutorialStrip').isVisible(),false);
       assert.equal(await page.locator('#msg').innerText(),'');
-      const events=await page.evaluate(()=>{phase='bite';syncBiteHUD();const bite=$('bitePrompt').textContent;phase='fight';energy=100;syncBiteHUD();const fight=$('bitePrompt').hidden;energy=0;syncBiteHUD();const tired=$('bitePrompt').textContent;phase='idle';syncBiteHUD();notice='';s.tutorial=null;normalizeTutorial();render();return {bite,fight,tired}});
-      assert.deepEqual(events,{bite:'КЛЮЄ!',fight:true,tired:'Риба втомилась.'});
+      const events=await page.evaluate(()=>{phase='bite';syncBiteHUD();const bite=$('bitePrompt').textContent;phase='fight';energy=100;syncBiteHUD();const fight=$('bitePrompt').hidden;energy=0;syncBiteHUD();const tired=$('bitePrompt').hidden;phase='idle';syncBiteHUD();notice='';s.tutorial=null;normalizeTutorial();render();return {bite,fight,tired}});
+      assert.deepEqual(events,{bite:'КЛЮЄ!',fight:true,tired:true});
+      assert.deepEqual(await page.evaluate(()=>['Риба втомилась.','Риба втомилась. Підтягуй до берега!','Риба втомилася.','Риба втомилася. Підтягуй до берега!'].map(hintDisplayText)),['','','','']);
       await page.evaluate(()=>showPanel('settings'));await toggle.click();assert.equal(await toggle.getAttribute('aria-pressed'),'true');await page.evaluate(()=>closePanel());
-      console.log('PASS global hints toggle, legacy saves, persistence, lesson and event HUD');
+      const enabledFatigue=await page.evaluate(()=>{phase='fight';energy=0;syncBiteHUD();const result={hidden:$('bitePrompt').hidden,text:$('bitePrompt').textContent};phase='idle';syncBiteHUD();render();return result});
+      assert.equal(enabledFatigue.hidden,false);assert.match(enabledFatigue.text,/Риба втомилась/);
+      console.log('PASS global hints toggle, legacy saves, persistence, lesson and event HUD; fatigue hidden only when hints off');
     }
     await page.evaluate(()=>{s.started=false;tutorialFirstStart();s.started=true;render()});
     assert.ok(await page.locator('#tutorialStart').isVisible());

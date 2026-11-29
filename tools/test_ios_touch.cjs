@@ -26,7 +26,16 @@ const {pathToFileURL}=require('node:url');
     await page.evaluate(()=>{$('intro').style.display='none';if(modal)closePanel();s.spinMode=s.feederMode=false;travel(0);notice='Утримуй котушку';render()});
     assert.equal(await page.locator('#msg').innerText(),'');
     await page.evaluate(()=>showPanel('settings'));await toggle.tap();assert.equal(await toggle.getAttribute('aria-pressed'),'true');await page.evaluate(()=>closePanel());
-    console.log('PASS',name,'global hints touch toggle and reload persistence');
+    const fatigue=await page.evaluate(()=>{
+     const before=s.controlHints,oldPhase=phase,oldEnergy=energy,oldNotice=notice;
+     try{phase='fight';energy=0;notice='Риба втомилась. Підтягуй до берега!';
+      s.controlHints=false;setGameNotice(notice);syncBiteHUD();const off={hidden:$('bitePrompt').hidden,notice:$('msg').textContent,energy};
+      s.controlHints=true;setGameNotice(notice);syncBiteHUD();const on={hidden:$('bitePrompt').hidden,text:$('bitePrompt').textContent,energy};
+      return {off,on};
+     }finally{s.controlHints=before;phase=oldPhase;energy=oldEnergy;notice=oldNotice;render()}
+    });
+    assert.deepEqual(fatigue.off,{hidden:true,notice:'',energy:0});assert.equal(fatigue.on.hidden,false);assert.match(fatigue.on.text,/Риба втомилась/);assert.equal(fatigue.on.energy,0);
+    console.log('PASS',name,'global hints touch toggle, reload persistence and fatigue visibility');
     if(await page.evaluate(()=>typeof vibrationSettings==='function')){
      await page.evaluate(()=>showPanel('settings'));
      const vibration=page.locator('[data-vibration-toggle]'),test=page.locator('[data-action="testVibration()"]');
