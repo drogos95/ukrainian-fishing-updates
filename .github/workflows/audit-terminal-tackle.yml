@@ -1,0 +1,27 @@
+name: Terminal tackle visual audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['tools/audit_terminal_tackle.cjs', '.github/workflows/audit-terminal-tackle.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify published game
+        run: |
+          PYTHONPATH=tools python3 -c "from release_universal import current_manifest,public_key; print(current_manifest(public_key())['version'])"
+      - name: Install browser
+        run: npm install --prefix /tmp/fish-tests playwright
+      - name: Audit terminal tackle
+        run: node tools/audit_terminal_tackle.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: terminal-tackle-visual-audit
+          path: /tmp/terminal-tackle-audit/
+          if-no-files-found: warn
