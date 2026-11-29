@@ -202,8 +202,12 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
           s.items.float=1;if(typeof starterLineMotion.mode!=='undefined')phase='idle';lastRigLayoutKey='';drawRig();rodLinePath(rigGeometry);
           const old=Tackle3D.debug().route;
           const restored=a.nextElementSibling===b&&b.nextElementSibling===c;
-          const tipUnchanged=Math.hypot(tip[0]-old.tip[0],tip[1]-old.tip[1])<(typeof Tackle3D.smoothGuideChain==='function'?2:.02);
-          const insideShift=r.points.slice(1,-1).map((p,i)=>Math.hypot(p[0]-old.points[i+1][0],p[1]-old.points[i+1][1]));
+          // Switching to idle changes the rod pose; compare the active tip with its own aperture.
+          const last=r.apertureContacts?.at(-1);
+          const tipUnchanged=typeof starterLineMotion.mode!=='undefined'?
+            !!last&&Math.hypot(tip[0]-last.point[0],tip[1]-last.point[1])<.002&&last.radialMm<=last.allowedMm+1e-8&&last.radialMm<last.innerMm:
+            Math.hypot(tip[0]-old.tip[0],tip[1]-old.tip[1])<(typeof Tackle3D.smoothGuideChain==='function'?2:.02);
+          const insideShift=typeof starterLineMotion.mode!=='undefined'?r.apertureContacts.slice(0,-1).map(g=>Math.hypot(g.point[0]-g.center[0],g.point[1]-g.center[1])):r.points.slice(1,-1).map((p,i)=>Math.hypot(p[0]-old.points[i+1][0],p[1]-old.points[i+1][1]));
           phase='idle';s.items.float=0;lastRigLayoutKey='';drawRig();
           return {visible,same,changed,spanCount:l.length,restored,tipUnchanged,insideShift,waterJoin:read(water).slice(0,2).every((v,i)=>Math.abs(v-tip[i])<.02)};
         });
