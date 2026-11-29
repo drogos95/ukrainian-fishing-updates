@@ -30,7 +30,7 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
         for(const guide of r.guideAudit){
           assert.ok(guide.down<0&&guide.contact>0&&Math.abs(guide.inner-guide.contact-.0004)<1e-8,'Line on bottom inner liner '+JSON.stringify(guide));
         }
-        assert.ok(await page.evaluate(()=>{const a=$('tackleGuideLayer'),b=$('tackle3dCanvas'),c=$('line'),p=$('tackleGuidePath');return !!a&&!!b&&a.nextElementSibling===b&&b.nextElementSibling===c&&p.getAttribute('d').includes('L')&&!$('thread').getAttribute('d').includes('L')&&parseFloat(getComputedStyle(p).strokeWidth)<.65&&parseFloat(getComputedStyle(p).opacity)<.85}),'Layer order, thin guide line, separate water line');
+        assert.ok(await page.evaluate(()=>{const a=$('tackleGuideLayer'),b=$('tackle3dCanvas'),c=$('line'),p=$('tackleGuidePath');return !!a&&!!b&&((a.nextElementSibling===b&&b.nextElementSibling===c)||(typeof naturalGuideActive==='function'&&naturalGuideActive()&&b.nextElementSibling===a&&a.nextElementSibling===c))&&p.getAttribute('d').includes('L')&&!$('thread').getAttribute('d').includes('L')&&parseFloat(getComputedStyle(p).strokeWidth)<.65&&parseFloat(getComputedStyle(p).opacity)<.85}),'Layer order, thin guide line, separate water line');
       }
       if(html.includes('radius:R,inner,contact')){const dir='/tmp/keepnet-performance/guide-models';fs.mkdirSync(dir,{recursive:true});await page.screenshot({path:dir+'/'+m+'-'+i+'.png'});}
       checks.push({m,i,guideRadii:r.guideAudit.map(g=>g.radius),backend:r.backend,triangles:r.triangles,clearanceMm:r.clearanceMm,stemExtensionMm:r.stemExtensionMm,scale:r.projectionScale});
@@ -182,6 +182,32 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
       assert.ok(result.cases.every(c=>c.endpoint&&c.loose>=c.tight&&c.down>=-.01&&c.loose<=12&&(!c.vertical||c.loose<1)),JSON.stringify(result));
       assert.ok(result.anchored&&result.join&&result.guideBow&&result.direct.includes('Q'),JSON.stringify(result));
       console.log('NATURAL_LINE_DYNAMICS',JSON.stringify(result));
+      if(html.includes('Guide aperture pilot v4')){
+        const audit=await page.evaluate(()=>{
+          const read=d=>d.match(/[-+]?(?:\d*\.\d+|\d+\.?\d*)(?:e[-+]?\d+)?/ig).map(Number);
+          s.feederMode=s.spinMode=false;s.items.rod=s.items.reel=s.items.float=0;
+          phase='wait';hold=false;castAt=performance.now();biteAt=castAt+45000;x=.34;y=.64;lastRigLayoutKey='';drawRig();updateFloatRig(castAt);rodLinePath(rigGeometry);
+          const a=$('tackleGuideLayer'),b=$('tackle3dCanvas'),c=$('line'),r=Tackle3D.debug().route;
+          const visible=b.nextElementSibling===a&&a.nextElementSibling===c;
+          const path=$('tackleGuidePath').getAttribute('d'),water=$('thread').getAttribute('d');
+          const points=path.match(/[MLQ][^MLQ]+/g).map(v=>read(v).slice(-2));
+          const same=points.length===r.points.length&&points.every((p,i)=>Math.hypot(p[0]-r.points[i][0],p[1]-r.points[i][1])<.008);
+          const loose=naturalGuidePath({...r,d:path},.92,.7),tight=naturalGuidePath({...r,d:path},.07,-.7);
+          const segments=d=>d.match(/[LQ][^LQ]+/g)||[];
+          const l=segments(loose),t=segments(tight),changed=l.filter((v,i)=>v!==t[i]).length;
+          const tip=r.tip.slice();
+          s.items.float=1;lastRigLayoutKey='';drawRig();rodLinePath(rigGeometry);
+          const old=Tackle3D.debug().route;
+          const restored=a.nextElementSibling===b&&b.nextElementSibling===c;
+          const tipUnchanged=Math.hypot(tip[0]-old.tip[0],tip[1]-old.tip[1])<.02;
+          const insideShift=r.points.slice(1,-1).map((p,i)=>Math.hypot(p[0]-old.points[i+1][0],p[1]-old.points[i+1][1]));
+          phase='idle';s.items.float=0;lastRigLayoutKey='';drawRig();
+          return {visible,same,changed,spanCount:l.length,restored,tipUnchanged,insideShift,waterJoin:read(water).slice(0,2).every((v,i)=>Math.abs(v-tip[i])<.02)};
+        });
+        assert.ok(audit.visible&&audit.same&&audit.restored&&audit.tipUnchanged&&audit.waterJoin,JSON.stringify(audit));
+        assert.ok(audit.changed>=Math.max(2,audit.spanCount-2)&&audit.insideShift.some(x=>x>.1),JSON.stringify(audit));
+        console.log('GUIDE_APERTURE_PILOT',JSON.stringify(audit));
+      }
     }
     if(html.includes('Pilot line visibility v2')){
       const v=await page.evaluate(()=>{
