@@ -33,7 +33,7 @@ gameplay=f.name=='gameplay-'+target+'.json'
 assert gameplay or f.name=='fish-hd-'+target+'.json'
 if gameplay:
     assert set(request)=={'base_version','version','feature'}
-    assert request['feature'] in ('bulk_equipment_resale','compact_resale_ui','polish_performance','clean_menu_background','unified_menu_style','equipment_cleanup','water_animation_clarity','water_animation_visible','restore_natural_animation','directional_current_foreground','continuous_river_flow','keepnet_shop_optimization','hide_starter_shop_gear','selective_starter_recovery_back','ornament_glass_menus','polished_kit_requirements','kit_cards_v2','frame_pacing_audit','dig_without_time','starter_spinning_reel','tackle_scale_clearance')
+    assert request['feature'] in ('bulk_equipment_resale','compact_resale_ui','polish_performance','clean_menu_background','unified_menu_style','equipment_cleanup','water_animation_clarity','water_animation_visible','restore_natural_animation','directional_current_foreground','continuous_river_flow','keepnet_shop_optimization','hide_starter_shop_gear','selective_starter_recovery_back','ornament_glass_menus','polished_kit_requirements','kit_cards_v2','frame_pacing_audit','dig_without_time','starter_spinning_reel','tackle_scale_clearance','tackle_right_cleanup')
 s=raw.decode()
 anchor='const embeddedPhotoPack='
 assert s.count(anchor+'{')==1
@@ -133,6 +133,10 @@ if gameplay and request['feature']=='starter_spinning_reel':
 if gameplay and request['feature']=='tackle_scale_clearance':
     from tackle_scale_clearance import patch as tackle_clearance_patch
     s=tackle_clearance_patch(s)
+if gameplay and request['feature']=='tackle_right_cleanup':
+    from tackle_scale_clearance import patch as tackle_patch
+    from tackle_right_cleanup import patch as cleanup_patch
+    s=cleanup_patch(tackle_patch(s))
 out=Path('/tmp/fish-candidate');out.mkdir()
 (out/'game.html').write_bytes(s.encode())
 (out/'report.json').write_text(json.dumps(dict(base=base,target=target,hd=hd,ids=sorted(int(k[1:]) for k in expected),package=f.name,sha256=hashlib.sha256(s.encode()).hexdigest()),indent=2))

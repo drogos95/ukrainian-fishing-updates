@@ -17,6 +17,7 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
       const r=await page.evaluate(({m,i})=>{s.feederMode=m==='feeder';s.spinMode=m==='spin';s.items.rod=m==='float'?i:0;s.spinRod=m==='spin'?i:0;s.feederRod=m==='feeder'?i:0;const e=i%6;s.items.reel=e;s.spinKit.reel=e;s.feederKit.reel=e;lastRigLayoutKey='';drawRig();return Tackle3D.debug()},{m,i});
       assert.ok(r.backend!=='legacy'&&!r.failed,JSON.stringify(r));assert.equal(r.mode,m);assert.equal(r.rod,i);assert.equal(r.reel,i%6);assert.equal(r.route.points.length,m==='float'?8:m==='spin'?9:11);assert.ok(r.route.points.every(p=>p.every(Number.isFinite)));if(html.includes('TACKLE_SCALE=1.30')){
         assert.ok(Math.abs(r.projectionScale-1.30)<.000001,'Uniform scale '+JSON.stringify(r));
+        if(html.includes('TACKLE_RIGHT_SHIFT=.05')){assert.ok(Math.abs(r.rightShiftPx-Math.min(24,r.view[0]*.05))<1e-8,'Responsive right shift');assert.ok(r.route.tip[0]>=0&&r.route.tip[0]<=r.view[0],'Visible tip');}
         assert.ok(r.stemExtensionMm>=30,'Stem extension');
         assert.ok(r.clearanceMm>=15,'Full rotor/handle sweep clearance against widest rod '+JSON.stringify(r));
         assert.equal(r.guideAudit.length,r.route.points.length-1);
@@ -43,6 +44,7 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
     const before=await page.evaluate(()=>Tackle3D.debug());
     assert.ok(!before.failed&&before.backend!=='legacy');
     if(software)assert.equal(before.backend,'software');
+    if(html.includes('TACKLE_RIGHT_SHIFT=.05')){const stationary=await page.evaluate(()=>{const g=rigGeometry;rodLinePath(g);const a=Tackle3D.debug();for(let i=0;i<8;i++)rodLinePath(g);const b=Tackle3D.debug();return {a,b}});assert.equal(stationary.a.drawCount,stationary.b.drawCount,'No idle redraw');assert.deepEqual(stationary.a.route,stationary.b.route,'Cached route stable');}
     const result=await page.evaluate(async()=>{
       const frames=[],old=Tackle3D.debug(),g=rigGeometry;let now=performance.now(),prev=now;
       const first=old.route.points[0];

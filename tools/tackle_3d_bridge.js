@@ -23,7 +23,7 @@ const Tackle3D=(()=>{
    setChangedAttr(guidePath,'d',next.d);
    if(phase==='fight'||phase==='spin'||phase==='bite'){
      const pos=[clamp(next.button[0],41,g.W-41),clamp(next.button[1],41,g.H-41)],k=pos.map(n=>n.toFixed(1)).join('|');
-     if(k!==lastPosition){lastPosition=k;$('reel').style.left=pos[0]+'px';$('reel').style.top=pos[1]+'px'}
+     if(k!==lastPosition||parseFloat($('reel').style.left)!==pos[0]||parseFloat($('reel').style.top)!==pos[1]){lastPosition=k;$('reel').style.left=pos[0]+'px';$('reel').style.top=pos[1]+'px'}
    }
    // Keep the water segment above the scene; the guide segment is below the model.
    return {d:'M'+next.tip[0].toFixed(2)+' '+next.tip[1].toFixed(2),tip:next.tip};
