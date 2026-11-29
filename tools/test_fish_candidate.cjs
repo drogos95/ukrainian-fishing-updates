@@ -644,8 +644,13 @@ const path=require('node:path');
       await page.reload({waitUntil:'load'});await page.waitForFunction(()=>autoSaveReady);
       assert.equal(await page.evaluate(()=>s.money),initial+earned,'Sale balance persists');
       for(const [k,i] of sales)assert.equal(await page.evaluate(([k,i])=>resaleEntry(k,i).owned.includes(i),[k,i]),false,'Sold inventory stays removed '+k);
-      await page.evaluate(()=>{$('intro').style.display='none';showPanel('gear')});
-      assert.equal(await page.getByRole('button',{name:'Продати спорядження',exact:true}).count(),1,'Equipment menu entry');
+      // The reloaded save can still have a deferred panel render pending.
+      await page.evaluate(()=>{s.started=true;$('intro').style.display='none';if(modal)closePanel();if(phase!=='idle')idle('');s.spinMode=s.feederMode=false;modeRequest=null;render();showPanel('gear')});
+      const reloadedSaleEntry=page.locator('#panel').getByRole('button',{name:'Продати спорядження',exact:true});
+      await reloadedSaleEntry.waitFor({state:'visible',timeout:10000});
+      assert.equal(await reloadedSaleEntry.count(),1,'Equipment menu entry');
+      assert.equal(await page.evaluate(()=>modal),'gear','Reloaded equipment panel');
+      console.log('PASS reloaded equipment menu sale entry');
       if(bulk){
         await page.evaluate(()=>{for(const k of Object.keys(gear)){s.owned[k]=gear[k].map((_,i)=>i);s.items[k]=0;s.condition[k]={}}s.spinOwned=[0,1];s.spinRod=0;s.feederOwned=[0,1];s.feederRod=0;s.basketOwned=[0,1];s.basket=0;s.sonarOwned=[0,1];s.sonarActive=0;showPanel('gearResale')});
         const before=await page.evaluate(()=>s.money);
