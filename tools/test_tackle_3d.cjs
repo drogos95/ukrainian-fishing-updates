@@ -136,6 +136,30 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
     await page.evaluate(()=>{phase='idle';lastRigLayoutKey='';drawRig()});assert.equal(await page.locator('#floatRig').getAttribute('visibility'),'hidden');
     fs.writeFileSync(dir+'/report.json',JSON.stringify(report,null,2));console.log('FLOAT_VISUAL_AUDIT',JSON.stringify(report));
   }
+  if(html.includes('function starterLineCurve(')){
+    const report=await page.evaluate(()=>{
+      s.feederMode=s.spinMode=false;s.items.rod=s.items.reel=s.items.float=0;
+      phase='wait';hold=false;castAt=performance.now();biteAt=castAt+45000;x=.52;y=.52;
+      lastRigLayoutKey='';drawRig();updateFloatRig(castAt);
+      const d=$('thread').getAttribute('d'),end=d.trim().split(/\s+/).slice(-2).map(Number);
+      const expected=[x*rigGeometry.W,y*rigGeometry.H];
+      const volume=!!$('floatRig').querySelector('.starterFloatVolume');
+      const wait=starterLineMotion.slack;
+      phase='bite';for(let j=1;j<=12;j++)updateFloatRig(castAt+j*40);
+      const bite=starterLineMotion.slack;
+      phase='fight';hold=true;for(let j=13;j<=24;j++)updateFloatRig(castAt+j*40);
+      const tight=starterLineMotion.slack;
+      phase='wait';hold=false;s.items.float=1;lastRigLayoutKey='';drawRig();updateFloatRig(castAt+1000);
+      const reset=starterLineMotion.last===null;
+      const otherVolume=!!$('floatRig').querySelector('.starterFloatVolume');
+      phase='idle';lastRigLayoutKey='';drawRig();
+      return {d,end,expected,volume,wait,bite,tight,reset,otherVolume};
+    });
+    assert.ok(report.d.includes(' C ')&&report.volume&&!report.otherVolume&&report.reset,JSON.stringify(report));
+    assert.ok(Math.hypot(report.end[0]-report.expected[0],report.end[1]-report.expected[1])<.001,JSON.stringify(report));
+    assert.ok(report.wait>report.bite&&report.bite>report.tight&&report.tight>=0,JSON.stringify(report));
+    console.log('STARTER_LINE_PHYSICS',JSON.stringify(report));
+  }
   const out='/tmp/keepnet-performance';fs.mkdirSync(out,{recursive:true});
   await page.screenshot({path:out+'/tackle3d-pov.png'});
   assert.deepEqual(errors,[]);
