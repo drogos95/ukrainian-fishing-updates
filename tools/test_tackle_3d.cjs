@@ -10,7 +10,7 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
  try{
   await page.goto(pathToFileURL('/tmp/fish-candidate/game.html').href,{waitUntil:'load',timeout:90000});await page.waitForFunction(()=>typeof autoSaveReady!=='undefined'&&autoSaveReady);
   await page.evaluate(()=>{s.started=true;$('intro').style.display='none';if(modal)closePanel();s.xp=xpThreshold(100);s.money=10000000;for(const k of Object.keys(gear)){s.owned[k]=gear[k].map((_,i)=>i);s.items[k]=0;s.wear[k]=100;s.condition[k]={}}s.spinOwned=spinRods.map((_,i)=>i);s.spinWear=spinRods.map(()=>100);s.feederOwned=feederRods.map((_,i)=>i);s.feederWear=feederRods.map(()=>100);s.basketOwned=baskets.map((_,i)=>i);s.spinKit={reel:0,line:0};s.feederKit={reel:0,line:0,hook:0};s.bait=Object.fromEntries(baits.map(([n])=>[n,100]));s.groundbait=feeds.map(()=>1000);s.lureStock=spinLures.map(()=>100);s.feederMode=s.spinMode=false;render()});
-  const checks=[],allPairs=[],responsive=[];const compactStarter=html.includes("['Бамбукова 3 м','b28742',2.05,.012,0]"),reframe=html.includes('starterView=mode'),refined=html.includes('proportionAudit'),reelVisualScale=html.includes('REEL_VISUAL_SCALE=1.20')?1.2:1,starterRatio=html.includes("['Стартова 1000','424b50','718451',.432]");
+  const checks=[],allPairs=[],responsive=[];const unifiedRods=html.includes("['Flagman Start','5c5b48',2.45,.012,1]"),compactStarter=html.includes("['Бамбукова 3 м','b28742',2.05,.012,0]"),reframe=html.includes('starterView=mode'),refined=html.includes('proportionAudit'),reelVisualScale=html.includes('REEL_VISUAL_SCALE=1.20')?1.2:1,starterRatio=html.includes("['Стартова 1000','424b50','718451',.432]");
   for(const m of ['float','spin','feeder']){
     const n=m==='feeder'?4:6;
     for(let i=0;i<n;i++){
@@ -46,11 +46,25 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
       assert.ok(r.clearanceMm>=15&&r.route.points.every(v=>v.every(Number.isFinite)),JSON.stringify(r));
       assert.ok(p.tipDiameterMm<=(m==='feeder'?1.6:2.4)+1e-8);
       if(reframe){const a=r.perspectiveAudit;assert.equal(a.active,m==='float'&&i===0);assert.ok(a.anchorError<.00001,JSON.stringify(a));if(a.active){assert.ok(a.reelWidthGain>1.04&&a.reelHeightGain>1.08,JSON.stringify(a));}else assert.ok(Math.abs(a.reelWidthGain-1)<1e-9&&Math.abs(a.reelHeightGain-1)<1e-9);}
-      if(compactStarter){const lengths={float:[2050,3100,3300,3600,3700,3800],spin:[2050,2200,2400,2550,2700,2900],feeder:[2700,3600,3900,4200]};assert.ok(Math.abs(p.rodLengthMm-lengths[m][i])<1e-6);assert.equal(r.perspectiveAudit.pitch,34.02);if(m==='float'&&i===0)assert.ok(Math.abs(p.gripDiameterMm-28.08)<1e-6);}
+      if(compactStarter){const lengths=unifiedRods?{float:[2050,2450,2580,2780,2850,2920],spin:[2050,2200,2400,2550,2700,2900],feeder:[2500,2950,3150,3350]}:{float:[2050,3100,3300,3600,3700,3800],spin:[2050,2200,2400,2550,2700,2900],feeder:[2700,3600,3900,4200]};assert.ok(Math.abs(p.rodLengthMm-lengths[m][i])<1e-6);assert.equal(r.perspectiveAudit.pitch,34.02);if(m==='float'&&i===0)assert.ok(Math.abs(p.gripDiameterMm-28.08)<1e-6);}
       allPairs.push({m,i,e,...p,clearanceMm:r.clearanceMm,perspective:r.perspectiveAudit});
       if(m==='spin'&&i===2){const dir='/tmp/keepnet-performance/reel-models';fs.mkdirSync(dir,{recursive:true});await page.screenshot({path:dir+'/reel-'+e+'.png'});}
     }
     assert.equal(allPairs.length,96);
+    if(unifiedRods){
+      const ref=allPairs.find(v=>v.m==='float'&&v.i===0&&v.e===0);
+      for(const r of allPairs){
+        for(const k of ['reelWidthPx','reelHeightPx']){
+          const relative=r.perspective[k]/ref.perspective[k];
+          const expected=(r.spoolDiameterMm/ref.spoolDiameterMm)*(ref.rodLengthMm/r.rodLengthMm);
+          assert.ok(Number.isFinite(relative)&&relative/expected>.75&&relative/expected<1.25,JSON.stringify({m:r.m,i:r.i,e:r.e,k,relative,expected}));
+        }
+      }
+      const suggested={float:[0,1,2,3,4,5],spin:[0,1,2,3,4,5],feeder:[1,2,4,5]};
+      const standard=allPairs.filter(r=>suggested[r.m][r.i]===r.e).map(r=>({m:r.m,i:r.i,e:r.e,widthRatio:r.perspective.reelWidthPx/ref.perspective.reelWidthPx,heightRatio:r.perspective.reelHeightPx/ref.perspective.reelHeightPx}));
+      assert.equal(standard.length,16);assert.ok(standard.every(r=>r.widthRatio>.65&&r.widthRatio<1.7&&r.heightRatio>.65&&r.heightRatio<1.7),JSON.stringify(standard));
+      console.log('UNIFIED_ROD_VISUAL_PROPORTIONS',JSON.stringify(standard));
+    }
     if(compactStarter){for(let e=0;e<6;e++){const f=allPairs.find(v=>v.m==='float'&&v.i===0&&v.e===e),s=allPairs.find(v=>v.m==='spin'&&v.i===0&&v.e===e);assert.equal(f.rodLengthMm,s.rodLengthMm);assert.equal(f.spoolDiameterMm,s.spoolDiameterMm);for(const k of ['reelWidthPx','reelHeightPx']){const ratio=f.perspective[k]/s.perspective[k];assert.ok(ratio>.85&&ratio<1.15,JSON.stringify({e,k,ratio}));}}}
     if(starterRatio){for(const a of allPairs.filter(v=>v.e===0)){const next=allPairs.find(v=>v.m===a.m&&v.i===a.i&&v.e===1);assert.ok(next&&Math.abs(a.spoolDiameterMm/next.spoolDiameterMm-.9)<1e-9,'Starter is 90% of next reel on same rod');}}
     for(const v of [{width:320,height:568},{width:360,height:640},{width:430,height:932}]){
