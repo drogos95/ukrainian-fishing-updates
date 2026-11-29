@@ -400,9 +400,11 @@ const path=require('node:path');
           const result={bottom:r.bottom,top,stroke:getComputedStyle(card).webkitTextStrokeWidth};overlay.remove();return result;
         });
         assert.ok(placement.bottom<=placement.top+1,JSON.stringify({viewport,placement}));assert.equal(placement.stroke,'0.3px');
+        const anchored=await page.locator('#menuReadabilityAudit').evaluate(e=>e.textContent.includes('--fish-update-align'));
+        if(anchored)assert.ok(placement.top-placement.bottom>=10&&placement.top-placement.bottom<=14,JSON.stringify({viewport,placement,expectedGap:12}));
       }
       await page.setViewportSize({width:360,height:640});
-      console.log('PASS top update placement above home title, three screen sizes and readable lettering');
+      console.log('PASS update placement above home title, exact 12px gap on anchored builds, three screen sizes and readable lettering');
     }
     const glass=await page.locator('#intro .homeCard').evaluate(e=>({image:getComputedStyle(e).backgroundImage,color:getComputedStyle(e).backgroundColor,blur:getComputedStyle(e).backdropFilter}));
     const clearGlass=await page.locator('#intro .homeCard').evaluate(e=>!!getComputedStyle(e).getPropertyValue('--clear-menu-surface').trim());
