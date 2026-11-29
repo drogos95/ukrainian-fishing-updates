@@ -7,7 +7,7 @@ const {execFileSync}=require('node:child_process');
  const source=fs.readFileSync('/tmp/fish-candidate/game.html','utf8');
  if(!source.includes('function calmSurface(')&&!source.includes('naturalMotion:true')){console.log('Water clarity regression not applicable');return}
  const build=JSON.parse(fs.readFileSync('/tmp/fish-candidate/report.json'));
- const full=['0.40.46','0.40.47','0.40.48','0.40.49','0.40.50','0.40.54'].includes(build.target);
+ const full=true; // Exercise the complete regression matrix for every release.
  const browser=await chromium.launch({executablePath:execFileSync('which',['google-chrome']).toString().trim(),headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
  const rows=[],errors=[];
  const output='/tmp/water-clarity';fs.mkdirSync(output,{recursive:true});

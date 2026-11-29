@@ -7,67 +7,117 @@ on:
       - 'fish-hd-*.json'
       - 'gameplay-*.json'
       - 'tools/*.py'
+      - 'tools/*.cjs'
+      - 'tools/*.js'
       - '.github/workflows/test-fish-candidate.yml'
-      - 'tools/test_fish_candidate.cjs'
-      - 'tools/test_water_animation.cjs'
-      - 'tools/test_keepnet_performance.cjs'
-      - 'tools/test_frame_pacing.cjs'
-      - 'tools/tackle_3d_engine.js'
-      - 'tools/tackle_3d_bridge.js'
-      - 'tools/test_tackle_3d.cjs'
-      - 'tools/test_ios_touch.cjs'
 permissions:
   contents: read
 jobs:
-  candidate:
+  build:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /tools/
+            /.github/workflows/
+            /*.json
+      - name: Materialize only the current baseline
+        run: |
+          base=$(python3 -c 'import base64,json,re; v=json.loads(base64.b64decode(json.load(open("update.json"))["payload"]))["version"]; assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",v); print(v)')
+          git sparse-checkout add "/game-${base}.html"
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Install test dependencies
-        run: |
-          python -m pip install --only-binary=:all: Pillow==11.0.0
-          npm install --prefix /tmp/fish-tests playwright
+      - name: Install build dependencies
+        run: python -m pip install --only-binary=:all: Pillow==11.0.0
       - name: Build candidate
         run: python tools/build_fish_candidate.py
-      - name: Test candidate
-        run: node tools/test_fish_candidate.cjs
-      - name: Verify water animation clarity across locations
-        run: node tools/test_water_animation.cjs
-      - name: Upload animation screenshots and report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: water-clarity
-          path: /tmp/water-clarity/
-          if-no-files-found: ignore
-      - name: Keepnet transactions and comparative performance
-        run: node tools/test_keepnet_performance.cjs
-      - name: Measure frame pacing and compare baseline
-        run: node tools/test_frame_pacing.cjs
-      - name: Test approved 3D tackle geometry and animation
-        run: node tools/test_tackle_3d.cjs
-      - name: Upload keepnet and performance report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: keepnet-performance
-          path: /tmp/keepnet-performance/
-          if-no-files-found: ignore
-      - name: Verify iOS touch and reel controls
-        run: |
-          if grep -q 'id="iosTouchGuard"' /tmp/fish-candidate/game.html; then
-            /tmp/fish-tests/node_modules/.bin/playwright install --with-deps webkit
-            node tools/test_ios_touch.cjs
-          fi
       - name: Upload test artifact
         uses: actions/upload-artifact@v4
         with:
           name: unsigned-fish-test-candidate
           path: /tmp/fish-candidate/
           if-no-files-found: error
+      - name: Upload maintenance audit
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: maintenance-audit
+          path: /tmp/maintenance-audit/
+          if-no-files-found: ignore
+      - name: Upload build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-performance-audit
+          path: /tmp/keepnet-performance/
+          if-no-files-found: ignore
+  test:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [game, water, performance, tackle, ios]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /tools/
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-fish-test-candidate
+          path: /tmp/fish-candidate/
+      - name: Materialize baseline for comparative benchmarks
+        if: matrix.suite == 'performance'
+        run: |
+          base=$(python3 -c 'import json,re; v=json.load(open("/tmp/fish-candidate/report.json"))["base"]; assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",v); print(v)')
+          git sparse-checkout add "/game-${base}.html"
+      - name: Install test dependencies
+        run: npm install --prefix /tmp/fish-tests playwright
+      - name: Test candidate
+        if: matrix.suite == 'game'
+        run: node tools/test_fish_candidate.cjs
+      - name: Verify all water animation scenarios
+        if: matrix.suite == 'water'
+        run: node tools/test_water_animation.cjs
+      - name: Keepnet transactions and comparative performance
+        if: matrix.suite == 'performance'
+        run: node tools/test_keepnet_performance.cjs
+      - name: Measure frame pacing and compare baseline
+        if: matrix.suite == 'performance'
+        run: node tools/test_frame_pacing.cjs
+      - name: Test approved 3D tackle geometry and animation
+        if: matrix.suite == 'tackle'
+        run: node tools/test_tackle_3d.cjs
+      - name: Verify iOS touch and reel controls
+        if: matrix.suite == 'ios'
+        run: |
+          if grep -q 'id="iosTouchGuard"' /tmp/fish-candidate/game.html; then
+            /tmp/fish-tests/node_modules/.bin/playwright install --with-deps webkit
+            node tools/test_ios_touch.cjs
+          else
+            echo 'iOS guard missing from candidate' >&2
+            exit 1
+          fi
+      - name: Upload animation screenshots and report
+        if: always() && matrix.suite == 'water'
+        uses: actions/upload-artifact@v4
+        with:
+          name: water-clarity
+          path: /tmp/water-clarity/
+          if-no-files-found: ignore
+      - name: Upload suite diagnostics
+        if: always() && (matrix.suite == 'game' || matrix.suite == 'performance' || matrix.suite == 'tackle')
+        uses: actions/upload-artifact@v4
+        with:
+          name: keepnet-performance-${{ matrix.suite }}
+          path: /tmp/keepnet-performance/
+          if-no-files-found: ignore
