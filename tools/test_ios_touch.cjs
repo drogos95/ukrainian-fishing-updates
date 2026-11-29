@@ -17,6 +17,17 @@ const {pathToFileURL}=require('node:url');
     const poses=await page.evaluate(()=>Array.from({length:7},(_,i)=>[floatWaterPose(i,.67,.42,0,'wait',false).scale,floatWaterPose(i,.67,.62,0,'wait',false).scale,floatWaterPose(i,.67,.85,0,'wait',false).scale]));assert.ok(poses.every(([a,b,c])=>a<b&&b<c&&c/a>1.2));console.log('PASS',name,'SVG tension icon and all seven float perspective profiles');
    }
    await page.evaluate(()=>{$('intro').style.display='none';if(modal)closePanel();s.spinMode=s.feederMode=false;travel(0);render()});
+   if(await page.evaluate(()=>typeof hintsEnabled==='function')){
+    await page.evaluate(()=>showPanel('settings'));
+    const toggle=page.locator('[data-control-hints]');await toggle.tap();assert.equal(await toggle.getAttribute('aria-pressed'),'false');
+    await page.evaluate(async()=>{await autoSaveWrite});
+    await page.reload({waitUntil:'load'});await page.waitForFunction(()=>autoSaveReady);
+    assert.equal(await page.evaluate(()=>hintsEnabled()),false);
+    await page.evaluate(()=>{$('intro').style.display='none';if(modal)closePanel();s.spinMode=s.feederMode=false;travel(0);notice='Утримуй котушку';render()});
+    assert.equal(await page.locator('#msg').innerText(),'');
+    await page.evaluate(()=>showPanel('settings'));await toggle.tap();assert.equal(await toggle.getAttribute('aria-pressed'),'true');await page.evaluate(()=>closePanel());
+    console.log('PASS',name,'global hints touch toggle and reload persistence');
+   }
    if(await page.evaluate(()=>!!getComputedStyle($('panel')).getPropertyValue('--clear-menu-surface').trim())){
     const report=await page.evaluate(()=>{
      const read=el=>{const c=getComputedStyle(el);return {image:c.backgroundImage,color:c.backgroundColor,filter:c.backdropFilter||c.webkitBackdropFilter||'none'}};

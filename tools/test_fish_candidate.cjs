@@ -342,6 +342,29 @@ const path=require('node:path');
     await page.setViewportSize({width:360,height:640});
     await page.evaluate(()=>{if(modal)closePanel();s.feederMode=s.spinMode=false;magnetLeave();travel(0);s.tutorial=null;normalizeTutorial();$('intro').style.display='none';render()});
     assert.equal(await page.locator('#tutorialStrip').isVisible(),false,'Existing player not forced into lessons');
+    if(await page.evaluate(()=>typeof hintsEnabled==='function')){
+      await page.evaluate(()=>showPanel('settings'));
+      const toggle=page.locator('[data-control-hints]');
+      assert.equal(await toggle.getAttribute('aria-pressed'),'true');
+      await toggle.click();
+      assert.equal(await toggle.getAttribute('aria-pressed'),'false');
+      const state=await page.evaluate(async()=>{
+        const original=JSON.parse(JSON.stringify(s));const legacy={...s};delete legacy.controlHints;
+        const defaults=parseImportedSave(JSON.stringify(legacy)).controlHints,imported=parseImportedSave(JSON.stringify(s)).controlHints;
+        await autoSaveWrite;const persisted=JSON.parse(localStorage.getItem(SAVE_KEY)).controlHints;
+        const messages=['Утримуй котушку для проводки. Відпускай для паузи.','Утримуй котушку','Торкнись води для проміру дна.','Садок повний. Продай улов.','Клювання немає. Спробуй іншу точку або наживку.','Фідер на дні · 3,0 м · стеж за кінчиком','Магніт на дні. Утримуй кнопку, щоб витягнути.','Волосінь провисла — риба зійшла.'].map(hintDisplayText);
+        const lesson=JSON.stringify(s.tutorial);const medals=JSON.stringify(s.achievementUnlocked);
+        return {defaults,imported,persisted,messages,lessonUnchanged:lesson===JSON.stringify(original.tutorial),medalsUnchanged:medals===JSON.stringify(original.achievementUnlocked)};
+      });
+      assert.deepEqual(state,{defaults:true,imported:false,persisted:false,messages:['','','','Садок повний.','Клювання немає.','Фідер на дні · 3,0 м','Магніт на дні.','Волосінь провисла — риба зійшла.'],lessonUnchanged:true,medalsUnchanged:true});
+      await page.evaluate(()=>{closePanel();s.started=false;tutorialFirstStart();s.started=true;notice='Утримуй котушку для проводки. Відпускай для паузи.';render()});
+      assert.equal(await page.locator('#tutorialStrip').isVisible(),false);
+      assert.equal(await page.locator('#msg').innerText(),'');
+      const events=await page.evaluate(()=>{phase='bite';syncBiteHUD();const bite=$('bitePrompt').textContent;phase='fight';energy=100;syncBiteHUD();const fight=$('bitePrompt').hidden;energy=0;syncBiteHUD();const tired=$('bitePrompt').textContent;phase='idle';syncBiteHUD();notice='';s.tutorial=null;normalizeTutorial();render();return {bite,fight,tired}});
+      assert.deepEqual(events,{bite:'КЛЮЄ!',fight:true,tired:'Риба втомилась.'});
+      await page.evaluate(()=>showPanel('settings'));await toggle.click();assert.equal(await toggle.getAttribute('aria-pressed'),'true');await page.evaluate(()=>closePanel());
+      console.log('PASS global hints toggle, legacy saves, persistence, lesson and event HUD');
+    }
     await page.evaluate(()=>{s.started=false;tutorialFirstStart();s.started=true;render()});
     assert.ok(await page.locator('#tutorialStart').isVisible());
     await page.locator('#tutorialLater').click();assert.equal(await page.locator('#tutorialStrip').isVisible(),false);
