@@ -1,0 +1,40 @@
+name: iOS touch candidate audit
+on:
+  pull_request:
+    paths:
+      - 'tools/ios_touch_guard.py'
+      - 'tools/test_ios_touch.cjs'
+      - '.github/workflows/test-ios-touch.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install test dependencies
+        run: |
+          python -m pip install --only-binary=:all: Pillow==11.0.0
+          npm install --prefix /tmp/fish-tests playwright
+          /tmp/fish-tests/node_modules/.bin/playwright install --with-deps webkit
+      - name: Verify signed baseline and build current candidate
+        run: python tools/build_fish_candidate.py
+      - name: Apply isolated touch patch for tests only
+        run: |
+          PYTHONPATH=tools python - <<'PY'
+          from pathlib import Path
+          from ios_touch_guard import patch
+          p=Path('/tmp/fish-candidate/game.html')
+          p.write_text(patch(p.read_text()),encoding='utf-8')
+          PY
+      - name: Existing gameplay regression suite
+        run: node tools/test_fish_candidate.cjs
+      - name: Touch regression on Chromium and Safari WebKit
+        run: node tools/test_ios_touch.cjs
