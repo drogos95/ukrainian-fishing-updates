@@ -10,7 +10,7 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
  try{
   await page.goto(pathToFileURL('/tmp/fish-candidate/game.html').href,{waitUntil:'load',timeout:90000});await page.waitForFunction(()=>typeof autoSaveReady!=='undefined'&&autoSaveReady);
   await page.evaluate(()=>{s.started=true;$('intro').style.display='none';if(modal)closePanel();s.xp=xpThreshold(100);s.money=10000000;for(const k of Object.keys(gear)){s.owned[k]=gear[k].map((_,i)=>i);s.items[k]=0;s.wear[k]=100;s.condition[k]={}}s.spinOwned=spinRods.map((_,i)=>i);s.spinWear=spinRods.map(()=>100);s.feederOwned=feederRods.map((_,i)=>i);s.feederWear=feederRods.map(()=>100);s.basketOwned=baskets.map((_,i)=>i);s.spinKit={reel:0,line:0};s.feederKit={reel:0,line:0,hook:0};s.bait=Object.fromEntries(baits.map(([n])=>[n,100]));s.groundbait=feeds.map(()=>1000);s.lureStock=spinLures.map(()=>100);s.feederMode=s.spinMode=false;render()});
-  const checks=[],allPairs=[],responsive=[];const refined=html.includes('proportionAudit'),reelVisualScale=html.includes('REEL_VISUAL_SCALE=1.20')?1.2:1;
+  const checks=[],allPairs=[],responsive=[];const refined=html.includes('proportionAudit'),reelVisualScale=html.includes('REEL_VISUAL_SCALE=1.20')?1.2:1,starterRatio=html.includes("['Стартова 1000','424b50','718451',.432]");
   for(const m of ['float','spin','feeder']){
     const n=m==='feeder'?4:6;
     for(let i=0;i<n;i++){
@@ -42,13 +42,14 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
       const r=await inspect(m,i,e),p=r.proportionAudit;
       assert.ok(!r.failed&&r.backend!=='legacy'&&r.rod===i&&r.reel===e&&r.mode===m);
       assert.ok(p.gripDiameterMm>=24&&p.gripDiameterMm<=35,JSON.stringify(p));
-      assert.ok(Math.abs(p.spoolDiameterMm-[39.56,44.16,48.76,53.36,62.56,78.2][e]*reelVisualScale)<.001,JSON.stringify(p));
+      assert.ok(Math.abs(p.spoolDiameterMm-[starterRatio?39.744:39.56,44.16,48.76,53.36,62.56,78.2][e]*reelVisualScale)<.001,JSON.stringify(p));
       assert.ok(r.clearanceMm>=15&&r.route.points.every(v=>v.every(Number.isFinite)),JSON.stringify(r));
       assert.ok(p.tipDiameterMm<=(m==='feeder'?1.6:2.4)+1e-8);
       allPairs.push({m,i,e,...p,clearanceMm:r.clearanceMm});
       if(m==='spin'&&i===2){const dir='/tmp/keepnet-performance/reel-models';fs.mkdirSync(dir,{recursive:true});await page.screenshot({path:dir+'/reel-'+e+'.png'});}
     }
     assert.equal(allPairs.length,96);
+    if(starterRatio){for(const a of allPairs.filter(v=>v.e===0)){const next=allPairs.find(v=>v.m===a.m&&v.i===a.i&&v.e===1);assert.ok(next&&Math.abs(a.spoolDiameterMm/next.spoolDiameterMm-.9)<1e-9,'Starter is 90% of next reel on same rod');}}
     for(const v of [{width:320,height:568},{width:360,height:640},{width:430,height:932}]){
       await page.setViewportSize(v);
       for(const m of ['float','spin','feeder'])for(const [i,e] of [[0,0],[m==='feeder'?3:5,5]]){
