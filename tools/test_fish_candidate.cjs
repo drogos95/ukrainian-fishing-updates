@@ -395,13 +395,31 @@ const path=require('node:path');
           const overlay=document.createElement('div');overlay.id='fishUpdateOverlay';overlay.className='open';overlay.style.cssText='position:fixed;inset:0;display:flex;justify-content:center;';
           const card=document.createElement('section');card.id='fishUpdateCard';card.style.cssText='width:90%;overflow:auto;';card.innerHTML='<h2>Оновлення</h2><p>Встановлена актуальна версія.</p><button>Добре</button>';
           overlay.append(card);document.body.append(overlay);window.fishPositionUpdate();
-          const intro=$('intro'),title=[...intro.querySelectorAll('h1,h2,div,span')].find(e=>e.textContent.replace(/\s+/g,' ').trim()==='Українська риболовля'&&e.getBoundingClientRect().height>0)||intro.querySelector('.homeCard');
-          const r=card.getBoundingClientRect(),top=title.getBoundingClientRect().top;
-          const result={bottom:r.bottom,top,stroke:getComputedStyle(card).webkitTextStrokeWidth};overlay.remove();return result;
+          const intro=$('intro'),actual=!!document.querySelector('#menuReadabilityAudit').textContent.includes('data-update-title-anchor');
+          let top,titleText='',titleLines=0,menuTop=intro.querySelector('.homeCard').getBoundingClientRect().top;
+          if(actual){
+            // Independent check of the rendered glyphs, not the implementation's anchor or menu card.
+            const walker=document.createTreeWalker(intro,NodeFilter.SHOW_TEXT);
+            const words=[];while(walker.nextNode()){
+              const n=walker.currentNode;if(!n.parentElement||!n.parentElement.getClientRects().length)continue;
+              const matches=[...n.textContent.matchAll(/Українська|риболовля/giu)];
+              for(const match of matches){const range=document.createRange();range.setStart(n,match.index);range.setEnd(n,match.index+match[0].length);const rect=range.getBoundingClientRect();if(rect.width>0&&rect.height>0)words.push({word:match[0],top:rect.top,bottom:rect.bottom,width:rect.width});}
+            }
+            const first=words.find(w=>w.word.toLowerCase()==='українська'),second=words.find(w=>w.word.toLowerCase()==='риболовля'&&first&&w.top>=first.top-1);
+            if(!first||!second)throw Error('Cannot independently locate both visible title words: '+JSON.stringify(words));
+            top=Math.min(first.top,second.top);titleLines=first.top!==second.top?2:1;titleText=first.word+' '+second.word;
+            if(!intro.querySelector('[data-update-title-anchor="true"]'))throw Error('Real title anchor missing');
+          }else{
+            const title=[...intro.querySelectorAll('h1,h2,div,span')].find(e=>e.textContent.replace(/\s+/g,' ').trim()==='Українська риболовля'&&e.getBoundingClientRect().height>0)||intro.querySelector('.homeCard');
+            top=title.getBoundingClientRect().top;
+          }
+          const r=card.getBoundingClientRect();
+          const result={bottom:r.bottom,top,menuTop,titleText,titleLines,actual,stroke:getComputedStyle(card).webkitTextStrokeWidth};overlay.remove();return result;
         });
         assert.ok(placement.bottom<=placement.top+1,JSON.stringify({viewport,placement}));assert.equal(placement.stroke,'0.3px');
         const anchored=await page.locator('#menuReadabilityAudit').evaluate(e=>e.textContent.includes('--fish-update-align'));
         if(anchored)assert.ok(placement.top-placement.bottom>=10&&placement.top-placement.bottom<=14,JSON.stringify({viewport,placement,expectedGap:12}));
+        if(placement.actual){assert.ok(placement.top<placement.menuTop-5,JSON.stringify(placement));assert.match(placement.titleText,/Українська риболовля/i);console.log('ACTUAL TITLE GLYPH GEOMETRY',JSON.stringify({viewport,placement}));}
       }
       await page.setViewportSize({width:360,height:640});
       console.log('PASS update placement above home title, exact 12px gap on anchored builds, three screen sizes and readable lettering');
