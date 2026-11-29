@@ -159,6 +159,30 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
     assert.ok(Math.hypot(report.end[0]-report.expected[0],report.end[1]-report.expected[1])<.001,JSON.stringify(report));
     assert.ok(report.wait>report.bite&&report.bite>report.tight&&report.tight>=0,JSON.stringify(report));
     console.log('STARTER_LINE_PHYSICS',JSON.stringify(report));
+    if(html.includes('Natural line dynamics v3')){
+      const result=await page.evaluate(()=>{
+        function read(d){return d.match(/[-+]?(?:\d*\.\d+|\d+\.?\d*)(?:e[-+]?\d+)?/ig).map(Number)}
+        function midpoint(d){const [ax,ay,cx,cy,ex,ey,bx,by]=read(d);return [(ax+3*cx+3*ex+bx)/8,(ay+3*cy+3*ey+by)/8]}
+        const cases=[[100,100,200,100],[200,100,100,170],[100,170,200,100],[100,100,102,200],[100,100,98,200]].map(([ax,ay,bx,by])=>{
+          const base='M '+ax+' '+ay+' Q '+((ax+bx)/2)+' '+((ay+by)/2)+' '+bx+' '+by;
+          const loose=starterLineCurve(base,.92,0),tight=starterLineCurve(base,.07,0),m=midpoint(loose),t=midpoint(tight),mx=(ax+bx)/2,my=(ay+by)/2;
+          return {loose:Math.hypot(m[0]-mx,m[1]-my),tight:Math.hypot(t[0]-mx,t[1]-my),down:m[1]-my,endpoint:read(loose).slice(-2).join(' ')===bx+' '+by,vertical:Math.abs(bx-ax)<5};
+        });
+        s.feederMode=s.spinMode=false;s.items.rod=s.items.reel=s.items.float=0;
+        phase='wait';hold=false;castAt=performance.now();biteAt=castAt+45000;x=.34;y=.64;lastRigLayoutKey='';drawRig();updateFloatRig(castAt);rodLinePath(rigGeometry);
+        const r=Tackle3D.debug().route,g=$('tackleGuidePath').getAttribute('d'),w=$('thread').getAttribute('d');
+        const anchors=g.match(/[MLQ][^MLQ]+/g).map(v=>read(v).slice(-2));
+        const anchored=anchors.length===r.points.length&&anchors.every((p,i)=>Math.hypot(p[0]-r.points[i][0],p[1]-r.points[i][1])<.008);
+        const join=read(w).slice(0,2).every((v,i)=>Math.abs(v-r.tip[i])<.02);
+        const guideBow=g.includes('Q');
+        const direct=naturalGuidePath({points:[[0,0],[50,0],[100,0]],d:'M0 0 L50 0 L100 0'},.92,0);
+        phase='idle';lastRigLayoutKey='';drawRig();
+        return {cases,anchored,join,guideBow,direct,g};
+      });
+      assert.ok(result.cases.every(c=>c.endpoint&&c.loose>=c.tight&&c.down>=-.01&&c.loose<=12&&(!c.vertical||c.loose<1)),JSON.stringify(result));
+      assert.ok(result.anchored&&result.join&&result.guideBow&&result.direct.includes('Q'),JSON.stringify(result));
+      console.log('NATURAL_LINE_DYNAMICS',JSON.stringify(result));
+    }
     if(html.includes('Pilot line visibility v2')){
       const v=await page.evaluate(()=>{
         function offset(d){const q=d.match(/[-+]?(?:\d*\.\d+|\d+\.?\d*)(?:e[-+]?\d+)?/ig).map(Number);const [ax,ay,cx,cy,ex,ey,bx,by]=q;const mx=(ax+3*cx+3*ex+bx)/8,my=(ay+3*cy+3*ey+by)/8;return Math.abs((bx-ax)*(my-ay)-(by-ay)*(mx-ax))/Math.hypot(bx-ax,by-ay)}
