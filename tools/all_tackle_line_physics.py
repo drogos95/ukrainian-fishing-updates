@@ -12,6 +12,11 @@ def patch(s):
  const target=phase==='fight'?(hold?.07:.20):phase==='bite'?.22:mode==='feeder'?.25:mode==='spin'?(hold?.07:.46):.92;""")
     edit("if(m.cast!==castAt||m.last===null||now<m.last){m.cast=castAt;m.slack=target;m.last=now}","if(m.cast!==castAt||m.mode!==mode||m.last===null||now<m.last){m.cast=castAt;m.mode=mode;m.slack=target;m.last=now}")
     edit("const load=phase==='fight'&&hold?clamp((.92-slack)/.65,0,1):phase==='bite'?clamp((.92-slack)/.68,0,1):0;", """const load=phase==='fight'&&hold||phase==='spin'&&hold?clamp((.92-slack)/.65,0,1):phase==='bite'?clamp((.92-slack)/.68,0,1):feeder()&&phase==='wait'?clamp((.92-slack)/.68,0,1):0;""")
+    # Projection cache must also match the view and gear, not just bend and rotor.
+    edit("routeCache.start===f.start&&routeCache.orbitMix===orbitMix)return routeCache.value;", "routeCache.start===f.start&&routeCache.orbitMix===orbitMix&&routeCache.view===viewKey&&routeCache.mesh===meshKey)return routeCache.value;")
+    edit("routeCache={theta:drawnTheta,bend:f.amount,start:f.start,orbitMix,value};", "routeCache={theta:drawnTheta,bend:f.amount,start:f.start,orbitMix,view:viewKey,mesh:meshKey,value};")
+    # Very short terminal spans still need a cubic so the joined path is valid.
+    edit("if(len<2)return d;\n const [ox,oy]=naturalLineOffset(dx,dy,slack,wave);", "const [ox,oy]=naturalLineOffset(dx,dy,slack,wave);")
     # Inactive modes retain the old rendering, including magnet fishing.
     # Float profiles and terminal objects are intentionally unchanged.
     return s
