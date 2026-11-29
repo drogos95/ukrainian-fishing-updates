@@ -154,6 +154,25 @@ const path=require('node:path');
       console.log('PASS lazy keepnet 1000 catches: zero closed individual rows, 500 open, zero after collapse');
     }
   }
+  if(await page.evaluate(()=>typeof keepnetQuotes==='function')){
+   const setupTrophy=await page.evaluate(()=>{
+    window.trophyTestBackup={bag:s.bag,money:s.money,earned:s.earned};
+    const f=fish.find(f=>f&&f.price>0&&Number.isFinite(f.trophy)&&f.trophy>0);
+    s.bag=[{id:f.id,w:f.trophy},{id:f.id,w:f.trophy/2},{id:f.id,w:f.trophy*1.1}];drawPanel();
+    return {q:keepnetQuotes(),id:f.id,ordinary:f.trophy/2,money:s.money,earned:s.earned,bag:JSON.stringify(s.bag)};
+   });
+   const mass=page.locator('[data-action="appraiseAll()"]');
+   assert.equal(setupTrophy.q.count,2);assert.ok(setupTrophy.q.loss>0);
+   await page.locator('[data-action="sellAll()"]').click();assert.match(await page.locator('#gameConfirmText').innerText(),/Втратите/);await page.locator('#gameConfirmCancel').click();
+   assert.equal(await page.evaluate(()=>JSON.stringify(s.bag)),setupTrophy.bag);
+   await page.evaluate(()=>{window.trophySale=sellOne(0,false)});assert.match(await page.locator('#gameConfirmText').innerText(),/на вагу/);await page.locator('#gameConfirmCancel').click();await page.evaluate(()=>window.trophySale);
+   await mass.click();await page.locator('#gameConfirmCancel').click();assert.equal(await page.evaluate(()=>JSON.stringify(s.bag)),setupTrophy.bag);
+   await mass.click();await page.locator('#gameConfirmOk').click();await page.waitForFunction(()=>s.bag.length===1);
+   assert.deepEqual(await page.evaluate(()=>({money:s.money,earned:s.earned,bag:s.bag})),{money:setupTrophy.money+setupTrophy.q.trophyValue,earned:setupTrophy.earned+setupTrophy.q.trophyValue,bag:[{id:setupTrophy.id,w:setupTrophy.ordinary}]});
+   assert.equal(await mass.isDisabled(),true);
+   await page.evaluate(()=>{const v=window.trophyTestBackup;s.bag=v.bag;s.money=v.money;s.earned=v.earned;drawPanel();save()});
+   console.log('PASS trophy warnings, cancellation, bulk appraisal, exact money and ordinary catch preserved');
+  }
   const expected=await page.evaluate(()=>({money:s.money,total:s.bag.reduce((a,c)=>a+marketValue(fish[c.id],c.w),0)}));
   await page.evaluate(()=>{window.testKeepnetSale=sellAll()});
   await page.locator('#gameConfirmCancel').click();await page.evaluate(()=>window.testKeepnetSale);

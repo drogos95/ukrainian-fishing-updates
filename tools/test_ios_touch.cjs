@@ -48,6 +48,18 @@ const {pathToFileURL}=require('node:url');
      console.log('PASS',name,'matching settings switches, unsupported vibration state, saved preference and simulated three pulses');
     }
    }
+   if(await page.evaluate(()=>typeof nightAtmosphere==='function')){
+    const light=await page.evaluate(()=>{
+     const old={loc:s.loc,minutes:s.minutes},rows=[];
+     for(let loc=0;loc<locs.length;loc++){
+      s.loc=loc;s.minutes=720;refreshScene();const day=$('landscapeLight').style.filter,dayWeight=$('app').style.getPropertyValue('--night-atmosphere');
+      s.minutes=120;applyLighting();rows.push({loc,day,dayWeight,night:$('landscapeLight').style.filter,nightWeight:$('app').style.getPropertyValue('--night-atmosphere'),custom:lightingCustom});
+     }
+     s.loc=old.loc;s.minutes=old.minutes;refreshScene();render();return rows;
+    });
+    assert.equal(light.length,20);assert.ok(light.every(x=>x.dayWeight==='0.0000'&&x.nightWeight==='1.0000'&&x.night.includes('hue-rotate(170deg)')&&x.day!==x.night));
+    console.log('PASS',name,'night grading across 20 locations and daytime restoration');
+   }
    if(await page.evaluate(()=>!!getComputedStyle($('panel')).getPropertyValue('--clear-menu-surface').trim())){
     const report=await page.evaluate(()=>{
      const read=el=>{const c=getComputedStyle(el);return {image:c.backgroundImage,color:c.backgroundColor,filter:c.backdropFilter||c.webkitBackdropFilter||'none'}};
