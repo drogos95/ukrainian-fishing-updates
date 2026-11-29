@@ -104,6 +104,30 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
     assert.equal(result.after.buildCount,result.before.buildCount,'No mesh rebuild while flexing and winding');
     assert.equal(result.after.uploadCount,result.before.uploadCount,'No GPU buffer upload during winding');
     assert.notDeepEqual(result.first,result.final,'Line roller moves');
+    if(html.includes('Reel roller contact v11')){
+      const leadCheck=await page.evaluate(()=>{
+        const report=[];
+        for(const mode of ['float','spin','feeder'])for(let e=0;e<6;e++){
+          if(modal)closePanel();phase='idle';s.spinMode=mode==='spin';s.feederMode=mode==='feeder';
+          s.items.reel=e;s.spinKit.reel=e;s.feederKit.reel=e;lastRigLayoutKey='';drawRig();
+          const frames=[];
+          for(let j=0;j<4;j++){
+            if(j)Tackle3D.wind(.05,520);
+            lastRigLayoutKey='';drawRig();
+            const r=Tackle3D.debug().route,l=r.reelLead,el=$('tackleReelLead');
+            if(!l||!el)throw Error('Missing reel lead '+mode+' '+e);
+            const coords=(el.getAttribute('d')||'').match(/[-+]?(?:\d*\.\d+|\d+)/g)?.map(Number)||[];
+            frames.push({theta:l.theta,spool:l.spool,roller:l.roller,contact:Math.hypot(l.roller[0]-r.points[0][0],l.roller[1]-r.points[0][1]),model:Math.hypot(l.roller[0]-r.rollerPhase.point[0],l.roller[1]-r.rollerPhase.point[1]),drawn:coords.length===4&&coords.every((v,i)=>Math.abs(v-[...l.spool,...l.roller][i])<.001),span:Math.hypot(l.spool[0]-l.roller[0],l.spool[1]-l.roller[1])});
+          }
+          report.push({mode,e,frames});
+        }
+        s.spinMode=s.feederMode=false;phase='idle';lastRigLayoutKey='';drawRig();return report;
+      });
+      assert.equal(leadCheck.length,18);
+      for(const row of leadCheck)assert.ok(row.frames.every(f=>f.contact<.001&&f.model<.001&&f.drawn&&Number.isFinite(f.span)&&f.span>.01),JSON.stringify(row));
+      console.log('REEL_ROLLER_CONTACT',JSON.stringify(leadCheck));
+    }
+
     assert.notEqual(result.after.theta,result.before.theta,'Rotor advances');
     if(html.includes('Runtime revision v2')){
       const a=result.before.runtimeRevision,b=result.after.runtimeRevision;
