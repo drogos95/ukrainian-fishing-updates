@@ -118,6 +118,33 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
     }
     timing.push({backend:before.backend,median:result.median,p95:result.p95,max:result.max,drawCount:result.after.drawCount-result.before.drawCount});
   }
+  if(html.includes('Feeder flight visuals v1')){
+    const dir='/tmp/keepnet-performance/feeder-models';fs.mkdirSync(dir,{recursive:true});
+    const results=[];
+    for(let i=0;i<5;i++){
+      const v=await page.evaluate(i=>{
+        if(modal)closePanel();if(phase!=='idle')idle('');
+        s.spinMode=false;s.feederMode=true;s.basket=i;s.feederRod=feederRods.findIndex((_,j)=>basketFits(i,j));s.feedMix=0;
+        const pt=(()=>{for(let yy=.86;yy>.10;yy-=.03)for(let xx=.15;xx<.86;xx+=.045)if(waterAt(xx,yy)&&castDistance(xx,yy)<=14+feederRods[s.feederRod][2]*.38)return [xx,yy]})();
+        if(!pt)throw Error('No feeder cast point '+i);
+        const bait=baits.find(([n])=>{s.selected=n;return currentBaitPool().length>0});s.selected=bait[0];render();
+        const rect=$('scene').getBoundingClientRect();$('scene').dispatchEvent(new PointerEvent('pointerdown',{clientX:rect.left+pt[0]*rect.width,clientY:rect.top+pt[1]*rect.height,isPrimary:true,pointerId:1,bubbles:true,cancelable:true}));
+        if(phase!=='wait'||!feederCastAnim)throw Error('No feeder flight '+i+' '+notice);
+        const end=feederCastAnim.end,mid=(feederCastAnim.start+end)/2;updateFloatRig(mid);
+        const f=$('floatRig'),model=f.querySelector('.feederFlightModel'),b=model.getBBox(),matrix=f.transform.baseVal.consolidate().matrix,nums=$('thread').getAttribute('d').match(/[-+]?(?:\d*\.\d+|\d+\.?\d*)(?:e[-+]?\d+)?/ig).map(Number),tip=nums.slice(-2);
+        const transform=f.getAttribute('transform'),shape=model.innerHTML,first=model.firstElementChild;
+        const error=Math.hypot(matrix.e-tip[0],matrix.f-tip[1]),eye=first.getAttribute('cx')==='0'&&first.getAttribute('cy')==='0';
+        updateFloatRig(mid+1);const stable=f.firstElementChild===model;
+        return {i,shape,transform,width:b.width,height:b.height,error,eye,stable,end};
+      },i);
+      assert.ok(v.eye&&v.stable&&v.error<.02&&v.width>8&&v.height>10&&v.transform.includes('rotate('),JSON.stringify(v));
+      results.push(v);await page.screenshot({path:dir+'/feeder-'+i+'.png'});
+      assert.ok(await page.evaluate(end=>{updateFloatRig(end+1);return !$('floatRig').firstElementChild},v.end),'Feeder hidden beneath surface');
+    }
+    assert.equal(new Set(results.map(v=>v.shape)).size,5);
+    await page.evaluate(()=>{if(phase!=='idle')idle('');s.feederMode=s.spinMode=false;lastRigLayoutKey='';drawRig()});
+    console.log('FEEDER_FLIGHT_VISUALS',JSON.stringify(results.map(({shape,...v})=>v)));
+  }
   if(html.includes('function floatWaterPose(')){
     const dir='/tmp/keepnet-performance/float-models';fs.mkdirSync(dir,{recursive:true});
     const report=[];
