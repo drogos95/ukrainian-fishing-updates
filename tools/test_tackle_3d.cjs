@@ -111,6 +111,30 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
     }
     timing.push({backend:before.backend,median:result.median,p95:result.p95,max:result.max,drawCount:result.after.drawCount-result.before.drawCount});
   }
+  if(html.includes('function floatWaterPose(')){
+    const dir='/tmp/keepnet-performance/float-models';fs.mkdirSync(dir,{recursive:true});
+    const report=[];
+    await page.evaluate(()=>{s.feederMode=s.spinMode=false;phase='idle';hold=false;fightMotion=null;s.items.rod=0;s.items.reel=0;lastRigLayoutKey='';drawRig();});
+    for(let i=0;i<7;i++){
+      const result=await page.evaluate(async i=>{
+        const p=floatProfiles[i],z=floatStyles[i][2],near=floatWaterPose(i,.67,.88,0,'wait',false),far=floatWaterPose(i,.67,.22,0,'wait',false);
+        const wait=floatWaterPose(i,.67,.55,Math.PI*115/2,'wait',false),bite=floatWaterPose(i,.67,.55,Math.PI*115/2,'bite',false);
+        s.items.float=i;phase='wait';x=.52;y=.52;lastRigLayoutKey='';drawRig();updateFloatRig(0);
+        const f=$('floatRig'),moving=f.querySelector('.floatMoving'),clip=f.querySelector('.floatSurfaceClip'),ring=f.querySelector('.floatSurface');
+        const bb=moving.getBBox(),expected=[x*rigGeometry.W,y*rigGeometry.H];
+        const end=$('thread').getAttribute('d').trim().split(/\s+/).slice(-2).map(Number);
+        const src=itemPhoto('gfloat-'+i),im=new Image();im.src=src;await im.decode();
+        return {i,name:gear.float[i][0],near:near.scale,far:far.scale,waitDip:wait.dip,biteDip:bite.dip,antennaPx:-p.top*z*far.scale,top:p.top,body:p.body,clip:clip.getAttribute('overflow'),clipBottom:+clip.getAttribute('y')+ +clip.getAttribute('height'),ring:!!ring,visible:f.getAttribute('visibility'),bbox:[bb.x,bb.y,bb.width,bb.height],lineError:Math.hypot(end[0]-expected[0],end[1]-expected[1]),photo:[im.naturalWidth,im.naturalHeight],nightGlow:!!moving.querySelector('.floatGlow')};
+      },i);
+      assert.ok(result.near>result.far&&result.far>=.65&&result.antennaPx>=9,JSON.stringify(result));
+      assert.ok(result.biteDip>result.waitDip&&result.lineError<.001&&result.clip==='hidden'&&result.clipBottom===0&&result.ring&&result.visible==='visible',JSON.stringify(result));
+      assert.ok(result.photo.every(v=>v>0)&&result.bbox.every(Number.isFinite)&&result.nightGlow===(i===6));
+      report.push(result);await page.screenshot({path:dir+'/float-'+i+'.png'});
+    }
+    assert.equal(new Set(report.map(v=>v.body)).size,7);
+    await page.evaluate(()=>{phase='idle';lastRigLayoutKey='';drawRig()});assert.equal(await page.locator('#floatRig').getAttribute('visibility'),'hidden');
+    fs.writeFileSync(dir+'/report.json',JSON.stringify(report,null,2));console.log('FLOAT_VISUAL_AUDIT',JSON.stringify(report));
+  }
   const out='/tmp/keepnet-performance';fs.mkdirSync(out,{recursive:true});
   await page.screenshot({path:out+'/tackle3d-pov.png'});
   assert.deepEqual(errors,[]);
