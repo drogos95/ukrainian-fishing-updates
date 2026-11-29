@@ -247,7 +247,7 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
                 }
                 const contacts=r.route.apertureContacts;
                 const anchors=contacts.every((g,k)=>{const end=spans[2*k+1]?.slice(-2);return end&&Math.hypot(end[0]-g.point[0],end[1]-g.point[1])<.002});
-                records.push({theta:r.theta,contacts,anchors,minDot,oneMove:(p.match(/M/g)||[]).length===1,waterExact:p.endsWith(water.slice(water.indexOf('C'))),active:$('app').classList.contains('tackleUnifiedActive'),startMatches:Math.hypot(start[0]-r.route.points[0][0],start[1]-r.route.points[0][1])<.002});
+                records.push({theta:r.theta,contacts,rollerPhase:r.route.rollerPhase,anchors,minDot,oneMove:(p.match(/M/g)||[]).length===1,waterExact:p.endsWith(water.slice(water.indexOf('C'))),active:$('app').classList.contains('tackleUnifiedActive'),startMatches:Math.hypot(start[0]-r.route.points[0][0],start[1]-r.route.points[0][1])<.002});
               }
               phase='idle';hold=false;lastRigLayoutKey='';drawRig();updateFloatRig(castAt+800);
               return {initial:initial.route.apertureContacts,records};
@@ -256,6 +256,27 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
             assert.ok(check.records.some(v=>v.theta!==check.records[0].theta),'Rotor did not move');
             for(let k=0;k<check.initial.length;k++)assert.ok(check.records.some(v=>Math.hypot(v.contacts[k].point[0]-check.initial[k].point[0],v.contacts[k].point[1]-check.initial[k].point[1])>.001),'Contact never moved '+k);
             console.log('RING_LINE_KINEMATICS',JSON.stringify(check));
+            if(html.includes('Ring phase alignment v7')){
+              const frames=check.records;
+              assert.ok(frames.every(v=>v.rollerPhase.vector.every(Number.isFinite)&&v.contacts.every(g=>g.phaseAlignment>.98&&Math.abs(Math.hypot(...g.phaseVector)-1)<1e-6)),JSON.stringify(frames));
+              const cross2=(a,b)=>a[0]*b[1]-a[1]*b[0],offset=(p,c)=>[p[0]-c[0],p[1]-c[1]];
+              let comparisons=0;
+              for(let i=1;i<frames.length;i++){
+                const a=frames[i-1],b=frames[i];
+                if(a.theta===b.theta)continue;
+                const ar=a.rollerPhase.vector,br=b.rollerPhase.vector,rotorCross=cross2(ar.slice(1),br.slice(1));
+                if(Math.abs(rotorCross)<1e-5)continue;
+                for(let k=0;k<b.contacts.length;k++){
+                  const ga=a.contacts[k],gb=b.contacts[k],guideCross=cross2(ga.phaseVector,gb.phaseVector);
+                  assert.ok(rotorCross*guideCross>0,'Opposite 3D rotation at ring '+k);
+                  const rc=cross2(offset(a.rollerPhase.point,a.rollerPhase.center),offset(b.rollerPhase.point,b.rollerPhase.center));
+                  const gc=cross2(offset(ga.point,ga.center),offset(gb.point,gb.center));
+                  if(Math.abs(rc)>.01&&Math.abs(gc)>.0001){assert.ok(rc*gc>0,'Opposite projected rotation at ring '+k);comparisons++}
+                }
+              }
+              assert.ok(comparisons>0,'No projected phase samples');
+              console.log('RING_PHASE_ALIGNMENT',JSON.stringify({comparisons,minAlignment:Math.min(...frames.flatMap(v=>v.contacts.map(g=>g.phaseAlignment)))}));
+            }
           }
         }
       }
