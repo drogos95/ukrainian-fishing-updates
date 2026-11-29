@@ -11,6 +11,22 @@ const {pathToFileURL}=require('node:url');
    await page.goto(pathToFileURL('/tmp/fish-candidate/game.html').href,{waitUntil:'load',timeout:90000});
    await page.waitForFunction(()=>typeof autoSaveReady!=='undefined'&&autoSaveReady,undefined,{timeout:60000});
    await page.evaluate(()=>{$('intro').style.display='none';if(modal)closePanel();s.spinMode=s.feederMode=false;travel(0);render()});
+   if(await page.evaluate(()=>typeof Tackle3D.hitTest==='function')){
+    const surfaces=await page.evaluate(()=>[document.querySelector('#intro .homeCard'),$('panel')].map(el=>{const c=getComputedStyle(el);return [c.backgroundImage,c.backgroundAttachment,c.getPropertyValue('--unified-ornament').trim()]}));
+    for(const [image,attachment,grid] of surfaces){assert.ok(!image.includes('url(')&&image.includes('linear-gradient'),image);assert.ok(!attachment.includes('local'));assert.equal(grid,'')}
+    for(const mode of ['float','spin','feeder']){
+     const outcome=await page.evaluate(mode=>{
+      if(modal)closePanel();if(phase!=='idle')idle('');s.spinMode=mode==='spin';s.feederMode=mode==='feeder';render();lastRigLayoutKey='';drawRig();
+      const route=Tackle3D.debug().route,r=$('scene').getBoundingClientRect();if(!route)return {missing:true};
+      const [px,py]=route.button;const hit=Tackle3D.hitTest(px,py,rigGeometry),before=[x,y,phase];
+      $('scene').dispatchEvent(new PointerEvent('pointerdown',{clientX:r.left+px,clientY:r.top+py,pointerType:'touch',pointerId:19,isPrimary:true,button:0,bubbles:true,cancelable:true}));
+      let free=false;for(let j=1;j<9;j++)for(let i=1;i<9;i++)if(waterAt(i/10,j/10)&&!Tackle3D.hitTest(i*r.width/10,j*r.height/10,rigGeometry))free=true;
+      return {hit,unchanged:x===before[0]&&y===before[1]&&phase===before[2],free};
+     },mode);
+     assert.deepEqual(outcome,{hit:true,unchanged:true,free:true},name+' '+mode);
+    }
+    console.log('PASS',name,'grid-free menu and projected tackle hit rejection');
+   }
    const css=await page.evaluate(()=>{const e=$('msg'),c=getComputedStyle(e),r=getComputedStyle($('reel'));const f=document.createElement('textarea');$('app').append(f);const editable=getComputedStyle(f).userSelect;f.remove();return [c.userSelect,c.webkitUserSelect,r.touchAction,editable]});
    assert.ok(css[0]==='none'||css[1]==='none',name+' selection style '+css);
    assert.equal(css[2],'none');assert.equal(css[3],'text');
