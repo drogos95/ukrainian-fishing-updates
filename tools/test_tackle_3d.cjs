@@ -119,7 +119,8 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
       const result=await page.evaluate(async i=>{
         const p=floatProfiles[i],z=floatStyles[i][2],near=floatWaterPose(i,.67,.88,0,'wait',false),far=floatWaterPose(i,.67,.22,0,'wait',false);
         const wait=floatWaterPose(i,.67,.55,Math.PI*115/2,'wait',false),bite=floatWaterPose(i,.67,.55,Math.PI*115/2,'bite',false);
-        s.items.float=i;phase='wait';x=.52;y=.52;lastRigLayoutKey='';drawRig();updateFloatRig(0);
+        // Initialize the real cast timers so tick() cannot end this synthetic wait during image decode.
+        s.items.float=i;castAt=performance.now();biteAt=castAt+45000;phase='wait';x=.52;y=.52;lastRigLayoutKey='';drawRig();updateFloatRig(0);
         const f=$('floatRig'),moving=f.querySelector('.floatMoving'),clip=f.querySelector('.floatSurfaceClip'),ring=f.querySelector('.floatSurface');
         const bb=moving.getBBox(),expected=[x*rigGeometry.W,y*rigGeometry.H];
         const end=$('thread').getAttribute('d').trim().split(/\s+/).slice(-2).map(Number);
