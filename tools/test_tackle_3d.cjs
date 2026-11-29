@@ -10,7 +10,7 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
  try{
   await page.goto(pathToFileURL('/tmp/fish-candidate/game.html').href,{waitUntil:'load',timeout:90000});await page.waitForFunction(()=>typeof autoSaveReady!=='undefined'&&autoSaveReady);
   await page.evaluate(()=>{s.started=true;$('intro').style.display='none';if(modal)closePanel();s.xp=xpThreshold(100);s.money=10000000;for(const k of Object.keys(gear)){s.owned[k]=gear[k].map((_,i)=>i);s.items[k]=0;s.wear[k]=100;s.condition[k]={}}s.spinOwned=spinRods.map((_,i)=>i);s.spinWear=spinRods.map(()=>100);s.feederOwned=feederRods.map((_,i)=>i);s.feederWear=feederRods.map(()=>100);s.basketOwned=baskets.map((_,i)=>i);s.spinKit={reel:0,line:0};s.feederKit={reel:0,line:0,hook:0};s.bait=Object.fromEntries(baits.map(([n])=>[n,100]));s.groundbait=feeds.map(()=>1000);s.lureStock=spinLures.map(()=>100);s.feederMode=s.spinMode=false;render()});
-  const checks=[];
+  const checks=[],allPairs=[],responsive=[];const refined=html.includes('proportionAudit');
   for(const m of ['float','spin','feeder']){
     const n=m==='feeder'?4:6;
     for(let i=0;i<n;i++){
@@ -18,12 +18,12 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
       assert.ok(r.backend!=='legacy'&&!r.failed,JSON.stringify(r));assert.equal(r.mode,m);assert.equal(r.rod,i);assert.equal(r.reel,i%6);assert.equal(r.route.points.length,m==='float'?8:m==='spin'?9:11);assert.ok(r.route.points.every(p=>p.every(Number.isFinite)));if(html.includes('TACKLE_SCALE=1.30')){
         assert.ok(Math.abs(r.projectionScale-1.30)<.000001,'Uniform scale '+JSON.stringify(r));
         if(html.includes('TACKLE_RIGHT_SHIFT=.05')){assert.ok(Math.abs(r.rightShiftPx-Math.min(24,r.view[0]*.05))<1e-8,'Responsive right shift');assert.ok(r.route.tip[0]>=0&&r.route.tip[0]<=r.view[0],'Visible tip');}
-        assert.ok(r.stemExtensionMm>=30,'Stem extension');
+        assert.ok(r.stemExtensionMm>=(refined?8:30),'Stem extension');
         assert.ok(r.clearanceMm>=15,'Full rotor/handle sweep clearance against widest rod '+JSON.stringify(r));
         assert.equal(r.guideAudit.length,r.route.points.length-1);
         if(html.includes('radius:R,inner,contact')){
           const radii=r.guideAudit.map(g=>g.radius);
-          const expected=(m==='float'?.015+i*.0012:m==='spin'?.014+i*.0014:.017+i*.0015)+.0045;
+          const expected=(m==='float'?.015+i*.0012:m==='spin'?(refined?.010+i*.0018:.014+i*.0014):.017+i*.0015)+.0045;
           assert.ok(Math.abs(radii[0]-expected)<1e-9 && Math.abs(radii.at(-1)-.0045)<1e-9 && radii.every((v,j)=>v>0&&(!j||v<radii[j-1])),'Model-specific compact tapered guides '+JSON.stringify({m,i,radii}));
           assert.ok(await page.evaluate(()=>{const a=getComputedStyle($('tackleGuidePath')),b=getComputedStyle($('thread'));return ['stroke','strokeWidth','opacity','strokeLinecap','strokeLinejoin','vectorEffect'].every(k=>a[k]===b[k])&&parseFloat(a.strokeWidth)===.44&&parseFloat(a.opacity)===.61}),'Identical line appearance along the rod and in the water');
         }
@@ -35,6 +35,28 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
       if(html.includes('radius:R,inner,contact')){const dir='/tmp/keepnet-performance/guide-models';fs.mkdirSync(dir,{recursive:true});await page.screenshot({path:dir+'/'+m+'-'+i+'.png'});}
       checks.push({m,i,guideRadii:r.guideAudit.map(g=>g.radius),backend:r.backend,triangles:r.triangles,clearanceMm:r.clearanceMm,stemExtensionMm:r.stemExtensionMm,scale:r.projectionScale});
     }
+  }
+  if(refined){
+    const inspect=async(m,i,e)=>page.evaluate(({m,i,e})=>{s.feederMode=m==='feeder';s.spinMode=m==='spin';s.items.rod=m==='float'?i:0;s.spinRod=m==='spin'?i:0;s.feederRod=m==='feeder'?i:0;s.items.reel=e;s.spinKit.reel=e;s.feederKit.reel=e;lastRigLayoutKey='';drawRig();return Tackle3D.debug()},{m,i,e});
+    for(const m of ['float','spin','feeder'])for(let i=0;i<(m==='feeder'?4:6);i++)for(let e=0;e<6;e++){
+      const r=await inspect(m,i,e),p=r.proportionAudit;
+      assert.ok(!r.failed&&r.backend!=='legacy'&&r.rod===i&&r.reel===e&&r.mode===m);
+      assert.ok(p.gripDiameterMm>=24&&p.gripDiameterMm<=35,JSON.stringify(p));
+      assert.ok(Math.abs(p.spoolDiameterMm-[39.56,44.16,48.76,53.36,62.56,78.2][e])<.001,JSON.stringify(p));
+      assert.ok(r.clearanceMm>=15&&r.route.points.every(v=>v.every(Number.isFinite)),JSON.stringify(r));
+      assert.ok(p.tipDiameterMm<=(m==='feeder'?1.6:2.4)+1e-8);
+      allPairs.push({m,i,e,...p,clearanceMm:r.clearanceMm});
+      if(m==='spin'&&i===2){const dir='/tmp/keepnet-performance/reel-models';fs.mkdirSync(dir,{recursive:true});await page.screenshot({path:dir+'/reel-'+e+'.png'});}
+    }
+    assert.equal(allPairs.length,96);
+    for(const v of [{width:320,height:568},{width:360,height:640},{width:430,height:932}]){
+      await page.setViewportSize(v);
+      for(const m of ['float','spin','feeder'])for(const [i,e] of [[0,0],[m==='feeder'?3:5,5]]){
+        const r=await inspect(m,i,e);assert.ok(!r.failed&&r.route.tip[0]>=0&&r.route.tip[0]<=v.width&&r.route.tip[1]>=0&&r.route.tip[1]<=v.height,JSON.stringify({v,m,i,e,r}));
+        responsive.push({v,m,i,e,tip:r.route.tip});
+      }
+    }
+    await page.setViewportSize({width:393,height:852});
   }
   // The starter is selectable in all three modes. Geometry is uploaded once,
   // then rotor, crank and spool are moved by matrices while the line tracks.
@@ -74,7 +96,7 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
   const out='/tmp/keepnet-performance';fs.mkdirSync(out,{recursive:true});
   await page.screenshot({path:out+'/tackle3d-pov.png'});
   assert.deepEqual(errors,[]);
-  console.log('TACKLE_3D_AUDIT',JSON.stringify({checks,timing,errors}));
-  fs.writeFileSync(out+'/tackle3d-report.json',JSON.stringify({checks,timing,errors},null,2));
+  console.log('TACKLE_3D_AUDIT',JSON.stringify({checks,allPairs,responsive,timing,errors}));
+  fs.writeFileSync(out+'/tackle3d-report.json',JSON.stringify({checks,allPairs,responsive,timing,errors},null,2));
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exit(1)});
