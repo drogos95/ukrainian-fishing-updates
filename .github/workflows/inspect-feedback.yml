@@ -24,9 +24,9 @@ jobs:
           import re
           from pathlib import Path
           s=Path('game-0.40.96.html').read_text()
-          for key in ['function castDistance(', 'function prepareFightMotion(', 'function fightPosition(', 'function advanceDistance(', 'function startSpin(', 'function bars(', 'Видра', 'видра', 'avatarArt', 'avatarList', 'avatar:', 'function avatar', 'id="distanceReadout"', '#fishUpdateCard', 'function floatWaterPose(']:
+          for key in ['profileAvatars', 'profileAvatar', '--glass-text:', '--glass-sub:', 'function screenToPhoto(', 'function photoToScreen(']:
               print('ANCHOR',key,'count',s.count(key))
-              for m in list(re.finditer(re.escape(key),s))[:(3 if 'avatar' in key else 1)]:
+              for m in list(re.finditer(re.escape(key),s))[:(22 if 'profileAvatar' in key else 2)]:
                   a=max(0,m.start()-250); b=min(len(s),m.start()+(3500 if key in ['function prepareFightMotion(', 'function startSpin(', 'function avatar'] else 1100))
                   print(re.sub(r'[A-Za-z0-9+/=]{100,}', '[embedded]',s[a:b]))
           PY
