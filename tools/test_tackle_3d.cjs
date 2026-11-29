@@ -1,0 +1,53 @@
+const {chromium}=require('/tmp/fish-tests/node_modules/playwright');
+const assert=require('node:assert/strict'),fs=require('node:fs');
+const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node:url');
+(async()=>{
+ const html=fs.readFileSync('/tmp/fish-candidate/game.html','utf8');
+ if(!html.includes('function createTackleRenderer('))return;
+ const browser=await chromium.launch({executablePath:execFileSync('which',['google-chrome']).toString().trim(),headless:true,args:['--no-sandbox','--disable-dev-shm-usage','--enable-webgl','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+ const page=await browser.newPage({viewport:{width:393,height:852},hasTouch:true,isMobile:true,deviceScaleFactor:1});
+ const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ try{
+  await page.goto(pathToFileURL('/tmp/fish-candidate/game.html').href,{waitUntil:'load',timeout:90000});await page.waitForFunction(()=>typeof autoSaveReady!=='undefined'&&autoSaveReady);
+  await page.evaluate(()=>{s.started=true;$('intro').style.display='none';if(modal)closePanel();s.xp=xpThreshold(100);s.money=10000000;for(const k of Object.keys(gear)){s.owned[k]=gear[k].map((_,i)=>i);s.items[k]=0;s.wear[k]=100;s.condition[k]={}}s.spinOwned=spinRods.map((_,i)=>i);s.spinWear=spinRods.map(()=>100);s.feederOwned=feederRods.map((_,i)=>i);s.feederWear=feederRods.map(()=>100);s.basketOwned=baskets.map((_,i)=>i);s.spinKit={reel:0,line:0};s.feederKit={reel:0,line:0,hook:0};s.bait=Object.fromEntries(baits.map(([n])=>[n,100]));s.groundbait=feeds.map(()=>1000);s.lureStock=spinLures.map(()=>100);s.feederMode=s.spinMode=false;render()});
+  const checks=[];
+  for(const m of ['float','spin','feeder']){
+    const n=m==='feeder'?4:6;
+    for(let i=0;i<n;i++){
+      const r=await page.evaluate(({m,i})=>{s.feederMode=m==='feeder';s.spinMode=m==='spin';s.items.rod=m==='float'?i:0;s.spinRod=m==='spin'?i:0;s.feederRod=m==='feeder'?i:0;const e=i%6;s.items.reel=e;s.spinKit.reel=e;s.feederKit.reel=e;lastRigLayoutKey='';drawRig();return Tackle3D.debug()},{m,i});
+      assert.ok(r.backend!=='legacy'&&!r.failed,JSON.stringify(r));assert.equal(r.mode,m);assert.equal(r.rod,i);assert.equal(r.reel,i%6);assert.equal(r.route.points.length,m==='float'?8:m==='spin'?9:11);assert.ok(r.route.points.every(p=>p.every(Number.isFinite)));checks.push({m,i,backend:r.backend,triangles:r.triangles});
+    }
+  }
+  // The starter is selectable in all three modes. Geometry is uploaded once,
+  // then rotor, crank and spool are moved by matrices while the line tracks.
+  const timing=[];
+  for(const software of [false,true]){
+    await page.evaluate(software=>{s.feederMode=s.spinMode=false;s.items.rod=0;s.items.reel=3;phase='idle';hold=false;Tackle3D.testBackend(software);render()},software);
+    const before=await page.evaluate(()=>Tackle3D.debug());
+    assert.ok(!before.failed&&before.backend!=='legacy');
+    if(software)assert.equal(before.backend,'software');
+    const result=await page.evaluate(async()=>{
+      const frames=[],old=Tackle3D.debug(),g=rigGeometry;let now=performance.now(),prev=now;
+      const first=old.route.points[0];
+      for(let i=0;i<24;i++){
+        await new Promise(requestAnimationFrame);
+        now=performance.now();frames.push(now-prev);prev=now;
+        Tackle3D.wind(.025,520);g.bend=Math.sin(i/5)*12;rodLinePath(g);
+      }
+      const after=Tackle3D.debug();g.bend=0;rodLinePath(g);
+      const sorted=frames.slice().sort((a,b)=>a-b);
+      return {before:old,after,first,final:after.route.points[0],median:sorted[Math.floor(sorted.length/2)],p95:sorted[Math.floor(sorted.length*.95)],max:sorted.at(-1)};
+    });
+    assert.equal(result.after.buildCount,result.before.buildCount,'No mesh rebuild while flexing and winding');
+    assert.equal(result.after.uploadCount,result.before.uploadCount,'No GPU buffer upload during winding');
+    assert.notDeepEqual(result.first,result.final,'Line roller moves');
+    assert.notEqual(result.after.theta,result.before.theta,'Rotor advances');
+    timing.push({backend:before.backend,median:result.median,p95:result.p95,max:result.max,drawCount:result.after.drawCount-result.before.drawCount});
+  }
+  const out='/tmp/keepnet-performance';fs.mkdirSync(out,{recursive:true});
+  await page.screenshot({path:out+'/tackle3d-pov.png'});
+  assert.deepEqual(errors,[]);
+  console.log('TACKLE_3D_AUDIT',JSON.stringify({checks,timing,errors}));
+  fs.writeFileSync(out+'/tackle3d-report.json',JSON.stringify({checks,timing,errors},null,2));
+ }finally{await browser.close()}
+})().catch(e=>{console.error(e);process.exit(1)});

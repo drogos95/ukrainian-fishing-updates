@@ -12,6 +12,9 @@ on:
       - 'tools/test_water_animation.cjs'
       - 'tools/test_keepnet_performance.cjs'
       - 'tools/test_frame_pacing.cjs'
+      - 'tools/tackle_3d_engine.js'
+      - 'tools/tackle_3d_bridge.js'
+      - 'tools/test_tackle_3d.cjs'
 permissions:
   contents: read
 jobs:
@@ -46,6 +49,8 @@ jobs:
         run: node tools/test_keepnet_performance.cjs
       - name: Measure frame pacing and compare baseline
         run: node tools/test_frame_pacing.cjs
+      - name: Test approved 3D tackle geometry and animation
+        run: node tools/test_tackle_3d.cjs
       - name: Upload keepnet and performance report
         if: always()
         uses: actions/upload-artifact@v4

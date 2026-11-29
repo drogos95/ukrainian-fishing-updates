@@ -128,6 +128,8 @@ if gameplay and request['feature']=='dig_without_time':
 if gameplay and request['feature']=='starter_spinning_reel':
     from starter_spinning_reel import patch as reel_patch
     s=reel_patch(s)
+    from integrate_tackle_3d import patch as tackle_patch
+    s=tackle_patch(s)
 out=Path('/tmp/fish-candidate');out.mkdir()
 (out/'game.html').write_bytes(s.encode())
 (out/'report.json').write_text(json.dumps(dict(base=base,target=target,hd=hd,ids=sorted(int(k[1:]) for k in expected),package=f.name,sha256=hashlib.sha256(s.encode()).hexdigest()),indent=2))
