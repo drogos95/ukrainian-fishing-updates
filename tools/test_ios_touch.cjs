@@ -11,6 +11,21 @@ const {pathToFileURL}=require('node:url');
    await page.goto(pathToFileURL('/tmp/fish-candidate/game.html').href,{waitUntil:'load',timeout:90000});
    await page.waitForFunction(()=>typeof autoSaveReady!=='undefined'&&autoSaveReady,undefined,{timeout:60000});
    await page.evaluate(()=>{$('intro').style.display='none';if(modal)closePanel();s.spinMode=s.feederMode=false;travel(0);render()});
+   if(await page.evaluate(()=>!!getComputedStyle($('panel')).getPropertyValue('--clear-menu-surface').trim())){
+    const report=await page.evaluate(()=>{
+     const read=el=>{const c=getComputedStyle(el);return {image:c.backgroundImage,color:c.backgroundColor,filter:c.backdropFilter||c.webkitBackdropFilter||'none'}};
+     const home=read(document.querySelector('#intro .homeCard')),intro=read($('intro')),confirm=read($('gameConfirm')),panels=[];
+     for(const section of ['menu','loc','shop','gear','settings','records','orders','achievements','medals','avatars','ency','faq','saves','quicknet','feedQuick','waterTools']){
+      showPanel(section);panels.push({section,...read($('panel'))});closePanel();
+     }
+     openGameConfirm('Тест');const card=$('gameConfirm').querySelector('.confirmCard,.confirmBox,.confirmPanel')||$('gameConfirm').querySelector('div:has(.confirmActions)');const dialog=card?read(card):null;closeGameConfirm();
+     return {home,intro,confirm,dialog,panels};
+    });
+    assert.match(report.home.image,/rgba\(20, 55, 42, 0\.18\)/);
+    for(const surface of [...report.panels,report.dialog]){assert.ok(surface);assert.equal(surface.image,report.home.image,JSON.stringify(surface));assert.equal(surface.color,report.home.color);assert.equal(surface.filter,'none')}
+    for(const wrapper of [report.intro,report.confirm]){assert.equal(wrapper.image,'none');assert.equal(wrapper.color,'rgba(0, 0, 0, 0)')}
+    console.log('PASS',name,'uniform 18% glass on home, all 16 panels and confirmation',JSON.stringify(report));
+   }
    if(await page.evaluate(()=>typeof Tackle3D.hitTest==='function')){
     const surfaces=await page.evaluate(()=>[document.querySelector('#intro .homeCard'),$('panel')].map(el=>{const c=getComputedStyle(el);return [c.backgroundImage,c.backgroundAttachment,c.getPropertyValue('--unified-ornament').trim()]}));
     for(const [image,attachment,grid] of surfaces){assert.ok(!image.includes('url(')&&image.includes('linear-gradient'),image);assert.ok(!attachment.includes('local'));assert.equal(grid,'')}
