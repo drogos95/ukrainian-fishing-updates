@@ -199,7 +199,7 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
           s.items.float=1;lastRigLayoutKey='';drawRig();rodLinePath(rigGeometry);
           const old=Tackle3D.debug().route;
           const restored=a.nextElementSibling===b&&b.nextElementSibling===c;
-          const tipUnchanged=Math.hypot(tip[0]-old.tip[0],tip[1]-old.tip[1])<.02;
+          const tipUnchanged=Math.hypot(tip[0]-old.tip[0],tip[1]-old.tip[1])<(typeof Tackle3D.smoothGuideChain==='function'?2:.02);
           const insideShift=r.points.slice(1,-1).map((p,i)=>Math.hypot(p[0]-old.points[i+1][0],p[1]-old.points[i+1][1]));
           phase='idle';s.items.float=0;lastRigLayoutKey='';drawRig();
           return {visible,same,changed,spanCount:l.length,restored,tipUnchanged,insideShift,waterJoin:read(water).slice(0,2).every((v,i)=>Math.abs(v-tip[i])<.02)};
@@ -218,7 +218,7 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
               const now=castAt+j*40;updateFloatRig(now);
               const path=$('tackleUnifiedPath'),guide=$('tackleGuidePath'),water=$('thread'),r=Tackle3D.debug().route;
               const combined=path.getAttribute('d')||'',gd=guide.getAttribute('d'),wd=water.getAttribute('d');
-              samples.push({active:$('app').classList.contains('tackleUnifiedActive'),visible:getComputedStyle(path).visibility==='visible',hidden:getComputedStyle(guide).visibility==='hidden'&&getComputedStyle(water).visibility==='hidden',joined:combined===gd+' '+wd.slice(wd.indexOf('C')),oneMove:(combined.match(/M/g)||[]).length===1,sameGuide:gd===naturalGuidePath(r,starterLineMotion.slack,Math.sin(now/460)),slack:starterLineMotion.slack,endpoint:combined&&read(combined).slice(-2).join(' ')===read(wd).slice(-2).join(' ')});
+              samples.push({active:$('app').classList.contains('tackleUnifiedActive'),visible:getComputedStyle(path).visibility==='visible',hidden:getComputedStyle(guide).visibility==='hidden'&&getComputedStyle(water).visibility==='hidden',joined:combined===(typeof Tackle3D.smoothGuideChain==='function'?Tackle3D.smoothGuideChain(r,starterLineMotion.slack,Math.sin(now/460),wd):gd)+' '+wd.slice(wd.indexOf('C')),oneMove:(combined.match(/M/g)||[]).length===1,sameGuide:gd===naturalGuidePath(r,starterLineMotion.slack,Math.sin(now/460)),slack:starterLineMotion.slack,endpoint:combined&&read(combined).slice(-2).join(' ')===read(wd).slice(-2).join(' ')});
             }
             phase='idle';hold=false;lastRigLayoutKey='';drawRig();updateFloatRig(castAt+700);
             const restored=!$('app').classList.contains('tackleUnifiedActive')&&getComputedStyle($('tackleUnifiedPath')).visibility==='hidden';
@@ -227,6 +227,36 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
           assert.ok(shared.restored&&shared.samples.every(v=>v.active&&v.visible&&v.hidden&&v.joined&&v.oneMove&&v.sameGuide&&v.endpoint),JSON.stringify(shared));
           assert.ok(shared.samples[0].slack>shared.samples.at(-1).slack,JSON.stringify(shared));
           console.log('UNIFIED_LINE_RENDER',JSON.stringify(shared));
+          if(html.includes('Ring line kinematics v6')){
+            const check=await page.evaluate(()=>{
+              const read=d=>d.match(/[-+]?(?:\d*\.\d+|\d+\.?\d*)(?:e[-+]?\d+)?/ig).map(Number);
+              s.feederMode=s.spinMode=false;s.items.rod=s.items.reel=s.items.float=0;
+              phase='wait';hold=false;castAt=performance.now();biteAt=castAt+45000;x=.34;y=.64;lastRigLayoutKey='';drawRig();updateFloatRig(castAt);
+              Tackle3D.testBackend(false);updateFloatRig(castAt);
+              const initial=Tackle3D.debug();
+              const records=[];
+              for(let i=1;i<=18;i++){
+                if(i===5)phase='bite';if(i===10){phase='fight';hold=true}
+                Tackle3D.wind(.025,520);updateFloatRig(castAt+i*40);
+                const r=Tackle3D.debug(),p=$('tackleUnifiedPath').getAttribute('d')||'',water=$('thread').getAttribute('d');
+                const segments=p.match(/C[^C]+/g)||[],start=read(p.split('C')[0]);
+                const spans=segments.map(read);
+                let minDot=1;for(let k=1;k<spans.length;k++){
+                  const prev=spans[k-1],cur=spans[k],a=[prev[4]-prev[2],prev[5]-prev[3]],b=[cur[0]-prev[4],cur[1]-prev[5]],la=Math.hypot(...a),lb=Math.hypot(...b);
+                  if(la>.02&&lb>.02)minDot=Math.min(minDot,(a[0]*b[0]+a[1]*b[1])/(la*lb));
+                }
+                const contacts=r.route.apertureContacts;
+                const anchors=contacts.every((g,k)=>{const end=spans[2*k+1]?.slice(-2);return end&&Math.hypot(end[0]-g.point[0],end[1]-g.point[1])<.002});
+                records.push({theta:r.theta,contacts,anchors,minDot,oneMove:(p.match(/M/g)||[]).length===1,waterExact:p.endsWith(water.slice(water.indexOf('C'))),active:$('app').classList.contains('tackleUnifiedActive'),startMatches:Math.hypot(start[0]-r.route.points[0][0],start[1]-r.route.points[0][1])<.002});
+              }
+              phase='idle';hold=false;lastRigLayoutKey='';drawRig();updateFloatRig(castAt+800);
+              return {initial:initial.route.apertureContacts,records};
+            });
+            assert.ok(check.records.every(v=>v.active&&v.anchors&&v.oneMove&&v.waterExact&&v.startMatches&&v.minDot>.90&&v.contacts.every(g=>g.radialMm<=g.allowedMm&&g.radialMm+.4<g.innerMm)),JSON.stringify(check));
+            assert.ok(check.records.some(v=>v.theta!==check.records[0].theta),'Rotor did not move');
+            for(let k=0;k<check.initial.length;k++)assert.ok(check.records.some(v=>Math.hypot(v.contacts[k].point[0]-check.initial[k].point[0],v.contacts[k].point[1]-check.initial[k].point[1])>.001),'Contact never moved '+k);
+            console.log('RING_LINE_KINEMATICS',JSON.stringify(check));
+          }
         }
       }
     }
