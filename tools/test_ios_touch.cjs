@@ -26,6 +26,25 @@ const {pathToFileURL}=require('node:url');
     for(const wrapper of [report.intro,report.confirm]){assert.equal(wrapper.image,'none');assert.equal(wrapper.color,'rgba(0, 0, 0, 0)')}
     console.log('PASS',name,'uniform 18% glass on home, all 16 panels and confirmation',JSON.stringify(report));
    }
+   // Shell injects update-ui.js and its legacy CSS after the signed game loads.
+   if(await page.evaluate(()=>document.documentElement.innerHTML.includes('Penguin Games: clear shell updater'))){
+    const result=await page.evaluate(()=>{
+     const style=document.createElement('style');
+     style.textContent='#fishUpdateOverlay{background:#07110dbd}#fishUpdateCard{background:linear-gradient(145deg,#294c38ee,#102c20ee)}#fishUpdateCard:before{content:"";background-image:repeating-linear-gradient(45deg,#888 0px,transparent 2px)}#fishUpdateCard button{background:linear-gradient(145deg,#254632c9,#173325c4)}#fishUpdateCard button.primary{background:linear-gradient(160deg,#c2d59a,#8bad67)}#fishUpdateCard button.secondary{background:#102b2066}';
+     const overlay=document.createElement('div');overlay.id='fishUpdateOverlay';overlay.className='open';
+     const card=document.createElement('section');card.id='fishUpdateCard';card.innerHTML='<button>Додатково</button><button class="secondary">Назад</button><button class="primary">Оновити</button><input style="background:#102b20b0">';
+     overlay.append(card);document.head.append(style);document.body.append(overlay);
+     try{
+      const read=e=>{const c=getComputedStyle(e);return {image:c.backgroundImage,color:c.backgroundColor,filter:c.backdropFilter||c.webkitBackdropFilter||'none'}};
+      return {overlay:read(overlay),card:read(card),home:read(document.querySelector('#intro .homeCard')),ordinary:read(card.children[0]),secondary:read(card.children[1]),primary:read(card.children[2]),input:read(card.children[3]),pseudo:getComputedStyle(card,'::before').content};
+     }finally{overlay.remove();style.remove()}
+    });
+    assert.equal(result.overlay.color,'rgba(0, 0, 0, 0)');assert.equal(result.overlay.image,'none');
+    assert.deepEqual(result.card,result.home);assert.equal(result.pseudo,'none');
+    for(const el of [result.ordinary,result.secondary,result.input]){assert.equal(el.image,'none');assert.equal(el.color,'rgba(20, 55, 42, 0.18)')}
+    assert.notEqual(result.primary.image,'none');assert.notEqual(result.primary.image,result.card.image);
+    console.log('PASS',name,'late-injected Android update dialog matches shared glass, no ornament or scrim');
+   }
    if(await page.evaluate(()=>typeof Tackle3D.hitTest==='function')){
     const surfaces=await page.evaluate(()=>[document.querySelector('#intro .homeCard'),$('panel')].map(el=>{const c=getComputedStyle(el);return [c.backgroundImage,c.backgroundAttachment,c.getPropertyValue('--unified-ornament').trim()]}));
     for(const [image,attachment,grid] of surfaces){assert.ok(!image.includes('url(')&&image.includes('linear-gradient'),image);assert.ok(!attachment.includes('local'));assert.equal(grid,'')}
