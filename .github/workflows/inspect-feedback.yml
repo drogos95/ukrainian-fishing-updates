@@ -23,9 +23,9 @@ jobs:
           import re
           from pathlib import Path
           s=Path('game-0.40.98.html').read_text()
-          for key in ['function quickKeepnetPanel(', 'function addAchievement(', 'function kg(', 'data-action', 'function dispatchAction(', 'function runAction(', 'function fishCutout(']:
+          for key in ['function fishRow(', 'function kg(', 'previousPanelMarkup', 'function appraisal(', 'function sold(', 'function normalizeAchievements(']:
               print('ANCHOR',key,'count',s.count(key))
               for m in list(re.finditer(re.escape(key),s))[:3]:
-                  a=max(0,m.start()-200); b=min(len(s),m.start()+6000)
+                  a=max(0,m.start()-200); b=min(len(s),m.start()+2200)
                   print(re.sub(r'[A-Za-z0-9+/=]{100,}', '[embedded]',s[a:b]))
           PY
