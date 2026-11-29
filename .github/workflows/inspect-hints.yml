@@ -20,8 +20,11 @@ jobs:
           import re
           from pathlib import Path
           s=Path('game-0.41.0.html').read_text()
-          for key in ['Утримуй котушку для проводки','Відпускай для паузи','Тицяй','на воду або','function fresh(', 'function normalize','function render(){',"modal==='settings'",'function toggleVib','function applyAutoSave','function parseImportedSave','function tutorialHud']:
+          for key in ['function syncBiteHUD(', 'function bars(', 'fresh=','function idle(', 'function cast(', 'function hook(', 'function fightTick(', 'function feederTick(']:
               print('ANCHOR',key,s.count(key))
-              for m in list(re.finditer(re.escape(key),s))[:(12 if key=='function normalize' else 5)]:
-                  print(re.sub(r'[A-Za-z0-9+/=]{100,}', '[embedded]',s[max(0,m.start()-450):m.start()+(9000 if key in ["modal==='settings'",'function render(){'] else 2300)]))
+              for m in list(re.finditer(re.escape(key),s))[:1]:
+                  print(re.sub(r'[A-Za-z0-9+/=]{100,}', '[embedded]',s[max(0,m.start()-200):m.start()+4000]))
+          print('NOTICES')
+          for m in re.finditer(r"notice\s*=\s*(['\x22])([^'\x22\n]{1,260})\1",s):
+              print(m.group(2))
           PY
