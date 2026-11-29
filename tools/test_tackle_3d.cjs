@@ -323,18 +323,21 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
                   assert.ok(adjusted.length>0&&adjusted.every(g=>Math.hypot(...g.actual)<=.990001&&g.actual[0]>=-.301),JSON.stringify(adjusted));
                   console.log('TAUT_GUIDE_LINE',JSON.stringify(result));
                   if(html.includes('All tackle line physics v10')){
-                    const report=await page.evaluate(()=>{
+                    const report=await page.evaluate(async()=>{
                       const results=[];
                       for(let fi=0;fi<7;fi++){
-                        phase='idle';s.feederMode=s.spinMode=false;s.items.float=fi;s.items.rod=fi%6;s.items.reel=fi%6;lastRigLayoutKey='';drawRig();
-                        phase='wait';hold=false;castAt=performance.now();biteAt=castAt+45000;x=.34;y=.64;updateFloatRig(castAt);
-                        const path=$('tackleUnifiedPath'),r=Tackle3D.debug().route;
-                        results.push({fi,active:$('app').classList.contains('tackleUnifiedActive'),oneMove:(path.getAttribute('d').match(/M/g)||[]).length===1,contacts:r.apertureContacts.length,finite:r.points.every(v=>v.every(Number.isFinite))});
+                        phase='idle';s.feederMode=s.spinMode=false;s.items.float=fi;s.items.rod=fi%6;s.items.reel=fi%6;
+                        phase='wait';hold=false;castAt=performance.now();biteAt=castAt+45000;x=.34;y=.64;
+                        // Build the active cast geometry, not the idle preview.
+                        lastRigLayoutKey='';drawRig();await new Promise(requestAnimationFrame);updateFloatRig(performance.now());
+                        const path=$('tackleUnifiedPath'),debug=Tackle3D.debug(),r=debug.route,d=path?.getAttribute('d')||'',water=$('thread').getAttribute('d')||'';
+                        const active=$('app').classList.contains('tackleUnifiedActive'),oneMove=(d.match(/M/g)||[]).length===1;
+                        results.push({fi,active,oneMove,contacts:r?.apertureContacts?.length,finite:!!r&&r.points.every(v=>v.every(Number.isFinite)),waterExact:water.includes('C')&&d.endsWith(water.slice(water.indexOf('C'))),inside:r?.apertureContacts?.every(g=>g.radialMm<=g.allowedMm+1e-8&&g.radialMm<g.innerMm),...(!active?{phase,backend:debug.backend,failed:debug.failed,tip:r?.tip,water,d}: {})});
                       }
                       phase='idle';s.items.float=s.items.rod=s.items.reel=0;lastRigLayoutKey='';drawRig();updateFloatRig(performance.now());
                       return results;
                     });
-                    assert.ok(report.length===7&&report.every(v=>v.active&&v.oneMove&&v.contacts===7&&v.finite),JSON.stringify(report));
+                    assert.ok(report.length===7&&report.every(v=>v.active&&v.oneMove&&v.contacts===7&&v.finite&&v.waterExact&&v.inside),JSON.stringify(report));
                     console.log('ALL_FLOAT_LINE_PHYSICS',JSON.stringify(report));
                   }
                 }
