@@ -159,6 +159,20 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
     assert.ok(Math.hypot(report.end[0]-report.expected[0],report.end[1]-report.expected[1])<.001,JSON.stringify(report));
     assert.ok(report.wait>report.bite&&report.bite>report.tight&&report.tight>=0,JSON.stringify(report));
     console.log('STARTER_LINE_PHYSICS',JSON.stringify(report));
+    if(html.includes('Pilot line visibility v2')){
+      const v=await page.evaluate(()=>{
+        function offset(d){const q=d.match(/[-+]?(?:\d*\.\d+|\d+\.?\d*)(?:e[-+]?\d+)?/ig).map(Number);const [ax,ay,cx,cy,ex,ey,bx,by]=q;const mx=(ax+3*cx+3*ex+bx)/8,my=(ay+3*cy+3*ey+by)/8;return Math.abs((bx-ax)*(my-ay)-(by-ay)*(mx-ax))/Math.hypot(bx-ax,by-ay)}
+        const base='M 207.43 392.19 Q 206 418 204.36 443.04';
+        const loose=starterLineCurve(base,.92,0),tight=starterLineCurve(base,.07,0),windA=starterLineCurve(base,.92,-1),windB=starterLineCurve(base,.92,1);
+        s.feederMode=s.spinMode=false;s.items.float=0;s.items.rod=1;s.items.reel=1;
+        phase='wait';hold=false;castAt=performance.now();biteAt=castAt+45000;x=.52;y=.52;lastRigLayoutKey='';drawRig();updateFloatRig(castAt);
+        const alternative=starterLineMotion.last!==null;
+        phase='idle';lastRigLayoutKey='';drawRig();s.items.rod=s.items.reel=0;
+        return {loose:offset(loose),tight:offset(tight),windA:offset(windA),windB:offset(windB),alternative};
+      });
+      assert.ok(v.loose>=6&&v.tight<1.5&&v.windB>v.windA&&v.alternative,JSON.stringify(v));
+      console.log('LINE_VISIBILITY_V2',JSON.stringify(v));
+    }
   }
   const out='/tmp/keepnet-performance';fs.mkdirSync(out,{recursive:true});
   await page.screenshot({path:out+'/tackle3d-pov.png'});
