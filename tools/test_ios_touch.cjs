@@ -10,6 +10,10 @@ const {pathToFileURL}=require('node:url');
    const errors=[];page.on('pageerror',e=>errors.push(e.message));
    await page.goto(pathToFileURL('/tmp/fish-candidate/game.html').href,{waitUntil:'load',timeout:90000});
    await page.waitForFunction(()=>typeof autoSaveReady!=='undefined'&&autoSaveReady,undefined,{timeout:60000});
+   if(await page.evaluate(()=>typeof floatCastAllowed==='function')){
+    const icon=await page.locator('#lineTensionIcon').evaluate(e=>({tag:e.tagName.toLowerCase(),paths:e.querySelectorAll('path').length,emoji:e.textContent.includes('↗')}));assert.deepEqual(icon,{tag:'svg',paths:2,emoji:false});
+    const poses=await page.evaluate(()=>Array.from({length:7},(_,i)=>[floatWaterPose(i,.67,.42,0,'wait',false).scale,floatWaterPose(i,.67,.62,0,'wait',false).scale,floatWaterPose(i,.67,.85,0,'wait',false).scale]));assert.ok(poses.every(([a,b,c])=>a<b&&b<c&&c/a>1.2));console.log('PASS',name,'SVG tension icon and all seven float perspective profiles');
+   }
    await page.evaluate(()=>{$('intro').style.display='none';if(modal)closePanel();s.spinMode=s.feederMode=false;travel(0);render()});
    if(await page.evaluate(()=>!!getComputedStyle($('panel')).getPropertyValue('--clear-menu-surface').trim())){
     const report=await page.evaluate(()=>{

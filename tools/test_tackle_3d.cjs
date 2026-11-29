@@ -186,6 +186,7 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
         return {i,name:gear.float[i][0],near:near.scale,far:far.scale,waitDip:wait.dip,biteDip:bite.dip,antennaPx:-p.top*z*far.scale,top:p.top,body:p.body,clip:clip.getAttribute('overflow'),clipBottom:+clip.getAttribute('y')+ +clip.getAttribute('height'),ring:!!ring,visible:f.getAttribute('visibility'),bbox:[bb.x,bb.y,bb.width,bb.height],lineError:Math.hypot(end[0]-expected[0],end[1]-expected[1]),photo:[im.naturalWidth,im.naturalHeight],nightGlow:!!moving.querySelector('.floatGlow')};
       },i);
       assert.ok(result.near>result.far&&result.far>=.65&&result.antennaPx>=9,JSON.stringify(result));
+      if(html.includes('Mobile feedback v1'))assert.ok(result.near/result.far>1.35,JSON.stringify(result));
       assert.ok(result.biteDip>result.waitDip&&result.lineError<.001&&result.clip==='hidden'&&result.clipBottom===0&&result.ring&&result.visible==='visible',JSON.stringify(result));
       assert.ok(result.photo.every(v=>v>0)&&result.bbox.every(Number.isFinite)&&result.nightGlow===(i===6));
       report.push(result);await page.screenshot({path:dir+'/float-'+i+'.png'});
@@ -377,6 +378,7 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
                     return {rest:deviation(rest),taut:deviation(taut),restored:released===rest};
                   });
                   assert.ok(result.restored&&result.taut.every((v,i)=>v<=.20&&v<=result.rest[i]+.001)&&result.rest.some((v,i)=>v>result.taut[i]+.1),JSON.stringify(result));
+                  if(html.includes('Mobile feedback v1'))assert.ok(result.rest[0]<.002&&result.taut[0]<.002,'Roller to first guide must remain on the direct chord');
                   const adjusted=frames.flatMap(v=>v.contacts.filter(g=>g.originalActual));
                   assert.ok(adjusted.length>0&&adjusted.every(g=>Math.hypot(...g.actual)<=.990001&&g.actual[0]>=-.301),JSON.stringify(adjusted));
                   console.log('TAUT_GUIDE_LINE',JSON.stringify(result));

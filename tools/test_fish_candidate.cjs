@@ -22,13 +22,14 @@ const path=require('node:path');
       const findPoint=(maxDistance=Infinity)=>{
         const rect=$('scene').getBoundingClientRect();
         if(typeof Tackle3D.hitTest==='function'){lastRigLayoutKey='';drawRig();}
-        for(let yy=.86;yy>.10;yy-=.03)for(let xx=.15;xx<.86;xx+=.045)if(waterAt(xx,yy)&&castDistance(xx,yy)<=maxDistance&&(typeof Tackle3D.hitTest!=='function'||!Tackle3D.hitTest(xx*rect.width,yy*rect.height,rigGeometry)))return [xx,yy];
+        for(let yy=.86;yy>.10;yy-=.03)for(let xx=.15;xx<.86;xx+=.045)if(waterAt(xx,yy)&&(typeof floatCastAllowed!=='function'||spinning()||feeder()||floatCastAllowed(xx,yy))&&castDistance(xx,yy)<=maxDistance&&(typeof Tackle3D.hitTest!=='function'||!Tackle3D.hitTest(xx*rect.width,yy*rect.height,rigGeometry)))return [xx,yy];
         throw Error('No cast point at location '+s.loc);
       };
       const tap=pt=>{const r=$('scene').getBoundingClientRect();$('scene').dispatchEvent(new PointerEvent('pointerdown',{clientX:r.left+pt[0]*r.width,clientY:r.top+pt[1]*r.height,isPrimary:true,pointerId:1,bubbles:true,cancelable:true}))};
       for(let i=0;i<locs.length;i++){
         if(phase!=='idle')idle('');if(modal)closePanel();s.spinMode=s.feederMode=false;travel(i);ok(s.loc===i,'Travel '+i);result.locations++;
         const pt=findPoint(),h=bottomAt(...pt);ok(Number.isFinite(h.depth)&&h.depth>0,'Depth '+i);populationSchools();
+        if(typeof floatCastAllowed==='function'){ok(floatCastAllowed(...pt),'Valid cast zone '+i);const r=$('scene').getBoundingClientRect();let far=null;for(let yy=.12;yy<.85&&!far;yy+=.015)for(let xx=.15;xx<.85;xx+=.05)if(waterAt(xx,yy)&&!floatCastAllowed(xx,yy)&&!Tackle3D.hitTest(xx*r.width,yy*r.height,rigGeometry)){far=[xx,yy];break;}if(far){const stock=s.bait[s.selected];tap(far);ok(phase==='idle'&&s.bait[s.selected]===stock,'Far cast must not consume bait '+i);result.farRejected=(result.farRejected||0)+1;}}
         for(const [n] of baits){s.selected=n;const w=floatWeights(h,s.depth);ok(Number.isFinite(w.quality)&&w.pool.every(v=>Number.isFinite(v[1])&&v[1]>=0),'Float weights '+i+' '+n);result.weightChecks++}
         const bait=baits.find(([n])=>{s.selected=n;return currentBaitPool().length>0});ok(bait,'No local bait '+i);s.selected=bait[0];
         let stock=s.bait[s.selected];tap(pt);ok(phase==='wait','Float cast '+i+' '+notice);ok(s.bait[s.selected]===stock-1,'Bait debit '+i);result.floatCasts++;idle('');
@@ -48,7 +49,7 @@ const path=require('node:path');
         closePanel();
       }
       showPanel('shop');let n=baits.findIndex(q=>q[0]!=='Хробак');let name=baits[n][0],cash=s.money,stock=s.bait[name],price=shopPrice(baits[n][1]*10);buyBait(n);ok(s.money===cash-price&&s.bait[name]===stock+10,'Bait purchase');closePanel();
-      let worms=s.bait['Хробак'];dig();ok(s.bait['Хробак']===worms+5,'Digging');
+      const hasDigCap=typeof floatCastAllowed==='function';if(hasDigCap)s.bait['Хробак']=20;let worms=s.bait['Хробак'];dig();ok(s.bait['Хробак']===worms+5,'Digging');
       if(!$('digWorms').getAttribute('aria-label').includes('15 ігрових хвилин')){
         const initial={minutes:s.minutes,clock:s.permitClock,worms:s.bait['Хробак']};
         const permitName=Object.keys(permitPlans)[0],previous=s.permitUntil[permitName];
@@ -59,6 +60,7 @@ const path=require('node:path');
         ok(s.minutes===initial.minutes,'Digging must not skip game time');
         ok(s.permitClock===initial.clock&&permitRemaining(permitName)===remaining,'Digging must not consume permit validity');
         if(previous===undefined)delete s.permitUntil[permitName];else s.permitUntil[permitName]=previous;
+        if(hasDigCap){s.bait['Хробак']=48;dig();ok(s.bait['Хробак']===50,'Partial dig capped at 50');dig();ok(s.bait['Хробак']===50,'No dig above 50');s.bait['Хробак']=51;dig();ok(s.bait['Хробак']===51,'Existing stock is preserved');s.bait['Хробак']=49;dig();ok(s.bait['Хробак']===50,'Dig again when stock falls');}
         save();
         console.log('PASS digging grants worms without skipping time or consuming permits');
       }
@@ -77,6 +79,7 @@ const path=require('node:path');
       return result;
     });
     console.log('FULL_REGRESSION',JSON.stringify(report));
+    if(report.farRejected!==undefined)assert.ok(report.farRejected>=15,'Far water rejected across locations');
     assert.equal(report.directionChecks,26);assert.equal(report.rosMasks.length,4);assert.equal(report.locations,20);assert.equal(report.floatCasts,20);assert.equal(report.feederCasts,20);assert.ok(report.spinCasts>=1);assert.ok(report.menus>=16);
     await page.evaluate(()=>{goHome();s.minutes=720;WaterFX.invalidate()});await page.waitForTimeout(250);
     const t0=await page.evaluate(()=>WaterFX.debug().animationTime);
