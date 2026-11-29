@@ -34,7 +34,7 @@ function tube(a,b,ra,rb,m,n=18,cap=true){let [t,u,v]=basis(sub(b,a));for(let i=0
 function sphere(c,r,m,n=24,k=12){function P(i,j){let a=PI*i/k,b=TAU*j/n,N=[Math.cos(a),Math.sin(a)*Math.cos(b),Math.sin(a)*Math.sin(b)];return [add(c,N.map((v,l)=>v*r[l])),norm(N.map((v,l)=>v/r[l]))]}for(let i=0;i<k;i++)for(let j=0;j<n;j++){let [a,na]=P(i,j),[b,nb]=P(i+1,j),[c,nc]=P(i+1,j+1),[d,nd]=P(i,j+1);quad(a,b,c,d,na,nb,nc,nd,m)}}
 function ring(c,axis,R,r,m,n=32,k=8,start=0,end=TAU){let [t,u,v]=basis(axis);function P(i,j){let a=start+(end-start)*i/n,b=j*TAU/k,dir=add(mul(u,Math.cos(a)),mul(v,Math.sin(a))),N=add(mul(dir,Math.cos(b)),mul(t,Math.sin(b)));return [add(add(c,mul(dir,R)),mul(N,r)),N]}for(let i=0;i<n;i++)for(let j=0;j<k;j++){let [a,na]=P(i,j),[b,nb]=P(i+1,j),[c,nc]=P(i+1,j+1),[d,nd]=P(i,j+1);quad(a,b,c,d,na,nb,nc,nd,m)}}
 function path(points,r,m,n=10){for(let i=1;i<points.length;i++)tube(points[i-1],points[i],r,r,m,n,false)}function segment(a,b,r,m){tube(a,b,r,r,m,12)}
-const rods={float:[['Бамбукова 3 м','b28742',3,.012,0],['Flagman Start','5c5b48',3.1,.012,1],['Salmo Classic','2c7354',3.3,.013,1],['Mikado River','8c282d',3.6,.014,1],['Shimano Carp','78602e',3.7,.015,1],['Daiwa Sea','164d86',3.8,.018,2]],spin:[['Ultralight','2c3a3f',2.05,.009,1],['Light','346478',2.2,.010,1],['Medium','245987',2.4,.012,1],['Medium Heavy','69463e',2.55,.014,2],['Heavy','293c38',2.7,.016,2],['Морський','123c6d',2.9,.020,2]],feeder:[['Picker 2,7 м','455442',2.7,.012,1],['Medium Feeder 3,6 м','2c424f',3.6,.014,1],['Heavy Feeder 3,9 м','47484c',3.9,.016,2],['Extra Heavy 4,2 м','344557',4.2,.019,2]]};
+const rods={float:[['Бамбукова 3 м','b28742',2.05,.012,0],['Flagman Start','5c5b48',3.1,.012,1],['Salmo Classic','2c7354',3.3,.013,1],['Mikado River','8c282d',3.6,.014,1],['Shimano Carp','78602e',3.7,.015,1],['Daiwa Sea','164d86',3.8,.018,2]],spin:[['Ultralight','2c3a3f',2.05,.009,1],['Light','346478',2.2,.010,1],['Medium','245987',2.4,.012,1],['Medium Heavy','69463e',2.55,.014,2],['Heavy','293c38',2.7,.016,2],['Морський','123c6d',2.9,.020,2]],feeder:[['Picker 2,7 м','455442',2.7,.012,1],['Medium Feeder 3,6 м','2c424f',3.6,.014,1],['Heavy Feeder 3,9 м','47484c',3.9,.016,2],['Extra Heavy 4,2 м','344557',4.2,.019,2]]};
 const reels=[['Стартова 1000','424b50','718451',.432],['Flagman 2000','a7afb1','9bab48',.48],['Salmo 3000','3d6250','7aa55c',.53],['Shimano 4000','a8a8a3','c0a13c',.58],['Daiwa 6000','3d4149','bba04d',.68],['Морська 10000','354c66','4ca0c5',.85]];
 const defaultFit=()=>({rx:0,ry:0,rz:0,tilt:0,along:0,side:0,depth:0,scale:100,exitX:0,exitY:0,exitZ:0,rotor:0,bail:0,handle:0,spool:0});const fits=reels.map(()=>defaultFit());let mode='float',ri=0,ei=0,fit=fits[ei],rodRot={x:0,y:0,z:0,bend:0},cam={yaw:-7.04,pitch:34.02,zoom:100,panX:-40,panY:11},cameraTarget='all',winding=false,showLine=false,theta=0;const TACKLE_SCALE=1.30,STEM_EXTENSION=.020,TACKLE_RIGHT_SHIFT=.05,REEL_VISUAL_SCALE=1.20;let rightShiftPx=0,routeCache=null;let clearanceMm=0,proportionAudit=null,perspectiveAudit=null,guideAudit=[],projectionScale=1;let guidePoints=[],currentVP=null,currentEye=null,viewKey='',renderKey='',drawnTheta=0,lastRaster=0,lastCost=0,renderMs=0,renderCount=0,cpuRatio=.85,viewW=0,viewH=0,offsetY=0,lastComposite='',lost=false;
 let rodLength=2.4, mountPoint=[.42,0,0],rollerPoint=[0,0,0];function rodP(t){return [rodLength*t,-rodRot.bend/100*rodLength*.28*Math.pow(t,2.4),0]}function tangent(t){return norm(sub(rodP(Math.min(1,t+.001)),rodP(Math.max(0,t-.001))))}function rodWorld(p){return rot(p,[rodRot.x,rodRot.y,rodRot.z])}function build(){buildCount++;meshes=[];motion='static';softwareCache=null;let info=rods[mode][ri];rodLength=info[2];let thick=info[3],wood=mode==='float'&&ri===0;let blank=material(info[1],wood?20:70,wood?.15:.40,wood?3:2),grip=info[4]===2?rubber:cork;part='rod';transform=rodWorld;transformNormal=rodWorld;const handleLen=mode==='feeder'?.46:mode==='spin'?.32:.36,seat=handleLen+.105;const tipRadius=mode==='feeder'?.0008:mode==='spin'&&ri<2?.0009:.0012;const taper=t=>thick*(1-t)*.8+tipRadius;for(let j=0;j<65;j++){let a=j/65,b=(j+1)/65;let m=blank;if(wood&&j%10===0)m=material('765331',24,.2,3);tube(rodP(a),rodP(b),taper(a),taper(b),m,14,false)}
@@ -119,30 +119,17 @@ function view(W,H){
  const baseH=Math.min(H,Math.round(W/.85));
  viewW=W;viewH=Math.min(H,Math.ceil(baseH*TACKLE_SCALE));offsetY=H-viewH;
  V.style.height=viewH+'px';V.style.width=W+'px';
- // Reframe the starter float rod with a slightly lower viewing angle.
- // The same camera applies to every reel on this rod, so swapping reels
- // preserves their relative physical scale. Other rods keep their camera.
- const cameraAt=degrees=>{
-  let focus=rodWorld([rodLength*.40,0,0]),yaw=rad(cam.yaw),pitch=rad(degrees),d=rodLength*1.06*100/cam.zoom;
-  let eye=add(focus,[-Math.cos(yaw)*Math.cos(pitch)*d,Math.sin(pitch)*d,Math.sin(yaw)*Math.cos(pitch)*d]);
-  let direction=norm(sub(focus,eye)),right=norm(cross(direction,Y)),up=cross(right,direction),pan=add(mul(right,cam.panX/100*d*.38),mul(up,cam.panY/100*d*.38));
-  eye=add(eye,pan);focus=add(focus,pan);
-  return {eye,vp:matmul(projection(W/baseH),look(eye,focus))};
- };
- const original=cameraAt(cam.pitch),starterView=mode==='float'&&ri===0;
- let baseVP=original.vp;currentEye=original.eye;
+ // Shared camera for all rods, including the compact starter float model.
+ let focus=rodWorld([rodLength*.40,0,0]),yaw=rad(cam.yaw),pitch=rad(cam.pitch),d=rodLength*1.06*100/cam.zoom;
+ let eye=add(focus,[-Math.cos(yaw)*Math.cos(pitch)*d,Math.sin(pitch)*d,Math.sin(yaw)*Math.cos(pitch)*d]);
+ let direction=norm(sub(focus,eye)),right=norm(cross(direction,Y)),up=cross(right,direction),pan=add(mul(right,cam.panX/100*d*.38),mul(up,cam.panY/100*d*.38));
+ eye=add(eye,pan);focus=add(focus,pan);currentEye=eye;
+ const baseVP=matmul(projection(W/baseH),look(eye,focus));
  const px=(m,p)=>{const [x,y,z]=p,c=m[3]*x+m[7]*y+m[11]*z+m[15];return [(m[0]*x+m[4]*y+m[8]*z+m[12])/c*W,(m[1]*x+m[5]*y+m[9]*z+m[13])/c*baseH]};
- const butt=rodWorld([0,0,0]),tip=rodWorld([rodLength,0,0]),a0=px(original.vp,butt),b0=px(original.vp,tip);
- if(starterView){
-  const next=cameraAt(cam.pitch-4),a1=px(next.vp,butt),b1=px(next.vp,tip),u=[b1[0]-a1[0],b1[1]-a1[1]],v=[b0[0]-a0[0],b0[1]-a0[1]],den=u[0]*u[0]+u[1]*u[1];
-  const ca=(u[0]*v[0]+u[1]*v[1])/den,cb=(u[0]*v[1]-u[1]*v[0])/den;
-  const tx=a0[0]-ca*a1[0]+cb*a1[1],ty=a0[1]-cb*a1[0]-ca*a1[1];
-  baseVP=matmul([ca,cb*W/baseH,0,0,-cb*baseH/W,ca,0,0,0,0,1,0,tx/W,ty/baseH,0,1],next.vp);currentEye=next.eye;
- }
- const rp=(p)=>rodWorld(add(motionRig.anchor,rot(mul(p,motionRig.sc),motionRig.angles)));
+ const rp=p=>rodWorld(add(motionRig.anchor,rot(mul(p,motionRig.sc),motionRig.angles)));
  const center=rp([motionRig.front,motionRig.cy,0]),side=rp([motionRig.front,motionRig.cy,.046]),low=rp([motionRig.front,motionRig.cy-.046,0]);
- const span=(m,p,q)=>{const a=px(m,p),b=px(m,q);return Math.hypot(a[0]-b[0],a[1]-b[1])};
- perspectiveAudit={active:starterView,pitch:cam.pitch-(starterView?4:0),anchorError:Math.max(Math.hypot(px(baseVP,butt)[0]-a0[0],px(baseVP,butt)[1]-a0[1]),Math.hypot(px(baseVP,tip)[0]-b0[0],px(baseVP,tip)[1]-b0[1]))/2,reelWidthGain:span(baseVP,center,side)/span(original.vp,center,side),reelHeightGain:span(baseVP,center,low)/span(original.vp,center,low)};
+ const span=(p,q)=>{const a=px(baseVP,p),b=px(baseVP,q);return Math.hypot(a[0]-b[0],a[1]-b[1])*TACKLE_SCALE/2};
+ perspectiveAudit={active:false,pitch:cam.pitch,reelWidthPx:span(center,side),reelHeightPx:span(center,low)};
  // Uniform pixel-space enlargement around the original bottom-right
  // grip anchor, without changing the approved camera perspective.
  const sx=TACKLE_SCALE,sy=TACKLE_SCALE*baseH/viewH;
