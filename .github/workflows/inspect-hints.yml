@@ -1,0 +1,27 @@
+name: Inspect control hints
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/inspect-hints.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /game-0.41.0.html
+      - run: |
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          s=Path('game-0.41.0.html').read_text()
+          for key in ['Утримуй котушку для проводки','Відпускай для паузи','Тицяй','на воду або','function fresh(', 'function normalize','function render(){',"modal==='settings'",'function toggleVib','function applyAutoSave','function parseImportedSave','function tutorialHud']:
+              print('ANCHOR',key,s.count(key))
+              for m in list(re.finditer(re.escape(key),s))[:(12 if key=='function normalize' else 5)]:
+                  print(re.sub(r'[A-Za-z0-9+/=]{100,}', '[embedded]',s[max(0,m.start()-450):m.start()+(9000 if key in ["modal==='settings'",'function render(){'] else 2300)]))
+          PY
