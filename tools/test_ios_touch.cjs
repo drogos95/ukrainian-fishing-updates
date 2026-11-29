@@ -1,4 +1,5 @@
 const {chromium,webkit}=require('/tmp/fish-tests/node_modules/playwright');
+const noReelOverlay=require('node:fs').readFileSync('/tmp/fish-candidate/game.html','utf8').includes('Reel overlay cleanup v12');
 const assert=require('node:assert/strict');
 const {execFileSync}=require('node:child_process');
 const {pathToFileURL}=require('node:url');
@@ -80,6 +81,7 @@ const {pathToFileURL}=require('node:url');
      assert.equal(before.phase,'fight');assert.equal(before.hold,true);assert.ok(Number.isFinite(before.remaining));
      // Verify the live game advances while held, rather than just the button animation.
      await page.waitForFunction(initial=>phase==='fight'&&Number.isFinite(fightMotion?.remaining)&&Math.abs(fightMotion.remaining-initial)>0.00001,before.remaining,{timeout:5000});
+     if(noReelOverlay){const line=await page.evaluate(()=>{updateFloatRig(performance.now());return {absent:!$('tackleReelLead'),active:$('app').classList.contains('tackleUnifiedActive'),path:$('tackleUnifiedPath')?.getAttribute('d')||'',water:$('thread').getAttribute('d')||''}});assert.ok(line.absent&&line.active&&line.path.length>0&&line.water.includes('C')&&line.path.endsWith(line.water.slice(line.water.indexOf('C'))),name+' '+mode+' line overlay regression');}
      await page.evaluate(repeat=>{const el=repeat?$('reel'):window;el.dispatchEvent(new PointerEvent(repeat?'lostpointercapture':'pointercancel',{pointerType:'touch',pointerId:7,isPrimary:true,bubbles:true}))},repeat);
      assert.equal(await page.evaluate(()=>hold),false);
      await page.evaluate(()=>{$('reel').dispatchEvent(new PointerEvent('pointerdown',{pointerType:'touch',pointerId:8,isPrimary:true,button:0,bubbles:true,cancelable:true}))});

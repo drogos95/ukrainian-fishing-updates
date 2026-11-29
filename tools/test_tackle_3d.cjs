@@ -115,16 +115,18 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
             if(j)Tackle3D.wind(.05,520);
             lastRigLayoutKey='';drawRig();
             const r=Tackle3D.debug().route,l=r.reelLead,el=$('tackleReelLead');
-            if(!l||!el)throw Error('Missing reel lead '+mode+' '+e);
-            const coords=(el.getAttribute('d')||'').match(/[-+]?(?:\d*\.\d+|\d+)/g)?.map(Number)||[];
-            frames.push({theta:l.theta,spool:l.spool,roller:l.roller,contact:Math.hypot(l.roller[0]-r.points[0][0],l.roller[1]-r.points[0][1]),model:Math.hypot(l.roller[0]-r.rollerPhase.point[0],l.roller[1]-r.rollerPhase.point[1]),drawn:coords.length===4&&coords.every((v,i)=>Math.abs(v-[...l.spool,...l.roller][i])<.001),span:Math.hypot(l.spool[0]-l.roller[0],l.spool[1]-l.roller[1])});
+            if(!l)throw Error('Missing roller geometry '+mode+' '+e);
+            const coords=(el?.getAttribute('d')||'').match(/[-+]?(?:\d*\.\d+|\d+)/g)?.map(Number)||[];
+            frames.push({theta:l.theta,spool:l.spool,roller:l.roller,contact:Math.hypot(l.roller[0]-r.points[0][0],l.roller[1]-r.points[0][1]),model:Math.hypot(l.roller[0]-r.rollerPhase.point[0],l.roller[1]-r.rollerPhase.point[1]),drawn:coords.length===4&&coords.every((v,i)=>Math.abs(v-[...l.spool,...l.roller][i])<.001),overlayAbsent:!el,guideStart:(($('tackleGuidePath')?.getAttribute('d')||'').match(/[-+]?(?:\d*\.\d+|\d+)/g)||[]).slice(0,2).map(Number),span:Math.hypot(l.spool[0]-l.roller[0],l.spool[1]-l.roller[1])});
           }
           report.push({mode,e,frames});
         }
         s.spinMode=s.feederMode=false;phase='idle';lastRigLayoutKey='';drawRig();return report;
       });
       assert.equal(leadCheck.length,18);
-      for(const row of leadCheck)assert.ok(row.frames.every(f=>f.contact<.001&&f.model<.001&&f.drawn&&Number.isFinite(f.span)&&f.span>.01),JSON.stringify(row));
+      const noOverlay=html.includes('Reel overlay cleanup v12');
+      for(const row of leadCheck)assert.ok(row.frames.every(f=>f.contact<.001&&f.model<.001&&(noOverlay?f.overlayAbsent&&f.guideStart.length===2&&Math.hypot(f.guideStart[0]-f.roller[0],f.guideStart[1]-f.roller[1])<.02:f.drawn)&&Number.isFinite(f.span)&&f.span>.01),JSON.stringify(row));
+      if(noOverlay)console.log('PASS reel overlay absent; main guide starts at roller in 72 samples');
       console.log('REEL_ROLLER_CONTACT',JSON.stringify(leadCheck));
     }
 
