@@ -150,9 +150,12 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
       phase='fight';hold=true;for(let j=13;j<=24;j++)updateFloatRig(castAt+j*40);
       const tight=starterLineMotion.slack;
       phase='wait';hold=false;s.items.float=1;lastRigLayoutKey='';drawRig();updateFloatRig(castAt+1000);
-      const reset=starterLineMotion.last===null;
+      const otherActive=starterLineMotion.last!==null;
+      const allModes=typeof starterLineMotion.mode!=='undefined';
+      const resetBefore=starterLineMotion.last===null;
       const otherVolume=!!$('floatRig').querySelector('.starterFloatVolume');
       phase='idle';lastRigLayoutKey='';drawRig();
+      updateFloatRig(castAt+1040);const reset=allModes?otherActive&&starterLineMotion.last===null:resetBefore;
       return {d,end,expected,volume,wait,bite,tight,reset,otherVolume};
     });
     assert.ok(report.d.includes(' C ')&&report.volume&&!report.otherVolume&&report.reset,JSON.stringify(report));
@@ -196,7 +199,7 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
           const segments=d=>d.match(/[LQ][^LQ]+/g)||[];
           const l=segments(loose),t=segments(tight),changed=l.filter((v,i)=>v!==t[i]).length;
           const tip=r.tip.slice();
-          s.items.float=1;lastRigLayoutKey='';drawRig();rodLinePath(rigGeometry);
+          s.items.float=1;if(typeof starterLineMotion.mode!=='undefined')phase='idle';lastRigLayoutKey='';drawRig();rodLinePath(rigGeometry);
           const old=Tackle3D.debug().route;
           const restored=a.nextElementSibling===b&&b.nextElementSibling===c;
           const tipUnchanged=Math.hypot(tip[0]-old.tip[0],tip[1]-old.tip[1])<(typeof Tackle3D.smoothGuideChain==='function'?2:.02);
@@ -315,6 +318,21 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
                   const adjusted=frames.flatMap(v=>v.contacts.filter(g=>g.originalActual));
                   assert.ok(adjusted.length>0&&adjusted.every(g=>Math.hypot(...g.actual)<=.990001&&g.actual[0]>=-.301),JSON.stringify(adjusted));
                   console.log('TAUT_GUIDE_LINE',JSON.stringify(result));
+                  if(html.includes('All tackle line physics v10')){
+                    const report=await page.evaluate(()=>{
+                      const results=[];
+                      for(let fi=0;fi<7;fi++){
+                        phase='idle';s.feederMode=s.spinMode=false;s.items.float=fi;s.items.rod=fi%6;s.items.reel=fi%6;lastRigLayoutKey='';drawRig();
+                        phase='wait';hold=false;castAt=performance.now();biteAt=castAt+45000;x=.34;y=.64;updateFloatRig(castAt);
+                        const path=$('tackleUnifiedPath'),r=Tackle3D.debug().route;
+                        results.push({fi,active:$('app').classList.contains('tackleUnifiedActive'),oneMove:(path.getAttribute('d').match(/M/g)||[]).length===1,contacts:r.apertureContacts.length,finite:r.points.every(v=>v.every(Number.isFinite))});
+                      }
+                      phase='idle';s.items.float=s.items.rod=s.items.reel=0;lastRigLayoutKey='';drawRig();updateFloatRig(performance.now());
+                      return results;
+                    });
+                    assert.ok(report.length===7&&report.every(v=>v.active&&v.oneMove&&v.contacts===7&&v.finite),JSON.stringify(report));
+                    console.log('ALL_FLOAT_LINE_PHYSICS',JSON.stringify(report));
+                  }
                 }
               }
             }
