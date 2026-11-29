@@ -48,6 +48,36 @@ const {pathToFileURL}=require('node:url');
      console.log('PASS',name,'matching settings switches, unsupported vibration state, saved preference and simulated three pulses');
     }
    }
+   if(candidateSource.includes('Float cast range v2')){
+    const reports=[];
+    for(const viewport of [{width:360,height:640},{width:390,height:844}]){
+     await page.setViewportSize(viewport);
+     const rows=await page.evaluate(()=>{
+      const saved=s.loc,results=[];
+      for(let loc=0;loc<locs.length;loc++){
+       s.loc=loc;refreshScene();let before=0,after=0,newly=0,blocked=0,water=0,outside=0;
+       for(let ix=1;ix<20;ix++)for(let iy=4;iy<=76;iy++){
+        const nx=ix/20,ny=iy/80,wet=waterAt(nx,ny),allowed=floatCastAllowed(nx,ny);
+        if(!wet){if(allowed)throw Error('Dry cast accepted '+loc);outside++;continue}
+        water++;let far=ny,near=ny;
+        while(far-.0125>=.05&&waterAt(nx,far-.0125))far-=.0125;
+        while(near+.0125<=.95&&waterAt(nx,near+.0125))near+=.0125;
+        const old=ny+1e-6>=far+Math.min(.14,(near-far)*.24);
+        const expected=ny+1e-6>=far+Math.min(.07,(near-far)*.12);
+        if(allowed!==expected||old&&!allowed)throw Error('Range regression '+loc);
+        before+=+old;after+=+allowed;newly+=+(allowed&&!old);blocked+=+(!allowed);
+       }
+       results.push({loc,water,outside,before,after,newly,blocked});
+      }
+      s.loc=saved;refreshScene();render();return results;
+     });
+     assert.equal(rows.length,20);assert.ok(rows.every(r=>r.water>0&&r.after>=r.before&&r.after>0));assert.ok(rows[0].newly>0&&rows[0].blocked>0,'Ros urban bank must expand and keep a buffer');
+     assert.ok(rows.reduce((n,r)=>n+r.newly,0)>0&&rows.filter(r=>r.blocked>0).length>=15);
+     reports.push({viewport,rows});
+    }
+    await page.setViewportSize({width:390,height:844});
+    console.log('PASS',name,'expanded float casting with retained shoreline reserve',JSON.stringify(reports));
+   }
    if(await page.evaluate(()=>typeof nightAtmosphere==='function')){
     const light=await page.evaluate(()=>{
      const old={loc:s.loc,minutes:s.minutes},rows=[];
