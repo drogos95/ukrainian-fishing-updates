@@ -20,11 +20,8 @@ jobs:
           import re
           from pathlib import Path
           s=Path('game-0.41.0.html').read_text()
-          for key in ['function syncBiteHUD(', 'function bars(', 'fresh=','function idle(', 'function cast(', 'function hook(', 'function fightTick(', 'function feederTick(']:
+          for key in ['function tutorialHud(', 'function tutorialFightHUD(', 'function magnetHUD(', 'function tickStep(', 'function waterAction(', " $('msg')", "'msg'", 'function action', 'function runAction(', 'function graphicsSettings(', 'function audioSettings(', 'calHelp', 'tutorialStrip']:
               print('ANCHOR',key,s.count(key))
-              for m in list(re.finditer(re.escape(key),s))[:1]:
-                  print(re.sub(r'[A-Za-z0-9+/=]{100,}', '[embedded]',s[max(0,m.start()-200):m.start()+4000]))
-          print('NOTICES')
-          for m in re.finditer(r"notice\s*=\s*(['\x22])([^'\x22\n]{1,260})\1",s):
-              print(m.group(2))
+              for m in list(re.finditer(re.escape(key),s))[:(15 if key=="'msg'" else 2)]:
+                  print(re.sub(r'[A-Za-z0-9+/=]{100,}', '[embedded]',s[max(0,m.start()-220):m.start()+(5500 if key.startswith('function') else 420)]))
           PY
