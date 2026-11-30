@@ -88,7 +88,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [game, water, performance, tackle, ios, water-coverage-small, water-coverage-tall]
+        suite: [game, water, performance, tackle, ios, water-coverage-small, water-coverage-tall, nature]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -108,6 +108,20 @@ jobs:
           git sparse-checkout add "/game-${base}.html"
       - name: Install test dependencies
         run: npm install --prefix /tmp/fish-tests playwright
+      - name: Test living nature in Chromium and WebKit
+        if: matrix.suite == 'nature'
+        run: |
+          if grep -q 'Living nature v1' /tmp/fish-candidate/game.html; then
+            /tmp/fish-tests/node_modules/.bin/playwright install --with-deps webkit
+            node tools/test_living_nature.cjs
+          fi
+      - name: Upload living nature diagnostics
+        if: always() && matrix.suite == 'nature'
+        uses: actions/upload-artifact@v4
+        with:
+          name: living-nature
+          path: /tmp/living-nature/
+          if-no-files-found: ignore
       - name: Test candidate
         if: matrix.suite == 'game'
         run: node tools/test_fish_candidate.cjs
