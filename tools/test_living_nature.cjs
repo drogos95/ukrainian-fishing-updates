@@ -133,10 +133,16 @@ const {execFileSync}=require('node:child_process');
      const after=c.getImageData(0,0,water.width,water.height).data;
      if(typeof WaterFX.maximumWeatherTest==='function'&&typeof WaterFX.plantWork==='function'){
       if(typeof weatherProfile==='function'){
-       const peaks=new Set(),ends=new Set(),winds=new Set();
+       const peaks=new Set(),durations=new Set(),winds=new Set();
        for(let k=1;k<=80;k++){
-        const peak=weatherProfile(12345,i,k,'rain',60);peaks.add(peak.toFixed(3));
-        ends.add(weatherProfile(12345,i,k,'rain',120).toFixed(3));
+        let peak=0,last=0;
+        // Measure the entire event; its endpoint at 120 minutes is usually
+        // zero by design and is not a measure of its actual duration.
+        for(let age=0;age<=120;age++){
+         const value=weatherProfile(12345,i,k,'rain',age);
+         peak=Math.max(peak,value);if(value>.005)last=age;
+        }
+        peaks.add(peak.toFixed(3));durations.add(last);
         const w=weatherWindAt(12345,i,k*30);winds.add(w.toFixed(3));
         for(const kind of ['rain','cloud','fog'])for(let age=0;age<=120;age+=5){
          const a=weatherProfile(12345,i,k,kind,age),b=weatherProfile(12345,i,k,kind,age+.001);
@@ -144,7 +150,8 @@ const {execFileSync}=require('node:child_process');
         }
         if(w<.15||w>1||Math.abs(w-weatherWindAt(12345,i,k*30-.001))>.00001)throw Error('Wind continuity '+i);
        }
-       if(peaks.size<15||ends.size<3||winds.size<20)throw Error('Weather intensity or duration not variable '+i);
+       if(peaks.size<15||durations.size<20||winds.size<20)throw Error('Weather intensity or duration not variable '+JSON.stringify({i,peaks:peaks.size,durations:durations.size,winds:winds.size}));
+       console.log('WEATHER_VARIABILITY',JSON.stringify({i,peaks:peaks.size,durations:durations.size,winds:winds.size}));
       }
       maxWeather=WaterFX.maximumWeatherTest();
       if(WaterFX.rainRasterInterval){
