@@ -132,6 +132,20 @@ const {execFileSync}=require('node:child_process');
      }
      const after=c.getImageData(0,0,water.width,water.height).data;
      if(typeof WaterFX.maximumWeatherTest==='function'&&typeof WaterFX.plantWork==='function'){
+      if(typeof weatherProfile==='function'){
+       const peaks=new Set(),ends=new Set(),winds=new Set();
+       for(let k=1;k<=80;k++){
+        const peak=weatherProfile(12345,i,k,'rain',60);peaks.add(peak.toFixed(3));
+        ends.add(weatherProfile(12345,i,k,'rain',120).toFixed(3));
+        const w=weatherWindAt(12345,i,k*30);winds.add(w.toFixed(3));
+        for(const kind of ['rain','cloud','fog'])for(let age=0;age<=120;age+=5){
+         const a=weatherProfile(12345,i,k,kind,age),b=weatherProfile(12345,i,k,kind,age+.001);
+         if(a<0||a>1||a!==weatherProfile(12345,i,k,kind,age)||Math.abs(a-b)>.001)throw Error('Weather range/determinism/continuity '+i);
+        }
+        if(w<.15||w>1||Math.abs(w-weatherWindAt(12345,i,k*30-.001))>.00001)throw Error('Wind continuity '+i);
+       }
+       if(peaks.size<15||ends.size<3||winds.size<20)throw Error('Weather intensity or duration not variable '+i);
+      }
       maxWeather=WaterFX.maximumWeatherTest();
       if(WaterFX.rainRasterInterval){
        const f=WaterFX.rainRasterInterval;

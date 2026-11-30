@@ -151,4 +151,5 @@ function natureLayout(){""")
     from rain_surface import patch as wet_patch
     from deep_weather_performance import patch as perf_patch
     from rain_landscape_grade import patch as rain_grade_patch
-    return rain_grade_patch(perf_patch(wet_patch(sky_patch(s))))
+    from weather_revision import patch as revision_patch
+    return revision_patch(rain_grade_patch(perf_patch(wet_patch(sky_patch(s)))))
