@@ -16,6 +16,7 @@ jobs:
           sparse-checkout: |
             /game-0.41.7.html
       - run: |
+          python3 -m pip install --only-binary=:all: Pillow==11.0.0
           python3 - <<'PY'
           import json,base64,io
           from PIL import Image
