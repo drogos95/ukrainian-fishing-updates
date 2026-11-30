@@ -96,7 +96,19 @@ const {pathToFileURL}=require('node:url');
      }
      s.loc=old.loc;s.minutes=old.minutes;refreshScene();render();return rows;
     });
-    assert.equal(light.length,20);assert.ok(light.every(x=>x.dayWeight==='0.0000'&&x.nightWeight==='1.0000'&&(x.mask?x.mask.shade==='1.0000'&&Number(x.mask.lightNight)===0&&x.mask.original&&x.night==='none':(candidateSource.includes('Blue night grade v4')?x.night.includes('nightColorGrade'):x.night.includes(candidateSource.includes('Moonlit night v2')?'hue-rotate(168deg)':'hue-rotate(170deg)'))&&x.day!==x.night)));
+    assert.equal(light.length,20);
+    if(candidateSource.includes('Ros spatial night masks v1'))assert.deepEqual(light.filter(x=>x.mask).map(x=>x.loc),[0]);
+    for(const x of light){
+     const info='Lighting at location '+x.loc+': '+JSON.stringify(x);
+     assert.equal(Number(x.dayWeight),0,info);assert.equal(Number(x.nightWeight),1,info);
+     if(x.mask){
+      assert.equal(Number(x.mask.shade),1,info);assert.equal(Number(x.mask.lightNight),0,info);
+      assert.equal(x.mask.original,true,info);assert.equal(x.night,'none',info);assert.equal(x.day,'none',info);
+     }else{
+      const expected=candidateSource.includes('Blue night grade v4')?'nightColorGrade':candidateSource.includes('Moonlit night v2')?'hue-rotate(168deg)':'hue-rotate(170deg)';
+      assert.ok(x.night.includes(expected),info);assert.notEqual(x.day,x.night,info);
+     }
+    }
     console.log('PASS',name,'night grading across 20 locations and daytime restoration');
     if(candidateSource.includes('Blue night grade v4')){
      const fs=require('node:fs');
