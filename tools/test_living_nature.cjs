@@ -8,7 +8,7 @@ const {execFileSync}=require('node:child_process');
  assert.equal(crypto.createHash('sha256').update(original).digest('hex'),report.sha256);
  const anchor='natureSnapshot:';
  assert.equal(original.split(anchor).length,2);
- const source=original.replace(anchor,"plantReferenceTest:(kind,time,w)=>{const mask=kind==='leaf'?leafMaskCanvas:grassMask;if(!mask||!(kind==='leaf'?leafBands:grassBands).length)return null;const make=full=>{const c=document.createElement('canvas').getContext('2d');renderSeamlessFoliage(c,w,time,kind,full);c.globalCompositeOperation='destination-in';c.imageSmoothingEnabled=false;c.drawImage(mask,0,0,c.canvas.width,c.canvas.height);return c.getImageData(0,0,c.canvas.width,c.canvas.height).data};const a=make(false),b=make(true);let diff=0,visible=0;for(let p=0;p<a.length;p+=4){if(b[p+3])visible++;if(a[p]!==b[p]||a[p+1]!==b[p+1]||a[p+2]!==b[p+2]||a[p+3]!==b[p+3])diff++}return {kind,diff,visible,work:plantWork[kind]}},natureTestFrame:(time,w)=>{natureDraw(w,graphicsMode(),time,true);return natureStats},natureTestMask:()=>({w:W,h:H,p:mc.getImageData(0,0,W,H).data}),"+anchor);
+ const source=original.replace(" // Fog drifts slowly across the existing fog layer."," if(window.__cloudAudit)window.__cloudAudit(nc,skyCtx,a,b);\n // Fog drifts slowly across the existing fog layer.").replace(anchor,"maximumWeatherTest:()=>{const old=rainLevel,oldCloud=natureCloudLevel;try{rainLevel=1;rainDraw(0,{rain:1});const budget=graphicsMode()==='eco'?.48:graphicsMode()==='high'?1:.75,expected=rainPlanes.map(p=>2*Math.round(p.count*budget)),counts=rainStats.counts.slice();natureCloudLevel=1;let audit=null;window.__cloudAudit=(c,m,a,b)=>{const x=c.getImageData(0,0,a,b).data,y=m.getImageData(0,0,a,b).data;let core=0,covered=0,outside=0;for(let p=3;p<x.length;p+=4){if(y[p]===255){core++;if(x[p]>=250)covered++}if(!y[p]&&x[p])outside++}audit={core,covered,outside}};natureDraw({cloud:1,rain:0,fog:0},graphicsMode(),t,true);return {counts,expected,audit}}finally{delete window.__cloudAudit;rainLevel=old;natureCloudLevel=oldCloud}},plantReferenceTest:(kind,time,w)=>{const mask=kind==='leaf'?leafMaskCanvas:grassMask;if(!mask||!(kind==='leaf'?leafBands:grassBands).length)return null;const make=full=>{const c=document.createElement('canvas').getContext('2d');renderSeamlessFoliage(c,w,time,kind,full);c.globalCompositeOperation='destination-in';c.imageSmoothingEnabled=false;c.drawImage(mask,0,0,c.canvas.width,c.canvas.height);return c.getImageData(0,0,c.canvas.width,c.canvas.height).data};const a=make(false),b=make(true);let diff=0,visible=0;for(let p=0;p<a.length;p+=4){if(b[p+3])visible++;if(a[p]!==b[p]||a[p+1]!==b[p+1]||a[p+2]!==b[p+2]||a[p+3]!==b[p+3])diff++}return {kind,diff,visible,work:plantWork[kind]}},natureTestFrame:(time,w)=>{natureDraw(w,graphicsMode(),time,true);return natureStats},natureTestMask:()=>({w:W,h:H,p:mc.getImageData(0,0,W,H).data}),"+anchor);
  fs.writeFileSync('/tmp/nature-candidate.html',source);
  const out='/tmp/living-nature';fs.mkdirSync(out,{recursive:true});
  const rows=[];
@@ -99,6 +99,7 @@ const {execFileSync}=require('node:child_process');
        plantOptimization.push(result);
       }
      }
+     let maxWeather=null;
      const wet=(x,y)=>mask.p[(Math.floor(y*mask.h)*mask.w+Math.floor(x*mask.w))*4+3]>=245;
      for(const p of sites)for(const [dx,dy] of [[0,0],[-1,0],[1,0],[0,-1],[0,1]])if(!wet(p.x+dx*p.r,p.y+dy*p.ry))throw Error('Wildlife outside water '+i);
      const state=JSON.stringify(s),water=$('waterFx'),c=water.getContext('2d'),before=c.getImageData(0,0,water.width,water.height).data;
@@ -120,11 +121,23 @@ const {execFileSync}=require('node:child_process');
      for(let j=0;j<15;j++){const stats=WaterFX.natureTestFrame(start+4+j*.3,fog);fogLevel=stats.fogLevel}
      for(let j=0;j<100;j++){const tt=20+j*.1,stats=WaterFX.natureTestFrame(tt,rain);storm=Math.max(storm,stats.storm)}
      const after=c.getImageData(0,0,water.width,water.height).data;
+     if(typeof WaterFX.maximumWeatherTest==='function'&&typeof WaterFX.plantWork==='function'){
+      maxWeather=WaterFX.maximumWeatherTest();
+      if(maxWeather.counts.some((n,j)=>n!==maxWeather.expected[j]))throw Error('Maximum rain not doubled '+JSON.stringify({i,maxWeather}));
+      const a=maxWeather.audit;
+      if(!a||a.outside!==0||a.core!==a.covered)throw Error('Maximum cloud mask coverage '+JSON.stringify({i,maxWeather}));
+      const real=weatherState;
+      try{
+       weatherState=()=>({w:fog,label:'Туман'});applyWeather();
+       const f=$('weatherFog');
+       if(Number(f.style.getPropertyValue('--dense-fog'))!==1||Number(f.style.opacity)<.99)throw Error('Maximum daytime fog not strengthened '+i);
+      }finally{weatherState=real;applyWeather()}
+     }
      if(before.length!==after.length||before.some((v,j)=>v!==after[j]))throw Error('Decorative layer modified water pixels '+i);
      if(state!==JSON.stringify(s))throw Error('Decorative layer modified game state '+i);
      if(sites.length===0||splash+bubble===0||cloudLevel<.3||fogLevel<.3||storm<=0||storm>.34)throw Error('Nature coverage '+JSON.stringify({i,sites:sites.length,splash,bubble,cloudLevel,fogLevel,storm}));
      if(getComputedStyle($('natureFx')).pointerEvents!=='none')throw Error('Nature intercepts touch');
-     return {i,sites:sites.length,splash,bubble,sky,rendered,storm,cloudLevel,fogLevel,plantOpaque,plantPartial,plantReview,plantOptimization};
+     return {i,sites:sites.length,splash,bubble,sky,rendered,storm,cloudLevel,fogLevel,plantOpaque,plantPartial,plantReview,plantOptimization,maxWeather};
     },i);
     rows.push({engine:engine.name(),...r});console.log('LIVING_NATURE',JSON.stringify(rows.at(-1)));
     await page.screenshot({path:out+'/'+engine.name()+'-'+i+'.jpg',type:'jpeg',quality:80});

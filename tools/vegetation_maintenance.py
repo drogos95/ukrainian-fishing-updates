@@ -78,4 +78,5 @@ def patch(s):
     edit("plantReview:()=>", "plantWork:()=>({leaf:{...plantWork.leaf},grass:{...plantWork.grass}}),plantReview:()=>")
     assert all(source_value(s,k)[1]==v for k,v in before.items())
     print('MAINTENANCE_V6_ORIGINALS_UNCHANGED',before)
-    return s
+    from maximum_weather import patch as weather_patch
+    return weather_patch(s)
