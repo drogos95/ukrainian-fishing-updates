@@ -9,10 +9,10 @@ def patch(s):
     # No changes to shared photo assets, casting polygons or weather.
     edit("function riverFlow(x,y,time,parent,strength){", """// Location-specific visual tuning r117 (only owner-requested spots).
 function localWaterAmplitude(){
- return ({1:1.65,9:1.48,10:1.42,11:.36,12:.82,13:.46,15:.58,4:.67})[s.loc]??1;
+ return ({1:1.65,9:1.48,10:1.42,11:.36,12:.82,13:.60,15:.58,4:.67})[s.loc]??1;
 }
 function localWaterSpeed(){
- return ({1:1.35,9:1.25,10:1.20,11:.67,12:.94,13:.68,15:1.12,4:.88})[s.loc]??1;
+ return ({1:1.35,9:1.25,10:1.20,11:.67,12:.94,13:.74,15:1.12,4:.88})[s.loc]??1;
 }
 function riverFlow(x,y,time,parent,strength){""")
     edit('const speed=(parent===3?23:parent===2?18:parent===1?10:parent===4?19:15)*ratio*depth;',
