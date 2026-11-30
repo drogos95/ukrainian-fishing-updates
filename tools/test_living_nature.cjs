@@ -43,6 +43,14 @@ const {execFileSync}=require('node:child_process');
      const wet=(x,y)=>mask.p[(Math.floor(y*mask.h)*mask.w+Math.floor(x*mask.w))*4+3]>=245;
      for(const p of sites)for(const [dx,dy] of [[0,0],[-1,0],[1,0],[0,-1],[0,1]])if(!wet(p.x+dx*p.r,p.y+dy*p.ry))throw Error('Wildlife outside water '+i);
      const state=JSON.stringify(s),water=$('waterFx'),c=water.getContext('2d'),before=c.getImageData(0,0,water.width,water.height).data;
+     let plantOpaque=0,plantPartial=0;
+     if(typeof WaterFX.foliageSharpness==='function'){
+      const f=$('foliageFx'),snap=WaterFX.foliageSharpness();
+      if(f.nextElementSibling!==water||getComputedStyle(f).opacity!=='1'||getComputedStyle(f).pointerEvents!=='none')throw Error('Foliage must replace photo independently of water '+i);
+      if(snap.width<mask.w||snap.height<mask.h)throw Error('Foliage source undersampled '+i);
+      for(let p=3;p<snap.pixels.length;p+=4){const a=snap.pixels[p];if(a>=250)plantOpaque++;else if(a>0)plantPartial++}
+      if(plantOpaque+plantPartial>200&&plantOpaque===0)throw Error('Foliage is only a translucent ghost '+i);
+     }
      let splash=0,bubble=0,storm=0,sky=0,fogLevel=0,cloudLevel=0,rendered=0;
      for(let j=0;j<200;j++){
       const tt=start+j*.4;
@@ -57,7 +65,7 @@ const {execFileSync}=require('node:child_process');
      if(state!==JSON.stringify(s))throw Error('Decorative layer modified game state '+i);
      if(sites.length===0||splash+bubble===0||cloudLevel<.3||fogLevel<.3||storm<=0||storm>.34)throw Error('Nature coverage '+JSON.stringify({i,sites:sites.length,splash,bubble,cloudLevel,fogLevel,storm}));
      if(getComputedStyle($('natureFx')).pointerEvents!=='none')throw Error('Nature intercepts touch');
-     return {i,sites:sites.length,splash,bubble,sky,rendered,storm,cloudLevel,fogLevel};
+     return {i,sites:sites.length,splash,bubble,sky,rendered,storm,cloudLevel,fogLevel,plantOpaque,plantPartial};
     },i);
     rows.push({engine:engine.name(),...r});console.log('LIVING_NATURE',JSON.stringify(rows.at(-1)));
     await page.screenshot({path:out+'/'+engine.name()+'-'+i+'.jpg',type:'jpeg',quality:80});

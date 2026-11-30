@@ -83,4 +83,5 @@ def patch(s):
     edit('natureSnapshot:','foliageTransformAt:(time,w)=>foliageTransform(time,w),natureSnapshot:')
     assert water in s and all(source_value(s,k)[1]==v for k,v in before.items())
     print('SEAMLESS_FOLIAGE_V2_ORIGINALS_UNCHANGED',before)
-    return s
+    from sharp_foliage import patch as sharp_patch
+    return sharp_patch(s)
