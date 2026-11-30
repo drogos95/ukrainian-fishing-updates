@@ -147,4 +147,5 @@ function natureLayout(){""")
     print('MAX_WEATHER_ORIGINALS_UNCHANGED',before)
     from photo_sky_mattes import patch as sky_patch
     from rain_surface import patch as wet_patch
-    return wet_patch(sky_patch(s))
+    from deep_weather_performance import patch as perf_patch
+    return perf_patch(wet_patch(sky_patch(s)))

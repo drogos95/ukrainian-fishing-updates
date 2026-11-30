@@ -35,6 +35,19 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
     assert.ok(sample.frames>0&&Number.isFinite(sample.p95));
     out['location'+loc]=sample;
   }
+  if(verify){
+   // Exercise the heaviest approved weather on multiple contrasting maps.
+   for(const loc of [0,8,11,19]){
+    await page.evaluate(i=>{travel(i);WaterFX.invalidate();window.__fishingLabIsolated=true;const original=weatherState;weatherState=()=>{const v=original();return {...v,w:{...v.w,clear:0,cloud:1,rain:1,fog:0}}};applyWeather()},loc);
+    await page.evaluate(()=>WaterFX.whenReady());
+    await page.waitForTimeout(800);
+    out['storm'+loc]=await page.evaluate(async()=>{
+     const samples=[],start=performance.now();let last;
+     return await new Promise(resolve=>{function step(now){if(last!==undefined)samples.push(now-last);last=now;if(now-start<1800){requestAnimationFrame(step);return}const sorted=samples.sort((a,b)=>a-b);resolve({frames:sorted.length,p95:sorted[Math.floor((sorted.length-1)*.95)]||0,max:sorted.at(-1)||0,over50:sorted.filter(n=>n>50).length,water:WaterFX.debug()})}requestAnimationFrame(step)});
+    });
+    assert.ok(out['storm'+loc].frames>0);
+   }
+  }
   await page.evaluate(()=>{showPanel('menu');save()});
   const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem(SAVE_KEY)).money);
   assert.equal(saved,await page.evaluate(()=>s.money));

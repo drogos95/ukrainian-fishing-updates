@@ -163,7 +163,9 @@ const {execFileSync}=require('node:child_process');
      if(state!==JSON.stringify(s))throw Error('Decorative layer modified game state '+i);
      if(sites.length===0||splash+bubble===0||cloudLevel<.3||fogLevel<.3||storm<=0||storm>.34)throw Error('Nature coverage '+JSON.stringify({i,sites:sites.length,splash,bubble,cloudLevel,fogLevel,storm}));
      if(getComputedStyle($('natureFx')).pointerEvents!=='none')throw Error('Nature intercepts touch');
-     return {i,sites:sites.length,splash,bubble,sky,rendered,storm,cloudLevel,fogLevel,plantOpaque,plantPartial,plantReview,plantOptimization,maxWeather};
+     const waterTile=WaterFX.waterTileAudit?.();
+     if(waterTile&&(waterTile.diff!==0||waterTile.drawn>waterTile.total||waterTile.total===0))throw Error('Water tile reference mismatch '+JSON.stringify({i,waterTile}));
+     return {i,sites:sites.length,splash,bubble,sky,rendered,storm,cloudLevel,fogLevel,plantOpaque,plantPartial,plantReview,plantOptimization,maxWeather,waterTile};
     },i);
     rows.push({engine:engine.name(),...r});console.log('LIVING_NATURE',JSON.stringify(rows.at(-1)));
     await page.screenshot({path:out+'/'+engine.name()+'-'+i+'.jpg',type:'jpeg',quality:80});
@@ -172,6 +174,7 @@ const {execFileSync}=require('node:child_process');
   }finally{await browser.close()}
  }
  assert.equal(rows.length,40);
+ const tiles=rows.map(r=>r.waterTile).filter(Boolean);if(tiles.length){assert.ok(tiles.some(r=>r.drawn<r.total*.8),'Water spans did not skip invisible tiles');console.log('WATER_TILE_WORK',JSON.stringify({drawn:tiles.reduce((n,r)=>n+r.drawn,0),full:tiles.reduce((n,r)=>n+r.total,0),comparisons:tiles.length}));}
  if(rows.some(r=>r.plantOptimization?.length)){const work=rows.flatMap(r=>r.plantOptimization||[]);assert.ok(work.some(x=>x.work.drawn<x.work.total*.6),'Sparse rendering did not skip empty tiles');console.log('PLANT_WORK',JSON.stringify({drawn:work.reduce((n,x)=>n+x.work.drawn,0),full:work.reduce((n,x)=>n+x.work.total,0),comparisons:work.length}));}
  fs.writeFileSync(out+'/report.json',JSON.stringify(rows,null,2));
  console.log('PASS living nature 20 locations x 2 browsers');
