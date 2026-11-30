@@ -38,6 +38,14 @@ const server=http.createServer((q,r)=>{r.setHeader('Content-Type','text/html; ch
    await frame.locator('#weatherLabLoc').selectOption('6');await frame.locator('[data-minute="120"]').click();await frame.locator('#weatherLabWeather').selectOption('rain');
    const f=page.frames().find(f=>f!==page.mainFrame());await f.waitForFunction(()=>__fishingLabReady&&s.loc===6&&s.minutes===120&&weatherState().w.rain===1);
    assert.ok(await f.evaluate(()=>__fishingLabIsolated&&typeof indexedDB==='undefined'));
+   assert.ok(await f.evaluate(()=>{const xp=s.xp;
+    try{
+     s.xp=xpThreshold(1);checkAchievementToasts();
+     s.xp=xpThreshold(100);checkAchievementToasts();
+     queueAchievementToast(0);achievementToastQueue.push({unlock:true,level:100,detail:'test'});showNextAchievementToast();
+     return __fishingLabQuietToasts===true&&anglerLevel()===100&&achievementToastQueue.length===0&&!achievementToastBusy&&!$('achievementToast').classList.contains('visible');
+    }finally{s.xp=xp;resetAchievementToasts()}
+   }),'Stable laboratory toast queue must stay empty');
    await f.waitForFunction(()=>WaterFX.debug().rainDepth.level>.75);
    await frame.locator('#weatherLabWeather').selectOption('fog');assert.equal(await f.evaluate(()=>weatherState().w.fog),1);
    mode='good';await page.evaluate(()=>localStorage.setItem('production-sentinel','outside-lab'));
@@ -45,7 +53,14 @@ const server=http.createServer((q,r)=>{r.setHeader('Content-Type','text/html; ch
    assert.ok(await f.evaluate(()=>{try{void parent.localStorage;return false}catch(e){return true}}));
    await f.evaluate(async()=>{localStorage.setItem('test-only','stable');try{await fetch('https://lab-isolation.invalid/fetch');throw Error('escaped')}catch(e){if(e.message==='escaped')throw e}});assert.equal(escapedRequests,0);
    await page.locator('#beta').click();await page.waitForFunction(()=>active?.channel==='beta'&&active.revision===1&&!busy);assert.equal(await frame.locator('#weatherLabVersion').innerText(),'BETA 99.0.1 · r1');
-   const bf=page.frames().find(f=>f!==page.mainFrame());assert.equal(await bf.evaluate(()=>localStorage.getItem('test-only')),null);await bf.evaluate(()=>localStorage.setItem('test-only','beta'));assert.equal(betaDownloads,1);
+   const bf=page.frames().find(f=>f!==page.mainFrame());assert.ok(await bf.evaluate(()=>{const xp=s.xp;
+    try{
+     s.xp=xpThreshold(1);checkAchievementToasts();
+     s.xp=xpThreshold(100);checkAchievementToasts();
+     queueAchievementToast(0);achievementToastQueue.push({unlock:true,level:100,detail:'test'});showNextAchievementToast();
+     return __fishingLabQuietToasts===true&&anglerLevel()===100&&achievementToastQueue.length===0&&!achievementToastBusy&&!$('achievementToast').classList.contains('visible');
+    }finally{s.xp=xp;resetAchievementToasts()}
+   }),'BETA laboratory toast queue must stay empty');assert.equal(await bf.evaluate(()=>localStorage.getItem('test-only')),null);await bf.evaluate(()=>localStorage.setItem('test-only','beta'));assert.equal(betaDownloads,1);
    betaRevision=2;betaMode='wrong-url';await page.locator('#refresh').click();await page.waitForFunction(()=>!busy);assert.equal(await page.evaluate(()=>active.revision),1);assert.equal(betaDownloads,1);assert.equal(escapedRequests,0);
    betaMode='corrupt';await page.locator('#refresh').click();await page.waitForFunction(()=>!busy);assert.equal(await page.evaluate(()=>active.revision),1);assert.equal(betaDownloads,2);
    betaMode='good';await page.locator('#refresh').click();await page.waitForFunction(()=>active?.revision===2&&!busy);assert.equal(betaDownloads,3);assert.equal(await frame.locator('#weatherLabVersion').innerText(),'BETA 99.0.1 · r2');

@@ -16,7 +16,23 @@
    let current='clear',strength=1,minute=720,held=true;
    const title={clear:'Ясно',cloud:'Хмарно',rain:'Дощ',fog:'Туман'};
    weatherState=()=>current==='auto'?realWeather():({kind:current,w:{clear:current==='clear'?1:0,cloud:current==='cloud'?strength:0,rain:current==='rain'?strength:0,fog:current==='fog'?strength:0},label:title[current]});
+   // Laboratory-only: the synthetic level 100 must never produce a backlog
+   // of level/achievement/medal notifications. Keep game logic and saves intact.
+   function silenceLabToasts(){
+    clearTimeout(achievementToastTimer);achievementToastTimer=0;
+    achievementToastQueue.length=0;achievementToastBusy=false;
+    unlockToastLevel=anglerLevel();
+    $('achievementToast').classList.remove('visible');
+   }
+   if(typeof resetAchievementToasts==='function'&&typeof checkAchievementToasts==='function'&&typeof showNextAchievementToast==='function'){
+    checkAchievementToasts=silenceLabToasts;
+    showNextAchievementToast=silenceLabToasts;
+    if(typeof checkUnlockToasts==='function')checkUnlockToasts=silenceLabToasts;
+    window.__fishingLabQuietToasts=true;
+    silenceLabToasts();
+   }
    s.started=true;s.xp=xpThreshold(100);s.money=10000000;
+   if(window.__fishingLabQuietToasts){resetAchievementToasts();silenceLabToasts();}
    $('intro').style.display='none';if(modal)closePanel();
    const root=document.createElement('section');root.id='weatherLab';
    root.innerHTML='<style>#weatherLab{position:fixed;top:calc(8px + env(safe-area-inset-top));right:8px;z-index:2147483647;color:#edf5e9;font:12px system-ui;max-width:calc(100vw - 16px);text-align:left}#weatherLab *{box-sizing:border-box}#weatherLab button,#weatherLab select{font:inherit;color:#f0f7e7;background:#294239;border:1px solid #759182;border-radius:7px;padding:7px}#weatherLabPanel{background:rgba(12,27,23,.94);border:1px solid #668175;border-radius:11px;padding:10px;margin-top:5px;width:min(320px,calc(100vw - 16px));box-shadow:0 5px 25px #0005}#weatherLab label{display:block;margin:7px 0 4px}#weatherLab select,#weatherLab input[type=range]{width:100%}#weatherLab input[type=range]{accent-color:#b4d78c}#weatherLab .labRow{display:flex;gap:4px;flex-wrap:wrap}#weatherLab .labRow button{flex:1}#weatherLab .labNote{color:#b4c8b6;font-size:10px;line-height:1.3;margin-top:7px}#weatherLabTime{font-variant-numeric:tabular-nums}</style><button id="weatherLabToggle">⚙ Тест погоди</button><div id="weatherLabPanel"><strong>Лабораторія · <span id="weatherLabVersion"></span></strong><label for="weatherLabLoc">Локація</label><select id="weatherLabLoc"></select><label>Час доби · <b id="weatherLabTime">12:00</b></label><input id="weatherLabMinutes" type="range" min="0" max="1439" step="1" value="720"><div class="labRow"><button data-minute="345">Світанок</button><button data-minute="720">День</button><button data-minute="1140">Захід</button><button data-minute="120">Ніч</button></div><label for="weatherLabWeather">Погода</label><select id="weatherLabWeather"><option value="clear">Ясно</option><option value="cloud">Хмарно</option><option value="rain">Дощ</option><option value="fog">Туман</option><option value="auto">Природна погода гри</option></select><label>Інтенсивність · <b id="weatherLabStrengthLabel">100%</b></label><input id="weatherLabStrength" type="range" min="10" max="100" step="5" value="100"><label><input id="weatherLabHold" type="checkbox" checked> Зафіксувати час</label><div class="labRow"><button id="weatherLabHide">Згорнути панель</button></div><div class="labNote">Окремий тестовий сеанс. Прогрес не зберігається. Усі локації відкриті.</div></div>';

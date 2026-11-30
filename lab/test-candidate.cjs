@@ -18,6 +18,14 @@ const report=JSON.parse(fs.readFileSync(process.argv[3]));
   const f=p.frames().find(f=>f!==p.mainFrame());
   await f.waitForFunction(()=>__fishingLabReady&&__fishingLabCandidate&&s.loc===6&&s.minutes===120&&weatherState().w.rain===1);
   assert.ok(await f.evaluate(()=>__fishingLabIsolated&&typeof indexedDB==='undefined'));
+  assert.ok(await f.evaluate(()=>{const xp=s.xp;
+    try{
+     s.xp=xpThreshold(1);checkAchievementToasts();
+     s.xp=xpThreshold(100);checkAchievementToasts();
+     queueAchievementToast(0);achievementToastQueue.push({unlock:true,level:100,detail:'test'});showNextAchievementToast();
+     return __fishingLabQuietToasts===true&&anglerLevel()===100&&achievementToastQueue.length===0&&!achievementToastBusy&&!$('achievementToast').classList.contains('visible');
+    }finally{s.xp=xp;resetAchievementToasts()}
+   }),'Offline BETA laboratory must suppress synthetic level and achievement notifications');
   assert.ok(await f.evaluate(()=>{try{void parent.localStorage;return false}catch(e){return true}}));
   assert.ok(await f.evaluate(async()=>{try{await fetch('https://lab-isolation.invalid/fetch');return false}catch(e){return true}}));
   assert.deepEqual(errors,[]);
