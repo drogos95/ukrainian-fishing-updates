@@ -92,11 +92,11 @@ const {pathToFileURL}=require('node:url');
      const old={loc:s.loc,minutes:s.minutes},rows=[];
      for(let loc=0;loc<locs.length;loc++){
       s.loc=loc;s.minutes=720;refreshScene();const day=$('landscapeLight').style.filter,dayWeight=$('app').style.getPropertyValue('--night-atmosphere');
-      s.minutes=120;applyLighting();rows.push({loc,day,dayWeight,night:$('landscapeLight').style.filter,nightWeight:$('app').style.getPropertyValue('--night-atmosphere'),custom:lightingCustom});
+      s.minutes=120;applyLighting();rows.push({loc,day,dayWeight,night:$('landscapeLight').style.filter,nightWeight:$('app').style.getPropertyValue('--night-atmosphere'),custom:lightingCustom,mask:typeof rosNightMaskActive==='function'&&rosNightMaskActive()?{shade:$('rosNightShade').style.opacity,lightNight:$('lightNight').style.opacity,original:$('lightDay')._sceneImage===embeddedPhotoPack.l0.src}:null});
      }
      s.loc=old.loc;s.minutes=old.minutes;refreshScene();render();return rows;
     });
-    assert.equal(light.length,20);assert.ok(light.every(x=>x.dayWeight==='0.0000'&&x.nightWeight==='1.0000'&&(candidateSource.includes('Blue night grade v4')?x.night.includes('nightColorGrade'):x.night.includes(candidateSource.includes('Moonlit night v2')?'hue-rotate(168deg)':'hue-rotate(170deg)'))&&x.day!==x.night));
+    assert.equal(light.length,20);assert.ok(light.every(x=>x.dayWeight==='0.0000'&&x.nightWeight==='1.0000'&&(x.mask?x.mask.shade==='1.0000'&&Number(x.mask.lightNight)===0&&x.mask.original&&x.night==='none':(candidateSource.includes('Blue night grade v4')?x.night.includes('nightColorGrade'):x.night.includes(candidateSource.includes('Moonlit night v2')?'hue-rotate(168deg)':'hue-rotate(170deg)'))&&x.day!==x.night)));
     console.log('PASS',name,'night grading across 20 locations and daytime restoration');
     if(candidateSource.includes('Blue night grade v4')){
      const fs=require('node:fs');
@@ -109,11 +109,28 @@ const {pathToFileURL}=require('node:url');
      });
      const hide=await page.addStyleTag({content:'#top,#bottom,#intro,#overlay,#rod,#line,#floatRig,#bitePrompt,#tutorialStrip{visibility:hidden!important}'});
      const samples=[];
-     for(const [kind,minutes] of [['day',720],['clear',120],['rain',120]]){
+     const maskedRos=candidateSource.includes('Ros spatial night masks v1');
+     const modes=maskedRos?[['day',720],['clear',120],['cloud',120],['rain',120]]:[['day',720],['clear',120],['rain',120]];
+     let initialWater=null;
+     for(const [kind,minutes] of modes){
       await page.evaluate(({kind,minutes})=>{
-       weatherState=()=>({kind,w:{clear:kind==='rain'?0:1,cloud:0,rain:kind==='rain'?1:0,fog:0},label:kind==='rain'?'Дощ':'Ясно'});
+       weatherState=()=>({kind,w:{clear:kind==='clear'||kind==='day'?1:0,cloud:kind==='cloud'?1:0,rain:kind==='rain'?1:0,fog:0},label:kind==='rain'?'Дощ':kind==='cloud'?'Хмарно':'Ясно'});
        s.minutes=minutes;applyLighting();applyWeather();render();
       },{kind,minutes});
+      if(maskedRos){
+       const mask=await page.evaluate(()=>{
+        const water=[];for(let x=1;x<20;x++)for(let y=1;y<20;y++)water.push(waterAt(x/20,y/20));
+        return {water,original:$('lightDay')._sceneImage===embeddedPhotoPack.l0.src,filter:$('landscapeLight').style.filter,shade:Number($('rosNightShade').style.opacity),moon:Number($('rosNightLight').style.opacity),night:Number($('lightNight').style.opacity),click:getComputedStyle($('rosNightShade')).pointerEvents};
+       });
+       if(initialWater===null)initialWater=mask.water;
+       assert.deepEqual(mask.water,initialWater);assert.ok(mask.original);assert.equal(mask.filter,'none');assert.equal(mask.night,0);assert.equal(mask.click,'none');
+       assert.equal(mask.shade,kind==='day'?0:1);
+       assert.ok(kind==='clear'?mask.moon===1:kind==='cloud'?mask.moon<.1:mask.moon===0);
+       if(kind==='clear'){
+        const sizes=await page.evaluate(async()=>Promise.all(Object.values(rosNightLightingMaps).map(async src=>{const im=new Image();im.src=src;await im.decode();return [im.naturalWidth,im.naturalHeight]})));
+        assert.deepEqual(sizes,[[360,640],[360,640]]);
+       }
+      }
       await page.waitForTimeout(1550);
       const buf=await page.screenshot({path:'/tmp/night-visual/'+name+'-'+kind+'.png'});
       // Decode the actual screenshot using the browser's native PNG decoder.
@@ -139,6 +156,7 @@ const {pathToFileURL}=require('node:url');
       assert.ok(q.b>13&&q.r<100,'Night must remain visible but not daylight '+JSON.stringify(q));
      }
      console.log('PASS',name,'rendered night water RGB in clear and rain',JSON.stringify(samples));
+     if(maskedRos)console.log('PASS',name,'original Ros photo, unchanged water geometry, two lighting masks and weather transitions');
     }
     if(candidateSource.includes('Moonlit night v2')){
      const scene=await page.evaluate(()=>{
