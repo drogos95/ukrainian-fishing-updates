@@ -120,6 +120,16 @@ const {execFileSync}=require('node:child_process');
      const pixels=WaterFX.natureSnapshot().pixels;for(let j=3;j<pixels.length;j+=4)if(pixels[j]>0)rendered++;
      for(let j=0;j<15;j++){const stats=WaterFX.natureTestFrame(start+4+j*.3,fog);fogLevel=stats.fogLevel}
      for(let j=0;j<100;j++){const tt=20+j*.1,stats=WaterFX.natureTestFrame(tt,rain);storm=Math.max(storm,stats.storm)}
+     if(typeof WaterFX.wetSurfaceAudit==='function'){
+      const step=WaterFX.wetSurfaceStep;
+      let wet=0,previous=0;
+      for(let j=0;j<40;j++){wet=step(wet,1,.25);if(wet<=previous||wet>=1)throw Error('Wetness rise '+i);previous=wet}
+      const dry=step(wet,0,1);
+      if(!(wet>.95&&dry<wet&&dry>.90*wet&&step(0,0,1)===0&&step(0,.25,1)<step(0,1,1)))throw Error('Wetness drying or intensity '+i);
+      const surface=WaterFX.wetSurfaceAudit();
+      if(surface.leak||surface.painted!==surface.count||surface.kinds.reduce((a,b)=>a+b,0)!==surface.count||([0,3,5,11,13,14,15,16].includes(i)&&surface.painted<100))throw Error('Rain surface mask '+JSON.stringify({i,surface}));
+      if(getComputedStyle($('rainSurfaceFx')).pointerEvents!=='none')throw Error('Wet surface intercepts touch '+i);
+     }
      const after=c.getImageData(0,0,water.width,water.height).data;
      if(typeof WaterFX.maximumWeatherTest==='function'&&typeof WaterFX.plantWork==='function'){
       maxWeather=WaterFX.maximumWeatherTest();

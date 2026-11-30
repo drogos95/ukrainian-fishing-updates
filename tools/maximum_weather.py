@@ -146,4 +146,5 @@ function natureLayout(){""")
     assert all(source_value(s,k)[1]==v for k,v in before.items())
     print('MAX_WEATHER_ORIGINALS_UNCHANGED',before)
     from photo_sky_mattes import patch as sky_patch
-    return sky_patch(s)
+    from rain_surface import patch as wet_patch
+    return wet_patch(sky_patch(s))
