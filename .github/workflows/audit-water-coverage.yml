@@ -1,0 +1,40 @@
+name: Audit live water coverage
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['lab/audit-water.cjs', '.github/workflows/audit-water-coverage.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        viewport: [small, tall]
+    env:
+      AUDIT_VIEWPORT: ${{ matrix.viewport }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /lab/
+            /update.json
+      - name: Materialize published HTML
+        run: |
+          v=$(python3 -c 'import base64,json,re; v=json.loads(base64.b64decode(json.load(open("update.json"))["payload"]))["version"]; assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",v); print(v)')
+          git sparse-checkout add "/game-${v}.html"
+      - name: Install browser test dependency
+        run: npm install --prefix /tmp/water-audit playwright
+      - name: Inspect water mask and moving pixels independently
+        run: node lab/audit-water.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: water-coverage-${{ matrix.viewport }}
+          path: /tmp/water-audit-report/
+          if-no-files-found: ignore
