@@ -122,9 +122,11 @@ function natureLayout(){""")
      const u=x/256,v=y/128;
      const f=.50*noise(u,v,4)+.28*noise(u,v,9)+.15*noise(u,v,19)+.07*noise(u,v,37);
      const q=Math.max(-1,Math.min(1,(f-.50)*3.7)),p=(y*256+x)*4;
-     const c=q<0?40:247;
+     // Restrained blue-grey shadow tones, not near-black blotches.
+     const c=q<0?102:247;
      im.data[p]=c;im.data[p+1]=c+(q<0?10:0);im.data[p+2]=c+(q<0?20:0);
-     im.data[p+3]=Math.round(Math.min(145,Math.abs(q)*145));
+     const strength=q<0?86:118;
+     im.data[p+3]=Math.round(Math.min(strength,Math.abs(q)*strength));
     }
     tc.putImageData(im,0,0);natureDraw.overcastTexture=tex;
    }
