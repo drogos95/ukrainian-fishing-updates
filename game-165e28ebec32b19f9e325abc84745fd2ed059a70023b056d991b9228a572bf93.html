@@ -2951,7 +2951,7 @@ function layoutLeaf(){
     }
     c.putImageData(cut,0,0);
   }
-  const softened=featherPlantMask(c.getImageData(0,0,W,H));c.putImageData(softened,0,0);
+  const softened=featherPlantMask(c.getImageData(0,0,W,H));c.putImageData(softened,0,0);plantTileCache.delete(leafMaskCanvas);
   const data=softened.data;
   const step=Math.max(12,Math.round(H/32));
   for(let y=0;y<H;y+=step){
@@ -3012,9 +3012,36 @@ function leafBend(x,y,time,weather){
  const strength=.84+.20*(weather.cloud||0)+.28*(weather.rain||0);
  return ratio*strength*edge*(1.7*Math.sin(time*2.1-u*15.8+v*10.3+s.loc*.6)+.85*Math.sin(time*3.6+u*22.4-v*15.7));
 }
-const windPhoto=document.createElement('canvas'),windFrame=document.createElement('canvas'),leafWindFrame=document.createElement('canvas');
-let windPhotoKey='',windFrameKey='',leafWindFrameKey='';
-function renderSeamlessFoliage(c,weather,time=t,kind='grass'){
+const windPhoto=document.createElement('canvas');
+let windPhotoKey='';
+
+// Maintenance v6: only draw tiles that can survive the exact plant mask.
+// The cache is bounded to one layout per layer, and has no per-frame readback.
+const plantTileCache=new WeakMap();
+let plantWork={leaf:{drawn:0,total:0},grass:{drawn:0,total:0}};
+function plantTiles(maskCanvas,key,w,h,rows,cols){
+ const id=[key,w,h,rows,cols].join(':');
+ const cached=plantTileCache.get(maskCanvas);
+ if(cached?.id===id)return cached.tiles;
+ const mw=maskCanvas.width,mh=maskCanvas.height;
+ const data=maskCanvas.getContext('2d').getImageData(0,0,mw,mh).data;
+ const tiles=new Uint8Array(rows*cols);
+ for(let i=0;i<rows;i++){
+  const y=Math.round(i*h/rows),yn=Math.round((i+1)*h/rows);
+  const top=Math.max(0,Math.floor(y*mh/h)-1),bottom=Math.min(mh,Math.ceil(yn*mh/h)+1);
+  for(let j=0;j<cols;j++){
+   const x=Math.round(j*w/cols),xn=Math.round((j+1)*w/cols);
+   const left=Math.max(0,Math.floor(x*mw/w)-1),right=Math.min(mw,Math.ceil(xn*mw/w)+1);
+   scan:for(let yy=top;yy<bottom;yy++)for(let xx=left;xx<right;xx++){
+    if(data[(yy*mw+xx)*4+3]){tiles[i*cols+j]=1;break scan;}
+   }
+  }
+ }
+ plantTileCache.set(maskCanvas,{id,tiles});
+ return tiles;
+}
+
+function renderSeamlessFoliage(c,weather,time=t,kind='grass',fullReference=false){
  const [w,h]=foliageSize(),sx=w/Math.max(1,W);
  if(c.canvas.width!==w)c.canvas.width=w;
  if(c.canvas.height!==h)c.canvas.height=h;
@@ -3034,32 +3061,34 @@ function renderSeamlessFoliage(c,weather,time=t,kind='grass'){
     if(lightQuant[j]>0){pc.globalAlpha=lightQuant[j]/Math.max(.001,cumulative);cover(images[j]);}
    }
   }
-  pc.globalAlpha=1;windPhotoKey=key;windFrameKey='';leafWindFrameKey='';
+  pc.globalAlpha=1;windPhotoKey=key;
  }
- // Reuse one deformed frame for the two plant masks. Shared monotonic
- // source boundaries and tiny row-to-row displacement changes prevent gaps.
- const frameKey=[key,time,weather.cloud||0,weather.rain||0].join(':');
- const isLeaf=kind==='leaf',frame=isLeaf?leafWindFrame:windFrame,field=isLeaf?leafBend:foliageBend;
- if((isLeaf?leafWindFrameKey:windFrameKey)!==frameKey){
-  if(frame.width!==w)frame.width=w;if(frame.height!==h)frame.height=h;
-  const wc=frame.getContext('2d');wc.setTransform(1,0,0,1,0,0);
-  wc.imageSmoothingEnabled=true;wc.imageSmoothingQuality='high';
-  const rows=Math.max(12,Math.ceil(h/(isLeaf?15:20))),cols=isLeaf?14:9;
-  for(let i=0;i<rows;i++){
-   const y=Math.round(i*h/rows),yn=Math.round((i+1)*h/rows),v=(y+yn)*.5/h;
-   const edge=x=>Math.max(0,Math.min(w,x-field(x/w,v,time,weather)*sx));
-   let x=0,px=edge(0);
-   for(let j=1;j<=cols;j++){
-    const xn=Math.round(j*w/cols),pn=edge(xn);
-    if(xn>x&&pn>px)wc.drawImage(windPhoto,px,y,pn-px,yn-y,x,y,xn-x,yn-y);
-    x=xn;px=pn;
+
+ const isLeaf=kind==='leaf',field=isLeaf?leafBend:depthPlantBend;
+ const rows=Math.max(12,Math.ceil(h/(isLeaf?15:20))),cols=isLeaf?14:9;
+ const tiles=fullReference?null:plantTiles(isLeaf?leafMaskCanvas:grassMask,isLeaf?leafLayout:grassKey,w,h,rows,cols);
+ c.setTransform(1,0,0,1,0,0);c.globalCompositeOperation='source-over';c.globalAlpha=1;
+ c.clearRect(0,0,w,h);c.imageSmoothingEnabled=true;c.imageSmoothingQuality='high';
+ let drawn=0;
+ for(let i=0;i<rows;i++){
+  const y=Math.round(i*h/rows),yn=Math.round((i+1)*h/rows),v=(y+yn)*.5/h;
+  let x=0,px=0;
+  for(let j=1;j<=cols;j++){
+   const xn=Math.round(j*w/cols);
+   // The same mapping and shared boundaries as the full renderer.
+   // Skip the field evaluation too if neither neighbor is visible.
+   if(tiles&&!tiles[i*cols+j-1]){
+    x=xn;px=NaN;continue;
    }
+   if(!Number.isFinite(px))px=Math.max(0,Math.min(w,x-field(x/w,v,time,weather)*sx));
+   const pn=Math.max(0,Math.min(w,xn-field(xn/w,v,time,weather)*sx));
+   if(xn>x&&pn>px){c.drawImage(windPhoto,px,y,pn-px,yn-y,x,y,xn-x,yn-y);drawn++}
+   x=xn;px=pn;
   }
-  if(isLeaf)leafWindFrameKey=frameKey;else windFrameKey=frameKey;
  }
- c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,w,h);c.globalAlpha=1;
- c.drawImage(frame,0,0);
+ if(!fullReference)plantWork[kind]={drawn,total:rows*cols};
 }
+
 function drawFoliageLayer(layer){
  if(!layer)return;
  fc.drawImage(layer,0,0,foliageCanvas.width,foliageCanvas.height);foliageDrawn=true;
@@ -3214,11 +3243,68 @@ function drawRiverStrip(y,h,parent,strength){
 // A separate, conservative foreground vegetation layer. Use the native
 // photo, not the shifted water image. No whole-scene transform.
 let grassKey='',grassMask=null,grassLayer=null,grassBands=[],grassPixels=0,grassFrames=0,grassLast=-Infinity,grassBase='',grassFailed=false;
+
+// Depth vegetation v5. The regions are manually reviewed in the original
+// portrait photograph, not guessed from viewport height or a global hue mask.
+const plantRegions=[[["leaf","mid",0.73,0.04,1,0.27],["leaf","far",0,0.13,0.74,0.29],["leaf","mid",0.31,0.15,0.72,0.29],["reed","near",0,0.6,0.23,0.98],["grass","near",0,0.84,0.88,1]],[["leaf","near",0,0,0.69,0.29],["leaf","far",0,0.27,0.66,0.375],["grass","near",0,0.83,0.22,1]],[["leaf","near",0,0,0.69,0.32],["leaf","far",0,0.34,1,0.425],["reed","near",0,0.54,0.32,0.87],["grass","near",0,0.9,0.25,1]],[["leaf","far",0.16,0.09,0.94,0.35],["leaf","mid",0,0.04,0.26,0.4],["leaf","mid",0.62,0.18,1,0.4]],[],[["leaf","near",0,0,1,0.25],["leaf","mid",0,0.13,0.25,0.48],["leaf","far",0.26,0.18,0.9,0.34],["reed","mid",0.28,0.25,1,0.44],["reed","near",0,0.39,0.26,0.83],["grass","near",0,0.66,0.34,0.91],["reed","near",0.54,0.87,0.91,1]],[["leaf","near",0,0,0.51,0.2],["leaf","mid",0,0.08,0.29,0.34],["leaf","far",0.32,0.02,1,0.25],["grass","near",0,0.64,0.22,0.88]],[["leaf","near",0,0,1,0.27],["leaf","mid",0,0.13,0.35,0.4],["leaf","mid",0.34,0.06,1,0.4]],[["reed","near",0,0.11,0.32,0.97],["reed","mid",0.04,0.24,0.66,0.45],["leaf","far",0.6,0.35,1,0.39]],[["leaf","far",0,0.252,1,0.276]],[["leaf","far",0,0.252,1,0.305]],[["leaf","near",0,0,0.5,0.42],["leaf","far",0.15,0.27,1,0.45],["reed","near",0,0.44,0.33,1]],[["leaf","far",0,0.346,0.42,0.405],["leaf","far",0.72,0.366,1,0.405]],[["leaf","near",0,0,0.86,0.35],["leaf","mid",0,0.16,1,0.49],["reed","mid",0.58,0.4,1,0.54],["reed","near",0,0.6,0.26,1],["grass","near",0,0.84,0.3,1]],[["leaf","far",0,0.04,0.78,0.3],["leaf","mid",0,0.16,1,0.4],["grass","far",0,0.37,0.54,0.412]],[["leaf","near",0,0,0.45,0.19],["leaf","far",0.26,0.13,0.87,0.39],["leaf","mid",0,0.17,0.37,0.41],["leaf","mid",0.79,0.16,1,0.4],["grass","near",0,0.81,0.15,1]],[["leaf","mid",0,0,1,0.4],["leaf","near",0,0,0.32,0.28],["leaf","mid",0.46,0.1,0.95,0.34]],[],[["leaf","mid",0,0.115,0.14,0.235]],[]];
+const plantDepth={near:1,mid:.43,far:.13};
+let plantReview={location:-1,pixels:0,near:0,mid:0,far:0,leaf:0,reed:0,grass:0};
+function nativePlants(){return photoLocation(s.loc)?.src===embeddedPhotoPack['l'+s.loc]?.src}
+function plantUV(x,y){
+ const k=Math.max(W/720,H/1280),dw=720*k,dh=1280*k;
+ return [(x*W+(dw-W)/2)/dw,(y*H+(dh-H)/2)/dh];
+}
+function plantSmooth(q){q=Math.max(0,Math.min(1,q));return q*q*(3-2*q)}
+function plantRegionWeight(z,x,y,pad=0){
+ const [type,depth,l,t,r,b]=z;
+ if(x<l-pad||x>r+pad||y<t-pad||y>b+pad)return 0;
+ // A small taper avoids hard rectangular motion boundaries. Image edges
+ // themselves need no mask taper; the deformation is independently pinned.
+ const f=Math.min(.018,Math.max(.002,(r-l)*.22),Math.max(.002,(b-t)*.22));
+ return plantSmooth(Math.min(l===0?1:(x-l+pad)/f,r===1?1:(r+pad-x)/f,t===0?1:(y-t+pad)/f,b===1?1:(b+pad-y)/f));
+}
+function plantPixel(x,y,r,g,b){
+ let best=null,score=0;
+ for(const z of plantRegions[s.loc]||[]){
+  const q=plantRegionWeight(z,x,y);if(q<=0)continue;
+  const [type,depth]=z;
+  // A color gate within hand-reviewed plant-only regions rejects grey
+  // stone, wood, sand and buildings. Far forest can appear muted or blue.
+  const green=g>10&&g>=r*.94&&g>=b*1.05&&g-b>=4;
+  const far=depth==='far'&&g>17&&g>=r*1.025&&g>=b*.92&&g-r>=3;
+  const straw=type!=='leaf'&&g>22&&r>=g*.88&&r<=g*1.26&&g>b*1.34&&g-b>12;
+  if(!green&&!far&&!straw)continue;
+  const priority=q*(depth==='near'?1:depth==='mid'?.83:.68);
+  if(priority>score){score=priority;best={type,depth,q}}
+ }
+ return best;
+}
+function depthPlantBend(x,y,time,weather){
+ if(!nativePlants())return foliageBend(x,y,time,weather);
+ const [u,v]=plantUV(x,y),edge=plantSmooth(Math.min(x*14,(1-x)*14,(1-y)*16));
+ let sum=0,weights=0;
+ for(const z of plantRegions[s.loc]||[]){
+  const q=plantRegionWeight(z,u,v,.035);if(q<=0)continue;
+  const [type,depth,l,t,r,b]=z,amp=plantDepth[depth];
+  // Relative height within each region: roots of reeds/grass stay still,
+  // upper ends bend farther. Canopy has slower branch and faster leaf motion.
+  const height=Math.max(0,Math.min(1,(b-v)/Math.max(.025,b-t)));
+  const strength=.72+.22*(weather.cloud||0)+.30*(weather.rain||0);
+  const phase=time*.55-u*6.1+v*2.7+s.loc*.43;
+  const gust=plantSmooth(.5+.5*Math.sin(phase));
+  let d;
+  if(type==='reed')d=height*height*(.32+2.75*gust+.47*Math.sin(time*1.12-u*13.2+v*4));
+  else if(type==='grass')d=height*(.25+1.45*gust+.38*Math.sin(time*2.25-u*20+v*12));
+  else d=1.22*Math.sin(time*.83-u*8.5+v*5)+.65*Math.sin(time*2.9-u*19.8+v*14.2);
+  sum+=q*amp*d*strength;weights+=q;
+ }
+ return ratio*edge*sum/Math.max(1,weights);
+}
 function layoutGrass(){
   const light=lightState(s.minutes).w,weights=lightingTextureWeights(light);
   const frame=images.length===1?0:weights.indexOf(Math.max(...weights));
   const key=[s.loc,W,H,maskKey,frame].join(':');
-  if(grassKey===key&&grassLayer)return;
+  if(grassKey===key&&grassLayer&&plantReview.location===s.loc&&!grassFailed)return;
   grassKey=key;grassBands=[];grassPixels=0;grassLast=-Infinity;grassBase='';grassFailed=false;
   grassMask??=document.createElement('canvas');grassLayer??=document.createElement('canvas');for(const c of [grassMask,grassLayer]){if(c.width!==W)c.width=W;if(c.height!==H)c.height=H}
   const g=grassMask.getContext('2d',{willReadFrequently:true});
@@ -3232,37 +3318,34 @@ function layoutGrass(){
   // Foreground only; leave sky, buildings, distant trees, rocks and
   // the actual water polygon untouched. Color-qualified pixels only.
   const native=photoLocation(s.loc)?.src===embeddedPhotoPack["l"+s.loc]?.src;
-  const upperStart=native?Math.floor(H*.12):Math.floor(H*.63);
+
+  const upperStart=native?0:Math.floor(H*.63);
   const rawSpec=native?(s.loc===18?shallowSeaAnimationMask:reviewedWaterAnimationMasks[s.loc]):null;
+  plantReview={location:s.loc,pixels:0,near:0,mid:0,far:0,leaf:0,reed:0,grass:0};
   for(let y=upperStart;y<H;y++)for(let x=0;x<W;x++){
-    const xx=x/W,yy=y/H;
-    if(yy>=.76&&xx>.28&&xx<.72)continue;
-    const p=(y*W+x)*4;
-    if(water[p+3]>0||(leaf&&leaf[p+3]>12))continue;
-    const r=rgb[p],gr=rgb[p+1],bl=rgb[p+2];
+   const xx=x/W,yy=y/H,p=(y*W+x)*4;
+   if(water[p+3]>0||(leaf&&leaf[p+3]>12))continue;
+   const r=rgb[p],gr=rgb[p+1],bl=rgb[p+2];
+   let q=0;
+   if(native){
+    const pt=[(x+(dw-W)/2)/dw,(y+(dh-H)/2)/dh];
+    // No reflected foliage, underwater stones, lily pads or water animation.
+    if(rawSpec?.include.some(poly=>inside(pt,poly)))continue;
+    const hit=plantPixel(pt[0],pt[1],r,gr,bl);
+    if(!hit)continue;
+    q=hit.q;plantReview[hit.type]++;plantReview[hit.depth]++;plantReview.pixels++;
+   }else{
+    if(xx>.28&&xx<.72)continue;
     const green=gr>12&&gr>r*.95&&gr>bl*1.22&&gr-bl>6;
     const straw=gr>18&&r>=gr*.9&&r<=gr*1.35&&gr>bl*1.30&&gr-bl>8;
-    const smooth=q=>{q=Math.max(0,Math.min(1,q));return q*q*(3-2*q)};
-    let upper=0,lower=0;
-    if(native&&yy<.76&&green&&gr>=r*1.08&&gr>=bl*1.28&&gr-bl>=12){
-      const pt=[(x+(dw-W)/2)/dw,(y+(dh-H)/2)/dh];
-      if(!rawSpec?.include.some(poly=>inside(pt,poly)))upper=.54*smooth((yy-.12)/.15)*smooth((.76-yy)/.24);
-    }
-    if(yy>.53&&(green||straw)){
-      const side=smooth(Math.max(.28-xx,xx-.72)/.10);
-      lower=side*smooth((yy-.53)/.26);
-      // Prevent the additional transition area from spilling into water.
-      if(native&&yy<.76){
-        const pt=[(x+(dw-W)/2)/dw,(y+(dh-H)/2)/dh];
-        if(rawSpec?.include.some(poly=>inside(pt,poly)))lower=0;
-      }
-    }
-    const edge=1-(1-upper)*(1-lower);
-    if(edge<=0)continue;
-    maskData.data[p]=maskData.data[p+1]=maskData.data[p+2]=255;
-    maskData.data[p+3]=Math.round(220*edge);grassPixels++;
+    if(!green&&!straw)continue;
+    q=Math.max(0,Math.min(1,Math.max(.28-xx,xx-.72)*22,(yy-.63)*12));
+   }
+   if(q<=0)continue;
+   maskData.data[p]=maskData.data[p+1]=maskData.data[p+2]=255;
+   maskData.data[p+3]=Math.round(220*q);grassPixels++;
   }
-  g.putImageData(featherPlantMask(maskData),0,0);
+  g.putImageData(featherPlantMask(maskData),0,0);plantTileCache.delete(grassMask);
   const step=Math.max(9,Math.round(H/42)),wide=Math.max(20,Math.round(W/6));
   for(let y=upperStart;y<H;y+=step)for(let x=0;x<W;x+=wide){
     const w=Math.min(wide,W-x),h=Math.min(step,H-y);
@@ -3274,7 +3357,7 @@ function layoutGrass(){
   }
 }
 function drawGrass(weather,mode){
-  if((s.loc===18||s.loc===3)&&photoLocation(s.loc)?.src===embeddedPhotoPack["l"+s.loc]?.src){grassKey="";grassPixels=0;grassBands=[];grassLayer=null;grassFailed=false;return;}
+  // Previously excluded rocky scenes now use only their reviewed tree regions.
   try{
     layoutGrass();
     if(!grassBands.length)return;
@@ -3293,7 +3376,7 @@ function drawGrass(weather,mode){
  let qualityFactor=1,drawCost=0,qualityFrames=0,waterDirty=true,wasPaused=false;let W=1,H=1,ratio=1,sourceKey='',images=[],ready=false,readyPromise=Promise.resolve(),serial=0,baseKey='',last=0,t=0,smoothed=null,rainLevel=0;
  let sizeDirty=true,lastResizeMode='',lastResizeQuality=-1;
  function resize(){const mode=graphicsMode();if(!sizeDirty&&lastResizeMode===mode&&lastResizeQuality===qualityFactor)return;sizeDirty=false;lastResizeMode=mode;lastResizeQuality=qualityFactor;const r=$('scene').getBoundingClientRect();ratio=Math.min(devicePixelRatio||1,(mode==='high'?1.65:mode==='eco'?.85:1.35)*qualityFactor,Math.sqrt((mode==='high'?850000:mode==='eco'?280000:580000)/Math.max(1,r.width*r.height)));let w=Math.max(1,Math.round(r.width*ratio)),h=Math.max(1,Math.round(r.height*ratio));if(w!==W||h!==H){W=w;H=h;for(const c of [canvas,rain,base,mask]){c.width=W;c.height=H}baseKey='';maskKey='';waterDirty=true}}
- function sync(){const day=photoLocation(s.loc)?.src||backgrounds[s.loc],custom=!isRos(s.loc)||day!==embeddedPhotoPack['l'+s.loc]?.src, key=s.loc+':'+(custom?'custom':'embedded');if(sourceKey===key&&images[0]?.getAttribute('src')===day)return;syncLeaf(day);sourceKey=key;ready=false;waterDirty=true;smoothed=null;baseKey='';lightMinute=null;lightQuant=null;maskKey='';ctx.clearRect(0,0,W,H);const rev=++serial;const srcs=custom?[day]:[day,lightFrames[s.loc].dawn,lightFrames[s.loc].dusk,lightFrames[s.loc].night];images=srcs.map(src=>{let im=new Image();im.src=src;return im});readyPromise=Promise.all(images.map(im=>typeof im.decode==='function'?im.decode().catch(()=>null):new Promise(resolve=>{if(im.complete)return resolve();im.onload=im.onerror=resolve}))).then(()=>{if(rev===serial){ready=images.every(im=>im.naturalWidth>0);waterDirty=true}})}
+ function sync(){const day=photoLocation(s.loc)?.src||backgrounds[s.loc],custom=!isRos(s.loc)||day!==embeddedPhotoPack['l'+s.loc]?.src, key=s.loc+':'+(custom?'custom':'embedded');if(sourceKey===key&&images[0]?.getAttribute('src')===day)return;syncLeaf(day);sourceKey=key;ready=false;grassKey='';grassBands=[];grassPixels=0;grassLayer=null;grassFailed=false;plantWork={leaf:{drawn:0,total:0},grass:{drawn:0,total:0}};plantReview={location:-1,pixels:0,near:0,mid:0,far:0,leaf:0,reed:0,grass:0};clearFoliage();waterDirty=true;smoothed=null;baseKey='';lightMinute=null;lightQuant=null;maskKey='';ctx.clearRect(0,0,W,H);const rev=++serial;const srcs=custom?[day]:[day,lightFrames[s.loc].dawn,lightFrames[s.loc].dusk,lightFrames[s.loc].night];images=srcs.map(src=>{let im=new Image();im.src=src;return im});readyPromise=Promise.all(images.map(im=>typeof im.decode==='function'?im.decode().catch(()=>null):new Promise(resolve=>{if(im.complete)return resolve();im.onload=im.onerror=resolve}))).then(()=>{if(rev===serial){ready=images.every(im=>im.naturalWidth>0);waterDirty=true}})}
  function cover(im){const k=Math.max(W/im.naturalWidth,H/im.naturalHeight),dw=im.naturalWidth*k,dh=im.naturalHeight*k;bc.drawImage(im,(W-dw)/2,(H-dh)/2,dw,dh)}
  let lightMinute=null,lightQuant=null;
  function compose(dt){if(images.length===1&&baseKey==='day')return;if(lightMinute!==s.minutes||!lightQuant){lightMinute=s.minutes;const w=lightState(s.minutes).w;lightQuant=lightingTextureWeights(w)}const quant=lightQuant,key=images.length===1?'day':quant.join(',');if(key===baseKey)return;baseKey=key;bc.globalAlpha=1;bc.clearRect(0,0,W,H);cover(images[0]);if(images.length>1){let cumulative=Math.max(0,quant[0]);for(let i=1;i<4;i++){cumulative+=quant[i];if(quant[i]>0){bc.globalAlpha=quant[i]/Math.max(.001,cumulative);cover(images[i])}}}bc.globalAlpha=1}
@@ -3584,7 +3667,7 @@ function natureDraw(weather,mode,time=t,force=false){
 
  function init(){resize();sync();requestAnimationFrame(frame);const change=()=>{sizeDirty=true;waterDirty=true;resize()};window.addEventListener('resize',change);if(typeof ResizeObserver==='function')new ResizeObserver(change).observe($('scene'))}
  function onSceneChanged(){sync();applyWeather()}
- return {init,onSceneChanged,draw,whenReady:()=>Promise.all([readyPromise,leafReady]),invalidate(){waterDirty=true;sizeDirty=true;qualityFactor=1;drawCost=0;windowStart=0;nextFrame=0;slowWindows=fastWindows=0},debug:()=>({W,H,ratio,qualityFactor,drawCost,paused:wasPaused,leafPixels,leafBands:leafBands.length,leafFrames,leafFailed,leafActive:!!leafImage,animationTime:t,surfaceStyle:'natural-photo-waves',naturalMotion:true,rainDepth:rainStats,rainProfile:rainPlanes.map(p=>({length:p.length,width:p.width})),lightingSourceWeights:lightQuant,lightingBaseKey:baseKey,leafLayout,directionalFlow:true,continuousFlow:true,grassPixels,grassBands:grassBands.length,grassFrames,grassFailed}),rainWindSample:rainWindMotion,rainSnapshot:()=>({width:W,height:H,pixels:rc.getImageData(0,0,W,H).data}),foliageSharpness:()=>({width:foliageCanvas.width,height:foliageCanvas.height,pixels:fc.getImageData(0,0,foliageCanvas.width,foliageCanvas.height).data}),leafBendAt:(x,y,time,w)=>leafBend(x,y,time,w),foliageBendAt:(x,y,time,w)=>foliageBend(x,y,time,w),natureSnapshot:()=>({stats:natureStats,pixels:nc.getImageData(0,0,natureCanvas.width,natureCanvas.height).data}),naturePlanAt:(time,w)=>naturePlan(time,w),natureSites:()=>natureSites.map(p=>({...p})),leafSnapshot:()=>leafLayer?.getContext('2d').getImageData(0,0,leafLayer.width,leafLayer.height).data||null,grassSnapshot:()=>grassLayer?.getContext('2d').getImageData(0,0,grassLayer.width,grassLayer.height).data||null,flowSample:(x,y,time,parent,strength)=>riverFlow(x,y,time,parent,strength),oneWayRippleSample:(time,parent,j)=>calmRippleMotion(time,parent,j),currentSample:(time)=>Array.from({length:26},(_,i)=>rosRipple(i,time,W,H,ratio))};
+ return {init,onSceneChanged,draw,whenReady:()=>Promise.all([readyPromise,leafReady]),invalidate(){waterDirty=true;sizeDirty=true;qualityFactor=1;drawCost=0;windowStart=0;nextFrame=0;slowWindows=fastWindows=0},debug:()=>({W,H,ratio,qualityFactor,drawCost,paused:wasPaused,leafPixels,leafBands:leafBands.length,leafFrames,leafFailed,leafActive:!!leafImage,animationTime:t,surfaceStyle:'natural-photo-waves',naturalMotion:true,rainDepth:rainStats,rainProfile:rainPlanes.map(p=>({length:p.length,width:p.width})),lightingSourceWeights:lightQuant,lightingBaseKey:baseKey,leafLayout,directionalFlow:true,continuousFlow:true,grassPixels,grassBands:grassBands.length,grassFrames,grassFailed}),rainWindSample:rainWindMotion,rainSnapshot:()=>({width:W,height:H,pixels:rc.getImageData(0,0,W,H).data}),foliageSharpness:()=>({width:foliageCanvas.width,height:foliageCanvas.height,pixels:fc.getImageData(0,0,foliageCanvas.width,foliageCanvas.height).data}),plantWork:()=>({leaf:{...plantWork.leaf},grass:{...plantWork.grass}}),plantReview:()=>({...plantReview,regions:(plantRegions[s.loc]||[]).map(z=>z.slice())}),plantDepthBendAt:(x,y,time,w)=>depthPlantBend(x,y,time,w),leafBendAt:(x,y,time,w)=>leafBend(x,y,time,w),foliageBendAt:(x,y,time,w)=>foliageBend(x,y,time,w),natureSnapshot:()=>({stats:natureStats,pixels:nc.getImageData(0,0,natureCanvas.width,natureCanvas.height).data}),naturePlanAt:(time,w)=>naturePlan(time,w),natureSites:()=>natureSites.map(p=>({...p})),leafSnapshot:()=>leafLayer?.getContext('2d').getImageData(0,0,leafLayer.width,leafLayer.height).data||null,grassSnapshot:()=>grassLayer?.getContext('2d').getImageData(0,0,grassLayer.width,grassLayer.height).data||null,flowSample:(x,y,time,parent,strength)=>riverFlow(x,y,time,parent,strength),oneWayRippleSample:(time,parent,j)=>calmRippleMotion(time,parent,j),currentSample:(time)=>Array.from({length:26},(_,i)=>rosRipple(i,time,W,H,ratio))};
 })();
 
 const _refreshScene_water=refreshScene; refreshScene=function(){ _refreshScene_water(); WaterFX.onSceneChanged(); };
