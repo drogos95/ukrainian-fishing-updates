@@ -18,10 +18,12 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /lab/
-            /game-0.42.1.html
-            /game-0.42.2.html
             /update.json
             /tools/update-public-key.b64
+      - name: Materialize signed stable version
+        run: |
+          v=$(python3 -c 'import base64,json,re; v=json.loads(base64.b64decode(json.load(open("update.json"))["payload"]))["version"]; assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",v); print(v)')
+          git sparse-checkout add "/game-${v}.html"
       - name: Build standalone HTML
         run: |
           mkdir -p /tmp/weather-lab /tmp/lab-fixture

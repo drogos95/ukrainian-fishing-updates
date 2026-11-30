@@ -10,6 +10,9 @@ on:
       - 'tools/*.cjs'
       - 'tools/*.js'
       - '.github/workflows/test-fish-candidate.yml'
+      - 'lab/candidate.html'
+      - 'lab/weather-lab.js'
+      - 'lab/test-candidate.cjs'
 permissions:
   contents: read
 jobs:

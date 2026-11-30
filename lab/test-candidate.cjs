@@ -18,6 +18,8 @@ const report=JSON.parse(fs.readFileSync(process.argv[3]));
   const f=p.frames().find(f=>f!==p.mainFrame());
   await f.waitForFunction(()=>__fishingLabReady&&__fishingLabCandidate&&s.loc===6&&s.minutes===120&&weatherState().w.rain===1);
   assert.ok(await f.evaluate(()=>__fishingLabIsolated&&typeof indexedDB==='undefined'));
+  assert.ok(await f.evaluate(()=>{try{void parent.localStorage;return false}catch(e){return true}}));
+  assert.ok(await f.evaluate(async()=>{try{await fetch('https://lab-isolation.invalid/fetch');return false}catch(e){return true}}));
   assert.deepEqual(errors,[]);
   console.log('PASS',name,'exact candidate preview, BETA isolation, offline weather controls',report.sha256);
  }finally{await browser.close()}

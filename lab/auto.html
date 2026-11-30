@@ -1,69 +1,86 @@
-<!doctype html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Українська риболовля · лабораторія</title><style>html,body{margin:0;width:100%;height:100%;background:#12241d;color:#edf5e9;font:16px system-ui}iframe{width:100%;height:100%;border:0;display:none}main{max-width:400px;margin:auto;padding:28px 20px}h1{font-size:24px}button{font:inherit;padding:10px 16px;background:#b4d78c;color:#183021;border:0;border-radius:8px}small{display:block;line-height:1.5;color:#bacbbd}#status{line-height:1.5}#notice{position:fixed;bottom:8px;left:8px;right:8px;z-index:2;background:#203c30;color:white;padding:10px;border-radius:8px;font-size:13px;pointer-events:none}#notice[hidden]{display:none}</style></head><body><main id="boot"><h1>Українська риболовля</h1><p>Лабораторія часу та погоди · автооновлення</p><p id="status" role="status">Перевіряємо оновлення…</p><button id="retry" hidden>Спробувати знову</button><small>Тестовий сеанс ізольований. Гра завантажується з офіційного каналу; перевіряються цифровий підпис і контрольна сума. Остання справна копія зберігається локально, якщо браузер дозволяє.</small></main><iframe id="game" sandbox="allow-scripts" title="Тестовий режим риболовлі"></iframe><div id="notice" hidden role="status"></div><script>
+<!doctype html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Українська риболовля · універсальна лабораторія</title><style>html,body{margin:0;width:100%;height:100%;background:#12241d;color:#edf5e9;font:16px system-ui}body{display:flex;flex-direction:column}#toolbar{display:flex;gap:5px;align-items:center;padding:5px 7px;flex:none;background:#213c30}#toolbar button{font-size:12px;padding:7px 9px;white-space:nowrap}#toolbar button[aria-pressed=true]{background:#b4d78c;color:#183021}#toolbar button[aria-pressed=false]{background:#314d3e;color:#eaf3e4}#toolbar button:disabled{opacity:.6}#revision{font-size:11px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}iframe{width:100%;flex:1;min-height:0;border:0;display:none}main{max-width:400px;margin:auto;padding:28px 20px}h1{font-size:24px}button{font:inherit;padding:10px 16px;background:#b4d78c;color:#183021;border:0;border-radius:8px}small{display:block;line-height:1.5;color:#bacbbd}#status{line-height:1.5}#notice{position:fixed;bottom:8px;left:8px;right:8px;z-index:2;background:#203c30;color:white;padding:10px;border-radius:8px;font-size:13px;pointer-events:none}#notice[hidden]{display:none}</style></head><body><div id="toolbar"><button id="stable" aria-pressed="true">STABLE</button><button id="beta" aria-pressed="false">BETA</button><button id="refresh">↻ Оновити</button><span id="revision">Лабораторія</span></div><main id="boot"><h1>Українська риболовля</h1><p>Універсальна лабораторія · STABLE / BETA</p><p id="status" role="status">Перевіряємо оновлення…</p><button id="retry" hidden>Спробувати знову</button><small>Тестові сеанси не використовують збереження гри. STABLE — підписаний офіційний випуск; BETA — перевірений автотестами кандидат, не офіційне оновлення. Копії кешуються окремо, якщо браузер дозволяє.</small></main><iframe id="game" sandbox="allow-scripts" referrerpolicy="no-referrer" title="Ізольований тестовий режим риболовлі"></iframe><div id="notice" hidden role="status"></div><script>
 'use strict';
 const CHANNEL='https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/main/';
+const BETA_CHANNEL='https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/lab-beta/';
 const PUBLIC='__PUBLIC_KEY__';
 const embeddedGame=null;const embeddedEnvelope=null;const embeddedLab=null;
+const POLICY=__LAB_CSP__;
 const frame=document.getElementById('game'),status=document.getElementById('status'),retry=document.getElementById('retry'),notice=document.getElementById('notice'),boot=document.getElementById('boot');
-let busy=false,active=null,pending=null,readyWait=null,noticeTimer,dbPromise;
+const stableBtn=document.getElementById('stable'),betaBtn=document.getElementById('beta'),refreshBtn=document.getElementById('refresh'),revision=document.getElementById('revision');
+let busy=false,active=null,pending=null,readyWait=null,noticeTimer,dbPromise,activeNonce=null,selected='stable';
 const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+const versionOK=s=>typeof s==='string'&&/^\d+\.\d+\.\d+$/.test(s);
+const shaOK=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
 const newer=(a,b)=>{const x=a.split('.').map(Number),y=b.split('.').map(Number);for(let i=0;i<3;i++)if(x[i]!==y[i])return x[i]>y[i];return false};
-function message(s){status.textContent=s;if(active){notice.textContent=s;notice.hidden=false;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>notice.hidden=true,4500)}}
+const label=c=>c.channel==='beta'?'BETA '+c.version+' · r'+c.revision:'STABLE '+c.version;
+function controls(){for(const b of [stableBtn,betaBtn,refreshBtn])b.disabled=busy;stableBtn.setAttribute('aria-pressed',String((active?.channel||selected)==='stable'));betaBtn.setAttribute('aria-pressed',String((active?.channel||selected)==='beta'));revision.textContent=active?label(active):'Лабораторія';revision.title=active?.source||''}
+function message(s){status.textContent=s;if(active){notice.textContent=s;notice.hidden=false;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>notice.hidden=true,5500)}}
 async function envelope(e){
  if(!crypto.subtle)throw Error('Браузер не підтримує криптографічну перевірку');
  const raw=bytes(e.payload),key=await crypto.subtle.importKey('spki',bytes(PUBLIC),{name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['verify']);
  if(!await crypto.subtle.verify('RSASSA-PKCS1-v1_5',key,bytes(e.signature),raw))throw Error('Недійсний підпис');
  const m=JSON.parse(new TextDecoder().decode(raw));
- if(!/^\d+\.\d+\.\d+$/.test(m.version)||! /^[a-f0-9]{64}$/.test(m.sha256)||m.url!==CHANNEL+'game-'+m.version+'.html'||Number(m.minShell||1)>6)throw Error('Несумісна версія');
+ if(!versionOK(m.version)||!shaOK(m.sha256)||m.url!==CHANNEL+'game-'+m.version+'.html'||Number(m.minShell||1)>6)throw Error('Несумісна стабільна версія');
  return m;
 }
-async function verified(e,data){
- const m=await envelope(e);
+function betaManifest(m){
+ if(!m||m.channel!=='beta'||!versionOK(m.version)||!versionOK(m.base)||!newer(m.version,m.base)||!shaOK(m.sha256)||!Number.isSafeInteger(m.revision)||m.revision<1||!Number.isSafeInteger(m.run_id)||m.run_id<1||! /^[a-f0-9]{40}$/.test(m.source_commit)||m.url!==BETA_CHANNEL+'game-'+m.sha256+'.html')throw Error('Некоректний опис BETA');
+ return m;
+}
+async function verified(e,data,channel='stable'){
+ const m=channel==='beta'?betaManifest(e):await envelope(e);
  if(!data.byteLength||data.byteLength>80*1024*1024)throw Error('Некоректний розмір');
  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),x=>x.toString(16).padStart(2,'0')).join('');
  if(hash!==m.sha256)throw Error('Контрольна сума не збігається');
  const html=new TextDecoder('utf-8',{fatal:true}).decode(data);
  if(!/<head(?:\s[^>]*)?>/i.test(html)||!html.includes('id="homegrid"'))throw Error('Некоректний HTML');
- return {e,data,html,version:m.version};
+ return {e,data,html,channel,version:m.version,hash,revision:channel==='beta'?m.revision:0,source:channel==='beta'?m.source_commit:''};
 }
-async function checked(url,ms){const c=new AbortController(),t=setTimeout(()=>c.abort(),ms);try{const r=await fetch(url,{cache:'no-store',signal:c.signal});if(!r.ok)throw Error('HTTP '+r.status);return url.includes('update.json')?await r.json():await r.arrayBuffer()}finally{clearTimeout(t)}}
-function db(){return dbPromise??=new Promise((resolve,reject)=>{try{const r=indexedDB.open('ua-fishing-weather-lab-v2',1);r.onupgradeneeded=()=>r.result.createObjectStore('copies');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.onblocked=()=>reject(Error('Сховище заблоковане'))}catch(e){reject(e)}})}
-async function cached(){const d=await db();return new Promise((resolve,reject)=>{const t=d.transaction('copies','readonly'),r=t.objectStore('copies').get('verified');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})}
-async function persist(copy){const d=await db();return new Promise((resolve,reject)=>{const t=d.transaction('copies','readwrite');t.objectStore('copies').put({e:copy.e,data:copy.data},'verified');t.oncomplete=resolve;t.onerror=()=>reject(t.error);t.onabort=()=>reject(t.error)})}
+async function checked(url,ms){const c=new AbortController(),t=setTimeout(()=>c.abort(),ms);try{const r=await fetch(url,{cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',signal:c.signal});if(!r.ok)throw Error('HTTP '+r.status);return new URL(url).pathname.endsWith('.json')?await r.json():await r.arrayBuffer()}finally{clearTimeout(t)}}
+function db(){return dbPromise??=new Promise((resolve,reject)=>{try{const r=indexedDB.open('ua-fishing-standalone-lab-v3',1);r.onupgradeneeded=()=>r.result.createObjectStore('lab-copies');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.onblocked=()=>reject(Error('Сховище заблоковане'))}catch(e){reject(e)}})}
+async function cached(channel='stable'){const d=await db();return new Promise((resolve,reject)=>{const t=d.transaction('lab-copies','readonly'),r=t.objectStore('lab-copies').get(channel);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})}
+async function persist(copy){const d=await db();return new Promise((resolve,reject)=>{const t=d.transaction('lab-copies','readwrite');t.objectStore('lab-copies').put({e:copy.e,data:copy.data},copy.channel);t.oncomplete=resolve;t.onerror=()=>reject(t.error);t.onabort=()=>reject(t.error)})}
+const isNew=(a,b)=>!b||(a.channel==='beta'?a.revision>b.revision:newer(a.version,b.version));
 async function launch(copy){
  if(readyWait)throw Error('Запуск уже триває');
  const nonce=Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
- const pre='<script>window.__fishingLabVersion='+JSON.stringify(copy.version)+';window.__fishingLabNonce='+JSON.stringify(nonce)+';\n'+embeddedLab.replace(/<\/script/gi,'<\\/script')+'</'+'script>';
+ const display=copy.channel==='beta'?label(copy):copy.version;
+ const pre='<meta http-equiv="Content-Security-Policy" content="'+POLICY+'"><script>window.__fishingLabVersion='+JSON.stringify(display)+';window.__fishingLabNonce='+JSON.stringify(nonce)+';window.__fishingLabCandidate='+(copy.channel==='beta')+';window.__fishingLabChannel='+JSON.stringify(copy.channel)+';\n'+embeddedLab.replace(/<\/script/gi,'<\\/script')+'</'+'script>';
  const source=copy.html.replace(/<head(?:\s[^>]*)?>/i,x=>x+pre);
  pending=copy;frame.style.display='block';boot.style.display='none';
- try{await new Promise((resolve,reject)=>{const timer=setTimeout(()=>{readyWait=null;reject(Error('Гра не завершила запуск'))},45000);readyWait={nonce,resolve:()=>{clearTimeout(timer);readyWait=null;resolve()},reject:e=>{clearTimeout(timer);readyWait=null;reject(Error(e))}};frame.srcdoc=source});active=copy}finally{pending=null}
+ try{await new Promise((resolve,reject)=>{const timer=setTimeout(()=>{readyWait=null;reject(Error('Гра не завершила запуск'))},45000);readyWait={nonce,resolve:()=>{clearTimeout(timer);readyWait=null;resolve()},reject:e=>{clearTimeout(timer);readyWait=null;reject(Error(e))}};frame.srcdoc=source});active=copy;activeNonce=nonce;controls()}finally{pending=null}
 }
 window.addEventListener('message',e=>{
  if(e.source!==frame.contentWindow||!e.data)return;
- if(e.data.type==='fishing-lab-check'&&active&&!busy){start();return}
+ if(e.data.type==='fishing-lab-check'&&e.data.nonce===activeNonce&&active&&!busy){start(active.channel);return}
  if(!readyWait||e.data.nonce!==readyWait.nonce)return;
  if(e.data.type==='fishing-lab-ready')readyWait.resolve();
  if(e.data.type==='fishing-lab-error')readyWait.reject(e.data.message);
 });
-async function start(){
- if(busy)return;busy=true;retry.hidden=true;
- let fallback=active;
+async function start(channel='stable'){
+ if(busy||!['stable','beta'].includes(channel))return;busy=true;selected=channel;retry.hidden=true;controls();
+ const previous=active;
+ let fallback=active?.channel===channel?active:null;
+ let reason='';
  try{
-  if(!fallback){
-   fallback=await verified(embeddedEnvelope,new TextEncoder().encode(embeddedGame));
-   try{const c=await cached();if(c){const v=await verified(c.e,c.data);if(newer(v.version,fallback.version))fallback=v}}catch(e){message('Локальний кеш недоступний; використаємо вбудовану копію.')}
-  }
-  let candidate=null,reason='';
+  if(!fallback&&channel==='stable')fallback=await verified(embeddedEnvelope,new TextEncoder().encode(embeddedGame));
+  try{const c=await cached(channel);if(c){const v=await verified(c.e,c.data,channel);if(isNew(v,fallback))fallback=v}}catch(e){reason='Локальний кеш недоступний.'}
+  let candidate=null;
   try{
-   message('Перевіряємо оновлення…');
-   const e=await checked(CHANNEL+'update.json?_='+Date.now(),10000),m=await envelope(e);
-   if(newer(m.version,fallback.version)){message('Завантажуємо '+m.version+'…');candidate=await verified(e,await checked(m.url+'?_='+Date.now(),120000))}
-  }catch(e){reason='Оновлення недоступне: '+e.message}
+   message('Перевіряємо '+channel.toUpperCase()+'…');
+   const e=await checked((channel==='beta'?BETA_CHANNEL+'manifest.json':CHANNEL+'update.json')+'?_='+Date.now(),10000);
+   const m=channel==='beta'?betaManifest(e):await envelope(e);
+   if(channel==='beta'&&fallback&&m.revision===fallback.revision&&m.sha256!==fallback.hash)throw Error('Ревізія змінила контрольну суму');
+   if(isNew({channel,version:m.version,revision:m.revision},fallback)){message('Завантажуємо '+m.version+'…');candidate=await verified(e,await checked(m.url+'?_='+Date.now(),120000),channel)}
+  }catch(e){reason='Оновлення '+channel.toUpperCase()+' недоступне: '+e.message}
   if(candidate){
-   try{await launch(candidate);try{await persist(candidate);message('Оновлено до '+candidate.version+' · доступно офлайн')}catch(e){message('Оновлено до '+candidate.version+' · браузер не дозволив зберегти копію офлайн')}return}
-   catch(e){reason='Нова версія не запустилася; повертаємо попередню.';await launch(fallback)}
-  }else if(!active){await launch(fallback)}
-  message(reason?reason+' · '+active.version:'Актуальна версія '+active.version);
- }catch(e){if(active){message('Помилка оновлення: '+e.message)}else{frame.style.display='none';boot.style.display='block';status.textContent='Не вдалося запустити: '+e.message;retry.hidden=false}}finally{busy=false}
+   try{await launch(candidate);try{await persist(candidate);message('Оновлено: '+label(candidate)+' · доступно офлайн')}catch(e){message('Оновлено: '+label(candidate)+' · кеш недоступний')}return}
+   catch(e){reason='Нова збірка не запустилася: '+e.message;if(fallback)await launch(fallback);else if(previous)await launch(previous);else throw e}
+  }else if(fallback&&active!==fallback){await launch(fallback)}
+  if(!active)throw Error(reason||'Немає перевіреної копії');
+  message(reason?reason+' · '+label(active):'Актуальна копія '+label(active));
+ }catch(e){if(previous){try{if(active!==previous||pending)await launch(previous)}catch(_){}message('Не вдалося відкрити '+channel.toUpperCase()+': '+e.message)}else{frame.style.display='none';boot.style.display='block';status.textContent='Не вдалося запустити: '+e.message;retry.hidden=false}}
+ finally{busy=false;controls()}
 }
-retry.onclick=start;start();
+stableBtn.onclick=()=>start('stable');betaBtn.onclick=()=>start('beta');refreshBtn.onclick=()=>start(active?.channel||selected);retry.onclick=()=>start(selected);start('stable');
 </script></body></html>

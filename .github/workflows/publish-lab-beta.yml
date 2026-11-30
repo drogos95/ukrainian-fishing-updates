@@ -1,0 +1,104 @@
+name: Publish isolated BETA laboratory channel
+on:
+  workflow_run:
+    workflows: ['Test fish update candidate']
+    types: [completed]
+    branches: [main]
+permissions: {}
+concurrency:
+  group: isolated-lab-beta-channel
+  cancel-in-progress: false
+jobs:
+  publish-beta:
+    if: >-
+      github.repository == 'drogos95/ukrainian-fishing-updates' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.path == '.github/workflows/test-fish-candidate.yml' &&
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /lab/
+            /update.json
+            /tools/update-public-key.b64
+      - name: Require complete current candidate and preview
+        id: eligible
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          SOURCE: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          echo "ready=false" >> "$GITHUB_OUTPUT"
+          # Avoid an older or rejected revision replacing the latest candidate.
+          test "$(git rev-parse HEAD)" = "$SOURCE" || exit 0
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts" > "$RUNNER_TEMP/beta-artifacts.json"
+          python3 - <<'PY'
+          import json,os
+          from pathlib import Path
+          a=json.loads((Path(os.environ['RUNNER_TEMP'])/'beta-artifacts.json').read_text())['artifacts']
+          names={x['name'] for x in a if not x['expired']}
+          if {'unsigned-fish-test-candidate','beta-laboratory'} <= names:
+              with open(os.environ['GITHUB_OUTPUT'],'a') as f:f.write('ready=true\n')
+          PY
+      - uses: actions/download-artifact@v4
+        if: steps.eligible.outputs.ready == 'true'
+        with:
+          name: unsigned-fish-test-candidate
+          path: ${{ runner.temp }}/beta-candidate
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+      - name: Verify exact candidate bytes without executing them
+        if: steps.eligible.outputs.ready == 'true'
+        run: python3 lab/publish_beta.py "$RUNNER_TEMP/beta-candidate" "$RUNNER_TEMP/beta-payload"
+      - name: Publish only refs/heads/lab-beta
+        if: steps.eligible.outputs.ready == 'true'
+        env:
+          BETA_TOKEN: ${{ github.token }}
+          SOURCE: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          # Separate repository worktree with no stable files and no signing key.
+          dir="$RUNNER_TEMP/beta-git"
+          git init -q "$dir"
+          cd "$dir"
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git config http.https://github.com/.extraheader "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$BETA_TOKEN" | base64 -w0)"
+          unset BETA_TOKEN
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$SOURCE" || exit 0
+          ref=$(git ls-remote --heads origin refs/heads/lab-beta)
+          if [ -n "$ref" ]; then
+            git fetch --depth=1 origin refs/heads/lab-beta
+            git checkout -q -B lab-beta FETCH_HEAD
+            python3 - <<'PY'
+          import json,os
+          from pathlib import Path
+          old=json.loads(Path('manifest.json').read_text())
+          new=json.loads((Path(os.environ['RUNNER_TEMP'])/'beta-payload/manifest.json').read_text())
+          assert old['channel']=='beta' and new['channel']=='beta'
+          if old['revision']>=new['revision']:raise SystemExit('BETA revision already present or superseded')
+          PY
+          else
+            git checkout -q --orphan lab-beta
+          fi
+          # Keep the current and immediately previous content-addressed files.
+          oldfile=$(python3 -c 'import json,pathlib,re; p=pathlib.Path("manifest.json"); h=json.loads(p.read_text())["sha256"] if p.exists() else ""; assert not h or re.fullmatch("[a-f0-9]{64}",h); print("game-"+h+".html" if h else "")')
+          for f in game-*.html; do [ ! -f "$f" ] || [ "$f" = "$oldfile" ] || rm -- "$f"; done
+          cp "$RUNNER_TEMP"/beta-payload/* .
+          git add -A
+          git diff --cached --quiet && exit 0
+          test "$(git branch --show-current)" = lab-beta
+          git commit -qm 'Publish tested BETA preview only'
+          git push origin HEAD:refs/heads/lab-beta
