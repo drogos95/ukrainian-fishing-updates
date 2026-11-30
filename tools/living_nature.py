@@ -140,7 +140,8 @@ def patch(s):
         nonlocal s
         assert s.count(a)==n,('living nature anchor',a[:100],s.count(a))
         s=s.replace(a,b)
-    edit('<canvas id="waterFx"></canvas>','<canvas id="waterFx"></canvas><canvas id="natureFx" aria-hidden="true" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:0"></canvas>')
+    # Preserve the contiguous water / shade / light stack required on iOS.
+    edit('<div id="rosNightLight" class="rosLightMask" aria-hidden="true"></div>','<div id="rosNightLight" class="rosLightMask" aria-hidden="true"></div><canvas id="natureFx" aria-hidden="true" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:0"></canvas>')
     edit('let rowsKey=',NATURE_JS+'\n let rowsKey=')
     edit('ctx.restore();drawLeaf(weather,mode);drawGrass(weather,mode)}','ctx.restore();drawLeaf(weather,mode);drawGrass(weather,mode);natureDraw(weather,mode)}')
     edit('leafSnapshot:','natureSnapshot:()=>({stats:natureStats,pixels:nc.getImageData(0,0,natureCanvas.width,natureCanvas.height).data}),naturePlanAt:(time,w)=>naturePlan(time,w),natureSites:()=>natureSites.map(p=>({...p})),leafSnapshot:')
