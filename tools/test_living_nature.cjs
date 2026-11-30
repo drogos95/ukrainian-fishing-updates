@@ -133,6 +133,10 @@ const {execFileSync}=require('node:child_process');
      const after=c.getImageData(0,0,water.width,water.height).data;
      if(typeof WaterFX.maximumWeatherTest==='function'&&typeof WaterFX.plantWork==='function'){
       maxWeather=WaterFX.maximumWeatherTest();
+      if(WaterFX.rainRasterInterval){
+       const f=WaterFX.rainRasterInterval;
+       if(Math.abs(f('auto',60)-1/30)>1e-9||Math.abs(f('eco',60)-1/24)>1e-9||Math.abs(f('high',60)-1/60)>1e-9||Math.abs(f('auto',20)-1/20)>1e-9)throw Error('Rain raster cadence '+i);
+      }
       if(maxWeather.counts.some((n,j)=>n!==maxWeather.expected[j]))throw Error('Maximum rain not increased by 50 percent from r137 '+JSON.stringify({i,maxWeather}));
       const a=maxWeather.audit;
       if(!a||a.outside!==0||a.core!==a.covered||a.edge!==a.edgeCovered||([4,9,10,12,17,18,19].includes(i)&&a.core<1200))throw Error('Maximum cloud mask coverage '+JSON.stringify({i,maxWeather}));

@@ -89,6 +89,22 @@ function riverVisibleSpans(key,rows){
    return {...work,diff};
   }finally{riverFullReference=false}
  },wetSurfaceAudit:wetSurfaceAudit,""")
+    # Independently pace the expensive rain overlay. Keep full particle
+    # density, sprites, trajectory, water impacts and the main game FPS.
+    # High quality retains the selected FPS; auto/eco cap only this layer.
+    edit("function rainDraw(dt,w){", """let rainRasterTime=-Infinity,rainRasterKey='',rainRasterDraws=0,rainRasterSkips=0;
+function rainRasterInterval(mode,fps){return 1/Math.max(1,Math.min(fps,mode==='eco'?24:mode==='auto'?30:fps))}
+function rainDraw(dt,w){""")
+    edit("if(rainLevel<.008){rainLevel=0;if(previous>0)rc.clearRect(0,0,W,H);",
+         "if(rainLevel<.008){rainLevel=0;rainRasterTime=-Infinity;rainRasterKey='';if(previous>0)rc.clearRect(0,0,W,H);")
+    edit(" rc.clearRect(0,0,W,H);prepareRainSprites();",
+         """ const rasterMode=graphicsMode(),rasterKey=[s.loc,W,H,ratio,rasterMode].join(':');
+ const interval=rainRasterInterval(rasterMode,targetFPS());
+ if(dt>0&&rainRasterKey===rasterKey&&t>=rainRasterTime&&t-rainRasterTime<interval-.001){rainRasterSkips++;return}
+ rainRasterTime=t;rainRasterKey=rasterKey;rainRasterDraws++;
+ rc.clearRect(0,0,W,H);prepareRainSprites();""")
+    edit("rainSnapshot:()=>", "rainRasterDebug:()=>({draws:rainRasterDraws,skips:rainRasterSkips,interval:rainRasterInterval(graphicsMode(),targetFPS())}),rainRasterInterval:rainRasterInterval,rainSnapshot:()=>")
     assert all(source_value(s,k)[1]==v for k,v in before.items())
     print('DEEP_WEATHER_PERFORMANCE_ASSETS_UNCHANGED',before)
-    return s
+    from trophy_order_guard import patch as trophy_patch
+    return trophy_patch(s)

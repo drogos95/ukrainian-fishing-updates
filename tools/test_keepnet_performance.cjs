@@ -173,6 +173,28 @@ const path=require('node:path');
    await page.evaluate(()=>{const v=window.trophyTestBackup;s.bag=v.bag;s.money=v.money;s.earned=v.earned;drawPanel();save()});
    console.log('PASS trophy warnings, cancellation, bulk appraisal, exact money and ordinary catch preserved');
   }
+  if(await page.evaluate(()=>typeof orderTrophies==='function')){
+   const fixture=await page.evaluate(()=>{
+    window.orderGuardBackup={bag:s.bag,money:s.money,earned:s.earned,xp:s.xp,orderState:JSON.parse(JSON.stringify(s.orderState))};
+    const o=orderCatalog[1],f=fish[o.fish],ordinary=f.trophy*.4;
+    s.bag=[{id:f.id,w:f.trophy},...Array.from({length:o.count-1},()=>({id:f.id,w:ordinary}))];
+    s.orderState.active=[o.id];s.xp=xpThreshold(100);showPanel('orders');
+    return {id:o.id,bag:JSON.stringify(s.bag),money:s.money,earned:s.earned,pay:orderSelection(o).value+o.bonus,completed:s.orderState.completed,fish:f.n};
+   });
+   const button=page.locator('[data-action="deliverOrder('+fixture.id+')"]');
+   assert.match(await button.innerText(),/трофеєм/);
+   await button.click();assert.match(await page.locator('#gameConfirmText').innerText(),new RegExp(fixture.fish));
+   assert.equal(await page.evaluate(()=>JSON.stringify(s.bag)),fixture.bag);
+   await page.locator('#gameConfirmCancel').click();
+   assert.deepEqual(await page.evaluate(()=>({bag:JSON.stringify(s.bag),money:s.money,completed:s.orderState.completed})),{bag:fixture.bag,money:fixture.money,completed:fixture.completed});
+   await button.click();await page.locator('#gameConfirmOk').click();await page.waitForFunction(()=>s.bag.length===0);
+   assert.deepEqual(await page.evaluate(()=>({money:s.money,earned:s.earned,completed:s.orderState.completed})),{money:fixture.money+fixture.pay,earned:fixture.earned+fixture.pay,completed:fixture.completed+1});
+   await page.evaluate(()=>{const o=orderCatalog[1],f=fish[o.fish];s.bag=[{id:f.id,w:f.trophy},...Array.from({length:o.count},()=>({id:f.id,w:f.trophy*.4}))];s.orderState.active=[o.id];drawPanel()});
+   assert.equal(await page.evaluate(()=>orderTrophies(orderSelection(orderCatalog[1])).length),0);
+   await button.click();await page.waitForFunction(()=>s.bag.length===1);assert.equal(await page.evaluate(()=>orderTrophies({selected:s.bag}).length),1);
+   await page.evaluate(()=>{const v=window.orderGuardBackup;Object.assign(s,v);closePanel();showPanel('quicknet');save()});
+   console.log('PASS order trophy confirmation, cancel without side effects, exact payout and ordinary fish priority');
+  }
   const expected=await page.evaluate(()=>({money:s.money,total:s.bag.reduce((a,c)=>a+marketValue(fish[c.id],c.w),0)}));
   await page.evaluate(()=>{window.testKeepnetSale=sellAll()});
   await page.locator('#gameConfirmCancel').click();await page.evaluate(()=>window.testKeepnetSale);
