@@ -2,9 +2,11 @@ const {chromium}=require('/tmp/water-audit/node_modules/playwright');
 const fs=require('node:fs'),assert=require('node:assert/strict'),crypto=require('node:crypto'),path=require('node:path');
 const {execFileSync}=require('node:child_process');
 (async()=>{
- const meta=JSON.parse(Buffer.from(JSON.parse(fs.readFileSync('update.json','utf8')).payload,'base64'));
+ const candidate=process.env.AUDIT_CANDIDATE==='1';
+ const report=candidate?JSON.parse(fs.readFileSync('/tmp/fish-candidate/report.json','utf8')):null;
+ const meta=candidate?{version:report.target,sha256:report.sha256}:JSON.parse(Buffer.from(JSON.parse(fs.readFileSync('update.json','utf8')).payload,'base64'));
  assert.match(meta.version,/^\d+\.\d+\.\d+$/);
- const raw=fs.readFileSync('game-'+meta.version+'.html');
+ const raw=fs.readFileSync(candidate?'/tmp/fish-candidate/game.html':'game-'+meta.version+'.html');
  assert.equal(crypto.createHash('sha256').update(raw).digest('hex'),meta.sha256);
  const source=raw.toString('utf8'),anchor='leafSnapshot:';
  assert.equal(source.split(anchor).length,2,'WaterFX debug export anchor changed');
@@ -57,5 +59,10 @@ const {execFileSync}=require('node:child_process');
   }
  }finally{await browser.close();fs.writeFileSync(path.join(output,'report.json'),JSON.stringify({version:meta.version,sha256:meta.sha256,viewport,rows,errors},null,2))}
  assert.equal(rows.length,180);assert.deepEqual(errors,[]);
+ if(candidate&&source.includes('Calm water micro-ripples v1')){
+  const weak=rows.filter(r=>r.dt<.1||!r.wet||r.rendered<r.wet*.9||([0,1,5,6,7,8,9,10].includes(r.i)?(r.share<.06||r.weakTiles.length>r.activeTiles*.55):r.share<.12));
+  console.log('CANDIDATE_WATER_GATE',JSON.stringify({weak:weak.map(r=>({i:r.i,mode:r.mode,minutes:r.minutes,share:r.share,weakTiles:r.weakTiles.length,activeTiles:r.activeTiles}))}));
+  assert.equal(weak.length,0,'Water motion coverage regression');
+ }
  console.log('WATER_ONLY_SUMMARY',JSON.stringify({scenarios:rows.length,weak:rows.filter(r=>r.share<.02||r.dt<.1||r.rendered<r.wet*.9).map(r=>({i:r.i,name:r.name,mode:r.mode,minutes:r.minutes,share:r.share,dt:r.dt})),minimumShare:Math.min(...rows.map(r=>r.share))}));
 })().catch(e=>{console.error(e);process.exit(1)});

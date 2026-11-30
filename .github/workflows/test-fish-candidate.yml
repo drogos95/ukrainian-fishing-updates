@@ -85,7 +85,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [game, water, performance, tackle, ios]
+        suite: [game, water, performance, tackle, ios, water-coverage-small, water-coverage-tall]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -93,6 +93,7 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /tools/
+            /lab/
       - uses: actions/download-artifact@v4
         with:
           name: unsigned-fish-test-candidate
@@ -110,6 +111,21 @@ jobs:
       - name: Verify all water animation scenarios
         if: matrix.suite == 'water'
         run: node tools/test_water_animation.cjs
+      - name: Verify independent water coverage
+        if: startsWith(matrix.suite, 'water-coverage-')
+        env:
+          AUDIT_CANDIDATE: '1'
+          AUDIT_VIEWPORT: ${{ matrix.suite == 'water-coverage-small' && 'small' || 'tall' }}
+        run: |
+          npm install --prefix /tmp/water-audit playwright
+          node lab/audit-water.cjs
+      - name: Upload independent water coverage
+        if: always() && startsWith(matrix.suite, 'water-coverage-')
+        uses: actions/upload-artifact@v4
+        with:
+          name: candidate-${{ matrix.suite }}
+          path: /tmp/water-audit-report/
+          if-no-files-found: ignore
       - name: Keepnet transactions and comparative performance
         if: matrix.suite == 'performance'
         run: node tools/test_keepnet_performance.cjs
