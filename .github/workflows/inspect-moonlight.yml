@@ -1,0 +1,28 @@
+name: Inspect night composition
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/inspect-moonlight.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /game-0.41.4.html
+      - run: |
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          s=Path('game-0.41.4.html').read_text()
+          for key in ['const embeddedPhotoPack=', 'const lightFrames=', 'const waterVisualMasks=', 'const defaults=', 'defaultDims=', 'function photoLocation(', '#night{', '.lightLayer{', 'function applyLighting(){', 'function applyWeather(){', 'function refreshScene(){', 'function screenToPhoto(', 'function setSceneImage(']:
+              print('ANCHOR',key,s.count(key))
+              for m in list(re.finditer(re.escape(key),s))[:2]:
+                  a=max(0,m.start()-120);b=m.start()+(11000 if key in ['const waterVisualMasks=','const defaults=','defaultDims='] else 2300)
+                  print(re.sub(r'[A-Za-z0-9+/=]{100,}', '[embedded]',s[a:b]))
+          PY
