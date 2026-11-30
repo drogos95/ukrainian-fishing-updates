@@ -95,4 +95,5 @@ def patch(s):
     s=s.replace(old,'leafBendAt:(x,y,time,w)=>leafBend(x,y,time,w),foliageBendAt:(x,y,time,w)=>foliageBend(x,y,time,w),',1)
     assert all(source_value(s,k)[1]==v for k,v in before.items())
     print('LIVING_WIND_V4_ORIGINALS_UNCHANGED',before)
-    return s
+    from depth_vegetation import patch as depth_patch
+    return depth_patch(s)

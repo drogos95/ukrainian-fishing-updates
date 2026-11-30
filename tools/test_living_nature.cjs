@@ -66,6 +66,21 @@ const {execFileSync}=require('node:child_process');
       }
       if(spatial<.5||motion<.5)throw Error('Rigid or invisible leaf field '+i);
      }
+     let plantReview=null;
+     if(typeof WaterFX.plantReview==='function'){
+      plantReview=WaterFX.plantReview();
+      if(plantReview.location!==i||plantReview.near+plantReview.mid+plantReview.far!==plantReview.pixels||plantReview.leaf+plantReview.reed+plantReview.grass!==plantReview.pixels)throw Error('Plant audit counters '+i);
+      if([4,17,19].includes(i)&&plantReview.pixels!==0)throw Error('Plants invented on beach/sea '+i);
+      for(let tt=0;tt<8;tt+=.25)for(let yy=.05;yy<1;yy+=.10){
+       let last=-1;
+       for(let j=0;j<=40;j++){
+        const xx=j/40,d=WaterFX.plantDepthBendAt(xx,yy,tt,rain),p=xx*mask.w-d;
+        if(!Number.isFinite(d)||Math.abs(d)>10||p<last-1e-6)throw Error('Depth plant field fold '+i);
+        if(Math.abs(WaterFX.plantDepthBendAt(xx,yy,tt+.025,rain)-d)>.65)throw Error('Depth plant discontinuity '+i);
+        last=p;
+       }
+      }
+     }
      const wet=(x,y)=>mask.p[(Math.floor(y*mask.h)*mask.w+Math.floor(x*mask.w))*4+3]>=245;
      for(const p of sites)for(const [dx,dy] of [[0,0],[-1,0],[1,0],[0,-1],[0,1]])if(!wet(p.x+dx*p.r,p.y+dy*p.ry))throw Error('Wildlife outside water '+i);
      const state=JSON.stringify(s),water=$('waterFx'),c=water.getContext('2d'),before=c.getImageData(0,0,water.width,water.height).data;
@@ -91,7 +106,7 @@ const {execFileSync}=require('node:child_process');
      if(state!==JSON.stringify(s))throw Error('Decorative layer modified game state '+i);
      if(sites.length===0||splash+bubble===0||cloudLevel<.3||fogLevel<.3||storm<=0||storm>.34)throw Error('Nature coverage '+JSON.stringify({i,sites:sites.length,splash,bubble,cloudLevel,fogLevel,storm}));
      if(getComputedStyle($('natureFx')).pointerEvents!=='none')throw Error('Nature intercepts touch');
-     return {i,sites:sites.length,splash,bubble,sky,rendered,storm,cloudLevel,fogLevel,plantOpaque,plantPartial};
+     return {i,sites:sites.length,splash,bubble,sky,rendered,storm,cloudLevel,fogLevel,plantOpaque,plantPartial,plantReview};
     },i);
     rows.push({engine:engine.name(),...r});console.log('LIVING_NATURE',JSON.stringify(rows.at(-1)));
     await page.screenshot({path:out+'/'+engine.name()+'-'+i+'.jpg',type:'jpeg',quality:80});
