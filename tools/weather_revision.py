@@ -89,4 +89,5 @@ def patch(s):
   const hit=sample(x0,y0)+sample(x1,y0)+sample(x0,y1)+sample(x1,y1);""")
     assert all(source_value(s,k)[1]==v for k,v in before.items())
     print('WEATHER_REVISION_ASSETS_UNCHANGED',before)
-    return s
+    from fog_float_visibility import patch as fog_float_patch
+    return fog_float_patch(s)

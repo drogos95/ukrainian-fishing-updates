@@ -153,6 +153,23 @@ const {execFileSync}=require('node:child_process');
        if(peaks.size<15||durations.size<20||winds.size<20)throw Error('Weather intensity or duration not variable '+JSON.stringify({i,peaks:peaks.size,durations:durations.size,winds:winds.size}));
        console.log('WEATHER_VARIABILITY',JSON.stringify({i,peaks:peaks.size,durations:durations.size,winds:winds.size}));
       }
+      if(typeof floatFogTransmission==='function'){
+       const f=floatFogTransmission;
+       if(f(0,32)!==1||f(1,2)<.5||f(1,2)>.6||f(1,32)<.10||f(1,32)>.14)throw Error('Float fog endpoints '+i);
+       for(let d=2;d<=32;d++)for(let q=0;q<1;q+=.1)if(f(q+.1,d)>=f(q,d)||f(q+.1,d+1)>f(q+.1,d))throw Error('Float fog monotonicity '+i);
+       const rig=$('floatRig'),app=$('app');
+       if(!app.classList.contains('spinMode')&&!app.classList.contains('feederMode')){
+        const previous=rig.style.getPropertyValue('--float-fog'),wasLuminous=rig.classList.contains('luminous'),transition=rig.style.transition;
+        try{
+         rig.style.transition='none';rig.style.setProperty('--float-fog','0.12');
+         rig.classList.add('luminous');
+         if(Math.abs(Number(getComputedStyle(rig).opacity)-.12)>.005)throw Error('Luminous float fog CSS '+i);
+         rig.classList.remove('luminous');
+         const darkness=Number(getComputedStyle(app).getPropertyValue('--darkness'))||0;
+         if(Math.abs(Number(getComputedStyle(rig).opacity)-.12*(1-darkness*.66))>.005)throw Error('Normal float fog CSS '+i);
+        }finally{rig.classList.toggle('luminous',wasLuminous);if(previous)rig.style.setProperty('--float-fog',previous);else rig.style.removeProperty('--float-fog');rig.style.transition=transition}
+       }
+      }
       maxWeather=WaterFX.maximumWeatherTest();
       if(WaterFX.rainRasterInterval){
        const f=WaterFX.rainRasterInterval;
