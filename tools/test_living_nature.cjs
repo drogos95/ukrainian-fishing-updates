@@ -26,19 +26,26 @@ const {execFileSync}=require('node:child_process');
      await new Promise(r=>setTimeout(r,300));
      const w={clear:1,cloud:0,rain:0,fog:0},cloud={clear:0,cloud:1,rain:0,fog:0},rain={clear:0,cloud:0,rain:1,fog:0},fog={clear:0,cloud:0,rain:0,fog:1};
      const start=WaterFX.debug().animationTime,mask=WaterFX.natureTestMask(),sites=WaterFX.natureSites();
-     // Verify the new continuous deformation for both screen widths and all
-     // locations; unlike independent tiles, one affine field has no internal seam.
-     if(typeof WaterFX.foliageTransformAt==='function'){
+     // Test the actual spatial wind field, not the superseded affine motion.
+     if(typeof WaterFX.foliageBendAt==='function'){
+      const bend=(x,y,t,w=rain)=>WaterFX.foliageBendAt(x,y,t,w);
+      let variation=0,temporal=0;
       for(let tt=0;tt<=60;tt+=.25){
-       const f=WaterFX.foliageTransformAt(tt,rain);
-       if(f.length!==6||!f.every(Number.isFinite)||f[0]<1||f[3]!==1||f[1]!==0||f[5]!==0)throw Error('Invalid foliage affine transform '+i);
-       for(const yy of [0,mask.h*.25,mask.h*.5,mask.h*.63,mask.h]){
-        const left=f[2]*yy+f[4],right=f[0]*mask.w+left;
-        if(left>1e-6||right<mask.w-1e-6)throw Error('Foliage texture uncovered an edge '+i);
+       if(bend(0,.4,tt)!==0||bend(1,.4,tt)!==0||bend(.5,1,tt)!==0)throw Error('Wind moved the anchored edges '+i);
+       variation=Math.max(variation,Math.abs(bend(.25,.35,tt)-bend(.75,.35,tt)));
+       temporal=Math.max(temporal,Math.abs(bend(.35,.25,tt)-bend(.35,.25,0)));
+       for(let yy=0;yy<=1;yy+=.1){
+        let last=-1;
+        for(let j=0;j<=40;j++){
+         const x=j/40,d=bend(x,yy,tt),p=x*mask.w-d;
+         if(!Number.isFinite(d)||d<0||d>12||p<last-1e-6)throw Error('Folded/reversing foliage source '+i);
+         if(Math.abs(bend(x,yy,tt+.025)-d)>.40)throw Error('Abrupt gust '+i);
+         if(Math.abs(bend(x,Math.min(1,yy+.01),tt)-d)>.35)throw Error('Foliage row discontinuity '+i);
+         last=p;
+        }
        }
-       const a=mask.h*.63-.01,b=mask.h*.63+.01;
-       if(Math.abs(f[2]*(b-a))>.02)throw Error('Foliage split at transition '+i);
       }
+      if(variation<.1||temporal<.1)throw Error('Rigid or motionless foliage '+i);
      }
      const wet=(x,y)=>mask.p[(Math.floor(y*mask.h)*mask.w+Math.floor(x*mask.w))*4+3]>=245;
      for(const p of sites)for(const [dx,dy] of [[0,0],[-1,0],[1,0],[0,-1],[0,1]])if(!wet(p.x+dx*p.r,p.y+dy*p.ry))throw Error('Wildlife outside water '+i);

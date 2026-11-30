@@ -80,4 +80,5 @@ function featherPlantMask(im){
     edit('foliageTransformAt:','foliageSharpness:()=>({width:foliageCanvas.width,height:foliageCanvas.height,pixels:fc.getImageData(0,0,foliageCanvas.width,foliageCanvas.height).data}),foliageTransformAt:')
     assert all(source_value(s,k)[1]==v for k,v in before.items())
     print('SHARP_FOLIAGE_V3_ORIGINALS_UNCHANGED',before)
-    return s
+    from living_wind import patch as wind_patch
+    return wind_patch(s)
