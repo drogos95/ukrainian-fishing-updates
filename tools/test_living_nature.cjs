@@ -47,6 +47,25 @@ const {execFileSync}=require('node:child_process');
       }
       if(variation<.1||temporal<.1)throw Error('Rigid or motionless foliage '+i);
      }
+     if(typeof WaterFX.leafBendAt==='function'){
+      const bend=(x,y,t)=>WaterFX.leafBendAt(x,y,t,rain);
+      let spatial=0,motion=0;
+      for(let tt=0;tt<=10;tt+=.1){
+       for(const y of [.15,.4,.65,.85]){
+        if(bend(0,y,tt)!==0||bend(1,y,tt)!==0)throw Error('Leaf edge moved '+i);
+        let last=-1;
+        for(let j=0;j<=40;j++){
+         const x=j/40,d=bend(x,y,tt),p=x*mask.w-d;
+         if(!Number.isFinite(d)||Math.abs(d)>12||p<last-1e-6)throw Error('Leaf texture fold '+i);
+         if(Math.abs(bend(x,y,tt+.025)-d)>.65)throw Error('Abrupt leaf flutter '+i);
+         spatial=Math.max(spatial,Math.abs(d-bend(.5,y,tt)));
+         motion=Math.max(motion,Math.abs(d-bend(x,y,tt+.45)));
+         last=p;
+        }
+       }
+      }
+      if(spatial<.5||motion<.5)throw Error('Rigid or invisible leaf field '+i);
+     }
      const wet=(x,y)=>mask.p[(Math.floor(y*mask.h)*mask.w+Math.floor(x*mask.w))*4+3]>=245;
      for(const p of sites)for(const [dx,dy] of [[0,0],[-1,0],[1,0],[0,-1],[0,1]])if(!wet(p.x+dx*p.r,p.y+dy*p.ry))throw Error('Wildlife outside water '+i);
      const state=JSON.stringify(s),water=$('waterFx'),c=water.getContext('2d'),before=c.getImageData(0,0,water.width,water.height).data;

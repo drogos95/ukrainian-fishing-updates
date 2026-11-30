@@ -21,9 +21,17 @@ function foliageBend(x,y,time,weather){
  const flutter=.5+.5*Math.sin(time*1.32-u*11.7+v*7.1+s.loc*.91);
  return ratio*strength*edge*(1-v)*(tips*(.25+2.0*gust+.64*secondary+.42*slow)+canopy*(.25+1.65*flutter));
 }
-const windPhoto=document.createElement('canvas'),windFrame=document.createElement('canvas');
-let windPhotoKey='',windFrameKey='';
-function renderSeamlessFoliage(c,weather,time=t){
+// Leaf flutter uses its own local field rather than the grass-root envelope.
+// The two harmonics have different spatial phases, so no rigid sway.
+function leafBend(x,y,time,weather){
+ const u=Math.max(0,Math.min(1,x)),v=Math.max(0,Math.min(1,y));
+ const edge=Math.min(1,u*12,(1-u)*12);
+ const strength=.84+.20*(weather.cloud||0)+.28*(weather.rain||0);
+ return ratio*strength*edge*(1.7*Math.sin(time*2.1-u*15.8+v*10.3+s.loc*.6)+.85*Math.sin(time*3.6+u*22.4-v*15.7));
+}
+const windPhoto=document.createElement('canvas'),windFrame=document.createElement('canvas'),leafWindFrame=document.createElement('canvas');
+let windPhotoKey='',windFrameKey='',leafWindFrameKey='';
+function renderSeamlessFoliage(c,weather,time=t,kind='grass'){
  const [w,h]=foliageSize(),sx=w/Math.max(1,W);
  if(c.canvas.width!==w)c.canvas.width=w;
  if(c.canvas.height!==h)c.canvas.height=h;
@@ -43,19 +51,20 @@ function renderSeamlessFoliage(c,weather,time=t){
     if(lightQuant[j]>0){pc.globalAlpha=lightQuant[j]/Math.max(.001,cumulative);cover(images[j]);}
    }
   }
-  pc.globalAlpha=1;windPhotoKey=key;windFrameKey='';
+  pc.globalAlpha=1;windPhotoKey=key;windFrameKey='';leafWindFrameKey='';
  }
  // Reuse one deformed frame for the two plant masks. Shared monotonic
  // source boundaries and tiny row-to-row displacement changes prevent gaps.
  const frameKey=[key,time,weather.cloud||0,weather.rain||0].join(':');
- if(windFrameKey!==frameKey){
-  if(windFrame.width!==w)windFrame.width=w;if(windFrame.height!==h)windFrame.height=h;
-  const wc=windFrame.getContext('2d');wc.setTransform(1,0,0,1,0,0);
+ const isLeaf=kind==='leaf',frame=isLeaf?leafWindFrame:windFrame,field=isLeaf?leafBend:foliageBend;
+ if((isLeaf?leafWindFrameKey:windFrameKey)!==frameKey){
+  if(frame.width!==w)frame.width=w;if(frame.height!==h)frame.height=h;
+  const wc=frame.getContext('2d');wc.setTransform(1,0,0,1,0,0);
   wc.imageSmoothingEnabled=true;wc.imageSmoothingQuality='high';
-  const rows=Math.max(12,Math.ceil(h/20)),cols=9;
+  const rows=Math.max(12,Math.ceil(h/(isLeaf?15:20))),cols=isLeaf?14:9;
   for(let i=0;i<rows;i++){
    const y=Math.round(i*h/rows),yn=Math.round((i+1)*h/rows),v=(y+yn)*.5/h;
-   const edge=x=>Math.max(0,Math.min(w,x-foliageBend(x/w,v,time,weather)*sx));
+   const edge=x=>Math.max(0,Math.min(w,x-field(x/w,v,time,weather)*sx));
    let x=0,px=edge(0);
    for(let j=1;j<=cols;j++){
     const xn=Math.round(j*w/cols),pn=edge(xn);
@@ -63,10 +72,10 @@ function renderSeamlessFoliage(c,weather,time=t){
     x=xn;px=pn;
    }
   }
-  windFrameKey=frameKey;
+  if(isLeaf)leafWindFrameKey=frameKey;else windFrameKey=frameKey;
  }
  c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,w,h);c.globalAlpha=1;
- c.drawImage(windFrame,0,0);
+ c.drawImage(frame,0,0);
 }
 """
 
@@ -78,9 +87,12 @@ def patch(s):
     a=s.index('function foliageTransform(')
     b=s.index('// Sharp foliage v3:',a)
     s=s[:a]+s[b:]
+    a=s.index('function drawLeaf(weather,mode){')
+    b=s.index('renderSeamlessFoliage(c,weather);',a)
+    s=s[:b]+s[b:].replace('renderSeamlessFoliage(c,weather);',"renderSeamlessFoliage(c,weather,t,'leaf');",1)
     old='foliageTransformAt:(time,w)=>foliageTransform(time,w),'
     assert s.count(old)==1
-    s=s.replace(old,'foliageBendAt:(x,y,time,w)=>foliageBend(x,y,time,w),',1)
+    s=s.replace(old,'leafBendAt:(x,y,time,w)=>leafBend(x,y,time,w),foliageBendAt:(x,y,time,w)=>foliageBend(x,y,time,w),',1)
     assert all(source_value(s,k)[1]==v for k,v in before.items())
     print('LIVING_WIND_V4_ORIGINALS_UNCHANGED',before)
     return s
