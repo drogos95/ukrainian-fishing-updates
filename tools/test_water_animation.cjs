@@ -72,6 +72,10 @@ const {execFileSync}=require('node:child_process');
      },{i,minutes});
      row.viewport=viewport;rows.push(row);console.log('WATER_CLARITY',JSON.stringify(row));
      assert.ok(row.dt>.1,'Clock stopped '+row.name);
+     if(source.includes('Seamless night masks v2')&&minutes===120){
+      assert.ok(row.lightingBaseKey==='day'||row.lightingBaseKey==='1,0,0,0','Wrong animated texture at night '+JSON.stringify(row));
+      if(row.lightingBaseKey!=='day')assert.deepEqual(row.lightingSourceWeights,[1,0,0,0]);
+     }
      assert.ok(row.visible>0&&row.changed>25,'Water motion not visible '+JSON.stringify(row));
      assert.equal(row.leafFailed,false);
      if(row.directionalFlow){

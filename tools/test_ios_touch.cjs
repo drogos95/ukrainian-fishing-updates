@@ -92,12 +92,12 @@ const {pathToFileURL}=require('node:url');
      const old={loc:s.loc,minutes:s.minutes},rows=[];
      for(let loc=0;loc<locs.length;loc++){
       s.loc=loc;s.minutes=720;refreshScene();const day=$('landscapeLight').style.filter,dayWeight=$('app').style.getPropertyValue('--night-atmosphere');
-      s.minutes=120;applyLighting();rows.push({loc,day,dayWeight,night:$('landscapeLight').style.filter,nightWeight:$('app').style.getPropertyValue('--night-atmosphere'),custom:lightingCustom,mask:typeof rosNightMaskActive==='function'&&rosNightMaskActive()?{shade:$('rosNightShade').style.opacity,lightNight:$('lightNight').style.opacity,original:$('lightDay')._sceneImage===embeddedPhotoPack.l0.src}:null});
+      s.minutes=120;applyLighting();rows.push({loc,day,dayWeight,night:$('landscapeLight').style.filter,nightWeight:$('app').style.getPropertyValue('--night-atmosphere'),custom:lightingCustom,mask:typeof rosNightMaskActive==='function'&&rosNightMaskActive()?{shade:$('rosNightShade').style.opacity,lightNight:$('lightNight').style.opacity,original:$('lightDay')._sceneImage===embeddedPhotoPack['l'+loc].src}:null});
      }
      s.loc=old.loc;s.minutes=old.minutes;refreshScene();render();return rows;
     });
     assert.equal(light.length,20);
-    if(candidateSource.includes('Ros spatial night masks v1'))assert.deepEqual(light.filter(x=>x.mask).map(x=>x.loc),[0]);
+    if(candidateSource.includes('Ros spatial night masks v1'))assert.deepEqual(light.filter(x=>x.mask).map(x=>x.loc),candidateSource.includes('Seamless night masks v2')?Array.from({length:20},(_,i)=>i):[0]);
     for(const x of light){
      const info='Lighting at location '+x.loc+': '+JSON.stringify(x);
      assert.equal(Number(x.dayWeight),0,info);assert.equal(Number(x.nightWeight),1,info);
@@ -139,7 +139,7 @@ const {pathToFileURL}=require('node:url');
        assert.equal(mask.shade,kind==='day'?0:1);
        assert.ok(kind==='clear'?mask.moon===1:kind==='cloud'?mask.moon<.1:mask.moon===0);
        if(kind==='clear'){
-        const sizes=await page.evaluate(async()=>Promise.all(Object.values(rosNightLightingMaps).map(async src=>{const im=new Image();im.src=src;await im.decode();return [im.naturalWidth,im.naturalHeight]})));
+        const sizes=await page.evaluate(async()=>Promise.all(Object.values(Array.isArray(rosNightLightingMaps)?rosNightLightingMaps[0]:rosNightLightingMaps).map(async src=>{const im=new Image();im.src=src;await im.decode();return [im.naturalWidth,im.naturalHeight]})));
         assert.deepEqual(sizes,[[360,640],[360,640]]);
        }
       }
@@ -169,6 +169,31 @@ const {pathToFileURL}=require('node:url');
      }
      console.log('PASS',name,'rendered night water RGB in clear and rain',JSON.stringify(samples));
      if(maskedRos)console.log('PASS',name,'original Ros photo, unchanged water geometry, two lighting masks and weather transitions');
+     if(candidateSource.includes('Seamless night masks v2')){
+      const check=await page.evaluate(async()=>{
+       const saved={loc:s.loc,minutes:s.minutes,clock:s.permitClock},rows=[];
+       try{
+        for(let loc=0;loc<locs.length;loc++){
+         s.loc=loc;s.minutes=720;refreshScene();const original=$('lightDay')._sceneImage,water=[];
+         for(let x=1;x<20;x++)for(let y=1;y<20;y++)water.push(waterAt(x/20,y/20));
+         s.minutes=120;applyLighting();WaterFX.invalidate();await WaterFX.whenReady();
+         const shade=$('rosNightShade'),light=$('rosNightLight'),canvas=$('waterFx');
+         const maps=rosNightLightingMaps[loc];
+         const dimensions=await Promise.all(Object.values(maps).map(async src=>{const im=new Image();im.src=src;await im.decode();return [im.naturalWidth,im.naturalHeight]}));
+         const after=[];for(let x=1;x<20;x++)for(let y=1;y<20;y++)after.push(waterAt(x/20,y/20));
+         rows.push({loc,original:original===embeddedPhotoPack['l'+loc].src&&$('lightDay')._sceneImage===original,water:JSON.stringify(water)===JSON.stringify(after),layer:canvas.nextElementSibling===shade&&shade.nextElementSibling===light,correctMaps:shade._sceneImage===maps.shade&&light._sceneImage===maps.light,filter:$('landscapeLight').style.filter,weights:lightingTextureWeights(lightState(120).w),dimensions,aspect:sceneDim[0]/sceneDim[1]});
+        }
+       }finally{s.loc=saved.loc;s.minutes=saved.minutes;s.permitClock=saved.clock;refreshScene();render();WaterFX.invalidate()}
+       return rows;
+      });
+      assert.equal(check.length,20);
+      for(const x of check){
+       assert.ok(x.original&&x.water&&x.layer&&x.correctMaps&&x.filter==='none',JSON.stringify(x));
+       assert.deepEqual(x.weights,[1,0,0,0]);assert.deepEqual(x.dimensions[0],x.dimensions[1]);
+       assert.ok(Math.abs(x.dimensions[0][0]/x.dimensions[0][1]-x.aspect)<.003,JSON.stringify(x));
+      }
+      console.log('PASS',name,'20 aligned night mask pairs above animation, original photo and fishing geometry unchanged');
+     }
     }
     if(candidateSource.includes('Moonlit night v2')){
      const scene=await page.evaluate(()=>{
