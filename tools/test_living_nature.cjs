@@ -156,7 +156,11 @@ const {execFileSync}=require('node:child_process');
       if(typeof floatFogTransmission==='function'){
        const f=floatFogTransmission;
        if(f(0,32)!==1||f(1,2)<.5||f(1,2)>.6||f(1,32)<.10||f(1,32)>.14)throw Error('Float fog endpoints '+i);
-       for(let d=2;d<=32;d++)for(let q=0;q<1;q+=.1)if(f(q+.1,d)>=f(q,d)||f(q+.1,d+1)>f(q+.1,d))throw Error('Float fog monotonicity '+i);
+       // Integer steps avoid a spurious extra comparison at q=0.9999999999999999.
+       for(let d=2;d<=32;d++)for(let k=0;k<10;k++){
+        const q=k/10,next=(k+1)/10;
+        if(f(next,d)>=f(q,d)||(d<32&&f(next,d+1)>=f(next,d))||f(next,32)!==f(next,33))throw Error('Float fog monotonicity '+JSON.stringify({i,d,q,next}));
+       }
        const rig=$('floatRig'),app=$('app');
        if(!app.classList.contains('spinMode')&&!app.classList.contains('feederMode')){
         const previous=rig.style.getPropertyValue('--float-fog'),wasLuminous=rig.classList.contains('luminous'),transition=rig.style.transition;
