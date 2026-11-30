@@ -9,14 +9,14 @@ def patch(s):
         s=s.replace(a,b,1)
     # Keep the three proven rain planes and individual trajectories. Extra
     # particles are deterministic and unique; retain the first original set.
-    edit('length:p.count},(_,i)=>','length:p.count*3},(_,i)=>')
-    edit('const id=i+j*131;return {x:','const id=i<p.count?i+j*131:1000+i+j*131;return {x:')
+    edit('length:p.count},(_,i)=>','length:p.count*5},(_,i)=>')
+    edit('const id=i+j*131;return {x:','const id=i<p.count?i+j*131:i<p.count*3?1000+i+j*131:10000+i+j*1000;return {x:')
     edit('count=Math.max(1,Math.round(p.count*budget*rainLevel));',
          'count=Math.max(1,Math.round(p.count*budget*rainLevel*(1+weatherHeavy(rainLevel))));')
-    # At full strength, increase the previously doubled count by 30%.
-    # Round only the final additional 30% to whole particles.
+    # At full strength, add 50% to the integer count of r132.
+    # Keep the lower-intensity ramp and the original drop trajectories.
     edit('count=Math.max(1,Math.round(p.count*budget*rainLevel*(1+weatherHeavy(rainLevel))));',
-         'count=Math.max(1,Math.round(p.count*budget*rainLevel)+Math.round(Math.round(p.count*budget*rainLevel)*weatherHeavy(rainLevel))+Math.round(2*Math.round(p.count*budget*rainLevel)*.30*weatherHeavy(rainLevel)));')
+         'baseCount=Math.round(p.count*budget*rainLevel),heavyRain=weatherHeavy(rainLevel),oldFull=Math.round(2.6*baseCount),count=Math.max(1,baseCount+Math.round((Math.round(oldFull*1.5)-baseCount)*heavyRain));')
     # Shared helper must live outside the WaterFX closure: applyWeather is
     # global, while rainDraw and natureDraw are inside that closure.
     edit('function applyWeather(){',r"""function weatherHeavy(level){
@@ -28,18 +28,19 @@ function applyWeather(){""")
     edit("setChangedStyle($('weatherFog'),'opacity',w.fog*(.84-night*.53));",
          "const dense=weatherHeavy(w.fog||0);const fog=$('weatherFog');setChangedStyle(fog,'opacity',w.fog*(.84-night*.53+dense*(.16+night*.25)));if(fog.style.getPropertyValue('--dense-fog')!==String(dense))fog.style.setProperty('--dense-fog',String(dense));")
     edit('#weatherFog{background:radial-gradient(ellipse at 38% 47%,#c8d5d435,transparent 59%),linear-gradient(180deg,transparent 13%,#c8d5d468 36%,#cedcda46 52%,transparent 88%);background-size:175% 100%,130% 100%;',
-         '#weatherFog{--dense-fog:0;background:linear-gradient(180deg,rgba(211,222,224,calc(var(--dense-fog)*.33)) 0%,rgba(209,222,224,calc(var(--dense-fog)*.80)) 30%,rgba(205,219,221,calc(var(--dense-fog)*.64)) 49%,rgba(199,215,217,calc(var(--dense-fog)*.22)) 72%,transparent 94%),radial-gradient(ellipse at 38% 47%,#c8d5d435,transparent 59%),linear-gradient(180deg,transparent 13%,#c8d5d468 36%,#cedcda46 52%,transparent 88%);background-size:100% 100%,175% 100%,130% 100%;')
+         '#weatherFog{--dense-fog:0;background:linear-gradient(180deg,rgba(211,222,224,calc(var(--dense-fog)*1)) 0%,rgba(209,222,224,calc(var(--dense-fog)*1)) 36%,rgba(205,219,221,calc(var(--dense-fog)*.64)) 49%,rgba(199,215,217,calc(var(--dense-fog)*.22)) 72%,transparent 94%),radial-gradient(ellipse at 38% 47%,#c8d5d435,transparent 59%),linear-gradient(180deg,transparent 13%,#c8d5d468 36%,#cedcda46 52%,transparent 88%);background-size:100% 100%,175% 100%,130% 100%;')
     edit('#app.blueNightWeather #weatherFog{background:linear-gradient(180deg,transparent 14%,rgba(77,107,139,.20) 39%,rgba(40,71,103,.25) 67%,rgba(13,35,58,.06))!important}',
-         '#app.blueNightWeather #weatherFog{background:linear-gradient(180deg,rgba(113,143,170,calc(var(--dense-fog)*.30)),rgba(111,141,168,calc(var(--dense-fog)*.67)) 35%,rgba(95,125,155,calc(var(--dense-fog)*.48)) 56%,transparent 92%),linear-gradient(180deg,transparent 14%,rgba(77,107,139,.20) 39%,rgba(40,71,103,.25) 67%,rgba(13,35,58,.06))!important}')
+         '#app.blueNightWeather #weatherFog{background:linear-gradient(180deg,rgba(113,143,170,calc(var(--dense-fog)*1)),rgba(111,141,168,calc(var(--dense-fog)*1)) 36%,rgba(95,125,155,calc(var(--dense-fog)*.48)) 56%,transparent 92%),linear-gradient(180deg,transparent 14%,rgba(77,107,139,.20) 39%,rgba(40,71,103,.25) 67%,rgba(13,35,58,.06))!important}')
     # Conservative sky horizon traced from the 20 original portrait photos.
     # Interpolation is in ORIGINAL image coordinates before cover cropping.
-    edit('function natureLayout(){',r"""const skyHorizon=[[0.195,0.185,0.172,0.162,0.16,0.155,0.148,0.14,0.13,0.1,0.04],[0.28,0.29,0.31,0.33,0.35,0.357,0.36,0.36,0.36,0.36,0.36],[0.36,0.365,0.38,0.38,0.38,0.38,0.375,0.365,0.36,0.35,0.35],[0.08,0.115,0.126,0.118,0.123,0.145,0.152,0.159,0.165,0.157,0.15],[0.302,0.31,0.318,0.325,0.332,0.335,0.335,0.335,0.335,0.335,0.335],[0.17,0.17,0.19,0.205,0.211,0.225,0.218,0.205,0.202,0.2,0.19],[0.08,0.12,0.16,0.176,0.19,0.18,0.16,0.14,0.13,0.11,0.08],[0.05,0.06,0.1,0.12,0.13,0.135,0.12,0.1,0.09,0.07,0.055],[0.265,0.275,0.29,0.31,0.32,0.35,0.36,0.365,0.367,0.367,0.367],[0.258,0.258,0.258,0.258,0.258,0.258,0.258,0.258,0.258,0.258,0.258],[0.257,0.257,0.257,0.257,0.257,0.257,0.257,0.257,0.257,0.257,0.257],[0.32,0.34,0.36,0.365,0.37,0.36,0.35,0.32,0.3,0.285,0.28],[0.347,0.36,0.375,0.385,0.39,0.393,0.39,0.38,0.373,0.365,0.36],[0.05,0.08,0.115,0.14,0.16,0.17,0.17,0.15,0.11,0.085,0.04],[0.055,0.085,0.12,0.15,0.175,0.185,0.188,0.185,0.18,0.16,0.14],[0.1,0.12,0.145,0.17,0.175,0.165,0.15,0.14,0.135,0.13,0.12],[0,0,0,0,0,0,0,0,0,0,0],[0.332,0.337,0.344,0.346,0.347,0.347,0.347,0.347,0.347,0.347,0.347],[0.12,0.16,0.205,0.24,0.258,0.273,0.274,0.274,0.274,0.274,0.274],[0.336,0.336,0.336,0.336,0.336,0.336,0.336,0.336,0.336,0.336,0.336]];
+    edit('function natureLayout(){',r"""const skyHorizon=[[0.205,0.205,0.19,0.17,0.18,0.19,0.19,0.18,0.16,0.13,0.1],[0.275,0.31,0.33,0.345,0.354,0.358,0.36,0.36,0.36,0.36,0.36],[0.38,0.39,0.39,0.39,0.39,0.39,0.39,0.38,0.37,0.36,0.36],[0.12,0.13,0.14,0.13,0.13,0.15,0.16,0.17,0.17,0.17,0.17],[0.305,0.32,0.33,0.335,0.335,0.335,0.335,0.335,0.335,0.335,0.335],[0.24,0.24,0.24,0.24,0.24,0.24,0.24,0.24,0.24,0.24,0.24],[0.21,0.21,0.21,0.21,0.21,0.21,0.21,0.21,0.21,0.21,0.21],[0.22,0.22,0.22,0.22,0.22,0.22,0.22,0.22,0.22,0.22,0.22],[0.37,0.37,0.37,0.37,0.37,0.37,0.37,0.37,0.37,0.37,0.37],[0.26,0.26,0.26,0.26,0.26,0.26,0.26,0.26,0.26,0.26,0.26],[0.26,0.26,0.26,0.26,0.26,0.26,0.26,0.26,0.26,0.26,0.26],[0.39,0.39,0.39,0.39,0.39,0.39,0.38,0.37,0.34,0.34,0.34],[0.35,0.36,0.38,0.39,0.395,0.395,0.395,0.39,0.38,0.375,0.37],[0.31,0.31,0.31,0.31,0.31,0.31,0.31,0.31,0.31,0.31,0.31],[0.065,0.09,0.125,0.15,0.17,0.185,0.2,0.21,0.21,0.2,0.16],[0.21,0.21,0.21,0.2,0.19,0.18,0.18,0.17,0.16,0.15,0.15],[0,0,0,0,0,0,0,0,0,0,0],[0.334,0.345,0.347,0.347,0.347,0.347,0.347,0.347,0.347,0.347,0.347],[0.135,0.18,0.21,0.25,0.27,0.278,0.278,0.278,0.278,0.278,0.278],[0.338,0.338,0.338,0.338,0.338,0.338,0.338,0.338,0.338,0.338,0.338]];
+const skySolid=[[0.185,0.17,0.155,0.118,0.125,0.135,0.14,0.12,0.09,0.04,0],[0,0,0,0,0,0,0.08,0.32,0.35,0.353,0.353],[0,0,0,0,0,0.03,0.15,0.34,0.35,0.35,0.34],[0,0,0,0.07,0.075,0.085,0.1,0.105,0.115,0.12,0.12],[0.295,0.31,0.323,0.331,0.332,0.332,0.332,0.332,0.332,0.332,0.332],[0,0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0.025,0.045,0.07,0.035,0,0,0],[0,0,0,0,0,0,0,0,0,0,0],[0.09,0.105,0.15,0.21,0.255,0.28,0.34,0.36,0.36,0.36,0.36],[0.257,0.257,0.257,0.257,0.257,0.257,0.257,0.257,0.257,0.257,0.257],[0.255,0.255,0.255,0.255,0.255,0.255,0.255,0.255,0.255,0.255,0.255],[0,0,0,0,0.03,0.32,0.31,0.3,0.28,0.28,0.28],[0.345,0.352,0.36,0.38,0.392,0.392,0.392,0.382,0.375,0.37,0.365],[0,0,0,0,0,0,0,0,0,0,0],[0.03,0.04,0.065,0.085,0.11,0.13,0.15,0.16,0.16,0.14,0.115],[0,0,0,0,0.04,0.105,0.115,0.11,0.1,0.09,0.085],[0,0,0,0,0,0,0,0,0,0,0],[0.33,0.34,0.34,0.34,0.344,0.344,0.344,0.344,0.344,0.344,0.344],[0.1,0.13,0.17,0.215,0.245,0.267,0.273,0.273,0.273,0.273,0.273],[0.335,0.335,0.335,0.335,0.335,0.335,0.335,0.335,0.335,0.335,0.335]];
 function natureLayout(){""")
     a=s.index(' // Only top-connected pale or blue sky')
     b=s.index(' skyCtx.putImageData(out,0,0);',a)
     s=s[:a]+r""" // The horizon and colour gate together prevent ocean, pale rock,
  // foliage and buildings below the skyline entering the cloud texture.
- const profile=skyHorizon[s.loc]||[];
+ const profile=skyHorizon[s.loc]||[],solid=skySolid[s.loc]||[];
  const limit=b;
  for(let y=0;y<b;y++)for(let x=0;x<a;x++){
   const u=(x+(dw-a)/2)/dw,v=(y+(dh-b)/2)/dh;
@@ -50,10 +51,14 @@ function natureLayout(){""")
   // The lighthouse on the pier must stay clear of overcast pixels.
   if(s.loc===17&&u>.208&&u<.242&&v>.283)continue;
   // Blue sky, neutral clouds and the pale warm sky of Ros. No green leaves.
-  const blue=bl>r+8&&bl>=g*.96&&g>48;
-  const neutral=mn>110&&mx-mn<46&&g<=Math.max(r,bl)+5;
-  const warm=s.loc===0&&r>148&&g>122&&bl>95&&r-g<57&&g-bl<47&&g<=r;
-  if(blue||neutral||warm)eligible[p]=1;
+  const mountain=s.loc===3||s.loc===14||s.loc===15;
+  const guaranteed=v<(solid[i]||0)*(1-q)+(solid[i+1]||0)*q;
+  const blue=bl>r+6&&bl>=g*.97&&g>(mountain?115:40);
+  const neutral=mn>(mountain?135:100)&&mx-mn<48&&g<=Math.max(r,bl)+4;
+  const warm=s.loc===0&&r>135&&g>110&&bl>86&&r-g<62&&g-bl<54&&g<=r;
+  // The open-sky core is fully filled regardless of cloud colour. Only
+  // uncertain skyline/leaf pixels need colour discrimination.
+  if(guaranteed||blue||neutral||warm)eligible[p]=1;
  }
  // Genuine sky can be entirely enclosed by leaves. Use the reviewed
  // horizon + chromatic classification, not connectivity to a frame edge.
@@ -65,9 +70,17 @@ function natureLayout(){""")
   const p=y*a+x;if(!seen[p])continue;
   const core=(x===0||seen[p-1])&&(x===a-1||seen[p+1])&&(y===0||seen[p-a])&&(y===b-1||seen[p+a]);
   out.data[p*4]=out.data[p*4+1]=out.data[p*4+2]=255;
-  out.data[p*4+3]=core?255:220;natureSky++;
+  out.data[p*4+3]=core?255:248;natureSky++;
  }
 """+s[b:]
+    edit(" nc.globalCompositeOperation='destination-in';nc.drawImage(skyMask,0,0);nc.globalCompositeOperation='source-over';",
+         """ // Full fog hides the sky without changing the accepted lower haze.
+ const skyFog=weatherHeavy(natureFogLevel);
+ if(natureSky&&skyFog>0){
+  nc.fillStyle='rgba('+Math.round(211-dark*98)+','+Math.round(222-dark*81)+','+Math.round(224-dark*54)+','+skyFog+')';
+  nc.fillRect(0,0,a,b);
+ }
+ nc.globalCompositeOperation='destination-in';nc.drawImage(skyMask,0,0);nc.globalCompositeOperation='source-over';""")
     edit('natureCloudLevel+=((weather.cloud||0)*.80+(weather.rain||0)*.96-natureCloudLevel)*blend;',
          'natureCloudLevel+=(Math.min(1,(weather.cloud||0)*(.80+.20*weatherHeavy(weather.cloud||0))+(weather.rain||0)*.96)-natureCloudLevel)*blend;')
     edit('  const span=a*1.8,drift=time*a*.008*(natureReduced?.25:1);',
