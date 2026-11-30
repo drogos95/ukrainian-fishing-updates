@@ -117,4 +117,5 @@ def patch(s):
     edit("leafBendAt:","plantReview:()=>({...plantReview,regions:(plantRegions[s.loc]||[]).map(z=>z.slice())}),plantDepthBendAt:(x,y,time,w)=>depthPlantBend(x,y,time,w),leafBendAt:")
     assert len(ZONES)==20 and all(source_value(s,k)[1]==v for k,v in before.items())
     print('DEPTH_PLANTS_V5_ORIGINALS_UNCHANGED',before)
-    return s
+    from vegetation_maintenance import patch as maintenance_patch
+    return maintenance_patch(s)

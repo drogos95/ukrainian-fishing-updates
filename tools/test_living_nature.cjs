@@ -8,7 +8,7 @@ const {execFileSync}=require('node:child_process');
  assert.equal(crypto.createHash('sha256').update(original).digest('hex'),report.sha256);
  const anchor='natureSnapshot:';
  assert.equal(original.split(anchor).length,2);
- const source=original.replace(anchor,"natureTestFrame:(time,w)=>{natureDraw(w,graphicsMode(),time,true);return natureStats},natureTestMask:()=>({w:W,h:H,p:mc.getImageData(0,0,W,H).data}),"+anchor);
+ const source=original.replace(anchor,"plantReferenceTest:(kind,time,w)=>{const mask=kind==='leaf'?leafMaskCanvas:grassMask;if(!mask||!(kind==='leaf'?leafBands:grassBands).length)return null;const make=full=>{const c=document.createElement('canvas').getContext('2d');renderSeamlessFoliage(c,w,time,kind,full);c.globalCompositeOperation='destination-in';c.imageSmoothingEnabled=false;c.drawImage(mask,0,0,c.canvas.width,c.canvas.height);return c.getImageData(0,0,c.canvas.width,c.canvas.height).data};const a=make(false),b=make(true);let diff=0,visible=0;for(let p=0;p<a.length;p+=4){if(b[p+3])visible++;if(a[p]!==b[p]||a[p+1]!==b[p+1]||a[p+2]!==b[p+2]||a[p+3]!==b[p+3])diff++}return {kind,diff,visible,work:plantWork[kind]}},natureTestFrame:(time,w)=>{natureDraw(w,graphicsMode(),time,true);return natureStats},natureTestMask:()=>({w:W,h:H,p:mc.getImageData(0,0,W,H).data}),"+anchor);
  fs.writeFileSync('/tmp/nature-candidate.html',source);
  const out='/tmp/living-nature';fs.mkdirSync(out,{recursive:true});
  const rows=[];
@@ -90,6 +90,15 @@ const {execFileSync}=require('node:child_process');
        }
       }
      }
+     const plantOptimization=[];
+     if(typeof WaterFX.plantWork==='function'){
+      for(const kind of ['leaf','grass']){
+       const result=WaterFX.plantReferenceTest(kind,start+.5,rain);
+       if(!result)continue;
+       if(result.diff!==0||result.work.drawn>result.work.total||result.visible<=0)throw Error('Sparse foliage changed visible output '+JSON.stringify({i,result}));
+       plantOptimization.push(result);
+      }
+     }
      const wet=(x,y)=>mask.p[(Math.floor(y*mask.h)*mask.w+Math.floor(x*mask.w))*4+3]>=245;
      for(const p of sites)for(const [dx,dy] of [[0,0],[-1,0],[1,0],[0,-1],[0,1]])if(!wet(p.x+dx*p.r,p.y+dy*p.ry))throw Error('Wildlife outside water '+i);
      const state=JSON.stringify(s),water=$('waterFx'),c=water.getContext('2d'),before=c.getImageData(0,0,water.width,water.height).data;
@@ -115,7 +124,7 @@ const {execFileSync}=require('node:child_process');
      if(state!==JSON.stringify(s))throw Error('Decorative layer modified game state '+i);
      if(sites.length===0||splash+bubble===0||cloudLevel<.3||fogLevel<.3||storm<=0||storm>.34)throw Error('Nature coverage '+JSON.stringify({i,sites:sites.length,splash,bubble,cloudLevel,fogLevel,storm}));
      if(getComputedStyle($('natureFx')).pointerEvents!=='none')throw Error('Nature intercepts touch');
-     return {i,sites:sites.length,splash,bubble,sky,rendered,storm,cloudLevel,fogLevel,plantOpaque,plantPartial,plantReview};
+     return {i,sites:sites.length,splash,bubble,sky,rendered,storm,cloudLevel,fogLevel,plantOpaque,plantPartial,plantReview,plantOptimization};
     },i);
     rows.push({engine:engine.name(),...r});console.log('LIVING_NATURE',JSON.stringify(rows.at(-1)));
     await page.screenshot({path:out+'/'+engine.name()+'-'+i+'.jpg',type:'jpeg',quality:80});
@@ -124,6 +133,7 @@ const {execFileSync}=require('node:child_process');
   }finally{await browser.close()}
  }
  assert.equal(rows.length,40);
+ if(rows.some(r=>r.plantOptimization?.length)){const work=rows.flatMap(r=>r.plantOptimization||[]);assert.ok(work.some(x=>x.work.drawn<x.work.total*.6),'Sparse rendering did not skip empty tiles');console.log('PLANT_WORK',JSON.stringify({drawn:work.reduce((n,x)=>n+x.work.drawn,0),full:work.reduce((n,x)=>n+x.work.total,0),comparisons:work.length}));}
  fs.writeFileSync(out+'/report.json',JSON.stringify(rows,null,2));
  console.log('PASS living nature 20 locations x 2 browsers');
 })().catch(e=>{console.error(e);process.exit(1)});
