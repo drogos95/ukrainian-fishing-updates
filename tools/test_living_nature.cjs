@@ -128,6 +128,11 @@ const {execFileSync}=require('node:child_process');
       if(!a||a.outside!==0||a.core!==a.covered||a.edge!==a.edgeCovered||([4,9,10,12,17,18,19].includes(i)&&a.core<1200))throw Error('Maximum cloud mask coverage '+JSON.stringify({i,maxWeather}));
       const real=weatherState;
       try{
+       weatherState=()=>({kind:'cloud',w:cloud,label:'Хмарно'});applyWeather();
+       if(Number($('weatherCloud').style.opacity)!==0)throw Error('Cloud tint affects non-sky scene '+i);
+      }finally{weatherState=real;applyWeather()}
+
+      try{
        weatherState=()=>({w:fog,label:'Туман'});applyWeather();
        const f=$('weatherFog');
        if(Number(f.style.getPropertyValue('--dense-fog'))!==1||Number(f.style.opacity)<.99||!getComputedStyle(f).backgroundImage.includes('36%'))throw Error('Maximum daytime fog not obscuring sky '+i);
