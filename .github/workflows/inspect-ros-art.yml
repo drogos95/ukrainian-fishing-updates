@@ -1,0 +1,33 @@
+name: Extract exact Ros source for night artwork
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/inspect-ros-art.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /game-0.41.7.html
+      - run: |
+          python3 - <<'PY'
+          import json,base64,io
+          from PIL import Image
+          from pathlib import Path
+          s=Path('game-0.41.7.html').read_text()
+          p,_=json.JSONDecoder().raw_decode(s[s.index('const embeddedPhotoPack=')+len('const embeddedPhotoPack='):])
+          f,_=json.JSONDecoder().raw_decode(s[s.index('const lightFrames=')+len('const lightFrames='):])
+          print('DIM',p['l0']['w'],p['l0']['h'],p['l0']['poly'])
+          for name,src in [('DAY',p['l0']['src']),('NIGHT',f[0]['night'])]:
+              im=Image.open(io.BytesIO(base64.b64decode(src.split(',',1)[1]))).convert('RGB')
+              im.thumbnail((420,740))
+              buf=io.BytesIO();im.save(buf,'JPEG',quality=72)
+              enc=base64.b64encode(buf.getvalue()).decode()
+              for i in range(0,len(enc),3000):print(name+'_CHUNK '+enc[i:i+3000])
+          PY
