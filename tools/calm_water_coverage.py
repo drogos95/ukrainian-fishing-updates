@@ -91,5 +91,5 @@ def shoreline(s):
     edit("for(const poly of includes)if(path(mc,poly))mc.fill();",
          """for(const poly of includes)if(path(mc,poly))mc.fill();
   if(shallow){mc.globalCompositeOperation='destination-out';for(const poly of excludes)if(path(mc,poly))mc.fill();mc.globalCompositeOperation='source-over';softenShallowMask();return maskBounds;}""")
-    edit('function drawGrass(weather,mode){','function drawGrass(weather,mode){\n  if(s.loc===18&&photoLocation(18)?.src===embeddedPhotoPack.l18?.src){grassKey='';grassPixels=0;grassBands=[];grassLayer=null;grassFailed=false;return;}')
+    edit('function drawGrass(weather,mode){','function drawGrass(weather,mode){\n  if(s.loc===18&&photoLocation(18)?.src===embeddedPhotoPack.l18?.src){grassKey="";grassPixels=0;grassBands=[];grassLayer=null;grassFailed=false;return;}')
     return s
