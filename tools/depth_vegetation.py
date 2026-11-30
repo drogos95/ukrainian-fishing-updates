@@ -107,6 +107,13 @@ def patch(s):
     edit('  if((s.loc===18||s.loc===3)&&photoLocation(s.loc)?.src===embeddedPhotoPack["l"+s.loc]?.src){grassKey="";grassPixels=0;grassBands=[];grassLayer=null;grassFailed=false;return;}',
          '  // Previously excluded rocky scenes now use only their reviewed tree regions.')
     edit("field=isLeaf?leafBend:foliageBend;","field=isLeaf?leafBend:depthPlantBend;")
+    # Clear cached vegetation immediately at a scene change, before decoding.
+    # Audit location -1 means pending, never a successful empty mask.
+    edit("syncLeaf(day);sourceKey=key;ready=false;",
+         "syncLeaf(day);sourceKey=key;ready=false;grassKey='';grassBands=[];grassPixels=0;grassLayer=null;grassFailed=false;plantReview={location:-1,pixels:0,near:0,mid:0,far:0,leaf:0,reed:0,grass:0};clearFoliage();")
+    # Rebuild the mask if layout failed before its audit counters were ready.
+    edit("if(grassKey===key&&grassLayer)return;",
+         "if(grassKey===key&&grassLayer&&plantReview.location===s.loc&&!grassFailed)return;")
     edit("leafBendAt:","plantReview:()=>({...plantReview,regions:(plantRegions[s.loc]||[]).map(z=>z.slice())}),plantDepthBendAt:(x,y,time,w)=>depthPlantBend(x,y,time,w),leafBendAt:")
     assert len(ZONES)==20 and all(source_value(s,k)[1]==v for k,v in before.items())
     print('DEPTH_PLANTS_V5_ORIGINALS_UNCHANGED',before)

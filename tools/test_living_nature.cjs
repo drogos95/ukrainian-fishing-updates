@@ -24,6 +24,15 @@ const {execFileSync}=require('node:child_process');
     const r=await page.evaluate(async i=>{
      if(modal)closePanel();if(phase!=='idle')idle('');travel(i);s.minutes=720;refreshScene();WaterFX.invalidate();await WaterFX.whenReady();
      await new Promise(r=>setTimeout(r,300));
+     // Image decoding is not the same as a completed render. WebKit may
+     // defer the first animation frame during a scene transition.
+     if(typeof WaterFX.plantReview==='function'){
+      const until=performance.now()+12000;
+      while(WaterFX.plantReview().location!==i||WaterFX.debug().grassFailed){
+       if(performance.now()>until)throw Error('Plant mask not ready '+JSON.stringify({i,review:WaterFX.plantReview(),debug:WaterFX.debug()}));
+       await new Promise(r=>setTimeout(r,50));
+      }
+     }
      const w={clear:1,cloud:0,rain:0,fog:0},cloud={clear:0,cloud:1,rain:0,fog:0},rain={clear:0,cloud:0,rain:1,fog:0},fog={clear:0,cloud:0,rain:0,fog:1};
      const start=WaterFX.debug().animationTime,mask=WaterFX.natureTestMask(),sites=WaterFX.natureSites();
      // Test the actual spatial wind field, not the superseded affine motion.
@@ -69,7 +78,7 @@ const {execFileSync}=require('node:child_process');
      let plantReview=null;
      if(typeof WaterFX.plantReview==='function'){
       plantReview=WaterFX.plantReview();
-      if(plantReview.location!==i||plantReview.near+plantReview.mid+plantReview.far!==plantReview.pixels||plantReview.leaf+plantReview.reed+plantReview.grass!==plantReview.pixels)throw Error('Plant audit counters '+i);
+      if(plantReview.location!==i||plantReview.near+plantReview.mid+plantReview.far!==plantReview.pixels||plantReview.leaf+plantReview.reed+plantReview.grass!==plantReview.pixels)throw Error('Plant audit counters '+JSON.stringify({i,plantReview}));
       if([4,17,19].includes(i)&&plantReview.pixels!==0)throw Error('Plants invented on beach/sea '+i);
       for(let tt=0;tt<8;tt+=.25)for(let yy=.05;yy<1;yy+=.10){
        let last=-1;
