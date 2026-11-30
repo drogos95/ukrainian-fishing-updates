@@ -10,7 +10,7 @@ const {execFileSync}=require('node:child_process');
  assert.equal(crypto.createHash('sha256').update(raw).digest('hex'),meta.sha256);
  const source=raw.toString('utf8'),anchor='leafSnapshot:';
  assert.equal(source.split(anchor).length,2,'WaterFX debug export anchor changed');
- const html=source.replace(anchor,"auditShallowVersion:"+(source.includes("Odessa shallow shoreline v1")?1:0)+",auditWaterMask:()=>({w:W,h:H,p:mc.getImageData(0,0,W,H).data}),"+anchor);
+ const html=source.replace(anchor,"auditVisualRevision:"+(source.includes("Full visual shoreline revision v1")?1:0)+",auditShallowVersion:"+(source.includes("Odessa shallow shoreline v1")?1:0)+",auditWaterMask:()=>({w:W,h:H,p:mc.getImageData(0,0,W,H).data}),"+anchor);
  const output='/tmp/water-audit-report';fs.mkdirSync(output,{recursive:true});
  fs.writeFileSync('/tmp/water-audit-game.html',html);
  const viewport=process.env.AUDIT_VIEWPORT==='small'?{width:360,height:640}:{width:393,height:852};
@@ -42,6 +42,11 @@ const {execFileSync}=require('node:child_process');
      const isNew=WaterFX.auditShallowVersion===1;
      if(isNew)for(const [x,y,wet] of probes){const [sx,sy]=photoToScreen([x,y]);if(sx<.02||sx>.98||sy<.02||sy>.98)continue;const alpha=mask.p[(Math.floor(sy*h)*w+Math.floor(sx*w))*4+3];if(wet?alpha<200:alpha>0)throw Error('Shallow shoreline probe '+JSON.stringify({x,y,wet,alpha}));}
     }
+    let shorelineProbeCount=0;
+    if(WaterFX.auditVisualRevision===1){
+     const checks={"0":[[0.5,0.52,true],[0.9,0.86,true],[0.55,0.2,false],[0.07,0.88,false]],"1":[[0.5,0.48,true],[0.78,0.77,true],[0.15,0.85,false],[0.8,0.21,false]],"2":[[0.65,0.55,true],[0.85,0.93,true],[0.2,0.85,false],[0.7,0.25,false]],"3":[[0.6,0.48,true],[0.85,0.78,true],[0.15,0.86,false],[0.6,0.23,false]],"4":[[0.65,0.45,true],[0.8,0.91,true],[0.13,0.88,false],[0.65,0.15,false]],"5":[[0.53,0.57,true],[0.69,0.85,true],[0.13,0.84,false],[0.5,0.19,false]],"6":[[0.5,0.39,true],[0.76,0.84,true],[0.08,0.88,false],[0.5,0.12,false]],"7":[[0.53,0.58,true],[0.72,0.9,true],[0.65,0.23,false]],"8":[[0.86,0.48,true],[0.65,0.87,true],[0.1,0.63,false],[0.75,0.21,false]],"9":[[0.52,0.4,true],[0.5,0.94,true],[0.7,0.15,false]],"10":[[0.52,0.45,true],[0.5,0.94,true],[0.7,0.16,false]],"11":[[0.7,0.53,true],[0.76,0.82,true],[0.1,0.83,false],[0.65,0.24,false]],"12":[[0.52,0.52,true],[0.5,0.94,true],[0.7,0.22,false]],"13":[[0.49,0.62,true],[0.8,0.85,true],[0.1,0.84,false],[0.6,0.25,false]],"14":[[0.52,0.58,true],[0.5,0.93,true],[0.7,0.25,false]],"15":[[0.52,0.53,true],[0.75,0.9,true],[0.1,0.85,false],[0.6,0.24,false]],"16":[[0.52,0.52,true],[0.75,0.9,true],[0.12,0.88,false],[0.7,0.22,false]],"17":[[0.53,0.52,true],[0.86,0.85,true],[0.2,0.82,false],[0.6,0.19,false]],"19":[[0.52,0.48,true],[0.5,0.94,true],[0.7,0.15,false]]};
+     for(const [x,y,wet] of checks[i]||[]){const [sx,sy]=photoToScreen([x,y]);if(sx<.02||sx>.98||sy<.02||sy>.98)continue;const alpha=mask.p[(Math.floor(sy*h)*w+Math.floor(sx*w))*4+3];if(wet?alpha<200:alpha>0)throw Error('Visual shoreline probe '+JSON.stringify({i,x,y,wet,alpha}));shorelineProbeCount++;}
+    }
     const nx=12,ny=16,tiles=Array.from({length:nx*ny},()=>({wet:0,rendered:0,moved:0,delta:0}));
     let wet=0,rendered=0,moved=0,delta=0;
     const overlay=document.createElement('canvas');overlay.width=w;overlay.height=h;const oc=overlay.getContext('2d'),im=oc.createImageData(w,h);
@@ -56,7 +61,7 @@ const {execFileSync}=require('node:child_process');
     oc.putImageData(im,0,0);
     const active=tiles.map((v,k)=>({...v,x:k%nx,y:Math.floor(k/nx),share:v.wet?v.moved/v.wet:0})).filter(v=>v.wet>=Math.max(20,w*h/(nx*ny)*.08));
     const debug=WaterFX.debug();
-    return {i,name:locs[i].name||locs[i].n||String(i),mode,minutes,w,h,wet,rendered,moved,share:wet?moved/wet:0,meanDelta:rendered?delta/rendered:0,maskCoverage:wet/(w*h),dt:frames.at(-1).t-frames[0].t,quality:debug.qualityFactor,weakTiles:active.filter(v=>v.share<.02),activeTiles:active.length,overlay:mode==='auto'&&minutes===720?overlay.toDataURL('image/png'):null};
+    return {shorelineProbeCount,i,name:locs[i].name||locs[i].n||String(i),mode,minutes,w,h,wet,rendered,moved,share:wet?moved/wet:0,meanDelta:rendered?delta/rendered:0,maskCoverage:wet/(w*h),dt:frames.at(-1).t-frames[0].t,quality:debug.qualityFactor,weakTiles:active.filter(v=>v.share<.02),activeTiles:active.length,overlay:mode==='auto'&&minutes===720?overlay.toDataURL('image/png'):null};
    },{i,mode,minutes});
    const overlay=r.overlay;delete r.overlay;rows.push(r);
    console.log('WATER_ONLY',JSON.stringify({...r,weakTiles:r.weakTiles.length}));
@@ -64,6 +69,7 @@ const {execFileSync}=require('node:child_process');
   }
  }finally{await browser.close();fs.writeFileSync(path.join(output,'report.json'),JSON.stringify({version:meta.version,sha256:meta.sha256,viewport,rows,errors},null,2))}
  assert.equal(rows.length,180);assert.deepEqual(errors,[]);
+ if(source.includes('Full visual shoreline revision v1')){for(let i=0;i<20;i++){if(i===18)continue;assert.ok(rows.some(r=>r.i===i&&r.shorelineProbeCount>=2),'Missing visible shoreline probes '+i)}console.log('VISUAL_SHORELINE_PROBES',rows.reduce((n,r)=>n+r.shorelineProbeCount,0));}
  if(candidate&&source.includes('Calm water micro-ripples v1')){
   const weak=rows.filter(r=>r.dt<.1||!r.wet||r.rendered<r.wet*.9||([0,1,5,6,7,8,9,10].includes(r.i)?(r.share<.06||r.weakTiles.length>r.activeTiles*.55):r.share<.12));
   console.log('CANDIDATE_WATER_GATE',JSON.stringify({weak:weak.map(r=>({i:r.i,mode:r.mode,minutes:r.minutes,share:r.share,weakTiles:r.weakTiles.length,activeTiles:r.activeTiles}))}));

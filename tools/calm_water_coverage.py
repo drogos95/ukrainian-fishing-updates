@@ -52,6 +52,8 @@ function drawCalmRippleField(weather,parent){
     assert k>=a
     s=s[:k]+'drawCalmRippleField(weather,parent);'+s[k:]
     s=shoreline(s)
+    from water_visual_revision import patch as visual_patch
+    s=visual_patch(s)
     assert all(source_value(s,k)[1]==v for k,v in before.items()),'Original visual assets or masks changed'
     print('CALM_WATER_ORIGINALS_UNCHANGED',before)
     return s
