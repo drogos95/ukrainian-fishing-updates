@@ -18,7 +18,7 @@ const {execFileSync}=require('node:child_process');
    const page=await browser.newPage({viewport:{width:393,height:852},hasTouch:true,isMobile:true,deviceScaleFactor:1});
    page.on('pageerror',e=>errors.push(e.message));
    await page.goto('file:///tmp/nature-candidate.html',{waitUntil:'load',timeout:90000});
-   await page.waitForFunction(()=>typeof autoSaveReady!=='undefined'&&autoSaveReady,undefined,{timeout:20000});
+   await page.waitForFunction(()=>typeof autoSaveReady!=='undefined'&&autoSaveReady&&!document.documentElement.classList.contains('booting'),undefined,{timeout:90000});
    await page.evaluate(()=>{s.started=true;$('intro').style.display='none';if(modal)closePanel();s.xp=xpThreshold(100);s.money=10000000;s.graphics='auto';render();window.__fishingLabIsolated=true;});
    for(let i=0;i<20;i++){
     const r=await page.evaluate(async i=>{
@@ -139,7 +139,8 @@ const {execFileSync}=require('node:child_process');
         values.push(value);
        }
        if(values[0]!==0||values.some((v,j)=>j>0&&v<=values[j-1]))throw Error('Overcast shade must rise smoothly '+i);
-       if(getComputedStyle(ambient).pointerEvents!=='none'||parseFloat(getComputedStyle(ambient).transitionDuration)<2)throw Error('Ambient overlay transition or hit testing '+i);
+       const css=getComputedStyle(ambient),duration=css.transitionDuration.split(',')[0].trim(),seconds=parseFloat(duration)*(duration.endsWith('ms')?.001:1);
+       if(css.pointerEvents!=='none'||!Number.isFinite(seconds)||seconds<2||!css.transitionProperty.includes('opacity'))throw Error('Ambient overlay transition or hit testing '+JSON.stringify({i,duration,seconds,pointer:css.pointerEvents,property:css.transitionProperty,booting:document.documentElement.classList.contains('booting'),menu:$('app').classList.contains('menuOpen')}));
       }finally{weatherState=real;applyWeather()}
 
       try{
