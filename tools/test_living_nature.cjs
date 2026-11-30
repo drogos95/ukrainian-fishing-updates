@@ -8,7 +8,7 @@ const {execFileSync}=require('node:child_process');
  assert.equal(crypto.createHash('sha256').update(original).digest('hex'),report.sha256);
  const anchor='natureSnapshot:';
  assert.equal(original.split(anchor).length,2);
- const source=original.replace(" // Fog drifts slowly across the existing fog layer."," if(window.__cloudAudit)window.__cloudAudit(nc,skyCtx,a,b);\n // Fog drifts slowly across the existing fog layer.").replace(anchor,"maximumWeatherTest:()=>{const old=rainLevel,oldCloud=natureCloudLevel;try{rainLevel=1;rainDraw(0,{rain:1});const budget=graphicsMode()==='eco'?.48:graphicsMode()==='high'?1:.75,expected=rainPlanes.map(p=>Math.round(1.4*Math.round(1.5*Math.round(2.6*Math.round(p.count*budget))))),counts=rainStats.counts.slice();natureCloudLevel=1;let audit=null;window.__cloudAudit=(c,m,a,b)=>{const x=c.getImageData(0,0,a,b).data,y=m.getImageData(0,0,a,b).data;let core=0,covered=0,outside=0,edge=0,edgeCovered=0;for(let p=3;p<x.length;p+=4){if(y[p]===255){core++;if(x[p]>=250)covered++}if(y[p]>0&&y[p]<255){edge++;if(Math.abs(x[p]-y[p])<=1)edgeCovered++}if(!y[p]&&x[p])outside++}audit={core,covered,outside,edge,edgeCovered}};natureDraw({cloud:1,rain:0,fog:0},graphicsMode(),t,true);return {counts,expected,audit}}finally{delete window.__cloudAudit;rainLevel=old;natureCloudLevel=oldCloud}},plantReferenceTest:(kind,time,w)=>{const mask=kind==='leaf'?leafMaskCanvas:grassMask;if(!mask||!(kind==='leaf'?leafBands:grassBands).length)return null;const make=full=>{const c=document.createElement('canvas').getContext('2d');renderSeamlessFoliage(c,w,time,kind,full);c.globalCompositeOperation='destination-in';c.imageSmoothingEnabled=false;c.drawImage(mask,0,0,c.canvas.width,c.canvas.height);return c.getImageData(0,0,c.canvas.width,c.canvas.height).data};const a=make(false),b=make(true);let diff=0,visible=0;for(let p=0;p<a.length;p+=4){if(b[p+3])visible++;if(a[p]!==b[p]||a[p+1]!==b[p+1]||a[p+2]!==b[p+2]||a[p+3]!==b[p+3])diff++}return {kind,diff,visible,work:plantWork[kind]}},natureTestFrame:(time,w)=>{natureDraw(w,graphicsMode(),time,true);return natureStats},natureTestMask:()=>({w:W,h:H,p:mc.getImageData(0,0,W,H).data}),"+anchor);
+ const source=original.replace(" // Fog drifts slowly across the existing fog layer."," if(window.__cloudAudit)window.__cloudAudit(nc,skyCtx,a,b);\n // Fog drifts slowly across the existing fog layer.").replace(anchor,"maximumWeatherTest:()=>{const old=rainLevel,oldCloud=natureCloudLevel;try{rainLevel=1;rainDraw(0,{rain:1});const budget=graphicsMode()==='eco'?.48:graphicsMode()==='high'?1:.75,expected=rainPlanes.map(p=>Math.round(1.5*Math.round(1.4*Math.round(1.5*Math.round(2.6*Math.round(p.count*budget)))))),counts=rainStats.counts.slice();natureCloudLevel=1;let audit=null;window.__cloudAudit=(c,m,a,b)=>{const x=c.getImageData(0,0,a,b).data,y=m.getImageData(0,0,a,b).data;let core=0,covered=0,outside=0,edge=0,edgeCovered=0;for(let p=3;p<x.length;p+=4){if(y[p]===255){core++;if(x[p]>=250)covered++}if(y[p]>0&&y[p]<255){edge++;if(Math.abs(x[p]-y[p])<=1)edgeCovered++}if(!y[p]&&x[p])outside++}audit={core,covered,outside,edge,edgeCovered}};natureDraw({cloud:1,rain:0,fog:0},graphicsMode(),t,true);return {counts,expected,audit}}finally{delete window.__cloudAudit;rainLevel=old;natureCloudLevel=oldCloud}},plantReferenceTest:(kind,time,w)=>{const mask=kind==='leaf'?leafMaskCanvas:grassMask;if(!mask||!(kind==='leaf'?leafBands:grassBands).length)return null;const make=full=>{const c=document.createElement('canvas').getContext('2d');renderSeamlessFoliage(c,w,time,kind,full);c.globalCompositeOperation='destination-in';c.imageSmoothingEnabled=false;c.drawImage(mask,0,0,c.canvas.width,c.canvas.height);return c.getImageData(0,0,c.canvas.width,c.canvas.height).data};const a=make(false),b=make(true);let diff=0,visible=0;for(let p=0;p<a.length;p+=4){if(b[p+3])visible++;if(a[p]!==b[p]||a[p+1]!==b[p+1]||a[p+2]!==b[p+2]||a[p+3]!==b[p+3])diff++}return {kind,diff,visible,work:plantWork[kind]}},natureTestFrame:(time,w)=>{natureDraw(w,graphicsMode(),time,true);return natureStats},natureTestMask:()=>({w:W,h:H,p:mc.getImageData(0,0,W,H).data}),"+anchor);
  fs.writeFileSync('/tmp/nature-candidate.html',source);
  const out='/tmp/living-nature';fs.mkdirSync(out,{recursive:true});
  const rows=[];
@@ -123,13 +123,23 @@ const {execFileSync}=require('node:child_process');
      const after=c.getImageData(0,0,water.width,water.height).data;
      if(typeof WaterFX.maximumWeatherTest==='function'&&typeof WaterFX.plantWork==='function'){
       maxWeather=WaterFX.maximumWeatherTest();
-      if(maxWeather.counts.some((n,j)=>n!==maxWeather.expected[j]))throw Error('Maximum rain not increased by 40 percent from r134 '+JSON.stringify({i,maxWeather}));
+      if(maxWeather.counts.some((n,j)=>n!==maxWeather.expected[j]))throw Error('Maximum rain not increased by 50 percent from r137 '+JSON.stringify({i,maxWeather}));
       const a=maxWeather.audit;
       if(!a||a.outside!==0||a.core!==a.covered||a.edge!==a.edgeCovered||([4,9,10,12,17,18,19].includes(i)&&a.core<1200))throw Error('Maximum cloud mask coverage '+JSON.stringify({i,maxWeather}));
       const real=weatherState;
       try{
        weatherState=()=>({kind:'cloud',w:cloud,label:'Хмарно'});applyWeather();
-       if(Number($('weatherCloud').style.opacity)!==0)throw Error('Cloud tint affects non-sky scene '+i);
+       if(Number($('weatherCloud').style.opacity)!==0)throw Error('Cloud texture tint affects non-sky scene '+i);
+       const night=lightState(s.minutes).w.night,ambient=$('overcastAmbient'),values=[];
+       for(const q of [0,.25,.5,.75,1]){
+        weatherState=()=>({kind:'cloud',w:{...cloud,cloud:q},label:'Хмарно'});applyWeather();
+        const value=Number(ambient.style.opacity);
+        const expected=.43*q*q*(3-2*q)*(1-.68*night);
+        if(Math.abs(value-expected)>.00011)throw Error('Ambient shade mismatch '+JSON.stringify({i,q,value,expected}));
+        values.push(value);
+       }
+       if(values[0]!==0||values.some((v,j)=>j>0&&v<=values[j-1]))throw Error('Overcast shade must rise smoothly '+i);
+       if(getComputedStyle(ambient).pointerEvents!=='none'||parseFloat(getComputedStyle(ambient).transitionDuration)<2)throw Error('Ambient overlay transition or hit testing '+i);
       }finally{weatherState=real;applyWeather()}
 
       try{

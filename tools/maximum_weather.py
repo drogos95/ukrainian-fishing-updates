@@ -9,20 +9,33 @@ def patch(s):
         s=s.replace(a,b,1)
     # Keep the three proven rain planes and individual trajectories. Extra
     # particles are deterministic and unique; retain the first original set.
-    edit('length:p.count},(_,i)=>','length:p.count*6},(_,i)=>')
+    edit('length:p.count},(_,i)=>','length:p.count*9},(_,i)=>')
     edit('const id=i+j*131;return {x:','const id=i<p.count?i+j*131:i<p.count*3?1000+i+j*131:10000+i+j*1000;return {x:')
     edit('count=Math.max(1,Math.round(p.count*budget*rainLevel));',
          'count=Math.max(1,Math.round(p.count*budget*rainLevel*(1+weatherHeavy(rainLevel))));')
-    # At full strength, add 40% to the exact integer count of r134.
+    # At full strength, add 50% to the exact integer count of r137.
     # Keep the lower-intensity ramp and the original drop trajectories.
     edit('count=Math.max(1,Math.round(p.count*budget*rainLevel*(1+weatherHeavy(rainLevel))));',
-         'baseCount=Math.round(p.count*budget*rainLevel),heavyRain=weatherHeavy(rainLevel),oldFull=Math.round(2.6*baseCount),count=Math.max(1,baseCount+Math.round((Math.round(1.4*Math.round(oldFull*1.5))-baseCount)*heavyRain));')
+         'baseCount=Math.round(p.count*budget*rainLevel),heavyRain=weatherHeavy(rainLevel),oldFull=Math.round(2.6*baseCount),count=Math.max(1,baseCount+Math.round((Math.round(1.5*Math.round(1.4*Math.round(oldFull*1.5)))-baseCount)*heavyRain));')
     # Shared helper must live outside the WaterFX closure: applyWeather is
     # global, while rainDraw and natureDraw are inside that closure.
     edit('function applyWeather(){',r"""function weatherHeavy(level){
  const q=Math.max(0,Math.min(1,(level-.55)/.44));return q*q*(3-2*q);
 }
+function overcastShade(level,night){
+ const q=Math.max(0,Math.min(1,level||0));
+ const eased=q*q*(3-2*q);
+ return .43*eased*(1-.68*Math.max(0,Math.min(1,night||0)));
+}
 function applyWeather(){""")
+    # Neutral ambient lighting, separate from the sky texture and masks.
+    # Insert before the existing rain/fog and tackle/HUD layers.
+    edit('<div id="weatherCloud" aria-hidden="true"></div>',
+         '<div id="overcastAmbient" aria-hidden="true"></div><div id="weatherCloud" aria-hidden="true"></div>')
+    edit('#weatherCloud,#weatherFog,#weatherRain{',
+         '#overcastAmbient{position:absolute;inset:0;pointer-events:none;z-index:0;background:#343d46;opacity:0;transition:opacity 2.4s ease-in-out}#weatherCloud,#weatherFog,#weatherRain{')
+    edit("setChangedStyle($('weatherCloud'),'opacity',w.cloud*.66+w.rain*.90);",
+         "setChangedStyle($('overcastAmbient'),'opacity',overcastShade(w.cloud,night).toFixed(4));setChangedStyle($('weatherCloud'),'opacity',w.cloud*.66+w.rain*.90);")
     # Wider depth fog at high intensity, preserve existing low-intensity CSS.
     # r131 fog is visually approved; keep these exact expressions and styles.
     edit("setChangedStyle($('weatherFog'),'opacity',w.fog*(.84-night*.53));",
