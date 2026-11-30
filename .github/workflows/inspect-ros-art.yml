@@ -15,6 +15,9 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /game-0.41.7.html
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
       - run: |
           python3 -m pip install --only-binary=:all: Pillow==11.0.0
           python3 - <<'PY'
