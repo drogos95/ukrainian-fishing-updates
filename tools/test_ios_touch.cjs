@@ -107,13 +107,29 @@ const {pathToFileURL}=require('node:url');
        const el=$('moonlightScene'),day=getComputedStyle(el).visibility;
        s.minutes=120;applyLighting();
        const data=moonSceneData[loc],sky=el.querySelector('[data-moon-celestial]'),shore=el.querySelector('[data-moon-shore]');
-       report.push({loc,day,night:getComputedStyle(el).visibility,moon:!!el.querySelector('[data-moon-disk]'),expected:!!data.moon,glints:el.querySelectorAll('[data-moon-reflection] path').length,expectedGlints:data.reflection.length,shore:!!shore,shoreX:shore?[...shore.querySelectorAll('circle')].map(e=>+e.getAttribute('cx')):[],opacity:parseFloat(sky.style.opacity),pointer:getComputedStyle(el).pointerEvents});
+       report.push({loc,day,night:getComputedStyle(el).visibility,moon:!!el.querySelector('[data-moon-disk]'),expected:!!data.moon,glints:el.querySelectorAll('[data-moon-reflection] path').length,expectedGlints:data.reflection?.length||0,soft:!!el.querySelector('[data-moon-reflection] image'),expectedSoft:!!data.softReflection,shore:!!shore,shoreX:shore?[...shore.querySelectorAll('circle')].map(e=>+e.getAttribute('cx')):[],opacity:parseFloat(sky.style.opacity),pointer:getComputedStyle(el).pointerEvents});
       }
       s.loc=saved.loc;s.minutes=saved.minutes;s.permitClock=saved.clock;refreshScene();render();
       return {report,visibility:[moonlightVisibility(1,{cloud:0,rain:0,fog:0}),moonlightVisibility(1,{cloud:1,rain:0,fog:0}),moonlightVisibility(1,{cloud:0,rain:1,fog:0}),moonlightVisibility(0,{cloud:0,rain:0,fog:0})]};
      });
-     assert.equal(scene.report.length,20);assert.ok(scene.report.every(r=>r.day==='hidden'&&r.night==='visible'&&r.moon===r.expected&&r.glints===r.expectedGlints&&r.pointer==='none'&&r.opacity===1&&r.shore===(r.loc===0)));assert.ok(scene.report[0].shoreX.every(x=>x<600));
+     assert.equal(scene.report.length,20);assert.ok(scene.report.every(r=>r.day==='hidden'&&r.night==='visible'&&r.moon===r.expected&&r.glints===r.expectedGlints&&r.pointer==='none'&&r.opacity===1&&r.shore===(r.loc===0&&!candidateSource.includes('Soft moonlight v3'))&&r.soft===r.expectedSoft));assert.ok(scene.report[0].shoreX.every(x=>x<600));
      assert.equal(scene.visibility[0],1);assert.ok(scene.visibility[1]<.1);assert.equal(scene.visibility[2],0);assert.equal(scene.visibility[3],0);
+     if(candidateSource.includes('Soft moonlight v3')){
+      assert.ok(scene.report[0].soft&&scene.report[6].soft);assert.ok(scene.report.every(r=>!r.shore&&!r.glints));
+      const decoded=await page.evaluate(async()=>{const textures=moonSceneData.filter(d=>d.softReflection);await Promise.all(textures.map(async d=>{const im=new Image();im.src=d.softReflection.src;await im.decode();if(!im.naturalWidth||!im.naturalHeight)throw Error('Moon texture failed')}));return textures.length});
+      assert.ok(decoded>=10);
+      const badge=await page.evaluate(()=>{
+       if(modal)closePanel();travel(0);openWater(0);
+       const found=[];
+       for(const e of $('panel').querySelectorAll('*')){
+        if(e.childElementCount===0&&e.textContent.trim()==='Ви тут'){const c=getComputedStyle(e);found.push({shadow:c.textShadow,stroke:c.webkitTextStrokeWidth,weight:+c.fontWeight})}
+        for(const p of ['::before','::after']){const c=getComputedStyle(e,p);if(c.content.includes('Ви тут'))found.push({shadow:c.textShadow,stroke:c.webkitTextStrokeWidth,weight:+c.fontWeight})}
+       }
+       closePanel();return found;
+      });
+      assert.ok(badge.length>0,'Current location badge exists');assert.ok(badge.every(b=>b.shadow==='none'&&b.stroke==='0px'&&b.weight<=600),JSON.stringify(badge));
+      console.log('PASS',name,'soft photographic moon reflection, no artificial lamps and clean current-location badge',JSON.stringify({decoded,badge}));
+     }
      console.log('PASS',name,'moonlit photo overlays, weather, daytime and dark gazebo',JSON.stringify(scene));
     }
    }
