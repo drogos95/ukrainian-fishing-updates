@@ -54,6 +54,8 @@ function drawCalmRippleField(weather,parent){
     s=shoreline(s)
     from water_visual_revision import patch as visual_patch
     s=visual_patch(s)
+    from one_way_water import patch as direction_patch
+    s=direction_patch(s)
     assert all(source_value(s,k)[1]==v for k,v in before.items()),'Original visual assets or masks changed'
     print('CALM_WATER_ORIGINALS_UNCHANGED',before)
     return s

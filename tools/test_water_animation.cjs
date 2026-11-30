@@ -51,7 +51,7 @@ const {execFileSync}=require('node:child_process');
       if(a.grass&&b.grass&&a.grass.length===b.grass.length){
        for(let p=0;p<b.grass.length;p+=4)if(a.grass[p+3]>20&&b.grass[p+3]>20&&Math.abs(a.grass[p]-b.grass[p])+Math.abs(a.grass[p+1]-b.grass[p+1])+Math.abs(a.grass[p+2]-b.grass[p+2])>3)grassChanged++;
       }
-      if(b.debug.continuousFlow&&[0,2,3].includes(parentWater(i))){
+      if(b.debug.continuousFlow&&([0,2,3].includes(parentWater(i))||typeof WaterFX.oneWayRippleSample==='function')){
        for(const yy of [.4,.6,.8].map(q=>q*b.h))for(let tt=0;tt<12;tt+=.125){
         const xx=b.w*.5,delta=.025,p=parentWater(i);
         const f=WaterFX.flowSample(xx,yy,tt,p,1);
@@ -59,6 +59,9 @@ const {execFileSync}=require('node:child_process');
         const n=WaterFX.flowSample(xx,yy,tt+delta,p,1);
         if(!(f.speed>0&&Math.abs(g.dx-f.dx)<1e-6&&Math.abs(n.dx-f.dx)<=f.amp*2*Math.PI*f.speed/f.length*delta*1.25+1e-6))throw Error('Discontinuous or reversing wave '+i);
         flowChecks++;
+       }
+       if(typeof WaterFX.oneWayRippleSample==='function'&&[0,1].includes(parentWater(i))){
+        for(let j=0;j<2;j++)for(const tt of [0,1,60,3600,14400]){const a=WaterFX.oneWayRippleSample(tt,parentWater(i),j),b=WaterFX.oneWayRippleSample(tt+.025,parentWater(i),j);if(!(a.vx>0&&a.vy===0&&b.x>a.x&&Math.abs((b.x-a.x)-a.vx*.025)<1e-7&&b.y===a.y))throw Error('Reverse ripple layer '+i);flowChecks++;}
        }
       }else if(b.debug.directionalFlow&&[0,2,3].includes(parentWater(i))){
        for(const yy of [.4,.6,.8].map(q=>q*b.h))for(let tt=0;tt<8;tt+=.125){
@@ -80,7 +83,7 @@ const {execFileSync}=require('node:child_process');
      assert.equal(row.leafFailed,false);
      if(row.directionalFlow){
       assert.equal(row.grassFailed,false);
-      if([0,2,3].includes(row.parent))assert.ok(row.flowChecks>0,'No direction test '+row.name);
+      if([0,2,3].includes(row.parent)||source.includes('One-way water motion v1'))assert.ok(row.flowChecks>0,'No direction test '+row.name);
       if(row.grassBands>0)assert.ok(row.grassFrames>0,'Foreground animation stopped '+row.name);
      }
      if(row.naturalMotion){
@@ -122,7 +125,7 @@ const {execFileSync}=require('node:child_process');
   if(source.includes('continuousFlow:true')&&full){
    // Compare the actual rendered canvas over a series of frames spanning
    // several of the old finite translation cycles. Detect abrupt jumps.
-   for(const i of [0,2,3]){
+   for(const i of (source.includes('One-way water motion v1')?[0,1,2,3,4,18]:[0,2,3])){
     await page.evaluate(async i=>{s.graphics='auto';travel(i);s.minutes=1191;refreshScene();WaterFX.invalidate();await WaterFX.whenReady()},i);
     await page.waitForTimeout(300);
     const metrics=await page.evaluate(async()=>{
