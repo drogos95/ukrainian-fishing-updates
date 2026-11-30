@@ -1,0 +1,39 @@
+name: Laboratory release gate verification
+on:
+  push:
+    branches: [main]
+    paths: ['lab/candidate.html','lab/build_candidate.py','lab/test-candidate.cjs','tools/release_universal.py','tools/test_release_universal.py','.github/workflows/lab-gate.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /lab/
+            /tools/
+            /game-0.42.2.html
+            /update.json
+      - name: Verify release gate and invalid approvals
+        run: RUNNER_TEMP=/tmp python3 tools/test_release_universal.py
+      - name: Build preview fixture using current signed game
+        run: |
+          mkdir -p /tmp/beta-lab
+          python3 - <<'PY'
+          import hashlib,json
+          from pathlib import Path
+          p=Path('game-0.42.2.html')
+          Path('/tmp/beta-lab-report.json').write_text(json.dumps(dict(target='0.42.2',sha256=hashlib.sha256(p.read_bytes()).hexdigest(),lab_required=True)))
+          PY
+          python3 lab/build_candidate.py game-0.42.2.html /tmp/beta-lab-report.json /tmp/beta-lab/ukrainian-fishing-BETA.html
+      - name: Verify candidate laboratory
+        run: |
+          npm install --prefix /tmp/lab-test playwright
+          /tmp/lab-test/node_modules/.bin/playwright install --with-deps webkit
+          node lab/test-candidate.cjs /tmp/beta-lab/ukrainian-fishing-BETA.html /tmp/beta-lab-report.json

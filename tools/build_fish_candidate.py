@@ -32,7 +32,8 @@ assert tuple(map(int,target.split('.')))>tuple(map(int,base.split('.')))
 gameplay=f.name=='gameplay-'+target+'.json'
 assert gameplay or f.name=='fish-hd-'+target+'.json'
 if gameplay:
-    assert set(request)=={'base_version','version','feature'}
+    assert set(request) in ({'base_version','version','feature'},{'base_version','version','feature','lab_required'})
+    assert type(request.get('lab_required',False)) is bool
     assert request['feature'] in ('bulk_equipment_resale','compact_resale_ui','polish_performance','clean_menu_background','unified_menu_style','equipment_cleanup','water_animation_clarity','water_animation_visible','restore_natural_animation','directional_current_foreground','continuous_river_flow','keepnet_shop_optimization','hide_starter_shop_gear','selective_starter_recovery_back','ornament_glass_menus','polished_kit_requirements','kit_cards_v2','frame_pacing_audit','dig_without_time','starter_spinning_reel','tackle_scale_clearance','tackle_right_cleanup','full_revision','tackle_proportions','reel_visual_scale','starter_reel_ratio','compact_starter_rod','unified_rod_proportions','float_visual_audit','starter_line_physics','starter_line_visibility','natural_line_dynamics','guide_line_visibility','unified_line_render','ring_line_kinematics','ring_phase_alignment','ring_gravity_clearance','taut_guide_line','all_tackle_line_physics','runtime_revision_v2','feeder_flight_visuals','ios_touch_guard','clean_grid_tackle_touch','uniform_clear_glass','clear_update_dialog','menu_readability_audit','anchor_update_title','actual_title_anchor','reel_roller_contact','cross_platform_audit','mobile_feedback','reel_overlay_cleanup','reel_line_occlusion','shore_profile_contrast','clear_glass_otter','grouped_keepnet','maintenance_041','global_hints','night_trophy_sales','float_cast_range','hide_fatigue_hint','moonlit_night','soft_moonlight','blue_night_grade','ros_night_masks','seamless_night_masks','layered_rain','fine_rain_night_tackle','rain_wind_alignment')
 s=raw.decode()
 anchor='const embeddedPhotoPack='
@@ -280,7 +281,7 @@ if gameplay and request['feature']=='rain_wind_alignment':
     s=wind_patch(s)
 out=Path('/tmp/fish-candidate');out.mkdir()
 (out/'game.html').write_bytes(s.encode())
-(out/'report.json').write_text(json.dumps(dict(base=base,target=target,hd=hd,ids=sorted(int(k[1:]) for k in expected),package=f.name,sha256=hashlib.sha256(s.encode()).hexdigest()),indent=2))
+(out/'report.json').write_text(json.dumps(dict(base=base,target=target,hd=hd,ids=sorted(int(k[1:]) for k in expected),package=f.name,lab_required=request.get('lab_required',False),sha256=hashlib.sha256(s.encode()).hexdigest()),indent=2))
 for i,j in enumerate(re.findall(r'<script\b[^>]*>([\s\S]*?)</script\s*>',s,re.I)):
     p=Path('/tmp/fish-script-'+str(i)+'.js');p.write_text(j);subprocess.run(['node','--check',str(p)],check=True)
 from audit_candidate_assets import run as asset_audit

@@ -55,6 +55,27 @@ class ReleaseTest(unittest.TestCase):
                      patch.object(release, "public_key", return_value=public):
                     self.assertEqual(release.current_manifest(public), original)
                     self.assertEqual(release.candidate(req), (html, release.sha(html)))
+                    # Risk gate: identical HTML and source must receive explicit human approval.
+                    with ZipFile(archive, "w") as z:
+                        z.writestr("game.html", html)
+                        z.writestr("report.json", json.dumps(dict(base="1.2.3", target="1.2.4",
+                            sha256=release.sha(html), lab_required=True)))
+                    risky = dict(req, archive_sha256=release.sha(archive.read_bytes()))
+                    with self.assertRaises(SystemExit):
+                        release.candidate(risky)
+                    approval = dict(source_commit=req["source_commit"], html_sha256=release.sha(html), approved=True)
+                    for invalid in (dict(approval, approved=False), dict(approval, source_commit="b"*40),
+                                    dict(approval, html_sha256="0"*64)):
+                        with self.assertRaises(SystemExit):
+                            release.candidate(dict(risky, lab_approval=invalid))
+                    self.assertEqual(release.candidate(dict(risky, lab_approval=approval)), (html, release.sha(html)))
+                    # Restore ordinary release archive for the signing checks below.
+                    with ZipFile(archive, "w") as z:
+                        z.writestr("game.html", html)
+                        z.writestr("report.json", json.dumps(dict(base="1.2.3", target="1.2.4", sha256=release.sha(html))))
+                    req["archive_sha256"] = release.sha(archive.read_bytes())
+                    request.write_text(json.dumps(req))
+                    (work / "request.json").write_bytes(request.read_bytes())
                     with self.assertRaises(SystemExit):
                         release.candidate(dict(req, archive_sha256="0"*64))
                     with self.assertRaises(SystemExit):

@@ -6,10 +6,6 @@ on:
     paths:
       - 'fish-hd-*.json'
       - 'gameplay-*.json'
-      - 'tools/*.py'
-      - 'tools/*.cjs'
-      - 'tools/*.js'
-      - '.github/workflows/test-fish-candidate.yml'
 permissions:
   contents: read
 jobs:
@@ -131,3 +127,32 @@ jobs:
           name: keepnet-performance-${{ matrix.suite }}
           path: /tmp/keepnet-performance/
           if-no-files-found: ignore
+  lab-preview:
+    needs: [build, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /lab/
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-fish-test-candidate
+          path: /tmp/fish-candidate/
+      - name: Build exact offline beta laboratory
+        run: |
+          mkdir -p /tmp/beta-lab
+          python3 lab/build_candidate.py /tmp/fish-candidate/game.html /tmp/fish-candidate/report.json /tmp/beta-lab/ukrainian-fishing-BETA.html
+      - name: Verify laboratory in Chromium and WebKit
+        run: |
+          npm install --prefix /tmp/lab-test playwright
+          /tmp/lab-test/node_modules/.bin/playwright install --with-deps webkit
+          node lab/test-candidate.cjs /tmp/beta-lab/ukrainian-fishing-BETA.html /tmp/fish-candidate/report.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: beta-laboratory
+          path: /tmp/beta-lab/
+          if-no-files-found: error

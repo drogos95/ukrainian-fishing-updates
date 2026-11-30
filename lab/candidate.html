@@ -1,0 +1,17 @@
+<!doctype html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Українська риболовля · BETA-лабораторія</title><style>html,body{margin:0;width:100%;height:100%;background:#172920;color:#edf5e9;font:16px system-ui}iframe{width:100%;height:100%;border:0}main{position:fixed;inset:0;padding:28px;background:#172920;z-index:2}small{display:block;color:#cfdbcd}</style></head><body><main id="status"><h2>BETA-лабораторія</h2><p id="message">Перевіряємо контрольну суму кандидата…</p><small>Тестова збірка, не офіційний реліз. Основне збереження недоступне.</small></main><iframe id="game" sandbox="allow-scripts" title="BETA-лабораторія"></iframe><script>
+const embeddedGame=null;const embeddedReport=null;const embeddedLab=null;
+(async()=>{
+ const frame=document.getElementById('game'),m=document.getElementById('message');
+ const bytes=new TextEncoder().encode(embeddedGame);
+ const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
+ if(hash!==embeddedReport.sha256)throw Error('Контрольна сума кандидата не збігається');
+ const nonce=Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+ window.addEventListener('message',e=>{
+  if(e.source!==frame.contentWindow||e.data?.nonce!==nonce)return;
+  if(e.data.type==='fishing-lab-ready')document.getElementById('status').hidden=true;
+  if(e.data.type==='fishing-lab-error')m.textContent=e.data.message;
+ });
+ const pre='<script>window.__fishingLabVersion='+JSON.stringify('BETA '+embeddedReport.target)+';window.__fishingLabNonce='+JSON.stringify(nonce)+';window.__fishingLabCandidate=true;\n'+embeddedLab.replace(/<\/script/gi,'<\\/script')+'</'+'script>';
+ frame.srcdoc=embeddedGame.replace(/<head(?:\s[^>]*)?>/i,x=>x+pre);
+})().catch(e=>document.getElementById('message').textContent=e.message);
+</script></body></html>

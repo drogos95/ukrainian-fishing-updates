@@ -65,8 +65,11 @@ def current_manifest(key):
 def request_data():
     raw = REQUEST.read_bytes()
     req = json.loads(raw)
-    require(set(req) == {"base", "target", "run_id", "artifact_id", "source_commit",
-                         "archive_sha256", "notes"}, "Unexpected request fields.")
+    fields = {"base", "target", "run_id", "artifact_id", "source_commit", "archive_sha256", "notes"}
+    require(set(req) in (fields, fields | {"lab_approval"}), "Unexpected request fields.")
+    if "lab_approval" in req:
+        require(isinstance(req["lab_approval"], dict) and set(req["lab_approval"]) ==
+                {"source_commit", "html_sha256", "approved"}, "Invalid lab approval fields.")
     require(version(req["target"]) > version(req["base"]), "Version must increase.")
     require(all(type(req[x]) is int and req[x] > 0 for x in ("run_id", "artifact_id")),
             "Invalid Actions identifiers.")
@@ -115,6 +118,13 @@ def candidate(req):
     digest = sha(html)
     require(report["base"] == req["base"] and report["target"] == req["target"]
             and report["sha256"] == digest, "Candidate does not match test report.")
+    require(type(report.get("lab_required", False)) is bool, "Invalid lab requirement.")
+    if report.get("lab_required", False) or "lab_approval" in req:
+        approval = req.get("lab_approval")
+        require(isinstance(approval, dict) and approval.get("approved") is True
+                and approval.get("source_commit") == req["source_commit"]
+                and approval.get("html_sha256") == digest,
+                "Risky candidate requires explicit laboratory approval of this exact build.")
     return html, digest
 
 
