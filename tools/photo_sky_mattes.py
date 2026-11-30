@@ -1,6 +1,7 @@
 """Bake photo-specific sky mattes once at build time; do not infer sky at runtime."""
 import base64,io,json
 from PIL import Image,ImageDraw
+from statistics import median
 from ros_night_masks import source_value
 
 CAP=[
@@ -10,12 +11,12 @@ CAP=[
 [.12,.12,.12,.115,.122,.135,.143,.154,.166,.175,.175],
 [.296,.31,.32,.329,.332,.332,.332,.332,.332,.332,.332],
 [.235]*11,[.19]*11,[.20]*11,[.365]*11,[.262]*11,[.258]*11,
-[.37,.38,.38,.38,.38,.37,.355,.34,.32,.30,.29],
+[.391,.391,.391,.39,.385,.38,.375,.37,.36,.355,.35],
 [.355,.37,.385,.397,.397,.397,.391,.382,.374,.37,.365],
 [.30]*11,[.052,.08,.105,.125,.15,.167,.175,.185,.18,.15,.125],
 [.22,.22,.22,.22,.20,.18,.165,.155,.15,.145,.145],[0]*11,
-[.329,.334,.344,.344,.344,.344,.344,.344,.344,.344,.344],
-[.145,.185,.22,.25,.268,.275,.275,.275,.275,.275,.275],[.335]*11]
+[.329,.337,.347,.347,.347,.347,.347,.347,.347,.347,.347],
+[.145,.185,.22,.25,.268,.275,.275,.275,.275,.275,.275],[.337]*11]
 OPEN={9,19}
 EXCLUDE={0:[[(.292,.12),(.30,.12),(.30,.137),(.322,.147),(.322,.175),(.27,.175),(.27,.147),(.292,.137)],[(.333,.15),(.342,.15),(.35,.166),(.35,.182),(.32,.182),(.32,.166)],[(.586,.115),(.595,.115),(.595,.13),(.609,.14),(.608,.17),(.574,.17),(.575,.14),(.586,.13)]],17:[[(.216,.291),(.229,.291),(.229,.35),(.212,.35)]]}
 # Independently reviewed foreground/land/water probes on each source image.
@@ -25,15 +26,51 @@ SKY=[(.1,.05),(.8,.1),(.85,.1),(.85,.05),(.5,.1),(.63,.12),(.52,.035),None,(.8,.
 def sky_mask(im,i):
     im=im.convert('RGB').resize((360,640),Image.Resampling.LANCZOS)
     w,h=im.size;out=Image.new('L',(w,h));src=im.load();dst=out.load();profile=CAP[i]
+    # For the unobstructed open-sea photograph, find the actual horizontal
+    # colour discontinuity near the reviewed horizon, rather than clipping
+    # the sky a few rows too early. A robust median suppresses wave outliers.
+    sea_horizon=None
+    if i==19:
+        expected=round(profile[5]*h)
+        def edge_score(y):
+            return median(sum(abs(src[x,y-2][c]-src[x,y+2][c]) for c in range(3))
+                          for x in range(12,w-12,5))
+        sea_horizon=max(range(expected-9,expected+10),key=lambda y:edge_score(y)-.4*abs(y-expected))
     for x in range(w):
         u=(x+.5)/w;xx=u*10;j=min(9,int(xx));q=xx-j
         limit=(profile[j]*(1-q)+profile[j+1]*q)*h
+        if sea_horizon is not None:limit=sea_horizon
         for y in range(min(h,int(limit))):
             r,g,b=src[x,y];mn=min(r,g,b);mx=max(r,g,b)
             blue=b>=r+13 and b>=g+5 and b>=(125 if i in (3,14,15) else 95) and g>=65
             white=mn>=(165 if i in (3,14,15) else 145) and mx-mn<=58 and g<=max(r,b)+2 and b>=g-5
             warm=i==0 and r>=165 and g>=130 and b>=105 and r>=g and r-g<=65 and g-b<=55
             if i in OPEN or blue or white or warm:dst[x,y]=255
+    # Extend only sky-coloured pixels touching the existing matte near the
+    # reviewed contour. This closes thin blue strips without unrestricted
+    # dilation over trees, cliffs, buildings or the sea.
+    if i not in OPEN and i!=16:
+        for x in range(w):
+            u=(x+.5)/w;xx=u*10;j=min(9,int(xx));q=xx-j
+            cap=int((profile[j]*(1-q)+profile[j+1]*q)*h)
+            last=next((y for y in range(min(h-1,cap-1),max(-1,cap-13),-1) if dst[x,y]),None)
+            if last is None:continue
+            ref=src[x,max(0,last-3)]
+            for y in range(last+1,min(h,cap+7)):
+                r,g,b=src[x,y]
+                sky_colour=(b>=r+7 and b>=g+2 and b>=110 and g>=75) or (min(r,g,b)>=155 and max(r,g,b)-min(r,g,b)<=48 and b>=g-3)
+                if not sky_colour or max(abs(c-v) for c,v in zip((r,g,b),ref))>23:break
+                # On the marine photographs reject the darker, saturated sea.
+                if i in (17,18) and (r<95 or b-r>100):break
+                dst[x,y]=255
+    # Heal isolated one-pixel pale-blue holes, not dark leaf silhouettes.
+    old=out.copy().load()
+    for y in range(1,min(h-1,int(max(profile)*h)+8)):
+        for x in range(1,w-1):
+            if old[x,y]:continue
+            r,g,b=src[x,y]
+            if b>=r+7 and b>=g+2 and g>=95 and sum(bool(old[x+dx,y+dy]) for dx,dy in ((-1,-1),(0,-1),(1,-1),(-1,0),(1,0),(-1,1),(0,1),(1,1)))>=7:
+                dst[x,y]=255
     d=ImageDraw.Draw(out)
     for poly in EXCLUDE.get(i,[]):d.polygon([(round(x*w),round(y*h)) for x,y in poly],fill=0)
     def probe(pt):return out.getpixel((int(pt[0]*w),int(pt[1]*h)))

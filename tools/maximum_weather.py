@@ -9,14 +9,14 @@ def patch(s):
         s=s.replace(a,b,1)
     # Keep the three proven rain planes and individual trajectories. Extra
     # particles are deterministic and unique; retain the first original set.
-    edit('length:p.count},(_,i)=>','length:p.count*5},(_,i)=>')
+    edit('length:p.count},(_,i)=>','length:p.count*6},(_,i)=>')
     edit('const id=i+j*131;return {x:','const id=i<p.count?i+j*131:i<p.count*3?1000+i+j*131:10000+i+j*1000;return {x:')
     edit('count=Math.max(1,Math.round(p.count*budget*rainLevel));',
          'count=Math.max(1,Math.round(p.count*budget*rainLevel*(1+weatherHeavy(rainLevel))));')
-    # At full strength, add 50% to the integer count of r132.
+    # At full strength, add 40% to the exact integer count of r134.
     # Keep the lower-intensity ramp and the original drop trajectories.
     edit('count=Math.max(1,Math.round(p.count*budget*rainLevel*(1+weatherHeavy(rainLevel))));',
-         'baseCount=Math.round(p.count*budget*rainLevel),heavyRain=weatherHeavy(rainLevel),oldFull=Math.round(2.6*baseCount),count=Math.max(1,baseCount+Math.round((Math.round(oldFull*1.5)-baseCount)*heavyRain));')
+         'baseCount=Math.round(p.count*budget*rainLevel),heavyRain=weatherHeavy(rainLevel),oldFull=Math.round(2.6*baseCount),count=Math.max(1,baseCount+Math.round((Math.round(1.4*Math.round(oldFull*1.5))-baseCount)*heavyRain));')
     # Shared helper must live outside the WaterFX closure: applyWeather is
     # global, while rainDraw and natureDraw are inside that closure.
     edit('function applyWeather(){',r"""function weatherHeavy(level){
@@ -92,6 +92,34 @@ function natureLayout(){""")
    over.addColorStop(0,'rgba('+Math.round(128-dark*89)+','+Math.round(143-dark*95)+','+Math.round(157-dark*99)+','+heavy+')');
    over.addColorStop(1,'rgba('+Math.round(185-dark*134)+','+Math.round(194-dark*135)+','+Math.round(201-dark*134)+','+heavy+')');
    nc.fillStyle=over;nc.fillRect(0,0,a,b);
+   // A cached seamless multi-scale cloud field adds real tonal structure
+   // without an extra per-pixel operation on every animation frame.
+   if(!natureDraw.overcastTexture){
+    const tex=document.createElement('canvas');tex.width=256;tex.height=128;
+    const tc=tex.getContext('2d'),im=tc.createImageData(256,128);
+    const smooth=q=>q*q*(3-2*q);
+    const hash=(x,y,n)=>weatherHash(x*173+y*397+n*791+61);
+    const noise=(u,v,n)=>{
+     const xx=u*n,yy=v*n*.62,ix=Math.floor(xx),iy=Math.floor(yy),fx=smooth(xx-ix),fy=smooth(yy-iy);
+     const l=(hash(ix%n,iy,n)*(1-fx)+hash((ix+1)%n,iy,n)*fx);
+     const r=(hash(ix%n,iy+1,n)*(1-fx)+hash((ix+1)%n,iy+1,n)*fx);
+     return l*(1-fy)+r*fy;
+    };
+    for(let y=0;y<128;y++)for(let x=0;x<256;x++){
+     const u=x/256,v=y/128;
+     const f=.50*noise(u,v,4)+.28*noise(u,v,9)+.15*noise(u,v,19)+.07*noise(u,v,37);
+     const q=Math.max(-1,Math.min(1,(f-.50)*3.7)),p=(y*256+x)*4;
+     const c=q<0?40:247;
+     im.data[p]=c;im.data[p+1]=c+(q<0?10:0);im.data[p+2]=c+(q<0?20:0);
+     im.data[p+3]=Math.round(Math.min(145,Math.abs(q)*145));
+    }
+    tc.putImageData(im,0,0);natureDraw.overcastTexture=tex;
+   }
+   const tw=a*1.85,th=b*.56,shift=((time*a*.004*(natureReduced?.25:1))%tw+tw)%tw;
+   nc.save();nc.globalAlpha=heavy*(1-dark*.50);
+   nc.drawImage(natureDraw.overcastTexture,shift-tw,0,tw,th);
+   nc.drawImage(natureDraw.overcastTexture,shift,0,tw,th);
+   nc.restore();
   }
   const span=a*1.8,drift=time*a*.008*(natureReduced?.25:1);""")
     edit('for(let i=0;i<5;i++){\n   const x=((weatherHash(i*97', 'for(let i=0;i<5+Math.round(heavy*4);i++){\n   const x=((weatherHash(i*97')
