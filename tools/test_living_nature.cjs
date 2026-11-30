@@ -153,6 +153,22 @@ const {execFileSync}=require('node:child_process');
         values.push(value);
        }
        if(values[0]!==0||values.some((v,j)=>j>0&&v<=values[j-1]))throw Error('Overcast shade must rise smoothly '+i);
+       if(WaterFX.rainLandscapeAudit){
+        const grade=$('rainLandscapeGrade'),audit=WaterFX.rainLandscapeAudit(),levels=[];
+        if(audit.skyLeak||audit.mismatch||audit.land<100)throw Error('Rain landscape grade mask '+JSON.stringify({i,audit}));
+        if(!(grade.compareDocumentPosition($('natureFx'))&Node.DOCUMENT_POSITION_FOLLOWING))throw Error('Rain landscape layer covers clouds '+i);
+        for(const q of [0,.25,.5,.75,1]){
+         weatherState=()=>({kind:'rain',w:{...rain,rain:q},label:'Дощ'});applyWeather();
+         const value=Number(grade.style.opacity),expected=.48*q*q*(3-2*q)*(1-.72*night);
+         if(Math.abs(value-expected)>.00011)throw Error('Rain landscape shade '+JSON.stringify({i,q,value,expected}));
+         levels.push(value);
+        }
+        if(levels[0]!==0||levels.some((v,j)=>j>0&&v<=levels[j-1]))throw Error('Rain landscape shade not monotonic '+i);
+        const gc=getComputedStyle(grade),gd=gc.transitionDuration.split(',')[0].trim(),gs=parseFloat(gd)*(gd.endsWith('ms')?.001:1);
+        if(gc.pointerEvents!=='none'||!Number.isFinite(gs)||gs<2||!gc.transitionProperty.includes('opacity'))throw Error('Rain landscape transition '+JSON.stringify({i,gd,pointer:gc.pointerEvents}));
+        weatherState=()=>({kind:'cloud',w:cloud,label:'Хмарно'});applyWeather();
+        if(Number(grade.style.opacity)!==0)throw Error('Rain landscape shade in dry cloudy weather '+i);
+       }
        const css=getComputedStyle(ambient),duration=css.transitionDuration.split(',')[0].trim(),seconds=parseFloat(duration)*(duration.endsWith('ms')?.001:1);
        if(css.pointerEvents!=='none'||!Number.isFinite(seconds)||seconds<2||!css.transitionProperty.includes('opacity'))throw Error('Ambient overlay transition or hit testing '+JSON.stringify({i,duration,seconds,pointer:css.pointerEvents,property:css.transitionProperty,booting:document.documentElement.classList.contains('booting'),menu:$('app').classList.contains('menuOpen')}));
       }finally{weatherState=real;applyWeather()}
