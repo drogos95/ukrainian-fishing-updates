@@ -10,7 +10,7 @@ const {execFileSync}=require('node:child_process');
  assert.equal(crypto.createHash('sha256').update(raw).digest('hex'),meta.sha256);
  const source=raw.toString('utf8'),anchor='leafSnapshot:';
  assert.equal(source.split(anchor).length,2,'WaterFX debug export anchor changed');
- const html=source.replace(anchor,"auditWaterMask:()=>({w:W,h:H,p:mc.getImageData(0,0,W,H).data}),"+anchor);
+ const html=source.replace(anchor,"auditShallowVersion:"+(source.includes("Odessa shallow shoreline v1")?1:0)+",auditWaterMask:()=>({w:W,h:H,p:mc.getImageData(0,0,W,H).data}),"+anchor);
  const output='/tmp/water-audit-report';fs.mkdirSync(output,{recursive:true});
  fs.writeFileSync('/tmp/water-audit-game.html',html);
  const viewport=process.env.AUDIT_VIEWPORT==='small'?{width:360,height:640}:{width:393,height:852};
@@ -37,6 +37,11 @@ const {execFileSync}=require('node:child_process');
      for(let k=0;k<3;k++){await sleep(330);frames.push(capture())}
     }
     if(mask.w!==w||mask.h!==h||frames.some(f=>f.w!==w||f.h!==h))throw Error('Unstable canvas '+i);
+    if(i===18&&typeof WaterFX.auditWaterMask==='function'){
+     const probes=[[.70,.34,true],[.50,.52,true],[.29,.55,true],[.30,.72,true],[.78,.92,true],[.43,.80,false],[.10,.66,false],[.15,.43,false],[.70,.20,false]];
+     const isNew=WaterFX.auditShallowVersion===1;
+     if(isNew)for(const [x,y,wet] of probes){const [sx,sy]=photoToScreen([x,y]);if(sx<.02||sx>.98||sy<.02||sy>.98)continue;const alpha=mask.p[(Math.floor(sy*h)*w+Math.floor(sx*w))*4+3];if(wet?alpha<200:alpha>0)throw Error('Shallow shoreline probe '+JSON.stringify({x,y,wet,alpha}));}
+    }
     const nx=12,ny=16,tiles=Array.from({length:nx*ny},()=>({wet:0,rendered:0,moved:0,delta:0}));
     let wet=0,rendered=0,moved=0,delta=0;
     const overlay=document.createElement('canvas');overlay.width=w;overlay.height=h;const oc=overlay.getContext('2d'),im=oc.createImageData(w,h);
