@@ -7,6 +7,23 @@ async function verifyRain(page,locations,label,out){
   return {loc:s.loc,minutes:s.minutes,clock:s.permitClock,graphics:s.graphics};
  });
  try{
+  const windAudit=await page.evaluate(()=>{
+   if(typeof WaterFX.rainWindSample!=='function')return null;
+   const rows=[];
+   for(let loc=0;loc<20;loc++)for(const time of [0,1,15,60,180,600,1800,3600,14400]){
+    const dt=.001,a=WaterFX.rainWindSample(time,loc),b=WaterFX.rainWindSample(time+dt,loc);
+    rows.push({loc,time,slope:a.slope,actual:(b.drift-a.drift)/dt,angle:a.angle});
+   }
+   return rows;
+  });
+  if(windAudit){
+   assert.equal(windAudit.length,180);
+   for(const v of windAudit){
+    assert.ok(v.slope>=.03&&v.slope<=.083&&Math.abs(v.actual-v.slope)<.00002,JSON.stringify(v));
+    assert.ok(Math.abs(Math.tan(-v.angle)-v.actual)<.00002,JSON.stringify(v));
+   }
+   console.log('PASS',label,'bounded wind and velocity-aligned rain over four simulated hours',windAudit.length);
+  }
   for(const loc of locations){
    const row=await page.evaluate(async loc=>{
     if(modal)closePanel();s.loc=loc;s.minutes=120;s.graphics='auto';
@@ -21,10 +38,11 @@ async function verifyRain(page,locations,label,out){
      if(Math.abs(a.pixels[p]-b.pixels[p])>5)changed++;
     }
     for(const [x,y,rx,ry] of d.rings)for(const [dx,dy] of [[0,0],[-1,0],[1,0],[0,-1],[0,1]])if(!waterAt(x+dx*rx,y+dy*ry))wet=false;
-    return {loc,level:d.level,counts:d.counts,rings:d.rings.length,wet,visible,changed,profile:WaterFX.debug().rainProfile};
+    return {loc,level:d.level,counts:d.counts,rings:d.rings.length,wet,visible,changed,profile:WaterFX.debug().rainProfile,windSlope:d.windSlope,dropAngle:d.dropAngle};
    },loc);
    assert.ok(row.level>.75&&row.counts.every(n=>n>0)&&row.visible>40&&row.changed>20&&row.wet,JSON.stringify(row));
    if(row.profile)assert.deepEqual(row.profile,[{length:8,width:.70},{length:14,width:1.05},{length:23,width:1.50}]);
+   if(windAudit)assert.ok(row.windSlope>=.03&&row.windSlope<=.083&&Math.abs(Math.tan(-row.dropAngle)-row.windSlope)<.00001,JSON.stringify(row));
    rows.push(row);
   }
   assert.ok(rows.some(r=>r.rings>0),'No water impacts rendered');
