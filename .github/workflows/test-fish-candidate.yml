@@ -2,13 +2,14 @@ name: Test fish update candidate
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, ros-night-0418]
     paths:
       - 'fish-hd-*.json'
       - 'gameplay-*.json'
       - 'tools/*.py'
       - 'tools/*.cjs'
       - 'tools/*.js'
+      - 'tools/ros-city-night.webp'
       - '.github/workflows/test-fish-candidate.yml'
 permissions:
   contents: read

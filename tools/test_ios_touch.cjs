@@ -92,12 +92,29 @@ const {pathToFileURL}=require('node:url');
      const old={loc:s.loc,minutes:s.minutes},rows=[];
      for(let loc=0;loc<locs.length;loc++){
       s.loc=loc;s.minutes=720;refreshScene();const day=$('landscapeLight').style.filter,dayWeight=$('app').style.getPropertyValue('--night-atmosphere');
-      s.minutes=120;applyLighting();rows.push({loc,day,dayWeight,night:$('landscapeLight').style.filter,nightWeight:$('app').style.getPropertyValue('--night-atmosphere'),custom:lightingCustom});
+      s.minutes=120;applyLighting();rows.push({loc,day,dayWeight,night:$('landscapeLight').style.filter,nightWeight:$('app').style.getPropertyValue('--night-atmosphere'),custom:lightingCustom,authored:typeof rosNightArtActive==='function'&&rosNightArtActive()});
      }
      s.loc=old.loc;s.minutes=old.minutes;refreshScene();render();return rows;
     });
-    assert.equal(light.length,20);assert.ok(light.every(x=>x.dayWeight==='0.0000'&&x.nightWeight==='1.0000'&&(candidateSource.includes('Blue night grade v4')?x.night.includes('nightColorGrade'):x.night.includes(candidateSource.includes('Moonlit night v2')?'hue-rotate(168deg)':'hue-rotate(170deg)'))&&x.day!==x.night));
+    assert.equal(light.length,20);assert.ok(light.every(x=>x.dayWeight==='0.0000'&&x.nightWeight==='1.0000'&&(x.authored?x.night==='none':((candidateSource.includes('Blue night grade v4')?x.night.includes('nightColorGrade'):x.night.includes(candidateSource.includes('Moonlit night v2')?'hue-rotate(168deg)':'hue-rotate(170deg)'))&&x.day!==x.night))));
     console.log('PASS',name,'night grading across 20 locations and daytime restoration');
+    if(candidateSource.includes('Ros authored night v1')){
+     const art=await page.evaluate(async()=>{
+      const old={loc:s.loc,minutes:s.minutes,clock:s.permitClock,weather:weatherState},grid=()=>Array.from({length:20},(_,i)=>Array.from({length:20},(_,j)=>waterAt((i+.5)/20,(j+.5)/20))).flat();
+      try{
+       s.loc=0;s.minutes=720;s.permitClock=0;refreshScene();const dayGrid=grid(),daySrc=$('lightDay')._sceneImage;
+       const set=(kind)=>{weatherState=()=>({kind,w:{clear:kind==='clear'?1:0,cloud:kind==='cloud'?1:0,rain:kind==='rain'?1:0,fog:0},label:kind});s.minutes=120;applyLighting();applyWeather()};
+       set('clear');const clear={active:rosNightArtActive(),src:$('lightNight')._sceneImage===rosCityNightArt,filter:$('landscapeLight').style.filter,overlay:$('moonlightScene').style.visibility,daySrcUnchanged:$('lightDay')._sceneImage===daySrc,mask:JSON.stringify(grid())===JSON.stringify(dayGrid)};
+       const im=new Image();im.src=rosCityNightArt;await im.decode();
+       set('rain');const rain={active:rosNightArtActive(),fallback:$('lightNight')._sceneImage===lightFrames[0].night,mask:JSON.stringify(grid())===JSON.stringify(dayGrid)};
+       set('cloud');const cloud={active:rosNightArtActive(),fallback:$('lightNight')._sceneImage===lightFrames[0].night};
+       s.minutes=720;applyLighting();const day={active:rosNightArtActive(),src:$('lightDay')._sceneImage===daySrc,mask:JSON.stringify(grid())===JSON.stringify(dayGrid)};
+       return {clear,rain,cloud,day,size:[im.naturalWidth,im.naturalHeight]};
+      }finally{weatherState=old.weather;s.loc=old.loc;s.minutes=old.minutes;s.permitClock=old.clock;refreshScene();render()}
+     });
+     assert.deepEqual(art,{clear:{active:true,src:true,filter:'none',overlay:'hidden',daySrcUnchanged:true,mask:true},rain:{active:false,fallback:true,mask:true},cloud:{active:false,fallback:true},day:{active:false,src:true,mask:true},size:[720,1280]});
+     console.log('PASS',name,'authored clear night photo, duplicate effects suppressed and unchanged water geometry',JSON.stringify(art));
+    }
     if(candidateSource.includes('Blue night grade v4')){
      const fs=require('node:fs');
      fs.mkdirSync('/tmp/night-visual',{recursive:true});
@@ -149,12 +166,12 @@ const {pathToFileURL}=require('node:url');
        const el=$('moonlightScene'),day=getComputedStyle(el).visibility;
        s.minutes=120;applyLighting();
        const data=moonSceneData[loc],sky=el.querySelector('[data-moon-celestial]'),shore=el.querySelector('[data-moon-shore]');
-       report.push({loc,day,night:getComputedStyle(el).visibility,moon:!!el.querySelector('[data-moon-disk]'),expected:!!data.moon,glints:el.querySelectorAll('[data-moon-reflection] path').length,expectedGlints:data.reflection?.length||0,soft:!!el.querySelector('[data-moon-reflection] image'),expectedSoft:!!data.softReflection,shore:!!shore,shoreX:shore?[...shore.querySelectorAll('circle')].map(e=>+e.getAttribute('cx')):[],opacity:parseFloat(sky.style.opacity),pointer:getComputedStyle(el).pointerEvents});
+       report.push({loc,day,authored:typeof rosNightArtActive==='function'&&rosNightArtActive(),night:getComputedStyle(el).visibility,moon:!!el.querySelector('[data-moon-disk]'),expected:!!data.moon,glints:el.querySelectorAll('[data-moon-reflection] path').length,expectedGlints:data.reflection?.length||0,soft:!!el.querySelector('[data-moon-reflection] image'),expectedSoft:!!data.softReflection,shore:!!shore,shoreX:shore?[...shore.querySelectorAll('circle')].map(e=>+e.getAttribute('cx')):[],opacity:parseFloat(sky.style.opacity),pointer:getComputedStyle(el).pointerEvents});
       }
       s.loc=saved.loc;s.minutes=saved.minutes;s.permitClock=saved.clock;refreshScene();render();
       return {report,visibility:[moonlightVisibility(1,{cloud:0,rain:0,fog:0}),moonlightVisibility(1,{cloud:1,rain:0,fog:0}),moonlightVisibility(1,{cloud:0,rain:1,fog:0}),moonlightVisibility(0,{cloud:0,rain:0,fog:0})]};
      });
-     assert.equal(scene.report.length,20);assert.ok(scene.report.every(r=>r.day==='hidden'&&r.night==='visible'&&r.moon===r.expected&&r.glints===r.expectedGlints&&r.pointer==='none'&&r.opacity===1&&r.shore===(r.loc===0&&!candidateSource.includes('Soft moonlight v3'))&&r.soft===r.expectedSoft));assert.ok(scene.report[0].shoreX.every(x=>x<600));
+     assert.equal(scene.report.length,20);assert.ok(scene.report.every(r=>r.day==='hidden'&&r.night===(r.authored?'hidden':'visible')&&r.moon===r.expected&&r.glints===r.expectedGlints&&r.pointer==='none'&&r.opacity===1&&r.shore===(r.loc===0&&!candidateSource.includes('Soft moonlight v3'))&&r.soft===r.expectedSoft));assert.ok(scene.report[0].shoreX.every(x=>x<600));
      assert.equal(scene.visibility[0],1);assert.ok(scene.visibility[1]<.1);assert.equal(scene.visibility[2],0);assert.equal(scene.visibility[3],0);
      if(candidateSource.includes('Soft moonlight v3')){
       assert.ok(scene.report[0].soft&&scene.report[6].soft);assert.ok(scene.report.every(r=>!r.shore&&!r.glints));
