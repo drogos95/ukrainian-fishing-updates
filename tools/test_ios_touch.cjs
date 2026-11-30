@@ -331,6 +331,35 @@ const {pathToFileURL}=require('node:url');
     }
    }
    if(candidateSource.includes('Layered rain v1'))await require('./test_layered_rain.cjs').verifyRain(page,[0,2,19],name,'/tmp/night-visual');
+   if(candidateSource.includes('Fine rain and night tackle v1')){
+    const audit=await page.evaluate(()=>{
+     const saved={loc:s.loc,minutes:s.minutes},rows=[];
+     const ids=['rod','tackle3dCanvas','tackleGuidePath','tackleUnifiedPath','tackleRearSpan','thread','floatRig'];
+     try{
+      if(modal)closePanel();s.loc=0;refreshScene();
+      for(const minutes of [720,120]){
+       s.minutes=minutes;applyLighting();
+       const styles=Object.fromEntries(ids.map(id=>{const c=getComputedStyle($(id));return [id,{filter:c.filter,opacity:c.opacity,strokeWidth:c.strokeWidth,visibility:c.visibility}]}));
+       rows.push({minutes,styles,profile:WaterFX.debug().rainProfile});
+      }
+     }finally{s.loc=saved.loc;s.minutes=saved.minutes;refreshScene();render()}
+     return rows;
+    });
+    const [day,night]=audit.map(x=>x.styles);
+    const brightness=x=>Number(/brightness\(([^)]+)\)/.exec(x.filter)?.[1]);
+    for(const id of ['rod','tackle3dCanvas']){
+     assert.ok(Math.abs(brightness(day[id])-1)<.001,JSON.stringify(day[id]));
+     assert.ok(Math.abs(brightness(night[id])-.49)<.001,JSON.stringify(night[id]));
+    }
+    for(const id of ['tackleGuidePath','tackleUnifiedPath','tackleRearSpan','thread']){
+     assert.ok(Math.abs(brightness(day[id])-1)<.001,JSON.stringify(day[id]));
+     assert.ok(Math.abs(brightness(night[id])-.85)<.001,JSON.stringify(night[id]));
+     assert.equal(day[id].opacity,night[id].opacity);assert.equal(day[id].strokeWidth,night[id].strokeWidth);
+    }
+    assert.equal(day.floatRig.filter,night.floatRig.filter);
+    assert.deepEqual(audit[0].profile,[{length:8,width:.70},{length:14,width:1.05},{length:23,width:1.50}]);
+    console.log('PASS',name,'fine rain, subtle night tackle and unified line shading, daylight and float unaffected');
+   }
    assert.deepEqual(errors,[]);console.log('PASS',name,'selection, editable fields, repeat reel touch, live fight movement, cancellation, capture loss and release');
   }finally{await browser.close()}
  }

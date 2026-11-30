@@ -21,9 +21,10 @@ async function verifyRain(page,locations,label,out){
      if(Math.abs(a.pixels[p]-b.pixels[p])>5)changed++;
     }
     for(const [x,y,rx,ry] of d.rings)for(const [dx,dy] of [[0,0],[-1,0],[1,0],[0,-1],[0,1]])if(!waterAt(x+dx*rx,y+dy*ry))wet=false;
-    return {loc,level:d.level,counts:d.counts,rings:d.rings.length,wet,visible,changed};
+    return {loc,level:d.level,counts:d.counts,rings:d.rings.length,wet,visible,changed,profile:WaterFX.debug().rainProfile};
    },loc);
    assert.ok(row.level>.75&&row.counts.every(n=>n>0)&&row.visible>40&&row.changed>20&&row.wet,JSON.stringify(row));
+   if(row.profile)assert.deepEqual(row.profile,[{length:8,width:.70},{length:14,width:1.05},{length:23,width:1.50}]);
    rows.push(row);
   }
   assert.ok(rows.some(r=>r.rings>0),'No water impacts rendered');
