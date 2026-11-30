@@ -1,0 +1,25 @@
+<!doctype html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Українська риболовля · лабораторія 0.42.1</title><style>html,body{margin:0;width:100%;height:100%;background:#12241d;color:#edf5e9;font:16px system-ui}iframe{width:100%;height:100%;border:0;display:none}main{max-width:400px;margin:auto;padding:28px 20px}h1{font-size:24px}button,input{font:inherit}button{padding:10px 16px;background:#b4d78c;color:#183021;border:0;border-radius:8px}small{display:block;line-height:1.5;color:#bacbbd}#status{line-height:1.5}</style></head><body><main id="boot"><h1>Українська риболовля</h1><p>Лабораторія часу та погоди · 0.42.1</p><p id="status">Завантаження оригінальної гри…</p><button id="retry" hidden>Спробувати знову</button><p><label>Або вибрати оригінальний game-0.42.1.html <input id="pick" type="file" accept=".html,text/html"></label></p><small>Окремий тестовий режим. Не читає та не змінює основне збереження. Онлайн-версія потребує інтернету; самодостатня збірка працює офлайн.</small></main><iframe id="game" sandbox="allow-scripts" title="Тестовий режим риболовлі"></iframe><script>
+const base='https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/16f521ef1d4caa9d613bb2d445fac62f6783ef07/';
+const labURL='https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/main/lab/weather-lab.js';
+const embeddedGame=null;const embeddedLab=null;
+const frame=document.getElementById('game'),status=document.getElementById('status'),retry=document.getElementById('retry');
+let timer;
+function fail(e){clearTimeout(timer);frame.style.display='none';document.getElementById('boot').style.display='block';status.textContent='Не вдалося запустити: '+e;retry.hidden=false}
+async function checked(url){const r=await fetch(url);if(!r.ok)throw Error('HTTP '+r.status);return r.text()}
+async function start(file){
+ retry.hidden=true;status.textContent='Завантаження оригінальної версії 0.42.1…';
+ try{
+ const [html,js]=await Promise.all([file?file.text():embeddedGame!==null?Promise.resolve(embeddedGame):checked(base+'game-0.42.1.html'),embeddedLab!==null?Promise.resolve(embeddedLab):checked(labURL)]);
+ if(!html.includes('0.42.1')||!html.includes('Fine rain and night tackle v1')||!html.includes('Seamless night masks v2'))throw Error('Потрібна саме версія 0.42.1');
+ if(!js.includes('__fishingLabIsolated'))throw Error('Модуль лабораторії недоступний');
+ const close='</'+'script>';
+ const pre='<script>'+js.replace(/<\/script/gi,'<\\/script')+close;
+ if(!/<head(?:\s[^>]*)?>/i.test(html))throw Error('Некоректний файл гри');
+ const source=html.replace(/<head(?:\s[^>]*)?>/i,x=>x+pre);
+ frame.srcdoc=source;frame.style.display='block';document.getElementById('boot').style.display='none';
+ clearTimeout(timer);timer=setTimeout(()=>fail('Гра не завершила ініціалізацію. Спробуй ще раз.'),45000);
+ }catch(e){fail(e.message||String(e))}
+}
+window.addEventListener('message',e=>{if(e.source!==frame.contentWindow)return;if(e.data?.type==='fishing-lab-ready')clearTimeout(timer);if(e.data?.type==='fishing-lab-error')fail(e.data.message)});
+retry.onclick=()=>start();document.getElementById('pick').onchange=e=>{if(e.target.files[0])start(e.target.files[0])};start();
+</script></body></html>

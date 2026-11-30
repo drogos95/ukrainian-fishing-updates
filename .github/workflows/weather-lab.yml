@@ -1,0 +1,44 @@
+name: Weather laboratory HTML
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['lab/**','.github/workflows/weather-lab.yml']
+permissions:
+  contents: read
+jobs:
+  lab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /lab/
+            /game-0.42.1.html
+            /update.json
+      - name: Build standalone HTML
+        run: |
+          mkdir -p /tmp/weather-lab
+          python3 - <<'PY'
+          import hashlib,json,base64
+          from pathlib import Path
+          game=Path('game-0.42.1.html').read_bytes()
+          assert hashlib.sha256(game).hexdigest()=='3e1c5856e956054bbc64680c20291b2d1c2a2b57be5bc691e6d8a9a28ad408e0'
+          def literal(s):return json.dumps(s,ensure_ascii=True).replace('<','\\u003c')
+          template=Path('lab/index.html').read_text()
+          template=template.replace('const embeddedGame=null;', 'const embeddedGame='+literal(game.decode())+';',1).replace('const embeddedLab=null;', 'const embeddedLab='+literal(Path('lab/weather-lab.js').read_text())+';',1)
+          Path('/tmp/weather-lab/ukrainian-fishing-lab-0.42.1.html').write_text(template)
+          PY
+      - name: Browser tests
+        run: |
+          npm install --prefix /tmp/lab-test playwright
+          /tmp/lab-test/node_modules/.bin/playwright install --with-deps webkit
+          node lab/test.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ukrainian-fishing-lab-0.42.1
+          path: /tmp/weather-lab/
+          if-no-files-found: error
