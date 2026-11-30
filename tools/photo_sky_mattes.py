@@ -1,6 +1,6 @@
 """Bake photo-specific sky mattes once at build time; do not infer sky at runtime."""
 import base64,io,json
-from PIL import Image,ImageDraw
+from PIL import Image,ImageDraw,ImageFilter
 from statistics import median
 from ros_night_masks import source_value
 
@@ -26,6 +26,39 @@ EDGE_PROBES={0:([(106,95),(212,90)],[(101,75),(118,91),(205,85),(222,83)]),2:([(
 # Independently reviewed foreground/land/water probes on each source image.
 LAND=[(.30,.16),(.10,.12),(.26,.10),(.55,.20),(.5,.55),(.1,.1),(.14,.1),(.2,.1),(.1,.28),(.5,.5),(.5,.29),(.1,.55),(.1,.38),(.15,.15),(.45,.22),(.55,.23),(.5,.1),(.222,.321),(.08,.23),(.5,.5)]
 SKY=[(.1,.05),(.8,.1),(.85,.1),(.85,.05),(.5,.1),(.63,.12),(.52,.035),None,(.8,.1),(.5,.12),(.5,.12),(.8,.1),(.5,.1),None,(.8,.04),(.65,.04),None,(.7,.1),(.8,.1),(.5,.1)]
+
+def refine_sky_edge(im,mask,i):
+    # Match source sky colours in a narrow band around the matte, including
+    # the formerly over-protected strip around church towers and buildings.
+    # No erosion (which would leave even more of the old sky visible).
+    if i in (9,16,19):return mask
+    im=im.convert('RGB').resize(mask.size,Image.Resampling.LANCZOS)
+    w,h=mask.size;rgb=im.load();out=mask.copy();dst=out.load()
+    core_image=mask.filter(ImageFilter.MinFilter(3))
+    expanded_image=mask.filter(ImageFilter.MaxFilter(19))
+    core=core_image.load();expanded=expanded_image.load()
+    original=mask.load()
+    offsets=sorted(((dx*dx+dy*dy,dx,dy) for dy in range(-10,11) for dx in range(-10,11) if 0<dx*dx+dy*dy<=100),key=lambda a:a[0])
+    box=mask.getbbox()
+    if not box:return mask
+    for y in range(max(0,box[1]-1),min(h,box[3]+4)):
+        for x in range(w):
+            if original[x,y] or not expanded[x,y]:continue
+            r,g,b=rgb[x,y]
+            # Reject dark structure, green foliage, ochre and saturated water.
+            if min(r,g,b)<78 or g>max(r,b)+3 or g>b+26 or (i!=0 and b<r-3):continue
+            limit=19 if i==0 else 17
+            best=100;near=None
+            for d,dx,dy in offsets:
+                xx=x+dx;yy=y+dy
+                if xx<0 or yy<0 or xx>=w or yy>=h or not core[xx,yy]:continue
+                if near is None:near=d
+                if d>near+20:break
+                dist=max(abs(a-c) for a,c in zip((r,g,b),rgb[xx,yy]))
+                best=min(best,dist)
+                if best<=limit:break
+            if best<=limit:dst[x,y]=255
+    return out
 
 def sky_mask(im,i):
     im=im.convert('RGB').resize((720,1280),Image.Resampling.LANCZOS)
@@ -54,6 +87,12 @@ def sky_mask(im,i):
                 if sum(max(abs(c-v) for c,v in zip((r,g,b),src[a,z]))<=25 for a,z in n)>=4:dst[x,y]=255
     d=ImageDraw.Draw(out)
     for poly in EX.get(i,[]):d.polygon([(round(x*2),round(y*2)) for x,y in poly],fill=0)
+    out=refine_sky_edge(im,out,i)
+    # Native-resolution regression points on previously visible sky halos.
+    for x,y in {0:[(219,177),(431,167)],2:[(260,488),(294,490)]}.get(i,[]):
+        assert out.getpixel((x,y))==255,('old sky halo',i,x,y)
+    for x,y in {0:[(210,185),(425,150)],2:[(176,482)],17:[(165,387)]}.get(i,[]):
+        assert out.getpixel((x,y))==0,('protected silhouette edge',i,x,y)
     def probe(pt):return out.getpixel((int(pt[0]*w),int(pt[1]*h)))
     assert probe(LAND[i])==0,('protected land',i,LAND[i])
     if SKY[i]:assert probe(SKY[i])==255,('sky probe',i,SKY[i])
