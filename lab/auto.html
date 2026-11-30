@@ -1,0 +1,69 @@
+<!doctype html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Українська риболовля · лабораторія</title><style>html,body{margin:0;width:100%;height:100%;background:#12241d;color:#edf5e9;font:16px system-ui}iframe{width:100%;height:100%;border:0;display:none}main{max-width:400px;margin:auto;padding:28px 20px}h1{font-size:24px}button{font:inherit;padding:10px 16px;background:#b4d78c;color:#183021;border:0;border-radius:8px}small{display:block;line-height:1.5;color:#bacbbd}#status{line-height:1.5}#notice{position:fixed;bottom:8px;left:8px;right:8px;z-index:2;background:#203c30;color:white;padding:10px;border-radius:8px;font-size:13px;pointer-events:none}#notice[hidden]{display:none}</style></head><body><main id="boot"><h1>Українська риболовля</h1><p>Лабораторія часу та погоди · автооновлення</p><p id="status" role="status">Перевіряємо оновлення…</p><button id="retry" hidden>Спробувати знову</button><small>Тестовий сеанс ізольований. Гра завантажується з офіційного каналу; перевіряються цифровий підпис і контрольна сума. Остання справна копія зберігається локально, якщо браузер дозволяє.</small></main><iframe id="game" sandbox="allow-scripts" title="Тестовий режим риболовлі"></iframe><div id="notice" hidden role="status"></div><script>
+'use strict';
+const CHANNEL='https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/main/';
+const PUBLIC='__PUBLIC_KEY__';
+const embeddedGame=null;const embeddedEnvelope=null;const embeddedLab=null;
+const frame=document.getElementById('game'),status=document.getElementById('status'),retry=document.getElementById('retry'),notice=document.getElementById('notice'),boot=document.getElementById('boot');
+let busy=false,active=null,pending=null,readyWait=null,noticeTimer,dbPromise;
+const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+const newer=(a,b)=>{const x=a.split('.').map(Number),y=b.split('.').map(Number);for(let i=0;i<3;i++)if(x[i]!==y[i])return x[i]>y[i];return false};
+function message(s){status.textContent=s;if(active){notice.textContent=s;notice.hidden=false;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>notice.hidden=true,4500)}}
+async function envelope(e){
+ if(!crypto.subtle)throw Error('Браузер не підтримує криптографічну перевірку');
+ const raw=bytes(e.payload),key=await crypto.subtle.importKey('spki',bytes(PUBLIC),{name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['verify']);
+ if(!await crypto.subtle.verify('RSASSA-PKCS1-v1_5',key,bytes(e.signature),raw))throw Error('Недійсний підпис');
+ const m=JSON.parse(new TextDecoder().decode(raw));
+ if(!/^\d+\.\d+\.\d+$/.test(m.version)||! /^[a-f0-9]{64}$/.test(m.sha256)||m.url!==CHANNEL+'game-'+m.version+'.html'||Number(m.minShell||1)>6)throw Error('Несумісна версія');
+ return m;
+}
+async function verified(e,data){
+ const m=await envelope(e);
+ if(!data.byteLength||data.byteLength>80*1024*1024)throw Error('Некоректний розмір');
+ const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),x=>x.toString(16).padStart(2,'0')).join('');
+ if(hash!==m.sha256)throw Error('Контрольна сума не збігається');
+ const html=new TextDecoder('utf-8',{fatal:true}).decode(data);
+ if(!/<head(?:\s[^>]*)?>/i.test(html)||!html.includes('id="homegrid"'))throw Error('Некоректний HTML');
+ return {e,data,html,version:m.version};
+}
+async function checked(url,ms){const c=new AbortController(),t=setTimeout(()=>c.abort(),ms);try{const r=await fetch(url,{cache:'no-store',signal:c.signal});if(!r.ok)throw Error('HTTP '+r.status);return url.includes('update.json')?await r.json():await r.arrayBuffer()}finally{clearTimeout(t)}}
+function db(){return dbPromise??=new Promise((resolve,reject)=>{try{const r=indexedDB.open('ua-fishing-weather-lab-v2',1);r.onupgradeneeded=()=>r.result.createObjectStore('copies');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.onblocked=()=>reject(Error('Сховище заблоковане'))}catch(e){reject(e)}})}
+async function cached(){const d=await db();return new Promise((resolve,reject)=>{const t=d.transaction('copies','readonly'),r=t.objectStore('copies').get('verified');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})}
+async function persist(copy){const d=await db();return new Promise((resolve,reject)=>{const t=d.transaction('copies','readwrite');t.objectStore('copies').put({e:copy.e,data:copy.data},'verified');t.oncomplete=resolve;t.onerror=()=>reject(t.error);t.onabort=()=>reject(t.error)})}
+async function launch(copy){
+ if(readyWait)throw Error('Запуск уже триває');
+ const nonce=Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+ const pre='<script>window.__fishingLabVersion='+JSON.stringify(copy.version)+';window.__fishingLabNonce='+JSON.stringify(nonce)+';\n'+embeddedLab.replace(/<\/script/gi,'<\\/script')+'</'+'script>';
+ const source=copy.html.replace(/<head(?:\s[^>]*)?>/i,x=>x+pre);
+ pending=copy;frame.style.display='block';boot.style.display='none';
+ try{await new Promise((resolve,reject)=>{const timer=setTimeout(()=>{readyWait=null;reject(Error('Гра не завершила запуск'))},45000);readyWait={nonce,resolve:()=>{clearTimeout(timer);readyWait=null;resolve()},reject:e=>{clearTimeout(timer);readyWait=null;reject(Error(e))}};frame.srcdoc=source});active=copy}finally{pending=null}
+}
+window.addEventListener('message',e=>{
+ if(e.source!==frame.contentWindow||!e.data)return;
+ if(e.data.type==='fishing-lab-check'&&active&&!busy){start();return}
+ if(!readyWait||e.data.nonce!==readyWait.nonce)return;
+ if(e.data.type==='fishing-lab-ready')readyWait.resolve();
+ if(e.data.type==='fishing-lab-error')readyWait.reject(e.data.message);
+});
+async function start(){
+ if(busy)return;busy=true;retry.hidden=true;
+ let fallback=active;
+ try{
+  if(!fallback){
+   fallback=await verified(embeddedEnvelope,new TextEncoder().encode(embeddedGame));
+   try{const c=await cached();if(c){const v=await verified(c.e,c.data);if(newer(v.version,fallback.version))fallback=v}}catch(e){message('Локальний кеш недоступний; використаємо вбудовану копію.')}
+  }
+  let candidate=null,reason='';
+  try{
+   message('Перевіряємо оновлення…');
+   const e=await checked(CHANNEL+'update.json?_='+Date.now(),10000),m=await envelope(e);
+   if(newer(m.version,fallback.version)){message('Завантажуємо '+m.version+'…');candidate=await verified(e,await checked(m.url+'?_='+Date.now(),120000))}
+  }catch(e){reason='Оновлення недоступне: '+e.message}
+  if(candidate){
+   try{await launch(candidate);try{await persist(candidate);message('Оновлено до '+candidate.version+' · доступно офлайн')}catch(e){message('Оновлено до '+candidate.version+' · браузер не дозволив зберегти копію офлайн')}return}
+   catch(e){reason='Нова версія не запустилася; повертаємо попередню.';await launch(fallback)}
+  }else if(!active){await launch(fallback)}
+  message(reason?reason+' · '+active.version:'Актуальна версія '+active.version);
+ }catch(e){if(active){message('Помилка оновлення: '+e.message)}else{frame.style.display='none';boot.style.display='block';status.textContent='Не вдалося запустити: '+e.message;retry.hidden=false}}finally{busy=false}
+}
+retry.onclick=start;start();
+</script></body></html>
