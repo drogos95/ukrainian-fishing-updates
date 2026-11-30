@@ -16,7 +16,10 @@ function foliageBend(x,y,time,weather){
  const root=(1-v)*(1-v);
  const tips=.23+.77*root;
  // At the bottom the roots are stationary. No whole-picture movement.
- return ratio*strength*edge*(1-v)*tips*(.25+2.0*gust+.64*secondary+.42*slow);
+ // Local canopy flutter, phased by position, fades out above the grass roots.
+ const canopyQ=Math.max(0,Math.min(1,(.78-v)/.32)),canopy=canopyQ*canopyQ*(3-2*canopyQ);
+ const flutter=.5+.5*Math.sin(time*1.32-u*11.7+v*7.1+s.loc*.91);
+ return ratio*strength*edge*(1-v)*(tips*(.25+2.0*gust+.64*secondary+.42*slow)+canopy*(.25+1.65*flutter));
 }
 const windPhoto=document.createElement('canvas'),windFrame=document.createElement('canvas');
 let windPhotoKey='',windFrameKey='';
