@@ -99,7 +99,7 @@ const {pathToFileURL}=require('node:url');
     assert.equal(light.length,20);assert.ok(light.every(x=>x.dayWeight==='0.0000'&&x.nightWeight==='1.0000'&&(candidateSource.includes('Blue night grade v4')?x.night.includes('nightColorGrade'):x.night.includes(candidateSource.includes('Moonlit night v2')?'hue-rotate(168deg)':'hue-rotate(170deg)'))&&x.day!==x.night));
     console.log('PASS',name,'night grading across 20 locations and daytime restoration');
     if(candidateSource.includes('Blue night grade v4')){
-     const fs=require('node:fs'),{PNG}=require('/tmp/fish-tests/node_modules/pngjs');
+     const fs=require('node:fs');
      fs.mkdirSync('/tmp/night-visual',{recursive:true});
      const original=await page.evaluate(()=>{
       const saved={loc:s.loc,minutes:s.minutes,clock:s.permitClock};
@@ -116,11 +116,21 @@ const {pathToFileURL}=require('node:url');
       },{kind,minutes});
       await page.waitForTimeout(1550);
       const buf=await page.screenshot({path:'/tmp/night-visual/'+name+'-'+kind+'.png'});
-      const png=PNG.sync.read(buf);let r=0,g=0,b=0,n=0;
-      for(let y=Math.floor(png.height*.43);y<Math.floor(png.height*.73);y+=3)for(let x=Math.floor(png.width*.14);x<Math.floor(png.width*.84);x+=3){
-       const p=(y*png.width+x)*4;r+=png.data[p];g+=png.data[p+1];b+=png.data[p+2];n++;
-      }
-      samples.push({kind,r:r/n,g:g/n,b:b/n});
+      // Decode the actual screenshot using the browser's native PNG decoder.
+      // No external image library or additional CI package is required.
+      const rgb=await page.evaluate(async encoded=>{
+       const image=new Image();image.src='data:image/png;base64,'+encoded;await image.decode();
+       const canvas=document.createElement('canvas');canvas.width=image.naturalWidth;canvas.height=image.naturalHeight;
+       const ctx=canvas.getContext('2d',{willReadFrequently:true});ctx.drawImage(image,0,0);
+       const {width,height}=canvas,pixels=ctx.getImageData(0,0,width,height).data;
+       let r=0,g=0,b=0,n=0;
+       for(let y=Math.floor(height*.43);y<Math.floor(height*.73);y+=3)for(let x=Math.floor(width*.14);x<Math.floor(width*.84);x+=3){
+        const p=(y*width+x)*4;r+=pixels[p];g+=pixels[p+1];b+=pixels[p+2];n++;
+       }
+       if(!n)throw Error('Empty screenshot sampling area');
+       return {r:r/n,g:g/n,b:b/n};
+      },buf.toString('base64'));
+      samples.push({kind,...rgb});
      }
      await hide.evaluate(e=>e.remove());
      await page.evaluate(saved=>{weatherState=window.nightOriginalWeather;delete window.nightOriginalWeather;s.loc=saved.loc;s.minutes=saved.minutes;s.permitClock=saved.clock;refreshScene();render()},original);
