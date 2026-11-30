@@ -96,8 +96,26 @@ const {pathToFileURL}=require('node:url');
      }
      s.loc=old.loc;s.minutes=old.minutes;refreshScene();render();return rows;
     });
-    assert.equal(light.length,20);assert.ok(light.every(x=>x.dayWeight==='0.0000'&&x.nightWeight==='1.0000'&&x.night.includes('hue-rotate(170deg)')&&x.day!==x.night));
+    assert.equal(light.length,20);assert.ok(light.every(x=>x.dayWeight==='0.0000'&&x.nightWeight==='1.0000'&&x.night.includes(candidateSource.includes('Moonlit night v2')?'hue-rotate(168deg)':'hue-rotate(170deg)')&&x.day!==x.night));
     console.log('PASS',name,'night grading across 20 locations and daytime restoration');
+    if(candidateSource.includes('Moonlit night v2')){
+     const scene=await page.evaluate(()=>{
+      const saved={loc:s.loc,minutes:s.minutes,clock:s.permitClock},report=[];
+      s.permitClock=0;
+      for(let loc=0;loc<locs.length;loc++){
+       s.loc=loc;s.minutes=720;refreshScene();
+       const el=$('moonlightScene'),day=getComputedStyle(el).visibility;
+       s.minutes=120;applyLighting();
+       const data=moonSceneData[loc],sky=el.querySelector('[data-moon-celestial]'),shore=el.querySelector('[data-moon-shore]');
+       report.push({loc,day,night:getComputedStyle(el).visibility,moon:!!el.querySelector('[data-moon-disk]'),expected:!!data.moon,glints:el.querySelectorAll('[data-moon-reflection] path').length,expectedGlints:data.reflection.length,shore:!!shore,shoreX:shore?[...shore.querySelectorAll('circle')].map(e=>+e.getAttribute('cx')):[],opacity:parseFloat(sky.style.opacity),pointer:getComputedStyle(el).pointerEvents});
+      }
+      s.loc=saved.loc;s.minutes=saved.minutes;s.permitClock=saved.clock;refreshScene();render();
+      return {report,visibility:[moonlightVisibility(1,{cloud:0,rain:0,fog:0}),moonlightVisibility(1,{cloud:1,rain:0,fog:0}),moonlightVisibility(1,{cloud:0,rain:1,fog:0}),moonlightVisibility(0,{cloud:0,rain:0,fog:0})]};
+     });
+     assert.equal(scene.report.length,20);assert.ok(scene.report.every(r=>r.day==='hidden'&&r.night==='visible'&&r.moon===r.expected&&r.glints===r.expectedGlints&&r.pointer==='none'&&r.opacity===1&&r.shore===(r.loc===0)));assert.ok(scene.report[0].shoreX.every(x=>x<600));
+     assert.equal(scene.visibility[0],1);assert.ok(scene.visibility[1]<.1);assert.equal(scene.visibility[2],0);assert.equal(scene.visibility[3],0);
+     console.log('PASS',name,'moonlit photo overlays, weather, daytime and dark gazebo',JSON.stringify(scene));
+    }
    }
    if(await page.evaluate(()=>!!getComputedStyle($('panel')).getPropertyValue('--clear-menu-surface').trim())){
     const report=await page.evaluate(()=>{
