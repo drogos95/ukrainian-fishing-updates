@@ -110,6 +110,13 @@ jobs:
             echo 'iOS guard missing from candidate' >&2
             exit 1
           fi
+      - name: Upload night screenshots
+        if: always() && matrix.suite == 'ios'
+        uses: actions/upload-artifact@v4
+        with:
+          name: night-visual
+          path: /tmp/night-visual/
+          if-no-files-found: ignore
       - name: Upload animation screenshots and report
         if: always() && matrix.suite == 'water'
         uses: actions/upload-artifact@v4

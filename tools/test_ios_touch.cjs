@@ -96,8 +96,40 @@ const {pathToFileURL}=require('node:url');
      }
      s.loc=old.loc;s.minutes=old.minutes;refreshScene();render();return rows;
     });
-    assert.equal(light.length,20);assert.ok(light.every(x=>x.dayWeight==='0.0000'&&x.nightWeight==='1.0000'&&x.night.includes(candidateSource.includes('Moonlit night v2')?'hue-rotate(168deg)':'hue-rotate(170deg)')&&x.day!==x.night));
+    assert.equal(light.length,20);assert.ok(light.every(x=>x.dayWeight==='0.0000'&&x.nightWeight==='1.0000'&&(candidateSource.includes('Blue night grade v4')?x.night.includes('nightColorGrade'):x.night.includes(candidateSource.includes('Moonlit night v2')?'hue-rotate(168deg)':'hue-rotate(170deg)'))&&x.day!==x.night));
     console.log('PASS',name,'night grading across 20 locations and daytime restoration');
+    if(candidateSource.includes('Blue night grade v4')){
+     const fs=require('node:fs'),{PNG}=require('/tmp/fish-tests/node_modules/pngjs');
+     fs.mkdirSync('/tmp/night-visual',{recursive:true});
+     const original=await page.evaluate(()=>{
+      const saved={loc:s.loc,minutes:s.minutes,clock:s.permitClock};
+      window.nightOriginalWeather=weatherState;
+      s.loc=0;s.minutes=720;s.permitClock=0;refreshScene();render();
+      return saved;
+     });
+     const hide=await page.addStyleTag({content:'#top,#bottom,#intro,#overlay,#rod,#line,#floatRig,#bitePrompt,#tutorialStrip{visibility:hidden!important}'});
+     const samples=[];
+     for(const [kind,minutes] of [['day',720],['clear',120],['rain',120]]){
+      await page.evaluate(({kind,minutes})=>{
+       weatherState=()=>({kind,w:{clear:kind==='rain'?0:1,cloud:0,rain:kind==='rain'?1:0,fog:0},label:kind==='rain'?'Дощ':'Ясно'});
+       s.minutes=minutes;applyLighting();applyWeather();render();
+      },{kind,minutes});
+      await page.waitForTimeout(1550);
+      const buf=await page.screenshot({path:'/tmp/night-visual/'+name+'-'+kind+'.png'});
+      const png=PNG.sync.read(buf);let r=0,g=0,b=0,n=0;
+      for(let y=Math.floor(png.height*.43);y<Math.floor(png.height*.73);y+=3)for(let x=Math.floor(png.width*.14);x<Math.floor(png.width*.84);x+=3){
+       const p=(y*png.width+x)*4;r+=png.data[p];g+=png.data[p+1];b+=png.data[p+2];n++;
+      }
+      samples.push({kind,r:r/n,g:g/n,b:b/n});
+     }
+     await hide.evaluate(e=>e.remove());
+     await page.evaluate(saved=>{weatherState=window.nightOriginalWeather;delete window.nightOriginalWeather;s.loc=saved.loc;s.minutes=saved.minutes;s.permitClock=saved.clock;refreshScene();render()},original);
+     for(const q of samples.slice(1)){
+      assert.ok(q.b>q.r*1.25&&q.b>q.g*1.08,'Night water must be blue in rendered pixels '+JSON.stringify(q));
+      assert.ok(q.b>13&&q.r<100,'Night must remain visible but not daylight '+JSON.stringify(q));
+     }
+     console.log('PASS',name,'rendered night water RGB in clear and rain',JSON.stringify(samples));
+    }
     if(candidateSource.includes('Moonlit night v2')){
      const scene=await page.evaluate(()=>{
       const saved={loc:s.loc,minutes:s.minutes,clock:s.permitClock},report=[];
