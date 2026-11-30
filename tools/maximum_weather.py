@@ -16,10 +16,12 @@ def patch(s):
     # At full strength, double the rounded baseline count exactly.
     edit('count=Math.max(1,Math.round(p.count*budget*rainLevel*(1+weatherHeavy(rainLevel))));',
          'count=Math.max(1,Math.round(p.count*budget*rainLevel)+Math.round(Math.round(p.count*budget*rainLevel)*weatherHeavy(rainLevel)));')
-    edit('function rainDraw(dt,w){',r"""function weatherHeavy(level){
+    # Shared helper must live outside the WaterFX closure: applyWeather is
+    # global, while rainDraw and natureDraw are inside that closure.
+    edit('function applyWeather(){',r"""function weatherHeavy(level){
  const q=Math.max(0,Math.min(1,(level-.55)/.44));return q*q*(3-2*q);
 }
-function rainDraw(dt,w){""")
+function applyWeather(){""")
     # Wider depth fog at high intensity, preserve existing low-intensity CSS.
     edit("setChangedStyle($('weatherFog'),'opacity',w.fog*(.84-night*.53));",
          "const dense=weatherHeavy(w.fog||0);const fog=$('weatherFog');setChangedStyle(fog,'opacity',w.fog*(.84-night*.53+dense*(.16+night*.25)));if(fog.style.getPropertyValue('--dense-fog')!==String(dense))fog.style.setProperty('--dense-fog',String(dense));")
