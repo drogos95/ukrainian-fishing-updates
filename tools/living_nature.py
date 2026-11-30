@@ -165,4 +165,5 @@ def patch(s):
          '#weatherFog{background:radial-gradient(ellipse at 38% 47%,#c8d5d435,transparent 59%),linear-gradient(180deg,transparent 13%,#c8d5d468 36%,#cedcda46 52%,transparent 88%);background-size:175% 100%,130% 100%;opacity:0;transition:opacity 2.4s linear}')
     assert all(source_value(s,k)[1]==v for k,v in before.items()),'Original photo or water geometry changed'
     print('LIVING_NATURE_ORIGINALS_UNCHANGED',before)
-    return s
+    from seamless_foliage import patch as seamless_patch
+    return seamless_patch(s)
