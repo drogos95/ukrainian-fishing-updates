@@ -31,7 +31,18 @@ async function verifyRain(page,locations,label,out){
     s.permitClock+=1;refreshScene();applyWeather();WaterFX.invalidate();await WaterFX.whenReady();
     const sleep=ms=>new Promise(r=>setTimeout(r,ms));
     for(let i=0;i<30&&WaterFX.debug().rainDepth.level<.80;i++)await sleep(120);
-    const a=WaterFX.rainSnapshot();await sleep(150);const b=WaterFX.rainSnapshot(),d=WaterFX.debug().rainDepth;
+    const a=WaterFX.rainSnapshot(),raster=WaterFX.rainRasterDebug?.();
+    // On a loaded mobile runner a fixed 150ms sleep can end before
+    // any new raster frame. Require real forward progress instead.
+    // No forced renders: production animation must advance on its own.
+    if(raster){
+     const deadline=performance.now()+4000;
+     while(WaterFX.rainRasterDebug().draws<raster.draws+3){
+      if(performance.now()>deadline)throw Error('Rain raster stalled '+JSON.stringify({loc,before:raster,after:WaterFX.rainRasterDebug()}));
+      await sleep(50);
+     }
+    }else await sleep(150);
+    const b=WaterFX.rainSnapshot(),d=WaterFX.debug().rainDepth;
     let changed=0,visible=0,wet=true;
     if(a.width===b.width&&a.height===b.height)for(let p=3;p<b.pixels.length;p+=4){
      if(b.pixels[p]>4)visible++;
