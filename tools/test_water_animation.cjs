@@ -158,6 +158,7 @@ const {execFileSync}=require('node:child_process');
    assert.ok(rows.some(r=>r.i===0&&r.minutes===720&&(r.grassChanged>0||r.leafChanged>0)),'No foreground movement on Ros');
    console.log('PASS directional flow and foreground vegetation',JSON.stringify({flowChecks:rows.reduce((n,r)=>n+r.flowChecks,0),plantScenarios:plants.length,plantLocations:[...new Set(plants.map(r=>r.i))],ros:rows.filter(r=>r.i===0).map(r=>({minutes:r.minutes,grass:r.grassChanged,leaf:r.leafChanged}))}));
   }
+  if(source.includes('Layered rain v1'))await require('./test_layered_rain.cjs').verifyRain(page,Array.from({length:20},(_,i)=>i),'Chromium-all',output);
   assert.deepEqual(errors,[]);
   assert.equal(rows.length,full?(source.includes('naturalMotion:true')?120:80):40);
   fs.writeFileSync(path.join(output,'report.json'),JSON.stringify({version:build.target,rows,errors},null,2));

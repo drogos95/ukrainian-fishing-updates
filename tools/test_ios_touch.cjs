@@ -330,6 +330,7 @@ const {pathToFileURL}=require('node:url');
      await page.evaluate(()=>idle(''));
     }
    }
+   if(candidateSource.includes('Layered rain v1'))await require('./test_layered_rain.cjs').verifyRain(page,[0,2,19],name,'/tmp/night-visual');
    assert.deepEqual(errors,[]);console.log('PASS',name,'selection, editable fields, repeat reel touch, live fight movement, cancellation, capture loss and release');
   }finally{await browser.close()}
  }
