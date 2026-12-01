@@ -550,7 +550,19 @@ const path=require('node:path');
               assert.equal(await card.count(),1,section+' '+label+' must render redesigned missing-kit card: '+(await page.locator('#panel').innerText()).slice(0,800));
               const rows=card.locator('.kitV2Row');
               assert.ok(await rows.count()>0,section+' '+label+' missing rows');
-              assert.equal(await rows.locator('.kitV2Icon svg').count(),await rows.count(),label+' every row has icon');
+              if(await page.evaluate(()=>typeof terminalModel==='function'&&kitRequirementIcon.toString().includes('shopCategoryArt'))){
+                assert.equal(await rows.locator('.kitV2Icon img').count(),await rows.count(),label+' every row has real equipment art');
+                const previews=await rows.evaluateAll(async list=>{
+                  const t=document.createElement('template');
+                  return Promise.all(list.map(async r=>{
+                    const im=r.querySelector('.kitV2Icon img'),key=r.dataset.kitKey;
+                    t.innerHTML=shopCategoryArt(key,modeGroup(modeRequest));const expected=t.content.querySelector('img')?.getAttribute('src');
+                    im.loading='eager';await im.decode();
+                    return {key,same:im.getAttribute('src')===expected,w:im.naturalWidth,h:im.naturalHeight};
+                  }));
+                });
+                assert.ok(previews.every(p=>p.key&&p.same&&p.w>0&&p.h>0),JSON.stringify(previews));
+              }else assert.equal(await rows.locator('.kitV2Icon svg').count(),await rows.count(),label+' every row has icon');
               assert.equal(await rows.locator('.kitV2Label').count(),await rows.count());
               assert.equal(await rows.locator('.kitV2Buy,.kitV2Status').count(),await rows.count());
               assert.equal(await rows.locator('.kitV2Buy').count(),await rows.count());
@@ -588,6 +600,28 @@ const path=require('node:path');
         assert.equal(checked.length,12);
         await page.evaluate(raw=>{if(modal)closePanel();Object.assign(s,JSON.parse(raw));modeRequest=null;render();save()},snapshot);
         await page.setViewportSize({width:360,height:640});
+        if(await page.evaluate(()=>typeof terminalModel==='function'&&kitRequirementIcon.toString().includes('shopCategoryArt'))){
+          const audit=await page.evaluate(async()=>{
+            const t=document.createElement('template'),rows=[];
+            function img(markup){t.innerHTML=markup;return t.content.querySelector('img')?.getAttribute('src')}
+            async function check(key,art,other){
+              const a=img(art),b=img(other);if(!a||a!==b)throw Error('Equipment artwork mismatch '+key);
+              const im=new Image();im.src=a;await im.decode();if(!im.naturalWidth||!im.naturalHeight)throw Error('Invalid preview '+key);rows.push(key);
+            }
+            for(const g of ['float','spin','feeder'])for(const {k} of shopSteps(g))await check('kit:'+g+':'+k,kitRequirementIcon(k,g),shopCategoryArt(k,g));
+            for(const [k,list] of Object.entries(gear))for(let i=0;i<list.length;i++){
+              const art=gearDisplayArt(k,i);await check(k+':'+i,art,gearRow(k,i,list[i][0],''));
+              await check('compare:'+k+':'+i,art,comparisonEntry(k,i).art());
+            }
+            for(const [k,list,src] of [['spin',spinRods,spinArt],['feeder',feederRods,feederArt],['baskets',baskets,basketArt],['lures',spinLures,lureArt]])for(let i=0;i<list.length;i++){
+              await check(k+':'+i,thumb(src(i)),assetRow(src(i),list[i][0],''));
+              await check('compare:'+k+':'+i,thumb(src(i)),comparisonEntry(k,i).art());
+            }
+            for(let i=0;i<artifactGearModels.length;i++)await check('search:'+i,thumb(artifactGearModels[i]),artifactGearRow(i,'Audit','', ''));
+            return rows;
+          });
+          assert.ok(audit.length>=120,JSON.stringify(audit));console.log('CANONICAL_EQUIPMENT_UI_AUDIT',JSON.stringify(audit));
+        }
         console.log('PASS 6 fishing-menu purchase cards and 6 equipment views without duplicate checklist: '+checked.join(', '));
       }
     }

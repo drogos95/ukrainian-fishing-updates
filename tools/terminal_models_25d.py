@@ -86,4 +86,5 @@ function terminalLureArt(i){
     print('TERMINAL_MODELS_25D', {k:len(v) for k,v in models.items()})
     from magnet_eye_attachment import patch as eye_patch
     from terminal_render_cleanup import patch as cleanup_patch
-    return cleanup_patch(eye_patch(s))
+    from kit_canonical_art import patch as kit_patch
+    return kit_patch(cleanup_patch(eye_patch(s)))
