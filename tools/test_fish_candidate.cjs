@@ -622,6 +622,15 @@ const path=require('node:path');
           });
           assert.ok(audit.length>=120,JSON.stringify(audit));console.log('CANONICAL_EQUIPMENT_UI_AUDIT',JSON.stringify(audit));
         }
+        if(html.includes('id="hudRodMetal"')){
+          const icons=await page.evaluate(()=>{
+            const nodes=[...document.querySelectorAll('#fight .sideMeters .meterIcon')];
+            return nodes.map(el=>({view:el.getAttribute('viewBox'),width:getComputedStyle(el).width,height:getComputedStyle(el).height,gradients:el.querySelectorAll('linearGradient').length,track:el.parentElement.querySelector('[role=meter]')?.id,value:el.parentElement.querySelector('b')?.id}));
+          });
+          assert.equal(icons.length,2);assert.deepEqual(icons.map(x=>x.track),['tensionMeter','energyMeter']);assert.deepEqual(icons.map(x=>x.value),['tval','eval']);
+          assert.ok(icons.every(x=>x.view==='0 0 32 32'&&x.width==='16px'&&x.height==='16px'&&x.gradients===2),JSON.stringify(icons));
+          console.log('FIGHT_METER_ICONS',JSON.stringify(icons));
+        }
         console.log('PASS 6 fishing-menu purchase cards and 6 equipment views without duplicate checklist: '+checked.join(', '));
       }
     }
