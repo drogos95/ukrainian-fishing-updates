@@ -1,0 +1,17 @@
+{
+  "channel": "beta-depth",
+  "revision": 7,
+  "sha256": "d962f63b6ee4da8f718d85f7e133cce84224876b06785e816c075bbc8adb63b5",
+  "bytes": 6882317,
+  "parts": [
+    "depth-v7/part-00.txt",
+    "depth-v7/part-01.txt",
+    "depth-v7/part-02.txt",
+    "depth-v7/part-03.txt",
+    "depth-v7/part-04.txt",
+    "depth-v7/part-05.txt",
+    "depth-v7/part-06.txt",
+    "depth-v7/part-07.txt",
+    "depth-v7/part-08.txt"
+  ]
+}
