@@ -42,7 +42,10 @@
    else{const note=document.createElement('p');note.className='labNote';note.textContent='BETA · тільки для перевірки. Не оновлює основну гру.';document.getElementById('weatherLabPanel').append(note)}
    const el=id=>document.getElementById(id), loc=el('weatherLabLoc'), slider=el('weatherLabMinutes'), panel=el('weatherLabPanel');
    for(let i=0;i<locs.length;i++){const option=document.createElement('option');option.value=i;option.textContent=locs[i].name||locs[i].n||String(locs[i][0]||i);loc.append(option)}
-   if(window.__rosDepthPreviewHTML){
+   if(window.__fishingLabHasDepth){
+    const open=document.createElement('button');open.id='allLocationDepthPreview';open.textContent='2.5D · всі локації';panel.append(open);
+    open.onclick=()=>parent.postMessage({type:'fishing-lab-depth',nonce:window.__fishingLabNonce},'*');
+   }else if(window.__rosDepthPreviewHTML){
     const open=document.createElement('button');open.id='rosDepthPreview';open.textContent='Рось · 2.5D';panel.append(open);
     open.onclick=()=>{
      const shell=document.createElement('div');shell.style.cssText='position:fixed;inset:0;z-index:2147483647;background:#14241d';
