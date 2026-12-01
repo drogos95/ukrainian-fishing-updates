@@ -89,4 +89,5 @@ function terminalLureArt(i){
     from kit_canonical_art import patch as kit_patch
     from fight_meter_icons import patch as meter_patch
     from worm_inventory_cap import patch as worm_patch
-    return worm_patch(meter_patch(kit_patch(cleanup_patch(eye_patch(s)))))
+    from clock_period_labels import patch as clock_patch
+    return clock_patch(worm_patch(meter_patch(kit_patch(cleanup_patch(eye_patch(s))))))

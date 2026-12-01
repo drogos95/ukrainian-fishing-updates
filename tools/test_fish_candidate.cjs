@@ -19,6 +19,21 @@ const path=require('node:path');
       s.spinOwned=spinRods.map((_,i)=>i);s.spinWear=spinRods.map(()=>100);s.spinKit={reel:1,line:1};s.lureStock=spinLures.map(()=>100);
       s.feederOwned=feederRods.map((_,i)=>i);s.feederWear=feederRods.map(()=>100);s.basketOwned=baskets.map((_,i)=>i);s.feederKit={reel:1,line:1,hook:1};s.groundbait=feeds.map(()=>1000);
       s.feederMode=false;s.spinMode=false;render();
+      if(typeof clockPeriod==='function'){
+        const previous=s.minutes;
+        try{
+          const fixtures=[[0,'Ніч'],[239,'Ніч'],[240,'Світанок'],[359,'Світанок'],[360,'Ранок'],[460,'Ранок'],[719,'Ранок'],[720,'День'],[1079,'День'],[1080,'Вечір'],[1275,'Вечір'],[1439,'Вечір']];
+          for(const [min,label] of fixtures){
+            ok(clockPeriod(min)===label,'Clock period '+min);
+            s.minutes=min;render();
+            ok($('clock').textContent.split(' · ')[1]===label,'Visible clock label '+min+' '+$('clock').textContent);
+          }
+          ok(clockPeriod(1440)==='Ніч'&&clockPeriod(-1)==='Вечір','Clock wraparound');
+          ok(lightState(460).label==='День'&&lightState(460).w.day===1,'Original morning lighting phase preserved');
+          ok(lightState(1275).label==='Ніч'&&lightState(1275).w.night===1,'Original night lighting phase preserved');
+          console.log('PASS civil clock labels at 12 boundaries, visible HUD and unchanged physical lighting');
+        }finally{s.minutes=previous;render()}
+      }
       const findPoint=(maxDistance=Infinity)=>{
         const rect=$('scene').getBoundingClientRect();
         if(typeof Tackle3D.hitTest==='function'){lastRigLayoutKey='';drawRig();}
