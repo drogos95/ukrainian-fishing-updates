@@ -1,13 +1,12 @@
 """Ros 2.5D prototype using original photo, reviewed sky and water geometry.
 
-Bake four separately textured planes, with color extension behind occluders.
+Use a single continuous depth warp; cutouts are diagnostic only.
 No game saves, gameplay or approved scene images are modified.
 """
 import base64,io,json,hashlib
 from pathlib import Path
 from PIL import Image,ImageDraw
 import numpy as np
-import cv2
 from ros_night_masks import source_value
 
 def uri(arr):
@@ -40,74 +39,11 @@ def bake(s):
     assert np.all(np.sum(masks,axis=0)==1)
     counts=[int(m.sum()) for m in masks]
     assert min(counts)>1000,counts
-    planes=[]
-    for i,m in enumerate(masks):
-        # Nearest known texture behind each cutout. Extend only under closer
-        # layers; never smear the exposed texture or paint over farther planes.
-        _,labels=cv2.distanceTransformWithLabels((~m).astype(np.uint8),cv2.DIST_L2,5,labelType=cv2.DIST_LABEL_PIXEL)
-        lut=np.zeros((int(labels.max())+1,3),dtype=np.uint8)
-        lut[labels[m]]=rgb[m]
-        color=lut[labels]
-        if i==0:
-            # Fully opaque sky backing avoids holes even with camera motion.
-            alpha=np.full((h,w),255,np.uint8)
-        else:
-            dilation=cv2.dilate(m.astype(np.uint8),cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(81,81)))>0
-            closer=np.logical_or.reduce(masks[i+1:]) if i<3 else np.zeros_like(m)
-            extension=dilation&closer
-            alpha=np.where(m|extension,255,0).astype(np.uint8)
-        color[m]=rgb[m]
-        planes.append(uri(np.dstack((color,alpha))))
-    # The water and its reflected shore are one registered surface in motion.
-    # The old animation mask is not a silhouette: recover thin foreground
-    # vegetation inside a narrow band on the water side of its contour.
-    kernel=cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(25,25))
-    band=(cv2.dilate(near.astype(np.uint8),kernel)>0)&water&(v>.58)
-    r,g,b=rgb.astype(np.int16).transpose(2,0,1)
-    plant=(g>b+12)&(r>b+6)&(g>=r*.86)
-    near=near|(band&plant)
-    # An opaque, reconstructed rear plate is always underneath the foreground.
-    # Sample real neighbouring water at the same height where available;
-    # avoid dragging a stretched strip of sky into a disoccluded river.
-    rear=rgb.copy()
-    for yy in range(h):
-        known=np.flatnonzero(~near[yy])
-        missing=np.flatnonzero(near[yy])
-        if not len(missing):continue
-        if len(known):
-            pos=np.searchsorted(known,missing)
-            right=known[np.minimum(pos,len(known)-1)]
-            left=known[np.maximum(pos-1,0)]
-            nearest=np.where(abs(missing-left)<abs(missing-right),left,right)
-            # Sample 3–18 pixels inside the visible surface, rather than
-            # extruding a single edge pixel across the revealed area.
-            direction=np.where(nearest>=missing,1,-1)
-            sample=np.clip(nearest+direction*(3+missing%15),0,w-1)
-            sample=np.where(near[yy,sample],nearest,sample)
-            rear[yy,missing]=rgb[yy,sample]
-        else:
-            rear[yy,missing]=rear[max(0,yy-1),missing]
-    # Only an inner seam band needs restoration at the allowed pan amplitude.
-    dist=cv2.distanceTransform(near.astype(np.uint8),cv2.DIST_L2,5)
-    seam=(near&(dist<=27)).astype(np.uint8)*255
-    if seam.any():
-        corrected=cv2.inpaint(rear,seam,3,cv2.INPAINT_TELEA)
-        rear[seam>0]=corrected[seam>0]
-    # Extend edge colors underneath a small antialiased foreground matte.
-    # The opaque rear plate means transparent pixels never reveal a void.
-    _,labels=cv2.distanceTransformWithLabels((~near).astype(np.uint8),cv2.DIST_L2,5,labelType=cv2.DIST_LABEL_PIXEL)
-    lut=np.zeros((int(labels.max())+1,3),dtype=np.uint8)
-    lut[labels[near]]=rgb[near]
-    foreground=lut[labels];foreground[near]=rgb[near]
-    alpha=cv2.GaussianBlur(near.astype(np.float32),(5,5),.75)
-    alpha=np.clip(np.rint(alpha*255),0,255).astype(np.uint8)
-    rear_uri=uri(rear)
-    near_uri=uri(np.dstack((foreground,alpha)))
-    # At neutral camera every source pixel must match its foremost plane.
-    # Source and all approved geometry stay byte-identical.
-    return {'planes':planes,'rear':rear_uri,'foreground':near_uri,'original':pack['l0']['src'],'counts':counts,
-        'sourceHash':hashlib.sha256(raw).hexdigest(),'width':w,'height':h,
-        'waterMask':uri(np.dstack((np.full_like(rgb,255),np.where(water,255,0).astype(np.uint8))))}
+    # Diagnostic masks only. Never composite these approximate silhouettes
+    # during camera motion: the original contains fine reeds beyond the polygons.
+    planes=[uri(np.dstack((rgb,np.where(m,255,0).astype(np.uint8)))) for m in masks]
+    return {'planes':planes,'original':pack['l0']['src'],'counts':counts,
+        'sourceHash':hashlib.sha256(raw).hexdigest(),'width':w,'height':h}
 
 def make(s):
     payload=json.dumps(bake(s),separators=(',',':'))
@@ -136,10 +72,10 @@ header{top:max(10px,env(safe-area-inset-top));pointer-events:none}header b{font-
 footer{bottom:max(10px,env(safe-area-inset-bottom))}
 .controls{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}button{border:1px solid #73978a;color:#fff;background:#28483c;padding:8px 10px;border-radius:8px;font:inherit;flex:1;white-space:nowrap}button[aria-pressed=true]{background:#c7e0ab;color:#162b20;border-color:#c7e0ab}label{display:flex;gap:8px;align-items:center}input{flex:1;accent-color:#b3d794}#note{font-size:11px;color:#c2d4ca;margin-top:7px}
 </style>
-<main><canvas id="view"></canvas><header><b>Рось · 2.5D + вудка</b><small id="status">Завантаження чотирьох планів…</small></header><footer>
+<main><canvas id="view"></canvas><header><b>Рось · 2.5D без швів</b><small id="status">Завантаження чотирьох планів…</small></header><footer>
 <div class="controls"><button id="original">Фото</button><button id="depth" aria-pressed="true">2.5D</button><button id="explode">Шари</button><button id="auto" aria-pressed="true">Рух</button><button id="reset">Центр</button><button id="rodToggle" aria-pressed="true">Вудка</button><button id="hideUI">Сховати</button></div>
 <label>Глибина <input id="strength" type="range" min="0" max="100" value="75"></label>
-<div id="note">Проведи пальцем по сцені. Берег і відображення рухаються разом, ближня трава — окремо. Вудка реагує на камеру. Це окремий графічний тест, не режим риболовлі.</div>
+<div id="note">Проведи пальцем по сцені. Одна суцільна текстура з плавною перспективою. Берег і відображення синхронізовані. Вудка реагує на камеру. Це окремий графічний тест, не режим риболовлі.</div>
 </footer><button id="showUI" style="display:none;position:absolute;top:12px;right:12px">⚙ Панель</button></main>
 <script>
 'use strict';
@@ -148,10 +84,10 @@ const $=id=>document.getElementById(id),load=src=>new Promise((ok,no)=>{const i=
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
 let mode='depth',auto=!reduced,drag=false,tx=0,ty=0,cx=0,cy=0,dx=0,dy=0,strength=.75,ready=false,frames=0,raf=0;
 const factors=[.28,.28,.28,1],names=['Небо','Дальній берег','Водойма','Передній план'];
-let imgs=[],orig,water,rear,foreground,rodVisible=true,rodPose={x:0,y:0,tipX:0,tipY:0},lastTime=0,rodSample=null;
+let imgs=[],orig,warp=null,warpMode='fallback',warpSample=null,rodVisible=true,rodPose={x:0,y:0,tipX:0,tipY:0},lastTime=0,rodSample=null;
 function resize(){const r=c.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,1.75);c.width=Math.max(1,Math.round(r.width*d));c.height=Math.max(1,Math.round(r.height*d))}
 new ResizeObserver(resize).observe(c);resize();
-function choose(m){mode=m;for(const id of ['original','depth','explode'])$(id).setAttribute('aria-pressed',String(id===m));$('status').textContent=m==='original'?'Вихідна фотографія':m==='explode'?'Чотири незалежні текстуровані площини':'4 просторові плани · перетягни камеру'}
+function choose(m){mode=m;for(const id of ['original','depth','explode'])$(id).setAttribute('aria-pressed',String(id===m));$('status').textContent=m==='original'?'Вихідна фотографія':m==='explode'?'Чотири діагностичні маски (не накладаються під час руху)':'Суцільна карта глибини · перетягни камеру'}
 for(const id of ['original','depth','explode'])$(id).onclick=()=>choose(id);
 $('auto').setAttribute('aria-pressed',String(auto));$('auto').onclick=()=>{auto=!auto;$('auto').setAttribute('aria-pressed',String(auto));if(!auto){tx=ty=0}};
 $('reset').onclick=()=>{tx=ty=cx=cy=0;auto=false;$('auto').setAttribute('aria-pressed','false')};
@@ -210,6 +146,56 @@ function drawRod(t,dt,w,h){
  ctx.restore();
  rodSample={baseX:base.x,baseY:base.y,tipX:tip.x,tipY:tip.y,ringCount:rings.length,lineEnd:float};
 }
+
+// Inverse mapping: every output pixel samples exactly one original photo
+// coordinate. No duplicated foreground, alpha joins, inpainting or gaps.
+// The shore and its reflection share a rigid far field; only the lower
+// half gets a smooth foreground acceleration. UV bounds are guaranteed
+// by overscan. The Jacobian stays positive at the allowed pan amplitude.
+function createWarp(image){
+ const surface=document.createElement('canvas');
+ const gl=surface.getContext('webgl',{alpha:false,antialias:false,depth:false,stencil:false,preserveDrawingBuffer:true,powerPreference:'low-power'});
+ if(!gl)return null;
+ const compile=(type,source)=>{const sh=gl.createShader(type);gl.shaderSource(sh,source);gl.compileShader(sh);if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(sh));return sh};
+ const vs=compile(gl.VERTEX_SHADER,'attribute vec2 pos; varying vec2 uv; void main(){uv=vec2((pos.x+1.0)*0.5,(1.0-pos.y)*0.5);gl_Position=vec4(pos,0.0,1.0);}');
+ const fs=compile(gl.FRAGMENT_SHADER,'precision mediump float; varying vec2 uv; uniform sampler2D photo; uniform vec2 crop; uniform vec2 pan; float depth(vec2 p){return 0.28+0.72*smoothstep(0.52,0.95,p.y);} void main(){vec2 p=0.5+(uv-0.5)*crop;vec2 q=p-pan*depth(p);gl_FragColor=texture2D(photo,q);}');
+ const program=gl.createProgram();gl.attachShader(program,vs);gl.attachShader(program,fs);gl.linkProgram(program);
+ if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
+ gl.useProgram(program);
+ const buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+ const pos=gl.getAttribLocation(program,'pos');gl.enableVertexAttribArray(pos);gl.vertexAttribPointer(pos,2,gl.FLOAT,false,0,0);
+ const tex=gl.createTexture();gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,tex);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+ gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image);
+ gl.uniform1i(gl.getUniformLocation(program,'photo'),0);
+ const cropLoc=gl.getUniformLocation(program,'crop'),panLoc=gl.getUniformLocation(program,'pan');
+ surface.addEventListener('webglcontextlost',e=>{e.preventDefault();warp=null;warpMode='canvas-bands'});
+ return {surface,render(w,h,cropX,cropY,px,py){
+  if(gl.isContextLost())return false;
+  if(surface.width!==w||surface.height!==h){surface.width=w;surface.height=h}
+  gl.viewport(0,0,w,h);gl.useProgram(program);gl.uniform2f(cropLoc,cropX,cropY);gl.uniform2f(panLoc,px,py);gl.drawArrays(gl.TRIANGLE_STRIP,0,4);return true;
+ }};
+}
+function depthWeight(v){const a=Math.max(0,Math.min(1,(v-.52)/.43));return .28+.72*a*a*(3-2*a)}
+function drawContinuous(w,h,bw,bh,px,py){
+ const cropX=w/bw,cropY=h/bh,panX=px/bw,panY=py/bh;
+ warpSample={cropX,cropY,panX,panY,minX:.5-cropX*.5-Math.abs(panX),maxX:.5+cropX*.5+Math.abs(panX),minY:.5-cropY*.5-Math.abs(panY),maxY:.5+cropY*.5+Math.abs(panY),far:depthWeight(.4),near:depthWeight(.96)};
+ if(warp&&warp.render(w,h,cropX,cropY,panX,panY)){ctx.drawImage(warp.surface,0,0);warpMode='webgl-continuous';return}
+ // Same monotone mapping on browsers without WebGL. Disjoint destination
+ // scan bands cover every pixel once. Use a shared boundary for source Y.
+ warpMode='canvas-bands';
+ const mapY=y=>{const v=.5+(y/h-.5)*cropY;return v-panY*depthWeight(v)};
+ const n=Math.min(h,Math.max(48,Math.ceil(h/8)));
+ for(let i=0;i<n;i++){
+  const y0=Math.round(i*h/n),y1=Math.round((i+1)*h/n);if(y1<=y0)continue;
+  const v=.5+((y0+y1)*.5/h-.5)*cropY;
+  const sx=(.5-cropX*.5-panX*depthWeight(v))*data.width;
+  const sy=mapY(y0)*data.height,sh=(mapY(y1)-mapY(y0))*data.height;
+  ctx.drawImage(orig,sx,sy,cropX*data.width,sh,0,y0,w,y1-y0);
+ }
+}
+
 function draw(t){
  raf=requestAnimationFrame(draw);if(!ready||document.hidden)return;
  const w=c.width,h=c.height,fit=Math.max(w/data.width,h/data.height),zoom=1.09,bw=data.width*fit*zoom,bh=data.height*fit*zoom;
@@ -230,11 +216,11 @@ function draw(t){
    ctx.fillStyle='#fff';ctx.font=Math.max(12,w*.034)+'px system-ui';ctx.fillText(names[i],x,y+th+18);
   }
  }else{
-  ctx.drawImage(rear,...bounds(1));ctx.drawImage(foreground,...bounds(3));
+  drawContinuous(w,h,bw,bh,cx*span*strength,cy*vertical*strength);
   if(rodVisible)drawRod(t,dt,w,h);
  }
  frames++;
 }
-Promise.all([...data.planes,data.original,data.waterMask,data.rear,data.foreground].map(load)).then(a=>{imgs=a.slice(0,4);orig=a[4];water=a[5];rear=a[6];foreground=a[7];ready=true;choose('depth');raf=requestAnimationFrame(draw)}).catch(e=>{$('status').textContent='Не вдалося завантажити текстури';console.error(e)});
-window.rosDepthDebug=()=>({ready,mode,auto,frames,planes:imgs.length,counts:data.counts,offsets:factors.map(f=>cx*f*strength),sourceHash:data.sourceHash,rodVisible,rod:rodSample,registeredWater:true,composite:'opaque-rear+feathered-foreground'});
+Promise.all([...data.planes,data.original].map(load)).then(a=>{imgs=a.slice(0,4);orig=a[4];try{warp=createWarp(orig)}catch(e){console.warn('WebGL unavailable; using continuous canvas bands',e.message)}ready=true;choose('depth');raf=requestAnimationFrame(draw)}).catch(e=>{$('status').textContent='Не вдалося завантажити текстури';console.error(e)});
+window.rosDepthDebug=()=>({ready,mode,auto,frames,planes:imgs.length,counts:data.counts,offsets:factors.map(f=>cx*f*strength),sourceHash:data.sourceHash,rodVisible,rod:rodSample,registeredWater:true,composite:'single-source-continuous-depth',renderer:warpMode,warp:warpSample});
 </script></html>"""
