@@ -34,6 +34,49 @@ const path=require('node:path');
           console.log('PASS civil clock labels at 12 boundaries, visible HUD and unchanged physical lighting');
         }finally{s.minutes=previous;render()}
       }
+      if(typeof orderProgressMarkup==='function'){
+        const oldBag=s.bag,oldOrder=s.orderState,oldXP=s.xp,oldLoc=s.loc,oldFilter=orderFilter;
+        const oldPending=pending,oldPendingSave=s.pendingCatch,oldModal=modal;
+        const notices=[],originalQueue=queueOrderToast;
+        try{
+          s.xp=xpThreshold(100);s.loc=0;s.bag=[];s.orderState={catalogVersion:2,active:[],completed:0,counts:{}};
+          const zero=orderCatalog[0],mix=orderCatalog[24],per=orderCatalog[8];
+          ok(validOrder(zero)&&validOrder(mix)&&validOrder(per),'Fixture order validity');
+          queueOrderToast=(...args)=>notices.push(args);
+          s.bag=[{id:0,w:1.9}];
+          let q=orderSelection(zero);
+          ok(!q.ready&&q.goal-q.progress===100,'Weight remaining uses exact grams');
+          ok(orderCard(zero).includes('Не вистачає: 0,100 кг'),'Visible deficit for unaccepted weight order');
+          let before=readyOrderIds(0);s.bag.push({id:0,w:.1});
+          const newly=orderReadyToasts(before,0);
+          ok(newly.includes(0)&&notices.length===1&&notices[0][3].includes(0),'Unaccepted ready toast on threshold');
+          before=readyOrderIds(0);s.bag.push({id:0,w:.2});
+          ok(!orderReadyToasts(before,0).length&&notices.length===1,'No repeat for already ready');
+          ok(orderCard(zero).includes('Достатньо риби в садку'),'Unaccepted ready card');
+          s.bag=[{id:0,w:.2},{id:0,w:.3},{id:1,w:.2}];
+          q=orderSelection(mix);
+          ok(!q.ready&&q.parts.map(p=>p.have).join(',')==='2,1,0','Mixed species progress');
+          const mixed=orderProgressMarkup(mix,q);
+          ok(mixed.includes(fish[1].n+': 1/2 шт.')&&mixed.includes(fish[2].n+': 0/2 шт.'),'Mixed progress visible');
+          s.bag.push({id:1,w:.3},{id:2,w:.2});
+          before=readyOrderIds(2);s.bag.push({id:2,w:.3});
+          ok(orderReadyToasts(before,2).includes(24),'Mixed order ready after last species');
+          s.bag=[{id:3,w:7.999}];
+          ok(!readyOrderIds().has(8)&&orderProgressMarkup(per,orderSelection(per)).includes('Не вистачає: 1 шт.'),'Minimum fish weight enforced');
+          s.bag.push({id:3,w:8});ok(readyOrderIds().has(8),'Minimum weight exact boundary');
+          s.xp=xpThreshold(1);ok(!readyOrderIds().has(8)&&!orderCard(per).includes('Достатньо риби в садку'),'Locked order never advertised');
+          s.xp=xpThreshold(100);s.bag=[{id:0,w:2}];orderFilter=-1;
+          ok(ordersPanel().includes('Достатньо риби для замовлень: 1'),'Live ready summary');
+          showPanel('orders');const money=s.money;acceptOrder(0);
+          ok(s.orderState.active.includes(0)&&s.bag.length===1&&s.money===money,'Accept does not consume fish or reward');
+          const n=notices.length;ok(orderReadyToasts(readyOrderIds(0),0).length===0&&notices.length===n,'Accept does not repeat readiness');
+          closePanel();s.bag=[];before=readyOrderIds(0);s.bag.push({id:0,w:2});ok(orderReadyToasts(before,0).includes(0),'Readiness re-arms when stock falls');
+          console.log('PASS order readiness before accepting, exact weight and mix deficits, minimum weight, locked levels, edge-only notifications');
+        }finally{
+          queueOrderToast=originalQueue;s.bag=oldBag;s.orderState=oldOrder;s.xp=oldXP;s.loc=oldLoc;orderFilter=oldFilter;pending=oldPending;s.pendingCatch=oldPendingSave;
+          if(modal)closePanel();if(oldModal)showPanel(oldModal);resetAchievementToasts();save();render();
+        }
+      }
       const findPoint=(maxDistance=Infinity)=>{
         const rect=$('scene').getBoundingClientRect();
         if(typeof Tackle3D.hitTest==='function'){lastRigLayoutKey='';drawRig();}
