@@ -6,10 +6,10 @@ const out='/tmp/session-soak';fs.mkdirSync(out,{recursive:true});
 const duration=Number(process.env.SOAK_SECONDS||7200)*1000;
 (async()=>{
  const browser=await chromium.launch({executablePath:execFileSync('which',['google-chrome']).toString().trim(),headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
- const errors=[],samples=[],visited=new Set(),modes=new Set();
+ const errors=[],samples=[],visited=new Set(),modes=new Set(),searchMethods=new Set();
  let cycles=0,casts=0,catches=0,menus=0;
  const start=Date.now();let page,cdp;
- const record=()=>fs.writeFileSync(out+'/report.json',JSON.stringify({durationMs:Date.now()-start,requestedMs:duration,cycles,casts,catches,menus,locations:[...visited],modes:[...modes],errors,samples},null,2));
+ const record=()=>fs.writeFileSync(out+'/report.json',JSON.stringify({durationMs:Date.now()-start,requestedMs:duration,cycles,casts,catches,menus,locations:[...visited],modes:[...modes],searchMethods:[...searchMethods],errors,samples},null,2));
  try{
   page=await browser.newPage({viewport:{width:393,height:852},hasTouch:true,isMobile:true,deviceScaleFactor:1});
   page.on('pageerror',e=>errors.push(e.message));page.on('crash',()=>errors.push('Renderer crashed'));
@@ -22,9 +22,42 @@ const duration=Number(process.env.SOAK_SECONDS||7200)*1000;
    for(const k of Object.keys(gear)){s.owned[k]=gear[k].map((_,i)=>i);s.items[k]=0;s.wear[k]=100;s.condition[k]={}}
    s.spinOwned=spinRods.map((_,i)=>i);s.spinWear=spinRods.map(()=>100);s.spinKit={reel:1,line:1};s.lureStock=spinLures.map(()=>100);
    s.feederOwned=feederRods.map((_,i)=>i);s.feederWear=feederRods.map(()=>100);s.basketOwned=baskets.map((_,i)=>i);s.feederKit={reel:1,line:1,hook:1};s.groundbait=feeds.map(()=>1000);
+   // This is an isolated level-100 stress fixture, not a change to player progression.
    s.artifacts.magnets=[0,1,2,3];s.artifacts.equip=0;s.artifacts.rope=true;s.artifacts.survey=true;s.artifacts.wear=100;
+   s.artifacts.found={};s.artifacts.chapter=0;
+   for(let i=0;i<carpathianChapters.length-1;i++){
+    const pool=artifactCatalog.filter(f=>f.c===i);
+    for(const f of [...pool.filter(f=>f.story),...pool.slice(0,3)])s.artifacts.found[f.id]=1;
+    if(!chapterReady(i))throw Error('Invalid expedition prerequisite fixture '+i);
+    s.artifacts.chapter=i+1;
+   }
+   normalizeArtifacts();
+   if(s.artifacts.chapter!==carpathianChapters.length-1)throw Error('Expedition fixture failed normalization');
    s.keepnet=keepnets.length-1;s.bait=Object.fromEntries(baits.map(([n])=>[n,n==='Хробак'?50:1000]));s.spinMode=s.feederMode=false;render();
   });
+  // Fail quickly if the fixture, sector gates, or either search tool is broken.
+  const preflight=await page.evaluate(async()=>{
+   const checked=[],oldChapter=s.artifacts.chapter;
+   const findWater=()=>{for(let y=.80;y>.10;y-=.04)for(let x=.2;x<.85;x+=.05)if(waterAt(x,y))return [x,y];throw Error('No search water '+s.loc)};
+   try{
+    travel(carpathianChapters.at(-1).spot);await WaterFX.whenReady();
+    s.artifacts.chapter=0;selectMagnetMode();
+    if(magnetCanCast()||startMagnetCast(...findWater()))throw Error('Locked search sector incorrectly allowed');
+    magnetLeave();s.artifacts.chapter=oldChapter;
+    for(let i=0;i<carpathianChapters.length;i++){
+     travel(carpathianChapters[i].spot);await WaterFX.whenReady();
+     selectMagnetMode();artifactSector=i;
+     for(const method of [0,1]){
+      magnetMethod=method;
+      if(!magnetCanCast()||!startMagnetCast(...findWater())||phase!=='magnet')throw Error('Preflight search cast '+i+' method '+method+' '+JSON.stringify({loc:s.loc,sectors:magnetSectors(),chapter:s.artifacts.chapter,method:magnetMethod,mode:magnetMode,phase,modal}));
+      checked.push({sector:i,loc:s.loc,method});idle('');
+     }
+     magnetLeave();
+    }
+   }finally{s.artifacts.chapter=oldChapter;magnetLeave();travel(0);await WaterFX.whenReady();render()}
+   return checked;
+  });
+  assert.equal(preflight.length,10);console.log('SOAK_PREFLIGHT',JSON.stringify(preflight));
   const sample=async()=>{
    const raw=await cdp.send('Runtime.getHeapUsage');
    // Test-only collection for measuring retained memory; never part of the app.
@@ -55,7 +88,14 @@ const duration=Number(process.env.SOAK_SECONDS||7200)*1000;
     closePanel();
     if(n%7===0){pauseMobile();resumeMobile()}
     const modeIndex=Math.floor(n/locs.length)%3;let mode=['float','spin','feeder'][modeIndex],max=Infinity;
-    if(n%6===0&&questWater()){selectMagnetMode();mode='magnet'}
+    if(questWater()&&(n%6===0||(loc===3&&modeIndex===0)||modeIndex===3)){
+     selectMagnetMode();
+     const sectors=magnetSectors();if(!sectors.length)throw Error('Missing unlocked test sector '+loc+' chapter '+s.artifacts.chapter);
+     artifactSector=sectors[Math.floor(n/locs.length)%sectors.length];
+     magnetMethod=(Math.floor(n/locs.length)+loc)%2;
+     if(!magnetCanCast())throw Error('Search prerequisites failed '+JSON.stringify({loc,sector:artifactSector,chapter:s.artifacts.chapter,method:magnetMethod,mode:magnetMode,phase,modal,wear:s.artifacts.wear}));
+     mode='magnet';
+    }
     else if(mode==='spin'){s.spinMode=true;s.spinRod=5;const l=spinLures.findIndex((_,j)=>lureFits(j)&&lurePools[parentWater(s.loc)][j].length);if(l<0){s.spinMode=false;mode='float'}else s.lureIndex=l}
     else if(mode==='feeder'){s.feederMode=true;s.feederRod=0;s.basket=baskets.findIndex((_,j)=>basketFits(j,0));s.feedMix=0;max=14+feederRods[s.feederRod][2]*.38}
     if(mode==='float'||mode==='feeder'){const bait=baits.find(([name])=>{s.selected=name;return currentBaitPool().length>0});if(!bait)throw Error('No bait '+loc);s.selected=bait[0]}
@@ -63,12 +103,12 @@ const duration=Number(process.env.SOAK_SECONDS||7200)*1000;
     const rect=$('scene').getBoundingClientRect();let pt=null;
     for(let yy=.86;yy>.10&&!pt;yy-=.03)for(let xx=.15;xx<.86;xx+=.045)if(waterAt(xx,yy)&&(mode==='magnet'||spinning()||feeder()||floatCastAllowed(xx,yy))&&castDistance(xx,yy)<=max&&!Tackle3D.hitTest(xx*rect.width,yy*rect.height,rigGeometry)){pt=[xx,yy];break}
     if(!pt)throw Error('No cast point '+loc+' '+mode);
-    if(mode==='magnet'){if(!startMagnetCast(...pt))throw Error('Magnet cast rejected '+loc)}
+    if(mode==='magnet'){if(!startMagnetCast(...pt))throw Error('Magnet cast rejected '+JSON.stringify({loc,point:pt,sector:artifactSector,sectors:magnetSectors(),chapter:s.artifacts.chapter,method:magnetMethod,phase,modal,water:waterAt(...pt)}))}
     else $('scene').dispatchEvent(new PointerEvent('pointerdown',{clientX:rect.left+pt[0]*rect.width,clientY:rect.top+pt[1]*rect.height,isPrimary:true,pointerId:1,bubbles:true,cancelable:true}));
     if(!['wait','spin','magnet'].includes(phase))throw Error('Cast rejected '+loc+' '+mode+' '+notice);
-    return {loc,mode,section};
+    return {loc,mode,section,method:mode==='magnet'?magnetMethod:null};
    },cycles);
-   visited.add(result.loc);modes.add(result.mode);casts++;menus++;
+   visited.add(result.loc);modes.add(result.mode);if(result.method!==null)searchMethods.add(result.method);casts++;menus++;
    // Actual wall-clock fishing: no artificial fast-forward of animation or timers.
    const until=Math.min(end,cycleStart+60000);
    while(Date.now()<until){
@@ -92,7 +132,7 @@ const duration=Number(process.env.SOAK_SECONDS||7200)*1000;
   await sample();assert.deepEqual(errors,[]);
   if(duration>=7200000){
    assert.equal(visited.size,20,'All locations visited');for(const m of ['float','spin','feeder','magnet'])assert.ok(modes.has(m),'Mode '+m);
-   assert.ok(cycles>=60,'Sufficient repeated interactions');
+   assert.ok(cycles>=60,'Sufficient repeated interactions');assert.deepEqual([...searchMethods].sort(),[0,1],'Both search tools exercised in long run');
    const warmed=samples.filter(x=>x.elapsedMs>=600000);
    const reference=warmed.slice(0,3).map(x=>x.retained.usedSize).sort((a,b)=>a-b)[1]||warmed[0].retained.usedSize;
    const tail=warmed.slice(-3).map(x=>x.retained.usedSize).sort((a,b)=>a-b)[1];
