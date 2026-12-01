@@ -181,7 +181,7 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
         const end=feederCastAnim.end,mid=(feederCastAnim.start+end)/2;updateFloatRig(mid);
         const f=$('floatRig'),model=f.querySelector('.feederFlightModel'),b=model.getBBox(),matrix=f.transform.baseVal.consolidate().matrix,nums=$('thread').getAttribute('d').match(/[-+]?(?:\d*\.\d+|\d+\.?\d*)(?:e[-+]?\d+)?/ig).map(Number),tip=nums.slice(-2);
         const transform=f.getAttribute('transform'),shape=model.innerHTML,first=model.firstElementChild;
-        const error=Math.hypot(matrix.e-tip[0],matrix.f-tip[1]),eye=typeof terminalModel==='function'?model.dataset.anchor==='0 0'&&first.getAttribute('href')===basketArt(i)&&Number(first.getAttribute('y'))<0:first.getAttribute('cx')==='0'&&first.getAttribute('cy')==='0';
+        const error=Math.hypot(matrix.e-tip[0],matrix.f-tip[1]),eye=typeof terminalModel==='function'?model.dataset.anchor==='0 0'&&first.getAttribute('href')===(typeof terminalTextureURL==='function'?terminalTextureURL('basket',i):basketArt(i))&&Number(first.getAttribute('y'))<0:first.getAttribute('cx')==='0'&&first.getAttribute('cy')==='0';
         updateFloatRig(mid+1);const stable=f.firstElementChild===model;
         return {i,shape,transform,width:b.width,height:b.height,error,eye,stable,end};
       },i);
@@ -202,7 +202,8 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
      const shop=k==='basket'?basketArt(i):k==='lure'?lureArt(i):gearDisplayArt(k,i);
      const model=k==='float'?floatArt(i):k==='basket'?feederFlightArt(i):k==='lure'?lureShape(i):null;
      if((k==='basket'||k==='lure')?shop!==m.src:!shop.includes(menuImage(m.src)))throw Error('Canonical shop mismatch '+k+i);
-     if(model&&!model.includes(m.src))throw Error('Canonical scene mismatch '+k+i);
+     if(model&&!model.includes(typeof terminalTextureURL==='function'?terminalTextureURL(k,i):m.src))throw Error('Canonical scene mismatch '+k+i);
+     if(typeof terminalTextureURL==='function'){const a=new Image();a.src=terminalTextureURL(k,i);await a.decode();if(a.naturalWidth!==m.w||a.naturalHeight!==m.h)throw Error('Shared texture decode '+k+i);}
      rows.push({k,i,w:m.w,h:m.h});
     }
     return rows;
@@ -239,7 +240,7 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
         const f=$('floatRig'),moving=f.querySelector('.floatMoving'),clip=f.querySelector('.floatSurfaceClip'),ring=f.querySelector('.floatSurface');
         const bb=moving.getBBox(),expected=[x*rigGeometry.W,y*rigGeometry.H];
         const end=$('thread').getAttribute('d').trim().split(/\s+/).slice(-2).map(Number);
-        const src=typeof terminalModel==='function'?terminalModel('float',i).src:itemPhoto('gfloat-'+i),im=new Image();im.src=src;await im.decode();if(typeof terminalModel==='function'){const sprite=moving.querySelector('image');if(sprite?.getAttribute('href')!==src||!gearDisplayArt('float',i).includes(menuImage(src)))throw Error('Float shop/live mismatch '+i);}
+        const src=typeof terminalModel==='function'?terminalModel('float',i).src:itemPhoto('gfloat-'+i),im=new Image();im.src=src;await im.decode();if(typeof terminalModel==='function'){const sprite=moving.querySelector('image');if(sprite?.getAttribute('href')!==(typeof terminalTextureURL==='function'?terminalTextureURL('float',i):src)||!gearDisplayArt('float',i).includes(menuImage(src)))throw Error('Float shop/live mismatch '+i);}
         return {i,name:gear.float[i][0],near:near.scale,far:far.scale,waitDip:wait.dip,biteDip:bite.dip,antennaPx:-p.top*z*far.scale,top:p.top,body:p.body,clip:clip.getAttribute('overflow'),clipBottom:+clip.getAttribute('y')+ +clip.getAttribute('height'),ring:!!ring,visible:f.getAttribute('visibility'),bbox:[bb.x,bb.y,bb.width,bb.height],lineError:Math.hypot(end[0]-expected[0],end[1]-expected[1]),photo:[im.naturalWidth,im.naturalHeight],nightGlow:!!moving.querySelector('.floatGlow')};
       },i);
       assert.ok(result.near>result.far&&result.far>=.65&&result.antennaPx>=9,JSON.stringify(result));

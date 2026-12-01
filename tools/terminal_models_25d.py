@@ -85,4 +85,5 @@ function terminalLureArt(i){
     assert all(source_value(s,k)[1]==v for k,v in before.items())
     print('TERMINAL_MODELS_25D', {k:len(v) for k,v in models.items()})
     from magnet_eye_attachment import patch as eye_patch
-    return eye_patch(s)
+    from terminal_render_cleanup import patch as cleanup_patch
+    return cleanup_patch(eye_patch(s))
