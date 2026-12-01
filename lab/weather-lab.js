@@ -42,6 +42,15 @@
    else{const note=document.createElement('p');note.className='labNote';note.textContent='BETA · тільки для перевірки. Не оновлює основну гру.';document.getElementById('weatherLabPanel').append(note)}
    const el=id=>document.getElementById(id), loc=el('weatherLabLoc'), slider=el('weatherLabMinutes'), panel=el('weatherLabPanel');
    for(let i=0;i<locs.length;i++){const option=document.createElement('option');option.value=i;option.textContent=locs[i].name||locs[i].n||String(locs[i][0]||i);loc.append(option)}
+   if(window.__rosDepthPreviewHTML){
+    const open=document.createElement('button');open.id='rosDepthPreview';open.textContent='Рось · 2.5D';panel.append(open);
+    open.onclick=()=>{
+     const shell=document.createElement('div');shell.style.cssText='position:fixed;inset:0;z-index:2147483647;background:#14241d';
+     const frame=document.createElement('iframe');frame.style.cssText='width:100%;height:100%;border:0';frame.setAttribute('sandbox','allow-scripts');frame.srcdoc=window.__rosDepthPreviewHTML;
+     const close=document.createElement('button');close.textContent='✕ До гри';close.style.cssText='position:absolute;right:20px;top:80px;z-index:2;padding:9px;color:white;background:#254a3d;border:1px solid #a9c3ac;border-radius:8px';
+     close.onclick=()=>shell.remove();shell.append(frame,close);document.body.append(shell);
+    };
+   }
    const fmt=m=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(Math.floor(m%60)).padStart(2,'0');
    const syncTime=()=>{el('weatherLabTime').textContent=fmt(minute);slider.value=minute};
    function apply(){s.minutes=minute;s.permitClock+=1;applyLighting();applyWeather();render();WaterFX.invalidate();syncTime()}

@@ -61,7 +61,7 @@ jobs:
       - name: Install build dependencies
         if: steps.pending.outputs.exists == 'true'
         run: |
-          python -m pip install --only-binary=:all: Pillow==11.0.0
+          python -m pip install --only-binary=:all: Pillow==11.0.0 numpy==2.2.6 opencv-python-headless==4.12.0.88
       - name: Test release signature and rejection paths
         run: python tools/test_release_universal.py
       - name: Build candidate
@@ -74,6 +74,13 @@ jobs:
           name: unsigned-fish-test-candidate
           path: /tmp/fish-candidate/
           if-no-files-found: error
+      - name: Upload Ros standalone 2.5D preview
+        if: steps.pending.outputs.exists == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ros-2.5D-preview
+          path: /tmp/ros-depth/
+          if-no-files-found: ignore
       - name: Upload maintenance audit
         if: always()
         uses: actions/upload-artifact@v4

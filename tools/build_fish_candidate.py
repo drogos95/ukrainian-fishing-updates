@@ -298,6 +298,8 @@ if gameplay and request['feature']=='session_maintenance':
 if gameplay and request['feature']=='scene_depth_v1':
     from scene_depth_v1 import patch as depth_patch
     s=depth_patch(s)
+    from ros_depth_planes import patch as ros_planes_patch
+    s=ros_planes_patch(s)
 out=Path('/tmp/fish-candidate');out.mkdir()
 (out/'game.html').write_bytes(s.encode())
 (out/'report.json').write_text(json.dumps(dict(base=base,target=target,hd=hd,ids=sorted(int(k[1:]) for k in expected),package=f.name,lab_required=request.get('lab_required',False),sha256=hashlib.sha256(s.encode()).hexdigest()),indent=2))

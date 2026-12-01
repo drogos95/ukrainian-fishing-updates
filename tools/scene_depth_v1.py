@@ -10,11 +10,12 @@ JS=r'''
 // z=0 foreground, z=1 far plane; all inputs use normalized scene coordinates.
 const sceneDepthCanvas=$('sceneDepthFx'),sceneDepthCtx=sceneDepthCanvas.getContext('2d');
 const sceneDepthScratch=document.createElement('canvas'),sceneDepthSC=sceneDepthScratch.getContext('2d',{willReadFrequently:true});
+const sceneDepthHorizonProfiles=__DEPTH_PROFILES__;
 const sceneDepthKinds=['ground','water','sky','plant'];
 let sceneDepthCache=null;
 const sceneDepthClamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v));
 function sceneDepthHorizon(u){
- const h=skyHorizon[s.loc]||skyHorizon[0],p=sceneDepthClamp(u)*10,i=Math.min(9,Math.floor(p));
+ const h=sceneDepthHorizonProfiles[s.loc]||sceneDepthHorizonProfiles[0],p=sceneDepthClamp(u)*10,i=Math.min(9,Math.floor(p));
  const v=h[i]+(h[i+1]-h[i])*(p-i);
  // No visible sky does not mean that the vanishing point is on the top edge.
  return v>0?sceneDepthClamp(v,.10,.60):.30;
@@ -110,7 +111,10 @@ def patch(s):
         assert s.count(a)==1,('scene depth anchor',a[:100],s.count(a))
         s=s.replace(a,b,1)
     edit('<canvas id="natureFx"', '<canvas id="sceneDepthFx" aria-hidden="true" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:0;opacity:0"></canvas><canvas id="natureFx"')
-    edit('function natureLayout(){',JS+'\nfunction natureLayout(){')
+    from photo_sky_mattes import CAPS
+    import json
+    profiles=json.dumps([[v/640 for v in row] for row in CAPS],separators=(',',':'))
+    edit('function natureLayout(){',JS.replace('__DEPTH_PROFILES__',profiles)+'\nfunction natureLayout(){')
     import re
     s,n=re.subn(r'(function natureDraw\([^)]*\)\s*\{\s*natureLayout\(\);)',r'\1sceneDepthFrame(weather);',s,count=1)
     assert n==1,'scene depth draw anchor'
