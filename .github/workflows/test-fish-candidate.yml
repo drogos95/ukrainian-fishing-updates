@@ -74,6 +74,13 @@ jobs:
           name: unsigned-fish-test-candidate
           path: /tmp/fish-candidate/
           if-no-files-found: error
+      - name: Test Ros preview camera and animated rod
+        if: steps.pending.outputs.exists == 'true'
+        run: |
+          if [ -f /tmp/ros-depth/Ros-2.5D.html ]; then
+            npm install --prefix /tmp/ros-tests playwright
+            node tools/test_ros_depth.cjs
+          fi
       - name: Upload Ros standalone 2.5D preview
         if: steps.pending.outputs.exists == 'true'
         uses: actions/upload-artifact@v4
