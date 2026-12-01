@@ -98,19 +98,38 @@ const path=require('node:path');
           ok(row(1).querySelector('.activeOrderProgress').textContent==='2 шт. / 5 шт.','Count progress');
           ok(row(0).querySelector('.activeOrderProgress').textContent==='1,900 кг / 2,000 кг','Weight progress');
           ok(row(24).querySelector('.activeOrderDetails').textContent.includes(fish[2].n+' 2/2'),'Mixed progress');
+          ok(!list.querySelector('[data-deliver-order]'),'No deliver buttons for incomplete orders');
           const cache=hud._orderCache;syncActiveOrdersHUD();ok(cache===hud._orderCache,'Unchanged open list skips computation');
           s.bag.push({id:2,w:.15},{id:2,w:.16},{id:2,w:.18});save();render();
           ok(row(1).querySelector('.activeOrderProgress').textContent==='✓ Готове до здачі','Catch updates progress');
           phase='fight';syncBiteHUD();ok(hud.hidden,'HUD hides during fight');
           phase='idle';syncBiteHUD();ok(!hud.hidden&&!list.hidden,'Open state restored after fight');
+          const readyButton=row(1).querySelector('[data-deliver-order="1"]');
+          ok(readyButton&&readyButton.textContent==='Здати','Ready order has compact delivery button');
+          const pay=orderSelection(orderCatalog[1]).value+orderCatalog[1].bonus,money=s.money,earned=s.earned,completed=s.orderState.completed;
+          const beforePhase=phase;
+          readyButton.click();await Promise.resolve();
+          ok(!modal&&phase===beforePhase&&s.money===money+pay&&s.earned===earned+pay&&s.orderState.completed===completed+1&&s.orderState.counts[1]===1,'HUD delivers once with full rewards and no navigation');
+          ok(s.bag.length===1&&!s.orderState.active.includes(1)&&!row(1)&&!row(24).querySelector('[data-deliver-order]'),'HUD removes delivered fish and refreshes overlapping orders');
+          await deliverOrder(1,true);ok(s.money===money+pay,'Duplicate delivery blocked');
           button.click();ok(list.hidden,'Collapse');
           showPanel('orders');ok(getComputedStyle(hud).display==='none','Hidden in menus');
-          await deliverOrder(1);cancelOrder(0);closePanel();button.click();
+          cancelOrder(0);closePanel();button.click();
           ok(list.querySelectorAll('.activeOrderMini').length===1&&!!row(24),'Delivered and cancelled orders removed');
           showPanel('orders');cancelOrder(24);closePanel();ok(hud.hidden&&list.hidden,'Last order removed hides button and resets expansion');
-          console.log('PASS active orders HUD: accepted-only, expand/collapse, counts/weight/mix, live changes, fight/menu hiding and removal');
+          // Real HUD trophy transaction: cancel, then confirm, without switching menus.
+          s.bag=[{id:3,w:Math.max(8,fish[3].trophy)}];save();render();showPanel('orders');acceptOrder(8);closePanel();button.click();
+          const trophy=()=>row(8).querySelector('[data-deliver-order="8"]');
+          const trophyMoney=s.money,trophyFish=s.bag[0],trophyPay=orderSelection(orderCatalog[8]).value+orderCatalog[8].bonus;
+          ok(trophy()&&trophy().textContent==='Здати з трофеєм','Trophy label');
+          trophy().click();ok(!!gameConfirmResolver&&$('gameConfirm').classList.contains('open'),'HUD opens original trophy confirmation');
+          closeGameConfirm(false);await Promise.resolve();
+          ok(!modal&&s.bag[0]===trophyFish&&s.money===trophyMoney&&s.orderState.active.includes(8),'Cancel preserves trophy and reward');
+          trophy().click();closeGameConfirm(true);await Promise.resolve();
+          ok(!modal&&s.bag.length===0&&s.money===trophyMoney+trophyPay&&hud.hidden&&list.hidden,'Confirmed HUD trophy delivery and last-order hiding');
+          console.log('PASS active orders HUD: accepted-only, expand/collapse, counts/weight/mix, live changes, fight/menu hiding, direct delivery, shared stock, trophy cancel/confirm and duplicate prevention');
         }finally{
-          if(modal)closePanel();s.bag=old.bag;s.orderState=old.orders;s.money=old.money;s.earned=old.earned;s.xp=old.xp;orderFilter=old.filter;phase=old.phase;resetAchievementToasts();save();render();
+          if(gameConfirmResolver)closeGameConfirm(false);if(modal)closePanel();s.bag=old.bag;s.orderState=old.orders;s.money=old.money;s.earned=old.earned;s.xp=old.xp;orderFilter=old.filter;phase=old.phase;resetAchievementToasts();save();render();
         }
       }
       const findPoint=(maxDistance=Infinity)=>{
