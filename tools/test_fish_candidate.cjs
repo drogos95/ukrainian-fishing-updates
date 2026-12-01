@@ -78,6 +78,18 @@ const path=require('node:path');
         }
       }
       if(typeof syncActiveOrdersHUD==='function'){
+        // Exact reference comparison with the original map/filter selector.
+        const originalSelector=(function(o){const pool=id=>s.bag.map((c,i)=>({...c,i})).filter(c=>c.id===id&&Number.isFinite(c.w)&&c.w>0&&c.w>=(o.min||0)).sort((a,b)=>(a.w>=fish[id].trophy)-(b.w>=fish[id].trophy)||a.w-b.w||a.i-b.i);let selected=[],grams=0,progress=0,goal=0,parts=[];if(o.mix){for(const [id,count] of o.mix){const picked=pool(id).slice(0,count);selected.push(...picked);progress+=picked.length;goal+=count;parts.push({id,count,have:picked.length})}grams=selected.reduce((a,c)=>a+Math.round(c.w*1000),0)}else{goal=o.kg?Math.round(o.kg*1000):o.count;for(const c of pool(o.fish)){if((o.kg?grams:selected.length)>=goal)break;selected.push(c);grams+=Math.round(c.w*1000)}progress=o.kg?grams:selected.length}return {selected,progress,goal,ready:progress>=goal,grams,parts,value:selected.reduce((a,c)=>a+marketValue(fish[c.id],c.w),0)}});
+        const priorBag=s.bag;
+        try{
+          let comparisons=0;
+          const fixtures=[[],[{id:0,w:1.999},{id:0,w:.001},{id:2,w:.2}],Array.from({length:103*6},(_,i)=>({id:i%103,w:Math.round(fish[i%103].trophy*[.1,.5,.999,1,1.1,2][Math.floor(i/103)]*1000)/1000}))];
+          for(const bag of fixtures){s.bag=bag;for(const o of orderCatalog.filter(validOrder)){
+            ok(JSON.stringify(orderSelection(o))===JSON.stringify(originalSelector(o)),'Optimized selector exact equivalence '+o.id);comparisons++;
+          }}
+          ok(comparisons>60,'All valid orders compared across fixtures');
+        }finally{s.bag=priorBag}
+
         const old={bag:s.bag,orders:s.orderState,money:s.money,earned:s.earned,xp:s.xp,filter:orderFilter,phase};
         try{
           if(modal)closePanel();phase='idle';s.xp=xpThreshold(100);s.orderState={catalogVersion:2,active:[],completed:0,counts:{}};orderFilter=-1;
@@ -99,7 +111,12 @@ const path=require('node:path');
           ok(row(0).querySelector('.activeOrderProgress').textContent==='1,900 кг / 2,000 кг','Weight progress');
           ok(row(24).querySelector('.activeOrderDetails').textContent.includes(fish[2].n+' 2/2'),'Mixed progress');
           ok(!list.querySelector('[data-deliver-order]'),'No deliver buttons for incomplete orders');
-          const cache=hud._orderCache;syncActiveOrdersHUD();ok(cache===hud._orderCache,'Unchanged open list skips computation');
+          const cache=hud._orderCache,activeCache=hud._activeCache;syncActiveOrdersHUD();ok(cache===hud._orderCache&&activeCache===hud._activeCache,'Unchanged open list skips computation and filtering');
+          save();syncActiveOrdersHUD();ok(cache===hud._orderCache&&activeCache===hud._activeCache,'Autosave does not invalidate unchanged HUD');
+          const originalBag=s.bag;s.bag=[...originalBag.slice(0,-1),{id:0,w:1.8}];syncActiveOrdersHUD();
+          ok(row(0).querySelector('.activeOrderProgress').textContent==='1,800 кг / 2,000 кг','Same-length bag replacement invalidates HUD');
+          s.bag=originalBag;syncActiveOrdersHUD();
+          ok(row(0).querySelector('.activeOrderProgress').textContent==='1,900 кг / 2,000 кг','Original bag restored');
           s.bag.push({id:2,w:.15},{id:2,w:.16},{id:2,w:.18});save();render();
           ok(row(1).querySelector('.activeOrderProgress').textContent==='✓ 5 / 5 шт.','Catch updates progress');
           phase='fight';syncBiteHUD();ok(hud.hidden,'HUD hides during fight');
