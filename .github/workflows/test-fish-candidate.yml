@@ -18,10 +18,12 @@ on:
       - 'lab/candidate.html'
       - 'lab/weather-lab.js'
       - 'lab/test-candidate.cjs'
+      - 'lab/ros-rod-*'
 permissions:
   contents: read
 jobs:
   build:
+    if: github.ref != 'refs/heads/lab-scene-depth'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -272,3 +274,36 @@ jobs:
             /tmp/session-soak/
             /tmp/session-soak-express/
           if-no-files-found: ignore
+
+  ros-rod-preview:
+    if: github.ref == 'refs/heads/lab-scene-depth'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /tools/
+            /lab/
+            /update.json
+      - name: Materialize the exact photo baseline
+        run: |
+          base=$(python3 -c 'import json,base64;print(json.loads(base64.b64decode(json.load(open("update.json"))["payload"]))["version"])')
+          git sparse-checkout add "/game-${base}.html"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install --only-binary=:all: Pillow==11.0.0 numpy==2.2.6
+      - run: python lab/ros-rod-preview.py
+      - name: Test actual 3D gear and actions
+        run: |
+          npm install --prefix /tmp/ros-tests playwright
+          node lab/ros-rod-test.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Ros-original-3D-rods-HTML
+          path: /tmp/ros-rod-preview/
+          if-no-files-found: error
