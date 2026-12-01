@@ -77,6 +77,36 @@ const path=require('node:path');
           if(modal)closePanel();if(oldModal)showPanel(oldModal);resetAchievementToasts();save();render();
         }
       }
+      if(typeof trackedOrder==='function'){
+        const old={bag:s.bag,orders:s.orderState,tracked:s.trackedOrder,money:s.money,earned:s.earned,xp:s.xp,filter:orderFilter,phase};
+        try{
+          if(modal)closePanel();phase='idle';s.xp=xpThreshold(100);s.orderState={catalogVersion:2,active:[],completed:0,counts:{}};s.trackedOrder=null;orderFilter=-1;
+          s.bag=[{id:2,w:.1},{id:2,w:.12}];save();render();
+          ok($('trackedOrderHud').hidden,'No tracker before selection');
+          showPanel('orders');
+          const button=$('panel').querySelector('[data-action="toggleTrackedOrder(1)"]');
+          ok(!!button&&!button.disabled,'Track action on unaccepted order');button.click();
+          ok(s.trackedOrder===1&&$('panel').querySelector('[data-action="toggleTrackedOrder(1)"]').classList.contains('isTracked'),'Track button selected');
+          closePanel();
+          ok(!$('trackedOrderHud').hidden&&$('trackedOrderProgress').textContent==='2 шт. / 5 шт.','Two of five in fishing HUD');
+          ok(JSON.parse(localStorage.getItem(SAVE_KEY)).trackedOrder===1,'Tracker persisted');
+          const cache=$('trackedOrderHud')._orderCache;syncTrackedOrderHUD();ok(cache===$('trackedOrderHud')._orderCache,'Unchanged tracker avoids recalculation');
+          s.bag.push({id:2,w:.15},{id:2,w:.16},{id:2,w:.18});save();render();
+          ok($('trackedOrderProgress').textContent==='✓ Готове до здачі','Catch updates tracked progress');
+          phase='fight';syncBiteHUD();ok($('trackedOrderHud').hidden,'Tracker hidden during fight');
+          phase='idle';syncBiteHUD();ok(!$('trackedOrderHud').hidden,'Tracker restored after fight');
+          showPanel('orders');ok(getComputedStyle($('trackedOrderHud')).display==='none','Tracker hidden in menus');
+          acceptOrder(1);await deliverOrder(1);ok(s.trackedOrder===null,'Delivery clears tracker');closePanel();ok($('trackedOrderHud').hidden,'Completed tracker removed');
+          s.bag=[{id:0,w:1.9}];showPanel('orders');toggleTrackedOrder(0);closePanel();
+          ok($('trackedOrderProgress').textContent==='1,900 кг / 2,000 кг','Weight tracker');
+          s.bag=[{id:0,w:.2},{id:0,w:.3},{id:1,w:.1}];showPanel('orders');toggleTrackedOrder(24);closePanel();
+          ok($('trackedOrderDetails').textContent.includes(fish[0].n+' 2/2')&&$('trackedOrderDetails').textContent.includes(fish[1].n+' 1/2')&&$('trackedOrderDetails').textContent.includes(fish[2].n+' 0/2'),'Mixed tracker per species');
+          showPanel('orders');toggleTrackedOrder(24);closePanel();ok(s.trackedOrder===null&&$('trackedOrderHud').hidden,'Manual untrack');
+          console.log('PASS tracked order HUD selection, persistence, count/weight/mix, live changes, fight/menu hiding and delivery');
+        }finally{
+          if(modal)closePanel();s.bag=old.bag;s.orderState=old.orders;s.trackedOrder=old.tracked;s.money=old.money;s.earned=old.earned;s.xp=old.xp;orderFilter=old.filter;phase=old.phase;resetAchievementToasts();save();render();
+        }
+      }
       const findPoint=(maxDistance=Infinity)=>{
         const rect=$('scene').getBoundingClientRect();
         if(typeof Tackle3D.hitTest==='function'){lastRigLayoutKey='';drawRig();}

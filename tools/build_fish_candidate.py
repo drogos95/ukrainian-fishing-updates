@@ -290,7 +290,8 @@ if gameplay and request['feature']=='terminal_models_25d':
     s=terminal_patch(s,pack)
 if gameplay and request['feature']=='order_ready_hints':
     from order_ready_hints import patch as orders_patch
-    s=orders_patch(s)
+    from tracked_order_hud import patch as track_patch
+    s=track_patch(orders_patch(s))
 out=Path('/tmp/fish-candidate');out.mkdir()
 (out/'game.html').write_bytes(s.encode())
 (out/'report.json').write_text(json.dumps(dict(base=base,target=target,hd=hd,ids=sorted(int(k[1:]) for k in expected),package=f.name,lab_required=request.get('lab_required',False),sha256=hashlib.sha256(s.encode()).hexdigest()),indent=2))
