@@ -77,34 +77,35 @@ const path=require('node:path');
           if(modal)closePanel();if(oldModal)showPanel(oldModal);resetAchievementToasts();save();render();
         }
       }
-      if(typeof trackedOrder==='function'){
-        const old={bag:s.bag,orders:s.orderState,tracked:s.trackedOrder,money:s.money,earned:s.earned,xp:s.xp,filter:orderFilter,phase};
+      if(typeof syncActiveOrdersHUD==='function'){
+        const old={bag:s.bag,orders:s.orderState,money:s.money,earned:s.earned,xp:s.xp,filter:orderFilter,phase};
         try{
-          if(modal)closePanel();phase='idle';s.xp=xpThreshold(100);s.orderState={catalogVersion:2,active:[],completed:0,counts:{}};s.trackedOrder=null;orderFilter=-1;
-          s.bag=[{id:2,w:.1},{id:2,w:.12}];save();render();
-          ok($('trackedOrderHud').hidden,'No tracker before selection');
-          showPanel('orders');
-          const button=$('panel').querySelector('[data-action="toggleTrackedOrder(1)"]');
-          ok(!!button&&!button.disabled,'Track action on unaccepted order');button.click();
-          ok(s.trackedOrder===1&&$('panel').querySelector('[data-action="toggleTrackedOrder(1)"]').classList.contains('isTracked'),'Track button selected');
-          closePanel();
-          ok(!$('trackedOrderHud').hidden&&$('trackedOrderProgress').textContent==='2 шт. / 5 шт.','Two of five in fishing HUD');
-          ok(JSON.parse(localStorage.getItem(SAVE_KEY)).trackedOrder===1,'Tracker persisted');
-          const cache=$('trackedOrderHud')._orderCache;syncTrackedOrderHUD();ok(cache===$('trackedOrderHud')._orderCache,'Unchanged tracker avoids recalculation');
+          if(modal)closePanel();phase='idle';s.xp=xpThreshold(100);s.orderState={catalogVersion:2,active:[],completed:0,counts:{}};orderFilter=-1;
+          s.bag=[{id:2,w:.1},{id:2,w:.12},{id:0,w:1.9}];save();render();
+          const hud=$('activeOrdersHud'),list=$('activeOrdersList'),button=$('activeOrdersToggle');
+          ok(hud.hidden&&list.hidden,'No orders means no button');
+          showPanel('orders');ok(!$('panel').textContent.includes('Відстежувати завдання'),'Old tracking action removed');
+          acceptOrder(1);acceptOrder(0);acceptOrder(24);closePanel();
+          ok(!hud.hidden&&list.hidden&&button.getAttribute('aria-expanded')==='false','Accepted orders reveal collapsed button');
+          button.click();ok(!list.hidden&&button.getAttribute('aria-expanded')==='true','Expand with actual button');
+          const row=i=>list.querySelector('[data-active-order="'+i+'"]');
+          ok(list.querySelectorAll('.activeOrderMini').length===3,'All three active orders only');
+          ok(row(1).querySelector('.activeOrderProgress').textContent==='2 шт. / 5 шт.','Count progress');
+          ok(row(0).querySelector('.activeOrderProgress').textContent==='1,900 кг / 2,000 кг','Weight progress');
+          ok(row(24).querySelector('.activeOrderDetails').textContent.includes(fish[2].n+' 2/2'),'Mixed progress');
+          const cache=hud._orderCache;syncActiveOrdersHUD();ok(cache===hud._orderCache,'Unchanged open list skips computation');
           s.bag.push({id:2,w:.15},{id:2,w:.16},{id:2,w:.18});save();render();
-          ok($('trackedOrderProgress').textContent==='✓ Готове до здачі','Catch updates tracked progress');
-          phase='fight';syncBiteHUD();ok($('trackedOrderHud').hidden,'Tracker hidden during fight');
-          phase='idle';syncBiteHUD();ok(!$('trackedOrderHud').hidden,'Tracker restored after fight');
-          showPanel('orders');ok(getComputedStyle($('trackedOrderHud')).display==='none','Tracker hidden in menus');
-          acceptOrder(1);await deliverOrder(1);ok(s.trackedOrder===null,'Delivery clears tracker');closePanel();ok($('trackedOrderHud').hidden,'Completed tracker removed');
-          s.bag=[{id:0,w:1.9}];showPanel('orders');toggleTrackedOrder(0);closePanel();
-          ok($('trackedOrderProgress').textContent==='1,900 кг / 2,000 кг','Weight tracker');
-          s.bag=[{id:0,w:.2},{id:0,w:.3},{id:1,w:.1}];showPanel('orders');toggleTrackedOrder(24);closePanel();
-          ok($('trackedOrderDetails').textContent.includes(fish[0].n+' 2/2')&&$('trackedOrderDetails').textContent.includes(fish[1].n+' 1/2')&&$('trackedOrderDetails').textContent.includes(fish[2].n+' 0/2'),'Mixed tracker per species');
-          showPanel('orders');toggleTrackedOrder(24);closePanel();ok(s.trackedOrder===null&&$('trackedOrderHud').hidden,'Manual untrack');
-          console.log('PASS tracked order HUD selection, persistence, count/weight/mix, live changes, fight/menu hiding and delivery');
+          ok(row(1).querySelector('.activeOrderProgress').textContent==='✓ Готове до здачі','Catch updates progress');
+          phase='fight';syncBiteHUD();ok(hud.hidden,'HUD hides during fight');
+          phase='idle';syncBiteHUD();ok(!hud.hidden&&!list.hidden,'Open state restored after fight');
+          button.click();ok(list.hidden,'Collapse');
+          showPanel('orders');ok(getComputedStyle(hud).display==='none','Hidden in menus');
+          await deliverOrder(1);cancelOrder(0);closePanel();button.click();
+          ok(list.querySelectorAll('.activeOrderMini').length===1&&!!row(24),'Delivered and cancelled orders removed');
+          showPanel('orders');cancelOrder(24);closePanel();ok(hud.hidden&&list.hidden,'Last order removed hides button and resets expansion');
+          console.log('PASS active orders HUD: accepted-only, expand/collapse, counts/weight/mix, live changes, fight/menu hiding and removal');
         }finally{
-          if(modal)closePanel();s.bag=old.bag;s.orderState=old.orders;s.trackedOrder=old.tracked;s.money=old.money;s.earned=old.earned;s.xp=old.xp;orderFilter=old.filter;phase=old.phase;resetAchievementToasts();save();render();
+          if(modal)closePanel();s.bag=old.bag;s.orderState=old.orders;s.money=old.money;s.earned=old.earned;s.xp=old.xp;orderFilter=old.filter;phase=old.phase;resetAchievementToasts();save();render();
         }
       }
       const findPoint=(maxDistance=Infinity)=>{
