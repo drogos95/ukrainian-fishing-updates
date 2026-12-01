@@ -60,8 +60,26 @@ const path=require('node:path');
         ok(s.minutes===initial.minutes,'Digging must not skip game time');
         ok(s.permitClock===initial.clock&&permitRemaining(permitName)===remaining,'Digging must not consume permit validity');
         if(previous===undefined)delete s.permitUntil[permitName];else s.permitUntil[permitName]=previous;
-        if(hasDigCap){s.bait['Хробак']=48;dig();ok(s.bait['Хробак']===50,'Partial dig capped at 50');dig();ok(s.bait['Хробак']===50,'No dig above 50');s.bait['Хробак']=51;dig();ok(s.bait['Хробак']===51,'Existing stock is preserved');s.bait['Хробак']=49;dig();ok(s.bait['Хробак']===50,'Dig again when stock falls');}
+        if(hasDigCap){s.bait['Хробак']=48;dig();ok(s.bait['Хробак']===50,'Partial dig capped at 50');dig();ok(s.bait['Хробак']===50,'No dig above 50');s.bait['Хробак']=51;dig();ok(s.bait['Хробак']===(typeof capWormInventory==='function'?50:51),'Existing stock respects inventory policy');s.bait['Хробак']=49;dig();ok(s.bait['Хробак']===50,'Dig again when stock falls');}
         save();
+        if(typeof capWormInventory==='function'){
+          const previousStock={...s.bait};
+          const old={...s,bait:{...s.bait,'Хробак':1000,'Опариш':321}};
+          for(const forced of [true,false]){
+            const restored=parseImportedSave(JSON.stringify(old),forced);
+            ok(restored.bait['Хробак']===50&&restored.bait['Опариш']===321,'Legacy and manual save import: 1000 -> 50, other bait unchanged');
+          }
+          for(const [value,expected] of [[0,0],[1,1],[49,49],[50,50],[51,50],[1000,50],[-2,0],[49.8,49],['1000',50],['invalid',0]]){
+            const q={bait:{'Хробак':value,'Опариш':321}};
+            ok(capWormInventory(q)===expected&&q.bait['Опариш']===321,'Worm cap boundary '+value);
+          }
+          s.bait['Хробак']=1000;s.bait['Опариш']=321;save();
+          ok(s.bait['Хробак']===50&&s.bait['Опариш']===321,'Runtime/save cap');
+          const stored=JSON.parse(localStorage.getItem(SAVE_KEY));
+          ok(stored.bait['Хробак']===50&&stored.bait['Опариш']===321,'Persisted local cap');
+          s.bait=previousStock;save();
+          console.log('PASS strict worm inventory cap, migration, import, persistence and other bait preservation');
+        }
         console.log('PASS digging grants worms without skipping time or consuming permits');
       }
       if(typeof retrieveDistance==='function'){
