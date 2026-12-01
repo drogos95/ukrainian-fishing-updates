@@ -622,7 +622,7 @@ const path=require('node:path');
           });
           assert.ok(audit.length>=120,JSON.stringify(audit));console.log('CANONICAL_EQUIPMENT_UI_AUDIT',JSON.stringify(audit));
         }
-        if(html.includes('id="hudRodMetal"')){
+        if(await page.locator('#hudRodMetal').count()){
           const icons=await page.evaluate(()=>{
             const nodes=[...document.querySelectorAll('#fight .sideMeters .meterIcon')];
             return nodes.map(el=>({view:el.getAttribute('viewBox'),width:getComputedStyle(el).width,height:getComputedStyle(el).height,gradients:el.querySelectorAll('linearGradient').length,track:el.parentElement.querySelector('[role=meter]')?.id,value:el.parentElement.querySelector('b')?.id}));

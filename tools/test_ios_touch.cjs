@@ -13,7 +13,14 @@ const {pathToFileURL}=require('node:url');
    await page.goto(pathToFileURL('/tmp/fish-candidate/game.html').href,{waitUntil:'load',timeout:90000});
    await page.waitForFunction(()=>typeof autoSaveReady!=='undefined'&&autoSaveReady,undefined,{timeout:60000});
    if(await page.evaluate(()=>typeof floatCastAllowed==='function')){
-    const icon=await page.locator('#lineTensionIcon').evaluate(e=>({tag:e.tagName.toLowerCase(),paths:e.querySelectorAll('path').length,emoji:e.textContent.includes('↗')}));assert.deepEqual(icon,{tag:'svg',paths:2,emoji:false});
+    const icon=await page.locator('#lineTensionIcon').evaluate(e=>({tag:e.tagName.toLowerCase(),paths:e.querySelectorAll('path').length,emoji:e.textContent.includes('↗')}));
+    const detailed=candidateSource.includes('id="hudRodMetal"');
+    assert.deepEqual(icon,{tag:'svg',paths:detailed?8:2,emoji:false});
+    if(detailed){
+      const icons=await page.locator('#fight .sideMeters .meterIcon').evaluateAll(list=>list.map(e=>({view:e.getAttribute('viewBox'),size:[getComputedStyle(e).width,getComputedStyle(e).height],gradients:e.querySelectorAll('linearGradient').length,track:e.parentElement.querySelector('[role=meter]')?.id,value:e.parentElement.querySelector('b')?.id})));
+      assert.equal(icons.length,2);assert.deepEqual(icons.map(e=>e.track),['tensionMeter','energyMeter']);assert.deepEqual(icons.map(e=>e.value),['tval','eval']);
+      assert.ok(icons.every(e=>e.view==='0 0 32 32'&&e.size[0]==='16px'&&e.size[1]==='16px'&&e.gradients===2),JSON.stringify(icons));
+    }
     const poses=await page.evaluate(()=>Array.from({length:7},(_,i)=>[floatWaterPose(i,.67,.42,0,'wait',false).scale,floatWaterPose(i,.67,.62,0,'wait',false).scale,floatWaterPose(i,.67,.85,0,'wait',false).scale]));assert.ok(poses.every(([a,b,c])=>a<b&&b<c&&c/a>1.2));console.log('PASS',name,'SVG tension icon and all seven float perspective profiles');
    }
    await page.evaluate(()=>{$('intro').style.display='none';if(modal)closePanel();s.spinMode=s.feederMode=false;travel(0);render()});
