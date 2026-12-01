@@ -1,6 +1,11 @@
 name: Test fish update candidate
 on:
   workflow_dispatch:
+    inputs:
+      endurance:
+        description: Run the optional full two-hour endurance test
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -240,6 +245,7 @@ jobs:
           SOAK_EXPRESS: '1'
         run: node tools/test_session_soak.cjs
       - name: Two-hour uninterrupted session (Chromium)
+        if: github.event_name == 'workflow_dispatch' && inputs.endurance
         env:
           SOAK_SECONDS: '7200'
         run: node tools/test_session_soak.cjs
