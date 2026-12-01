@@ -27,6 +27,81 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
    fs.writeFileSync(out+'/shop-'+group+'-'+key+'.json',JSON.stringify(report,null,2));
    console.log('TERMINAL_SHOP',JSON.stringify(report).slice(0,10000));
   }
+  // Full equipment inventory, actual shop artwork and actual rig geometry.
+  // This audit never publishes or edits the signed HTML.
+  const visualDir=out+'/equipment';fs.mkdirSync(visualDir,{recursive:true});
+  const inventory=await page.evaluate(async()=>{
+   if(modal)closePanel();const rows=[],wrap=document.createElement('div');
+   wrap.id='equipmentAuditSheet';wrap.style.cssText='position:fixed;inset:0;z-index:99999;background:#223c32;color:white;padding:10px;overflow:auto;font:12px sans-serif;';
+   document.body.append(wrap);
+   const add=(category,i,name,art,liveArt='')=>rows.push({category,i,name,art,liveArt});
+   const image=src=>thumb(src);
+   for(const [k,list] of Object.entries(gear))for(let i=0;i<list.length;i++)add(k,i,list[i][0],itemPhoto('g'+k+'-'+i)?image(itemPhoto('g'+k+'-'+i)):gearThumb(k,i),k==='float'?'<svg width="90" height="68" viewBox="-25 -42 50 72">'+floatArt(i)+'</svg>':'');
+   for(let i=0;i<spinRods.length;i++)add('spin',i,spinRods[i][0],image(spinArt(i)));
+   for(let i=0;i<feederRods.length;i++)add('feeder',i,feederRods[i][0],image(feederArt(i)));
+   for(let i=0;i<spinLures.length;i++)add('lure',i,spinLures[i][0],image(lureArt(i)),'<svg width="90" height="68" viewBox="-18 -14 36 28">'+lureShape(i)+'</svg>');
+   for(let i=0;i<baskets.length;i++)add('basket',i,baskets[i][0],image(basketArt(i)),'<svg width="90" height="68" viewBox="-22 -4 44 42">'+feederFlightArt(i)+'</svg>');
+   for(let i=0;i<artifactMagnets.length;i++){const model=i===4?5:i;add('magnet',i,artifactMagnets[i].n,image(artifactGearModels[model]),image(artifactGearModels[model]))}
+   add('rope',0,'Пошуковий трос',image(artifactGearModels[4]));
+   add('survey',0,'Пошуковий гак',image(artifactGearModels[6]),image(artifactGearModels[6]));
+   window.equipmentAuditRows=rows;
+   window.equipmentAuditPage=async start=>{
+    wrap.innerHTML='<p>Магазин (ліворуч) · модель (праворуч, якщо доступна)</p>'+rows.slice(start,start+8).map(r=>'<div style="height:88px;display:flex;align-items:center;gap:6px;border-bottom:1px solid #547367"><div style="width:84px">'+r.art+'</div><div style="width:90px">'+r.liveArt+'</div><span>'+r.category+' '+r.i+' · '+r.name+'</span></div>').join('');
+    for(const im of wrap.querySelectorAll('img')){im.loading='eager';await im.decode()}
+    return [...wrap.querySelectorAll('img')].map(im=>({w:im.naturalWidth,h:im.naturalHeight}));
+   };
+   return rows.map(({category,i,name,art,liveArt})=>({category,i,name,hasArt:!!art,hasLivePreview:!!liveArt}));
+  });
+  for(let i=0;i<inventory.length;i+=8){
+   const decoded=await page.evaluate(i=>window.equipmentAuditPage(i),i);
+   assert.ok(decoded.every(im=>im.w>0&&im.h>0),'Invalid equipment artwork');
+   await page.locator('#equipmentAuditSheet').screenshot({path:visualDir+'/inventory-'+String(i/8).padStart(2,'0')+'.png'});
+  }
+  await page.evaluate(()=>{$('equipmentAuditSheet').remove();delete window.equipmentAuditRows;delete window.equipmentAuditPage});
+  const rigs=[];
+  for(const [mode,count] of [['float',6],['spin',6],['feeder',4]])for(let i=0;i<count;i++){
+   for(let reel=0;reel<6;reel++){
+    const rig=await page.evaluate(({mode,i,reel})=>{
+     s.feederMode=mode==='feeder';s.spinMode=mode==='spin';s.items.rod=mode==='float'?i:0;s.spinRod=mode==='spin'?i:0;s.feederRod=mode==='feeder'?i:0;s.items.reel=reel;s.spinKit.reel=reel;s.feederKit.reel=reel;lastRigLayoutKey='';drawRig();const d=Tackle3D.debug();
+     return {mode:d.mode,rod:d.rod,reel:d.reel,backend:d.backend,failed:d.failed,clearance:d.clearanceMm,route:d.route?.points,proportion:d.proportionAudit};
+    },{mode,i,reel});
+    rigs.push(rig);
+    assert.equal(rig.mode,mode);assert.equal(rig.rod,i);assert.equal(rig.reel,reel);assert.ok(!rig.failed&&rig.route?.every(p=>p.every(Number.isFinite)));
+    if(reel===i%6||mode==='float'&&i===0)await page.screenshot({path:visualDir+'/rig-'+mode+'-'+i+'-reel-'+reel+'.png'});
+   }
+  }
+  const search=[];
+  for(let index=0;index<6;index++){
+   const flight=await page.evaluate(async index=>{
+    if(modal)closePanel();if(phase!=='idle')idle('');
+    s.feederMode=s.spinMode=false;s.artifacts.chapter=4;s.artifacts.magnets=[0,1,2,3,4];s.artifacts.rope=true;s.artifacts.survey=true;s.artifacts.wear=100;s.artifacts.equip=Math.min(index,4);
+    travel(3);await WaterFX.whenReady();magnetMode=true;artifactSector=0;magnetMethod=index===5?1:0;magnetHUD();
+    let point=null;for(let yy=.75;yy>.2&&!point;yy-=.025)for(let xx=.2;xx<.8;xx+=.035)if(waterAt(xx,yy)){point=[xx,yy];break}
+    if(!point||!startMagnetCast(...point))return {index,reason:'No valid cast'};
+    const m=magnetMotion,model=index===5?6:index===4?5:index;
+    m.flight=.5;magnetDraw();
+    const pic=$('magnetHeadImage'),rope=$('magnetRope'),stage={index,model,correctTexture:pic.getAttribute('href')===artifactGearModels[model],visible:$('magnetHead').getAttribute('visibility'),rope:rope.getAttribute('d'),duration:m.duration,shore:m.shore,point};
+    // Freeze only this fixture's motion during screenshot, not production.
+    magnetHeld=false;m.last=performance.now()+60000;
+    return stage;
+   },index);
+   search.push(flight);if(flight.reason)continue;
+   await page.screenshot({path:visualDir+'/search-flight-'+index+'.png'});
+   const pull=await page.evaluate(()=>{
+    const m=magnetMotion;m.stage='pull';m.progress=.5;magnetDraw();
+    const p=[m.x+(m.shore[0]-m.x)*.5,m.y+(m.shore[1]-m.y)*.5];
+    return {head:$('magnetHead').getAttribute('visibility'),rope:$('magnetRope').getAttribute('d'),inWater:waterAt(...p),ripple:$('magnetRipple').getAttribute('opacity')};
+   });
+   flight.pull=pull;
+   await page.screenshot({path:visualDir+'/search-pull-'+index+'.png'});
+   await page.evaluate(()=>{magnetLeave();render()});
+  }
+  const compatibility=await page.evaluate(()=>baskets.map((v,i)=>({i,name:v[0],fullWeight:basketWeight(i),rods:feederRods.map((r,j)=>({j,name:r[0],fits:basketFits(i,j)}))})));
+  fs.writeFileSync(visualDir+'/equipment-report.json',JSON.stringify({version:live.version,inventory,rigs,search,compatibility},null,2));
+  console.log('FULL_EQUIPMENT_AUDIT',JSON.stringify({version:live.version,inventory:inventory.length,rigs:rigs.length,search,compatibility}));
+  assert.equal(rigs.length,96);assert.ok(inventory.every(r=>r.hasArt));
+  assert.equal(search.filter(r=>r.correctTexture&&r.pull?.head==='hidden').length,6,'Search tool model/phase mismatch');
+  await page.evaluate(()=>{magnetLeave();if(phase!=='idle')idle('');s.feederMode=s.spinMode=false;render()});
   const cases=[];
   for(const mode of ['float','spin','feeder']){
    const count=mode==='float'?catalog.hooks.length:mode==='spin'?catalog.lures.length:catalog.baskets.length;
