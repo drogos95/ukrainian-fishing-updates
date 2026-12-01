@@ -1,0 +1,56 @@
+name: Publish BETA r174 performance recovery
+on:
+  push:
+    branches: [lab-v7-integration]
+    paths:
+      - '.github/workflows/recover-r174.yml'
+permissions:
+  contents: write
+concurrency:
+  group: lab-v7-integration
+  cancel-in-progress: false
+jobs:
+  recover:
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/lab-v7-integration'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build exact local r174 from the original approved beta
+        run: |
+          set -euo pipefail
+          base=game-79a0aa3de045571104ba9458a6f864f92bcd55629ceb7007e3841deb8c349e2f.html
+          echo "79a0aa3de045571104ba9458a6f864f92bcd55629ceb7007e3841deb8c349e2f  $base" | sha256sum -c
+          echo 'bff0462bfd07174e7e962fdbedab1de452e0006edd6763bd838944e24cf00a34  integration/fix-r174.py' | sha256sum -c
+          python3 integration/fix-r174.py "$base" /tmp/game.html
+          echo '7a3d40ac0472befefeef157560b91d3b87160eb54dc1f04e6003fd8dc379b7dd  /tmp/game.html' | sha256sum -c
+          python3 - <<'PY'
+          import re,pathlib
+          s=pathlib.Path('/tmp/game.html').read_text()
+          scripts=re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>',s,re.S|re.I)
+          assert scripts
+          pathlib.Path('/tmp/game-check.js').write_text('\n'.join(scripts))
+          PY
+          node --check /tmp/game-check.js
+      - name: Publish only to existing lab-beta
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          test "$(git rev-parse FETCH_HEAD)" = 5a7b53ae13302194410b35c713376758d3a4d173
+          git checkout -B beta-publish FETCH_HEAD
+          hash=7a3d40ac0472befefeef157560b91d3b87160eb54dc1f04e6003fd8dc379b7dd
+          cp /tmp/game.html "game-$hash.html"
+          python3 - <<'PY'
+          import os,json,pathlib
+          p=pathlib.Path('manifest.json')
+          m=json.loads(p.read_text())
+          assert m['channel']=='beta' and m['revision']==173
+          h='7a3d40ac0472befefeef157560b91d3b87160eb54dc1f04e6003fd8dc379b7dd'
+          m.update(sha256=h, revision=174, run_id=int(os.environ['GITHUB_RUN_ID']), source_commit=os.environ['GITHUB_SHA'], url='https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/lab-beta/game-'+h+'.html')
+          p.write_text(json.dumps(m,indent=2)+'\n')
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add manifest.json "game-$hash.html"
+          git commit -m 'BETA r174: recover native line and gear, reduce scenery cost'
+          git push origin HEAD:refs/heads/lab-beta
