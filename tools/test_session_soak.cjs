@@ -2,14 +2,17 @@ const {chromium}=require('/tmp/fish-tests/node_modules/playwright');
 const {execFileSync}=require('node:child_process');
 const {pathToFileURL}=require('node:url');
 const fs=require('node:fs'),assert=require('node:assert/strict');
-const out='/tmp/session-soak';fs.mkdirSync(out,{recursive:true});
+const express=process.env.SOAK_EXPRESS==='1';
+const out=express?'/tmp/session-soak-express':'/tmp/session-soak';fs.mkdirSync(out,{recursive:true});
 const duration=Number(process.env.SOAK_SECONDS||7200)*1000;
+const cycleMs=express?2500:60000;
+const expressCycles=60;
 (async()=>{
  const browser=await chromium.launch({executablePath:execFileSync('which',['google-chrome']).toString().trim(),headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
  const errors=[],samples=[],visited=new Set(),modes=new Set(),searchMethods=new Set();
  let cycles=0,casts=0,catches=0,menus=0;
  const start=Date.now();let page,cdp;
- const record=()=>fs.writeFileSync(out+'/report.json',JSON.stringify({durationMs:Date.now()-start,requestedMs:duration,cycles,casts,catches,menus,locations:[...visited],modes:[...modes],searchMethods:[...searchMethods],errors,samples},null,2));
+ const record=()=>fs.writeFileSync(out+'/report.json',JSON.stringify({durationMs:Date.now()-start,requestedMs:express?null:duration,express,cycles,casts,catches,menus,locations:[...visited],modes:[...modes],searchMethods:[...searchMethods],errors,samples},null,2));
  try{
   page=await browser.newPage({viewport:{width:393,height:852},hasTouch:true,isMobile:true,deviceScaleFactor:1});
   page.on('pageerror',e=>errors.push(e.message));page.on('crash',()=>errors.push('Renderer crashed'));
@@ -71,7 +74,7 @@ const duration=Number(process.env.SOAK_SECONDS||7200)*1000;
   };
   await sample();
   const end=Date.now()+duration;let nextSample=Date.now()+300000;
-  while(Date.now()<end){
+  while(express?cycles<expressCycles:Date.now()<end){
    const cycleStart=Date.now();
    const result=await page.evaluate(async n=>{
     if(gameConfirmResolver)closeGameConfirm(false);
@@ -110,7 +113,7 @@ const duration=Number(process.env.SOAK_SECONDS||7200)*1000;
    },cycles);
    visited.add(result.loc);modes.add(result.mode);if(result.method!==null)searchMethods.add(result.method);casts++;menus++;
    // Actual wall-clock fishing: no artificial fast-forward of animation or timers.
-   const until=Math.min(end,cycleStart+60000);
+   const until=express?Date.now()+cycleMs:Math.min(end,cycleStart+cycleMs);
    while(Date.now()<until){
     const step=await page.evaluate(n=>{
      if(gameConfirmResolver)return 0;
@@ -126,13 +129,15 @@ const duration=Number(process.env.SOAK_SECONDS||7200)*1000;
    }
    await page.evaluate(async()=>{if(phase!=='idle'&&!pending)idle('');if(modal==='catch'&&pending)finishCatch(false);if(modal)closePanel();hold=false;magnetHeld=false;save();await autoSaveWrite;const p=parseImportedSave(JSON.stringify(s),false);if(p.money!==s.money||p.xp!==s.xp||p.bag.length!==s.bag.length)throw Error('Save roundtrip mismatch')});
    cycles++;
-   if(Date.now()>=nextSample){await sample();nextSample=Date.now()+300000}
+   if(express?cycles%10===0:Date.now()>=nextSample){await sample();nextSample=Date.now()+300000}
    if(cycles%5===0){console.log('SOAK_PROGRESS',JSON.stringify({cycles,casts,catches,menus,visited:visited.size,modes:[...modes]}));record()}
   }
   await sample();assert.deepEqual(errors,[]);
-  if(duration>=7200000){
+  if(express||duration>=7200000){
    assert.equal(visited.size,20,'All locations visited');for(const m of ['float','spin','feeder','magnet'])assert.ok(modes.has(m),'Mode '+m);
    assert.ok(cycles>=60,'Sufficient repeated interactions');assert.deepEqual([...searchMethods].sort(),[0,1],'Both search tools exercised in long run');
+  }
+  if(!express&&duration>=7200000){
    const warmed=samples.filter(x=>x.elapsedMs>=600000);
    const reference=warmed.slice(0,3).map(x=>x.retained.usedSize).sort((a,b)=>a-b)[1]||warmed[0].retained.usedSize;
    const tail=warmed.slice(-3).map(x=>x.retained.usedSize).sort((a,b)=>a-b)[1];
@@ -141,6 +146,6 @@ const duration=Number(process.env.SOAK_SECONDS||7200)*1000;
    const early=warmed.slice(0,3).map(x=>x.dom.nodes),late=warmed.slice(-3).map(x=>x.dom.nodes);
    assert.ok(Math.min(...late)<=Math.max(...early)+3000,'Persistent DOM growth');
   }
-  console.log('PASS uninterrupted session',JSON.stringify({cycles,casts,catches,menus,locations:visited.size,modes:[...modes]}));
+  console.log(express?'PASS express scenario sweep':'PASS uninterrupted session',JSON.stringify({cycles,casts,catches,menus,locations:visited.size,modes:[...modes]}));
  }catch(e){errors.push(String(e.stack||e));throw e}finally{record();await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

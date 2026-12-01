@@ -235,6 +235,10 @@ jobs:
           path: /tmp/fish-candidate/
       - name: Install browser driver
         run: npm install --prefix /tmp/fish-tests playwright
+      - name: Express sweep of 60 scenario transitions (Chromium)
+        env:
+          SOAK_EXPRESS: '1'
+        run: node tools/test_session_soak.cjs
       - name: Two-hour uninterrupted session (Chromium)
         env:
           SOAK_SECONDS: '7200'
@@ -244,5 +248,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: session-soak
-          path: /tmp/session-soak/
+          path: |
+            /tmp/session-soak/
+            /tmp/session-soak-express/
           if-no-files-found: ignore
