@@ -88,6 +88,11 @@ const path=require('node:path');
           acceptOrder(1);acceptOrder(0);acceptOrder(24);closePanel();
           ok(!hud.hidden&&list.hidden&&button.getAttribute('aria-expanded')==='false','Accepted orders reveal collapsed button');
           button.click();ok(!list.hidden&&button.getAttribute('aria-expanded')==='true','Expand with actual button');
+          const reference=getComputedStyle($('quickKeepnet'));
+          for(const node of [button,list]){
+            const style=getComputedStyle(node);
+            for(const property of ['backgroundColor','borderTopColor','boxShadow','textShadow'])ok(style[property]===reference[property],'Orders HUD shares standard fishing glass '+property);
+          }
           const row=i=>list.querySelector('[data-active-order="'+i+'"]');
           ok(list.querySelectorAll('.activeOrderMini').length===3,'All three active orders only');
           ok(row(1).querySelector('.activeOrderProgress').textContent==='2 шт. / 5 шт.','Count progress');
