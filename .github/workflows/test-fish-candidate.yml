@@ -21,6 +21,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       pending: ${{ steps.pending.outputs.exists }}
+      soak: ${{ steps.pending.outputs.soak }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,7 +40,9 @@ jobs:
           v=json.loads(base64.b64decode(json.loads(Path('update.json').read_text())['payload']))['version']
           packages=[p for g in ('gameplay-*.json','fish-hd-*.json') for p in Path('.').glob(g) if json.loads(p.read_text()).get('base_version')==v]
           assert len(packages)<=1,'Multiple pending packages'
-          with open(os.environ['GITHUB_OUTPUT'],'a') as f:f.write('exists='+('true' if packages else 'false')+'\n')
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f:
+              f.write('exists='+('true' if packages else 'false')+'\n')
+              f.write('soak='+('true' if packages and json.loads(packages[0].read_text()).get('feature')=='session_maintenance' else 'false')+'\n')
           PY
       - name: Materialize only the current baseline
         if: steps.pending.outputs.exists == 'true'
@@ -213,3 +216,33 @@ jobs:
           name: beta-laboratory
           path: /tmp/beta-lab/
           if-no-files-found: error
+
+  soak:
+    needs: build
+    if: needs.build.outputs.soak == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /tools/
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-fish-test-candidate
+          path: /tmp/fish-candidate/
+      - name: Install browser driver
+        run: npm install --prefix /tmp/fish-tests playwright
+      - name: Two-hour uninterrupted session (Chromium)
+        env:
+          SOAK_SECONDS: '7200'
+        run: node tools/test_session_soak.cjs
+      - name: Preserve soak telemetry
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: session-soak
+          path: /tmp/session-soak/
+          if-no-files-found: ignore

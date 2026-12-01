@@ -152,6 +152,36 @@ const path=require('node:path');
           if(gameConfirmResolver)closeGameConfirm(false);if(modal)closePanel();s.bag=old.bag;s.orderState=old.orders;s.money=old.money;s.earned=old.earned;s.xp=old.xp;orderFilter=old.filter;phase=old.phase;resetAchievementToasts();save();render();
         }
       }
+      if(typeof sessionMaintenance==='function'){
+        const previousBag=s.bag,previousFeed=s.feedSpots,previousClock=s.permitClock,previousMinutes=s.minutes;
+        try{
+          if(modal)closePanel();phase='idle';
+          const source=thumbnail(fishSrc(0)),rig=terminalModel('float',0).src;
+          const pin=menuImage(rig,true),url=menuImage(source);
+          ok(pin.startsWith('blob:')&&url.startsWith('blob:')&&pin!==url,'Real reconstructible and pinned URLs');
+          showPanel('ency');
+          const panel=$('panel'),snapshot=panel.innerHTML;
+          ok(!sessionMaintenance(true)&&panel.innerHTML===snapshot,'Do not touch open menus');
+          closePanel();
+          const state=JSON.stringify(s),cache=menuImageCache.size,stats=sessionResourceStats();
+          ok(!sessionMaintenance(false,sessionPanelClosedAt+1000),'Delay normal reclamation');
+          ok(sessionMaintenance(true),'Forced safe closed-panel reclamation');
+          ok(panel.childElementCount===0&&previousPanelMarkup===null,'Closed menu DOM reclaimed');
+          ok(JSON.stringify(s)===state,'Cleaner does not modify player state');
+          ok(menuImageCache.size<cache&&sessionResourceStats().urls>stats.urls,'Unused blobs revoked');
+          ok(!menuImageCache.has(source)&&menuImage(rig,true)===pin,'Pinned rig URL preserved');
+          const restored=menuImage(source);
+          ok(restored.startsWith('blob:')&&restored!==url,'Evicted thumbnail regenerates');
+          const image=new Image();image.src=restored;await image.decode();ok(image.naturalWidth>0,'Regenerated thumbnail decodes');
+          showPanel('ency');ok(panel.childElementCount>0,'Closed menu reconstructs');
+          const confirmation=openGameConfirm('Test');ok(!sessionMaintenance(true),'Confirmation prevents cleanup');closeGameConfirm(false);await confirmation;closePanel();
+          phase='fight';ok(!sessionMaintenance(true),'Never clean during fighting');phase='idle';
+          const valid={loc:s.loc,type:0,x:.5,y:.5,at:s.permitClock,until:s.permitClock+20};
+          s.feedSpots=[{...valid,until:s.permitClock+1},valid];
+          advanceGameTime(1);ok(s.feedSpots.length===1&&s.feedSpots[0]===valid,'Only expired bait zones pruned');
+          console.log('PASS session maintenance: safe timing, closed DOM reclamation, pinned rig, rebuilt thumbnails, modal/fight protection, unchanged player state, expired feed zones');
+        }finally{s.bag=previousBag;s.feedSpots=previousFeed;s.permitClock=previousClock;s.minutes=previousMinutes;phase='idle';if(modal)closePanel();save();render()}
+      }
       const findPoint=(maxDistance=Infinity)=>{
         const rect=$('scene').getBoundingClientRect();
         if(typeof Tackle3D.hitTest==='function'){lastRigLayoutKey='';drawRig();}
