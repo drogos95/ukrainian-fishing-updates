@@ -209,6 +209,23 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
    });
    assert.equal(terminal.length,32);console.log('CANONICAL_TERMINAL_MODELS',JSON.stringify(terminal));
   }
+  if(html.includes('function magnetEyePose(')){
+   const rows=await page.evaluate(()=>{
+    const out=[];
+    for(const model of [0,1,2,3,5,6]){
+     for(const [px,py] of [[100,120],[300,200],[390,650],[30,750],[326,784]]){
+      const ax=326,ay=784,w=30,h=w/magnetAspect[model],p=magnetEyePose(model,w,h,ax,ay,px,py);
+      const a=p.angle*Math.PI/180,tx=px-p.cx,ty=py-p.cy;
+      const cross=tx*Math.cos(a)+ty*Math.sin(a),dot=-tx*Math.sin(a)+ty*Math.cos(a);
+      if(Math.abs(p.x+p.eye[0]*w)>1e-8||Math.abs(p.y+p.eye[1]*h)>1e-8||Math.abs(cross)>1e-7||dot<0)throw Error('Magnet eye alignment '+JSON.stringify({model,px,py,p,cross,dot}));
+      out.push({model,px,py,angle:p.angle});
+     }
+    }
+    return out;
+   });
+   assert.equal(rows.length,30);
+   console.log('MAGNET_EYE_ALIGNMENT',JSON.stringify(rows));
+  }
   if(html.includes('function floatWaterPose(')){
     const dir='/tmp/keepnet-performance/float-models';fs.mkdirSync(dir,{recursive:true});
     const report=[];
