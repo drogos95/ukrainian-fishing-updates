@@ -1126,7 +1126,7 @@ return h}
 function artifactShopPanel(){const a=s.artifacts,l=anglerLevel(),can=l>=50,repair=Math.ceil((100-a.wear)*4);let h=`<p class="pill"><strong>Пошукове спорядження</strong><br><small>Спорядження для сюжетної експедиції на Пруті. Відкривається з 50-го рівня.</small></p>`;if(artifactFeedback)h+=`<p class="pill questFeedback" role="status">${esc(artifactFeedback)}</p>`;if(!can)h+='<p class="pill">🔒 Доступно з 50-го рівня. Товари можна переглядати.</p>';h+=`<p class="pill">Стан комплекту: ${Math.round(a.wear)}% · знайдено ${Object.keys(a.found).length} / 30<br><small>Пошук — на воді в режимі «Пошукове спорядження». Нагороди — у щоденнику.</small></p>`;h+=b('Відновити · '+fmt(repair),'artifactRepair()',!can||a.wear>=100||s.money<repair||(!a.magnets.length&&!a.survey));h+='<h3 style="margin:16px 0 8px">Допоміжні снасті</h3>';h+=artifactGearRow(4,'Пошуковий трос','150 ₴ · потрібен для магніта й гака',a.rope?'✓ Є':b(can?'Купити':'🔒 Рівень 50','artifactBuy(5)',!can||s.money<shopPrice(150),can?'':'levelLocked'));h+=artifactGearRow(6,'Пошуковий гак','520 ₴ · потрібен трос · підчіплює неметалеві знахідки',a.survey?'✓ Є':b(can?'Купити':'🔒 Рівень 50','artifactBuy(6)',!can||s.money<shopPrice(520),can?'':'levelLocked'));h+='<h3 style="margin:18px 0 8px">Магніти</h3>';h+=artifactMagnets.map((m,i)=>artifactGearRow(i===4?5:i,m.n,`Рівень ${m.level} · ${i===4?'Сюжетна нагорода':fmt(shopPrice(m.price))}`,a.magnets.includes(i)?b(a.equip===i?'Активний':'Обрати',`artifactEquip(${i})`,a.equip===i||l<m.level):b(l<m.level?'🔒 Рівень '+m.level:i===4?'🔒 За сюжетом':'Купити',`artifactBuy(${i})`,i===4||l<m.level||s.money<shopPrice(m.price),l<m.level||i===4?'levelLocked':''))).join('');h+=`<div class="action tight">${b('Відкрити журнал',"showPanel('artifacts')",false,'primary')}</div>`;return h}
 
 function normalizeQuests(){delete s.trackedOrder;normalizeTutorial();normalizeArtifacts();normalizePrut();normalizeResearch();const q=s.orderState&&typeof s.orderState==='object'?s.orderState:{};const valid=i=>Number.isInteger(i)&&validOrder(orderCatalog[i])&&(i!==19||q.catalogVersion===2);const counts={};for(const [k,v] of Object.entries(q.counts||{}))if(validOrder(orderCatalog[Number(k)])&&Number.isSafeInteger(v)&&v>=0)counts[k]=v;s.orderState={catalogVersion:2,active:Array.isArray(q.active)?[...new Set(q.active.filter(valid))].slice(0,3):[],completed:Number.isSafeInteger(q.completed)&&q.completed>=0?q.completed:0,counts};s.achievementClaims=Array.isArray(s.achievementClaims)?[...new Set(s.achievementClaims.filter(i=>Number.isInteger(i)&&!!achievementCatalog[i]))]:[];normalizeAchievements();s.profileAvatar=Number.isInteger(s.profileAvatar)&&profileAvatars[s.profileAvatar]?s.profileAvatar:0;}
-function orderSelection(o){const pool=id=>s.bag.map((c,i)=>({...c,i})).filter(c=>c.id===id&&Number.isFinite(c.w)&&c.w>0&&c.w>=(o.min||0)).sort((a,b)=>(a.w>=fish[id].trophy)-(b.w>=fish[id].trophy)||a.w-b.w||a.i-b.i);let selected=[],grams=0,progress=0,goal=0,parts=[];if(o.mix){for(const [id,count] of o.mix){const picked=pool(id).slice(0,count);selected.push(...picked);progress+=picked.length;goal+=count;parts.push({id,count,have:picked.length})}grams=selected.reduce((a,c)=>a+Math.round(c.w*1000),0)}else{goal=o.kg?Math.round(o.kg*1000):o.count;for(const c of pool(o.fish)){if((o.kg?grams:selected.length)>=goal)break;selected.push(c);grams+=Math.round(c.w*1000)}progress=o.kg?grams:selected.length}return {selected,progress,goal,ready:progress>=goal,grams,parts,value:selected.reduce((a,c)=>a+marketValue(fish[c.id],c.w),0)}}
+function orderSelection(o){const pool=id=>{const picked=[],min=o.min||0;for(let i=0;i<s.bag.length;i++){const c=s.bag[i];if(c.id===id&&Number.isFinite(c.w)&&c.w>0&&c.w>=min)picked.push({...c,i})}return picked.sort((a,b)=>(a.w>=fish[id].trophy)-(b.w>=fish[id].trophy)||a.w-b.w||a.i-b.i)};let selected=[],grams=0,progress=0,goal=0,parts=[];if(o.mix){for(const [id,count] of o.mix){const picked=pool(id).slice(0,count);selected.push(...picked);progress+=picked.length;goal+=count;parts.push({id,count,have:picked.length})}grams=selected.reduce((a,c)=>a+Math.round(c.w*1000),0)}else{goal=o.kg?Math.round(o.kg*1000):o.count;for(const c of pool(o.fish)){if((o.kg?grams:selected.length)>=goal)break;selected.push(c);grams+=Math.round(c.w*1000)}progress=o.kg?grams:selected.length}return {selected,progress,goal,ready:progress>=goal,grams,parts,value:selected.reduce((a,c)=>a+marketValue(fish[c.id],c.w),0)}}
 let questFeedback='';
 function questXP(n){const before=anglerLevel(),gain=Math.max(0,Math.min(n,xpThreshold(100)-s.xp));s.xp+=gain;return '+'+xpNum(gain)+' XP'+(anglerLevel()>before?' · Новий рівень '+anglerLevel():'')}
 function readyOrderIds(fishId=null){
@@ -1171,24 +1171,32 @@ function canDeliverFromOrdersHUD(){
 function orderDeliveryContext(fromHud){return fromHud?canDeliverFromOrdersHUD():modal==='orders'}
 function syncActiveOrdersHUD(){
  const el=$('activeOrdersHud'),button=$('activeOrdersToggle'),list=$('activeOrdersList');
- const ids=s.orderState.active.filter(i=>validOrder(orderCatalog[i]));
+ // The normalized active list has at most three entries. Cache eligibility
+ // by state, array identity and length (accept appends; cancel/delivery replace).
+ const active=s.orderState.active,previous=el._activeCache;
+ if(!previous||previous.state!==s||previous.active!==active||previous.length!==active.length){
+  el._activeCache={state:s,active,length:active.length,ids:active.filter(i=>validOrder(orderCatalog[i]))};
+ }
+ const ids=el._activeCache.ids;
  const visible=ids.length>0&&s.started&&!modal&&!pending&&!calibrating&&waterMode===null&&!magnetMode&&(phase==='idle'||phase==='wait');
  if(el.hidden===visible)el.hidden=!visible;
- if(!ids.length){list.hidden=true;setChangedAttr(button,'aria-expanded','false');el._orderCache=null;return}
+ if(!ids.length){if(!list.hidden)list.hidden=true;setChangedAttr(button,'aria-expanded','false');el._orderCache=null;return}
  if(!visible||list.hidden)return;
- const key=ids.join(','),cache=el._orderCache;
- if(cache&&cache.state===s&&cache.bag===s.bag&&cache.length===s.bag.length&&cache.saved===s._savedAt&&cache.key===key)return;
+ // Bag entries are immutable in gameplay: keep pushes, single sale splices,
+ // batch sales and delivery replace the array. Saving alone changes neither.
+ const cache=el._orderCache;
+ if(cache&&cache.state===s&&cache.bag===s.bag&&cache.length===s.bag.length&&cache.xp===s.xp&&cache.ids===ids)return;
  const markup=ids.map(i=>{
   const o=orderCatalog[i],q=orderSelection(o);
   const amount=n=>o.kg?kg(n/1000):n+' шт.';
-  const label=q.ready?'✓ Готове до здачі':amount(Math.min(q.progress,q.goal))+' / '+amount(q.goal);
+  const label=q.ready?'✓ '+(o.kg?kg(Math.min(q.progress,q.goal)/1000)+' / '+kg(q.goal/1000):Math.min(q.progress,q.goal)+' / '+q.goal+' шт.'):amount(Math.min(q.progress,q.goal))+' / '+amount(q.goal);
   const details=o.mix?q.parts.map(p=>esc(fish[p.id].n)+' '+p.have+'/'+p.count).join(' · '):esc(fish[o.fish].n)+(o.min?' · від '+kg(o.min):'');
   const width=Math.min(100,q.progress/Math.max(1,q.goal)*100);
   const action=q.ready&&anglerLevel()>=o.level?'<button type="button" class="activeOrderDeliver" data-deliver-order="'+i+'">'+(orderTrophies(q).length?'Здати з трофеєм':'Здати')+'</button>':'';
-  return '<div class="activeOrderMini'+(q.ready?' ready':'')+'" data-active-order="'+i+'"><small class="activeOrderTitle">'+esc(o.title)+'</small><strong class="activeOrderProgress">'+label+'</strong><small class="activeOrderDetails">'+details+'</small><span class="activeOrderMeter" aria-hidden="true"><i style="width:'+width+'%"></i></span>'+action+'</div>';
+  return '<div class="activeOrderMini'+(q.ready?' ready':'')+'" data-active-order="'+i+'"><small class="activeOrderTitle">'+esc(o.title)+'</small><div class="activeOrderProgressRow"><strong class="activeOrderProgress">'+label+'</strong>'+action+'</div><small class="activeOrderDetails">'+details+'</small><span class="activeOrderMeter" aria-hidden="true"><i style="width:'+width+'%"></i></span></div>';
  }).join('');
  if(list._markup!==markup){list.innerHTML=markup;list._markup=markup}
- el._orderCache={state:s,bag:s.bag,length:s.bag.length,saved:s._savedAt,key};
+ el._orderCache={state:s,bag:s.bag,length:s.bag.length,xp:s.xp,ids};
 }
 function toggleActiveOrdersHUD(){
  const el=$('activeOrdersHud'),list=$('activeOrdersList'),button=$('activeOrdersToggle');
@@ -4499,13 +4507,14 @@ function watchCard(){const card=document.getElementById('fishUpdateCard');if(!ca
 .activeOrderMini{display:grid;gap:3px;padding:4px 3px;min-width:0}
 .activeOrderMini+.activeOrderMini{border-top:1px solid #ffffff26;padding-top:7px}
 .activeOrderTitle{font-size:11px;font-weight:700;overflow-wrap:anywhere}
-.activeOrderProgress{font-size:12px;color:#e9d7a0}
+.activeOrderProgressRow{display:flex;align-items:center;justify-content:space-between;gap:5px;min-width:0}
+.activeOrderProgress{font-size:12px;color:#e9d7a0;min-width:0;overflow-wrap:anywhere}
 .activeOrderMini.ready .activeOrderProgress{color:#c7e5a0}
 .activeOrderDetails{font-size:10px;overflow-wrap:anywhere}
 .activeOrderMeter{display:block;height:3px;border-radius:3px;background:#ffffff28;overflow:hidden}
 .activeOrderMeter i{display:block;height:100%;background:#b4d18b;border-radius:3px}
 @media(max-height:430px){#activeOrdersList{max-height:20vh}}
-#top .activeOrderDeliver{justify-self:end;min-height:28px;padding:4px 10px;border-radius:7px;border:1px solid #b4d18b88;background:rgba(13,32,28,.32);color:#d4e8ae;font:inherit;font-size:11px;font-weight:700;line-height:1.2;text-shadow:0 1px 3px #000,0 0 4px #0009;touch-action:manipulation;pointer-events:auto}
+#top .activeOrderDeliver{flex:0 0 auto;max-width:55%;white-space:normal;min-height:28px;padding:4px 7px;border-radius:7px;border:1px solid #b4d18b88;background:rgba(13,32,28,.32);color:#d4e8ae;font:inherit;font-size:11px;font-weight:700;line-height:1.2;text-shadow:0 1px 3px #000,0 0 4px #0009;touch-action:manipulation;pointer-events:auto}
 #top .activeOrderDeliver:active{background:rgba(151,185,115,.28)}
 </style><script>
 (function(){
