@@ -43,18 +43,6 @@ const {execFileSync}=require('node:child_process');
       if(lightFrames.some(f=>f&&Object.hasOwn(f,'night')))throw Error('Unused night source retained');
       console.log('MOBILE_RASTER_LIFECYCLE',JSON.stringify({i,b}));
      }
-     if(typeof WaterFX.sceneDepthAudit==='function'){
-      const d=WaterFX.sceneDepthAudit();
-      if(!d||d.location!==i||!d.valid||d.cells>24576||d.cells<144||d.pilot!==(i===0))throw Error('Scene depth cache '+JSON.stringify({i,d}));
-      for(let y=0;y<=10;y++)for(let x=0;x<=10;x++){
-       const p=WaterFX.sceneDepthAt(x/10,y/10),q=WaterFX.sceneDepthProject(x/10,y/10,24);
-       if(!p||!q||p.z<0||p.z>1||p.scale<1/4.5-1e-8||p.scale>1||!Number.isFinite(q.screenSize))throw Error('Scene depth projection '+i);
-      }
-      if(WaterFX.sceneDepthAt(NaN,0)!==null||WaterFX.sceneDepthProject(0,0,-1)!==null)throw Error('Invalid scene depth inputs');
-      if(getComputedStyle($('sceneDepthFx')).pointerEvents!=='none')throw Error('Scene depth intercepts touch');
-      if(i!==0&&WaterFX.sceneDepthSwayAt(3,1,{fog:0})!==0)throw Error('Non-pilot vegetation changed');
-      console.log('SCENE_DEPTH_V1',JSON.stringify(d));
-     }
      const start=WaterFX.debug().animationTime,mask=WaterFX.natureTestMask(),sites=WaterFX.natureSites();
      // Test the actual spatial wind field, not the superseded affine motion.
      if(typeof WaterFX.foliageBendAt==='function'){

@@ -1,6 +1,0 @@
-{
-  "base_version": "0.42.6",
-  "version": "0.43.0",
-  "feature": "scene_depth_v1",
-  "lab_required": true
-}
