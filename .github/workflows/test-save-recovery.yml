@@ -1,0 +1,37 @@
+name: Save recovery isolated test
+on:
+  push:
+    branches: [fix/ios-save-recovery]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /tools/
+            /*.json
+            /game-0.42.7.html
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install Pillow==11.0.0
+      - run: python tools/build_fish_candidate.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --prefix /tmp/save-test playwright && /tmp/save-test/node_modules/.bin/playwright install --with-deps chromium webkit
+      - run: |
+          python -m http.server 8765 --bind 127.0.0.1 --directory /tmp/fish-candidate >/tmp/save-http.log 2>&1 &
+          for i in {1..20}; do curl -fsS http://127.0.0.1:8765/ >/dev/null && break; sleep 1; done
+          NODE_PATH=/tmp/save-test/node_modules node tools/test_save_recovery.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-save-recovery-candidate
+          path: /tmp/fish-candidate/

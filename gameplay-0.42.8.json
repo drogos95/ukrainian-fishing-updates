@@ -1,0 +1,6 @@
+{
+  "base_version": "0.42.7",
+  "version": "0.42.8",
+  "feature": "save_recovery",
+  "lab_required": true
+}
