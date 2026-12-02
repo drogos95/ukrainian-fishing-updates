@@ -1,0 +1,58 @@
+name: Publish BETA r200 intermittent perspective ducks
+on:
+  push:
+    branches: [lab-v7-integration]
+    paths: ['.github/workflows/integrate-r200.yml']
+permissions:
+  contents: write
+concurrency:
+  group: lab-v7-integration
+  cancel-in-progress: false
+jobs:
+  integrate:
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/lab-v7-integration'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reproduce and verify r200
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          test "$(git rev-parse FETCH_HEAD)" = 9db98ea0dda54f53a9ed4b3184d33f6989741051
+          git show FETCH_HEAD:game-a3b9e74a144b185226da7f4e77ffac6abbe77e0110c02dda0a56223ce41e59de.html > /tmp/base.html
+          echo 'a3b9e74a144b185226da7f4e77ffac6abbe77e0110c02dda0a56223ce41e59de  /tmp/base.html' | sha256sum -c
+          base64 -d integration/fix-r200.py.gz.b64 | gzip -d > /tmp/fix.py
+          echo 'f945613240fec9bff5f49ae47992b33709ba2d718de6c9d9564b245a7d61c9fa  /tmp/fix.py' | sha256sum -c
+          python3 /tmp/fix.py /tmp/base.html /tmp/game.html
+          echo '9a8709286660757d0ed6b88cdcd48543b42d60aabe380360e6aa004be6d0f0c6  /tmp/game.html' | sha256sum -c
+          python3 - <<'PY'
+          import re,pathlib
+          s=pathlib.Path('/tmp/game.html').read_text()
+          scripts=re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>',s,re.S|re.I)
+          assert scripts and 'r200: sparse, one-way swimming passages' in s and 'perspective width relative to screen height' in s
+          pathlib.Path('/tmp/game-check.js').write_text('\n'.join(scripts))
+          PY
+          node --check /tmp/game-check.js
+      - name: Publish only to laboratory BETA
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          test "$(git rev-parse FETCH_HEAD)" = 9db98ea0dda54f53a9ed4b3184d33f6989741051
+          git checkout -B beta-publish FETCH_HEAD
+          hash=9a8709286660757d0ed6b88cdcd48543b42d60aabe380360e6aa004be6d0f0c6
+          cp /tmp/game.html "game-$hash.html"
+          python3 - <<'PY'
+          import os,json,pathlib
+          p=pathlib.Path('manifest.json')
+          m=json.loads(p.read_text())
+          assert m['channel']=='beta' and m['revision']==199
+          h='9a8709286660757d0ed6b88cdcd48543b42d60aabe380360e6aa004be6d0f0c6'
+          m.update(sha256=h,revision=200,run_id=int(os.environ['GITHUB_RUN_ID']),source_commit=os.environ['GITHUB_SHA'],url='https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/lab-beta/game-'+h+'.html')
+          p.write_text(json.dumps(m,indent=2)+'\n')
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add manifest.json "game-$hash.html"
+          git commit -m 'BETA r200: intermittent forward-swimming ducks with distance perspective'
+          git push origin HEAD:refs/heads/lab-beta
