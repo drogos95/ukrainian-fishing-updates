@@ -1,0 +1,78 @@
+name: r223 final - combined regression and performance
+on:
+  push:
+    branches: [lab-r223-work]
+    paths: ['.github/workflows/r223-final.yml','integration/test-r223-final.cjs']
+permissions:
+  contents: read
+concurrency:
+  group: lab-r223-final
+  cancel-in-progress: false
+jobs:
+  candidate:
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/lab-r223-work'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build pinned r222 candidate and check script syntax
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show 944cb0e1d64cf75c6650dae35ad5f91021334a04:game-27834ab36c0235b6a2907ea6bc1f4430efd3dd9ce91da783dccfe9b5329f9bbf.html > /tmp/base.html
+          python3 integration/fix-r223-stage1.py /tmp/base.html /tmp/stage1.html
+          python3 integration/fix-r223-stage3.py /tmp/stage1.html /tmp/stage3.html
+          python3 integration/fix-r223-stage3b.py /tmp/stage3.html /tmp/game.html
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('/tmp/game.html')
+          s=p.read_text()
+          # r177 maps the rendered path and reel lead, but omitted rollerPhase.
+          # Keep the world-space phase vector intact; map screen-space points once.
+          old="reelLead:next.reelLead?{...next.reelLead,spool:map(next.reelLead.spool),roller:map(next.reelLead.roller)}:null,d:points.map"
+          new="rollerPhase:next.rollerPhase?{...next.rollerPhase,center:map(next.rollerPhase.center),point:map(next.rollerPhase.point),visiblePoint:next.rollerPhase.visiblePoint?map(next.rollerPhase.visiblePoint):undefined}:null,"+old
+          assert s.count(old)==1,('r177 projection anchor',s.count(old))
+          s=s.replace(old,new,1)
+          p.write_text(s)
+          PY
+          # Preserve r222 confirmedWaterIds and bait profiles exactly.
+          python3 - <<'PY'
+          import re,pathlib
+          s=pathlib.Path('/tmp/game.html').read_text()
+          scripts=re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>',s,re.S|re.I)
+          assert scripts
+          pathlib.Path('/tmp/game-check.js').write_text('\n'.join(scripts))
+          PY
+          node --check /tmp/game-check.js
+          sha256sum /tmp/game.html
+          for script in integration/test-r223-final.cjs integration/test-r223-stage2.cjs integration/test-r223-stage3b.cjs integration/test-r223-stage4.cjs integration/test-r223-stage5b.cjs; do node --check "$script"; done
+      - name: Combined regression on one exact candidate
+        run: |
+          set -euo pipefail
+          npm install --prefix /tmp/audit-test playwright
+          mkdir -p /tmp/r223-final-audit
+          failed=0
+          for name in final stage2 stage3b stage4 stage5b; do
+            cp "integration/test-r223-${name}.cjs" /tmp/audit-test/audit.cjs
+            echo "::group::r223 ${name}"
+            if node /tmp/audit-test/audit.cjs > "/tmp/r223-final-audit/${name}.log" 2>&1; then
+              echo "PASS ${name}"
+            else
+              echo "FAIL ${name}"
+              failed=1
+            fi
+            grep -E 'FINAL_PERFORMANCE|FINAL_MENU_SAVE|CATALOG_VERIFIED|SECTION_FAILURE|AssertionError|Error:|PASS|CANOPY|MOTION' "/tmp/r223-final-audit/${name}.log" | cut -c1-3500 | tail -40 || true
+            echo "::endgroup::"
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r223-final-audit
+          path: |
+            /tmp/r223-final-audit
+            /tmp/r223-stage2-audit
+            /tmp/r223-stage3b-audit
+            /tmp/r223-tackle-audit
+            /tmp/r223-catalog-audit
+          if-no-files-found: ignore
