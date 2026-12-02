@@ -1,4 +1,4 @@
-name: Verify and publish isolated BETA r217
+name: Verify and publish isolated BETA r217 (broader wings)
 on:
   push:
     branches: [lab-v7-integration]

@@ -29,7 +29,7 @@ const assert=require('node:assert/strict');
  const flight=await page.evaluate(()=>WaterFX.flyoverArtAudit());
  assert.equal(flight.length,2);
  fs.mkdirSync('/tmp/r217-audit',{recursive:true});
- for(const bird of flight){assert.equal(bird.frames.length,20);assert.ok(bird.frames.every(f=>f.width===480&&f.height===320));assert.ok(new Set(bird.frames.map(f=>f.png)).size>=16);assert.ok(bird.sequence.every(f=>f>=0&&f<20));assert.ok(new Set(bird.sequence).size>=16);
+ for(const bird of flight){assert.equal(bird.frames.length,20);assert.ok(bird.frames.every(f=>f.width===480&&f.height===320));assert.ok(new Set(bird.frames.map(f=>f.png)).size>=16,bird.kind+' distinct raster poses: '+new Set(bird.frames.map(f=>f.png)).size);assert.ok(bird.sequence.every(f=>f>=0&&f<20));assert.ok(new Set(bird.sequence).size>=16,bird.kind+' distinct animation phases: '+new Set(bird.sequence).size);
  for(const i of [0,5,10,15])fs.writeFileSync('/tmp/r217-audit/'+bird.kind+'-'+i+'.png',Buffer.from(bird.frames[i].png.split(',')[1],'base64'));}
  const art=await page.evaluate(()=>WaterFX.wildlifeArtAudit());
  assert.equal(art.length,9);

@@ -30,21 +30,22 @@ function flyoverBirdArt(kind,frame){
  function wing(near){
   // Shoulder, elbow and wrist move together; feathers follow the wrist.
   // The distant wing is foreshortened and slightly offset.
-  const reach=near?1:.75,f=flap*reach,base=near?2:-3;
-  const sy=31+base,ey=sy+f*(sea?12:14),wy=sy+f*(sea?20:23),ty=sy+f*(sea?24:25)+(near?5:-5);
-  const sx=53,ex=44,wx=29+(1-Math.abs(f))*2,tx=(sea?7:11)+(near?0:8)+Math.abs(f)*4;
+  const reach=near?1:.78,f=flap*reach,base=near?1:-4,twist=Math.cos(phase)*reach;
+  const sy=30+base,ey=sy+f*(sea?10:12),wy=sy+f*(sea?17:19),ty=Math.max(4,Math.min(49,sy+f*(sea?21:22)+(near?4:-4)));
+  const sx=57,ex=46+twist*2.2,wx=29+(1-Math.abs(f))*2+twist*3,tx=(sea?7:11)+(near?0:8)+Math.abs(f)*4+twist*2;
+  const chord=(near?1:.78)*(sea?13:16)*(1+.12*twist);
   const grad=g.createLinearGradient(sx,sy,tx,ty===sy?ty+1:ty);
   grad.addColorStop(0,near?colors.mid:colors.dark);grad.addColorStop(.48,near?colors.back:colors.mid);grad.addColorStop(.82,colors.dark);grad.addColorStop(1,colors.tip);
   fill(grad,()=>{
-   g.moveTo(sx,sy);g.bezierCurveTo(51,sy-5,ex+5,ey-5,ex,ey-3);
-   g.quadraticCurveTo(wx+4,wy-5,wx,wy-4);
-   g.quadraticCurveTo(tx+9,ty-5,tx,ty);
-   if(sea){g.quadraticCurveTo(tx+7,ty+4,wx-2,wy+6);}
-   else{g.lineTo(tx+5,ty+4);g.lineTo(tx+9,ty+3);g.lineTo(tx+8,ty+7);g.lineTo(tx+14,ty+5);g.lineTo(tx+13,ty+9);g.lineTo(tx+20,ty+7);}
-   g.quadraticCurveTo(ex-5,ey+8,ex+2,ey+6);g.quadraticCurveTo(57,sy+6,sx,sy);
+   g.moveTo(sx,sy-3);g.bezierCurveTo(54,sy-9,ex+6,ey-9,ex,ey-6);
+   g.quadraticCurveTo(wx+5,wy-8,wx,wy-6);
+   g.quadraticCurveTo(tx+9,ty-6,tx,ty);
+   if(sea){g.quadraticCurveTo(tx+6,ty+7,wx-2,wy+chord*.75);}
+   else{g.lineTo(tx+5,ty+6);g.lineTo(tx+9,ty+5);g.lineTo(tx+9,ty+10);g.lineTo(tx+15,ty+8);g.lineTo(tx+15,ty+12);g.quadraticCurveTo(tx+21,ty+11,wx,wy+chord*.8);}
+   g.quadraticCurveTo(ex-6,ey+chord+2,ex+3,ey+chord);g.quadraticCurveTo(58,sy+chord*.65,sx,sy-3);
   });
   g.save();g.globalAlpha=near?.38:.20;g.strokeStyle=colors.tip;g.lineWidth=.5;g.lineCap='round';
-  for(let i=0;i<6;i++){const k=i/5;g.beginPath();g.moveTo(wx+3+k*12,wy+(ey-wy)*k);g.quadraticCurveTo(wx-4+k*14,wy+3+(ey-wy)*k,tx+7+k*(wx-tx),ty+3+(wy-ty)*k);g.stroke();}
+  for(let i=0;i<6;i++){const k=i/5;g.beginPath();g.moveTo(wx+3+k*12,wy+(ey-wy)*k);g.quadraticCurveTo(wx-4+k*14,wy+chord*.35+(ey-wy)*k,tx+7+k*(wx-tx),ty+5+(wy-ty)*k+chord*.3*k);g.stroke();}
   g.restore();
   if(sea){fill(colors.tip,()=>{g.moveTo(tx,ty);g.quadraticCurveTo(tx+6,ty-3,tx+13,ty-3+(wy-ty)*.4);g.lineTo(tx+12,ty+4+(wy-ty)*.4);g.quadraticCurveTo(tx+5,ty+2,tx,ty);});}
  }
