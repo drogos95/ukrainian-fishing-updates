@@ -1,0 +1,58 @@
+name: Publish BETA r204 habitat-aware wildlife
+on:
+  push:
+    branches: [lab-v7-integration]
+    paths: ['.github/workflows/integrate-r204.yml']
+permissions:
+  contents: write
+concurrency:
+  group: lab-v7-integration
+  cancel-in-progress: false
+jobs:
+  integrate:
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/lab-v7-integration'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reproduce and verify r204
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          test "$(git rev-parse FETCH_HEAD)" = 93fdde9a06bbf6fdd71fe8cfd23f939c77af740d
+          git show FETCH_HEAD:game-8be843c7e16074e6f5c18c31c1ba145b8e2a94d867f2608472902a01c7389ffe.html > /tmp/base.html
+          echo '8be843c7e16074e6f5c18c31c1ba145b8e2a94d867f2608472902a01c7389ffe  /tmp/base.html' | sha256sum -c
+          base64 -d integration/fix-r204.py.gz.b64 | gzip -d > /tmp/fix.py
+          echo 'dbeea6e69e64cb669859aa223c2779550593fc309ddf281d69358b35657c0743  /tmp/fix.py' | sha256sum -c
+          python3 /tmp/fix.py /tmp/base.html /tmp/game.html
+          echo '1693add4f0e1463a21d281fe8bdd2578ea83ce502704b9574580245ee7017476  /tmp/game.html' | sha256sum -c
+          python3 - <<'PY'
+          import re,pathlib
+          s=pathlib.Path('/tmp/game.html').read_text()
+          scripts=re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>',s,re.S|re.I)
+          assert scripts and 'function frogDraw' in s and 'const wildlifeHabitat=' in s
+          pathlib.Path('/tmp/game-check.js').write_text('\n'.join(scripts))
+          PY
+          node --check /tmp/game-check.js
+      - name: Publish only to laboratory BETA
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          test "$(git rev-parse FETCH_HEAD)" = 93fdde9a06bbf6fdd71fe8cfd23f939c77af740d
+          git checkout -B beta-publish FETCH_HEAD
+          hash=1693add4f0e1463a21d281fe8bdd2578ea83ce502704b9574580245ee7017476
+          cp /tmp/game.html "game-$hash.html"
+          python3 - <<'PY'
+          import os,json,pathlib
+          p=pathlib.Path('manifest.json')
+          m=json.loads(p.read_text())
+          assert m['channel']=='beta' and m['revision']==203
+          h='1693add4f0e1463a21d281fe8bdd2578ea83ce502704b9574580245ee7017476'
+          m.update(sha256=h,revision=204,run_id=int(os.environ['GITHUB_RUN_ID']),source_commit=os.environ['GITHUB_SHA'],url='https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/lab-beta/game-'+h+'.html')
+          p.write_text(json.dumps(m,indent=2)+'\n')
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add manifest.json "game-$hash.html"
+          git commit -m 'BETA r204: rare wildlife, habitat rules, frogs and 2.5D pose contract'
+          git push origin HEAD:refs/heads/lab-beta
