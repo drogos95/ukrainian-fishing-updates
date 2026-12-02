@@ -1,0 +1,52 @@
+name: r223 stage 4 - tackle and physics
+on:
+  push:
+    branches: [lab-r223-work]
+    paths: ['.github/workflows/r223-stage4.yml','integration/test-r223-stage4.cjs','integration/fix-r223-stage4.py']
+permissions:
+  contents: read
+concurrency:
+  group: lab-r223-stage4
+  cancel-in-progress: false
+jobs:
+  candidate:
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/lab-r223-work'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build pinned r222 candidate and check script syntax
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show 944cb0e1d64cf75c6650dae35ad5f91021334a04:game-27834ab36c0235b6a2907ea6bc1f4430efd3dd9ce91da783dccfe9b5329f9bbf.html > /tmp/base.html
+          python3 integration/fix-r223-stage1.py /tmp/base.html /tmp/stage1.html
+          python3 integration/fix-r223-stage3.py /tmp/stage1.html /tmp/stage3.html
+          python3 integration/fix-r223-stage3b.py /tmp/stage3.html /tmp/game.html
+          python3 - <<'PY'
+          import re,pathlib
+          s=pathlib.Path('/tmp/game.html').read_text()
+          scripts=re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>',s,re.S|re.I)
+          assert scripts
+          pathlib.Path('/tmp/game-check.js').write_text('\n'.join(scripts))
+          # Targeted excerpts for the next renderer review; omit embedded assets.
+          for name in ('castDistance','floatWaterPose','wildlifeBegin','wildlifePose','natureDraw','clearFoliage','rainDraw','drawRig','rodLinePath'):
+              m=re.search(r'function\s+'+name+r'\s*\(',s)
+              if m:
+                  excerpt=s[m.start():m.start()+1400]
+                  print('SOURCE '+name+' '+re.sub(r'data:[^"\s]+','[asset omitted]',excerpt))
+          PY
+          node --check /tmp/game-check.js
+          node --check integration/test-r223-stage4.cjs
+      - name: Audit 3D tackle, line routing and fishing physics
+        run: |
+          set -euo pipefail
+          npm install --prefix /tmp/audit-test playwright
+          cp integration/test-r223-stage4.cjs /tmp/audit-test/audit.cjs
+          node /tmp/audit-test/audit.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r223-tackle-audit
+          path: /tmp/r223-tackle-audit
+          if-no-files-found: ignore
