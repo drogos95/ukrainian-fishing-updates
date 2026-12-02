@@ -10,14 +10,14 @@ def replace(a,b):
  s=s.replace(a,b)
 # Render nature independently of the adaptive water cadence. Keep all simulation
 # math, habitat rules, anchors, and collision checks from the verified r214.
-replace("const a=Math.max(1,Math.round(W*.5)),b=Math.max(1,Math.round(H*.5));\n  natureCanvas.width=skyMask.width=a;natureCanvas.height=skyMask.height=b;",
+replace("const a=Math.max(1,Math.round(W*.5)),b=Math.max(1,Math.round(H*.5));\n natureCanvas.width=skyMask.width=a;natureCanvas.height=skyMask.height=b;",
 """const rect=natureCanvas.getBoundingClientRect(),cw=rect.width||W/Math.max(.1,ratio),ch=rect.height||H/Math.max(.1,ratio);
   const dpr=Math.min(Math.max(1,devicePixelRatio||1),1.5,Math.sqrt(850000/Math.max(1,cw*ch)));
   const a=Math.max(1,Math.round(cw*dpr)),b=Math.max(1,Math.round(ch*dpr));
   natureCanvas.width=skyMask.width=a;natureCanvas.height=skyMask.height=b;
   natureCtx.imageSmoothingEnabled=true;natureCtx.imageSmoothingQuality='high';""")
 replace("nc=c.getContext('2d');nc.setTransform(1,0,0,1,0,0);", "nc=c.getContext('2d');nc.imageSmoothingEnabled=true;nc.imageSmoothingQuality='high';nc.setTransform(1,0,0,1,0,0);")
-replace("const step=mode==='eco'?1/10:1/16,dt=Math.min(.3,Math.max(0,time-natureLast));\n  if(!force&&time-natureLast<step)return;",
+replace("const step=mode==='eco'?1/10:1/16,dt=Math.min(.3,Math.max(0,time-natureLast));\n if(!force&&time-natureLast<step)return;",
 """const step=1/targetFPS(),dt=Math.min(.3,Math.max(0,time-natureLast));
   if(!force&&time-natureLast<step-.002)return;
   natureFrameCount++;""")

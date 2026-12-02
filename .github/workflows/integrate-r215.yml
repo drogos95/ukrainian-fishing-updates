@@ -1,4 +1,4 @@
-name: Verify and publish isolated BETA r215
+name: Verify and publish isolated BETA r215 (corrected patch)
 on:
   push:
     branches: [lab-v7-integration]
