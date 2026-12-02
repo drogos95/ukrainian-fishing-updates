@@ -14,6 +14,13 @@ edit("function depthPlantBend(x,y,time,weather){",
      "function depthPlantBend(x,y,time,weather,reference=false){")
 edit("sum+=weight*d;}",
      """const gain=reference?1:s.loc===2?(type==='grass'?1.28:type==='reed'?1.12:1):(s.loc===9||s.loc===18)&&type==='leaf'?1.25:1;sum+=weight*d*gain;}""")
+# Odessa's reviewed canopy occupies a very narrow strip at the left edge.
+# The coarse grid can sample only the pinned edge and a point outside the
+# canopy, leaving the visible texture static. Refine sampling only there.
+# Keep the same displacement, original mask, and wind timing. Invisible
+# tiles are still skipped by the existing plantTiles cache.
+edit("const dense=[0,5,6,7].includes(s.loc)&&graphicsMode()!=='high';const rows=Math.max(10,Math.ceil(h/(isLeaf?(dense?33:27):(dense?42:34)))),cols=isLeaf?(dense?8:10):(dense?6:7);",
+     "const dense=[0,5,6,7].includes(s.loc)&&graphicsMode()!=='high',sparseEdge=s.loc===18&&nativePlants();const rows=Math.max(10,Math.ceil(h/(sparseEdge?18:isLeaf?(dense?33:27):(dense?42:34)))),cols=sparseEdge?24:isLeaf?(dense?8:10):(dense?6:7);")
 # Lab-only paired comparison of old and new displacement at identical time,
 # viewport, weather and geometry. No effect on production rendering.
 edit("plantDepthBendAt:(x,y,time,w)=>depthPlantBend(x,y,time,w),",
