@@ -2,7 +2,7 @@ name: r223 stage 5 - fish catalog and habitats
 on:
   push:
     branches: [lab-r223-work]
-    paths: ['.github/workflows/r223-stage5.yml','integration/test-r223-stage5b.cjs','integration/restore-r223-habitats.py']
+    paths: ['.github/workflows/r223-stage5.yml','integration/test-r223-stage5b.cjs']
 permissions:
   contents: read
 concurrency:
@@ -35,7 +35,7 @@ jobs:
           s=s.replace(old,new,1)
           p.write_text(s)
           PY
-          python3 integration/restore-r223-habitats.py /tmp/game.html
+          # Preserve r222 confirmedWaterIds and bait profiles exactly.
           python3 - <<'PY'
           import re,pathlib
           s=pathlib.Path('/tmp/game.html').read_text()
