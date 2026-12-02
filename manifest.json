@@ -2,9 +2,9 @@
   "channel": "beta",
   "base": "0.42.6",
   "version": "0.50.0",
-  "sha256": "1b5716be02251348ed2d364dc6ed7e72a1107ea4081ec714335cd58b06914e68",
-  "revision": 213,
-  "run_id": 46960993929,
-  "source_commit": "98df58019ef373fbc2c9008520c6775257a4d1cf",
-  "url": "https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/lab-beta/game-1b5716be02251348ed2d364dc6ed7e72a1107ea4081ec714335cd58b06914e68.html"
+  "sha256": "728d74c48308050b31a78ec4c06a8b7e8f76742a0017309dc108285e4d358d54",
+  "revision": 214,
+  "run_id": 46966215635,
+  "source_commit": "d566d6c3ffcc536265faebcf3ef4ca095e77357b",
+  "url": "https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/lab-beta/game-728d74c48308050b31a78ec4c06a8b7e8f76742a0017309dc108285e4d358d54.html"
 }
