@@ -1,0 +1,58 @@
+name: Publish BETA r183 right-side casting and continuous arc
+on:
+  push:
+    branches: [lab-v7-integration]
+    paths: ['.github/workflows/integrate-r183.yml']
+permissions:
+  contents: write
+concurrency:
+  group: lab-v7-integration
+  cancel-in-progress: false
+jobs:
+  integrate:
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/lab-v7-integration'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reproduce and verify exact r183
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          test "$(git rev-parse FETCH_HEAD)" = 31af04526f819b195412e05f7e957ab74486eb66
+          git show FETCH_HEAD:game-ac5117127ddfe7ce295f876e665680bf5b1720c615d38229ecad53b6433f3119.html > /tmp/r182.html
+          echo 'ac5117127ddfe7ce295f876e665680bf5b1720c615d38229ecad53b6433f3119  /tmp/r182.html' | sha256sum -c
+          base64 -d integration/fix-r183.py.gz.b64 | gzip -d > /tmp/patch.py
+          echo '425a708eec371b30edf6c2d8280a646c7ffa483faf038d3db3609a1449c91321  /tmp/patch.py' | sha256sum -c
+          python3 /tmp/patch.py /tmp/r182.html /tmp/game.html
+          echo '84aac75625467e7058223a1ac2a9b4ed84a11477695a06ec259eab24fd007f53  /tmp/game.html' | sha256sum -c
+          python3 - <<'PY'
+          import re,pathlib
+          s=pathlib.Path('/tmp/game.html').read_text()
+          scripts=re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>',s,re.S|re.I)
+          assert scripts and 'function readyRig' in s and 'function r178BaitArt' in s
+          pathlib.Path('/tmp/game-check.js').write_text('\n'.join(scripts))
+          PY
+          node --check /tmp/game-check.js
+      - name: Publish only to laboratory BETA
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          test "$(git rev-parse FETCH_HEAD)" = 31af04526f819b195412e05f7e957ab74486eb66
+          git checkout -B beta-publish FETCH_HEAD
+          hash=84aac75625467e7058223a1ac2a9b4ed84a11477695a06ec259eab24fd007f53
+          cp /tmp/game.html "game-$hash.html"
+          python3 - <<'PY'
+          import os,json,pathlib
+          p=pathlib.Path('manifest.json')
+          m=json.loads(p.read_text())
+          assert m['channel']=='beta' and m['revision']==182
+          h='84aac75625467e7058223a1ac2a9b4ed84a11477695a06ec259eab24fd007f53'
+          m.update(sha256=h,revision=183,run_id=int(os.environ['GITHUB_RUN_ID']),source_commit=os.environ['GITHUB_SHA'],url='https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/lab-beta/game-'+h+'.html')
+          p.write_text(json.dumps(m,indent=2)+'\n')
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add manifest.json "game-$hash.html"
+          git commit -m 'BETA r183: right-side cast and tangent-continuous retrieval'
+          git push origin HEAD:refs/heads/lab-beta
