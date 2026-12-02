@@ -1,0 +1,76 @@
+name: Publish audited BETA r223 only
+on:
+  push:
+    branches: [lab-r223-work]
+    paths: ['.github/workflows/publish-r223.yml']
+permissions:
+  contents: write
+concurrency:
+  group: lab-r223-publish
+  cancel-in-progress: false
+jobs:
+  candidate:
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/lab-r223-work'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 4ae62fb52b2f60647577ad028b0c2e1608a8e66d
+      - name: Build pinned r222 candidate and check script syntax
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show 944cb0e1d64cf75c6650dae35ad5f91021334a04:game-27834ab36c0235b6a2907ea6bc1f4430efd3dd9ce91da783dccfe9b5329f9bbf.html > /tmp/base.html
+          python3 integration/fix-r223-stage1.py /tmp/base.html /tmp/stage1.html
+          python3 integration/fix-r223-stage3.py /tmp/stage1.html /tmp/stage3.html
+          python3 integration/fix-r223-stage3b.py /tmp/stage3.html /tmp/game.html
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('/tmp/game.html')
+          s=p.read_text()
+          # r177 maps the rendered path and reel lead, but omitted rollerPhase.
+          # Keep the world-space phase vector intact; map screen-space points once.
+          old="reelLead:next.reelLead?{...next.reelLead,spool:map(next.reelLead.spool),roller:map(next.reelLead.roller)}:null,d:points.map"
+          new="rollerPhase:next.rollerPhase?{...next.rollerPhase,center:map(next.rollerPhase.center),point:map(next.rollerPhase.point),visiblePoint:next.rollerPhase.visiblePoint?map(next.rollerPhase.visiblePoint):undefined}:null,"+old
+          assert s.count(old)==1,('r177 projection anchor',s.count(old))
+          s=s.replace(old,new,1)
+          p.write_text(s)
+          PY
+          # Preserve r222 confirmedWaterIds and bait profiles exactly.
+          python3 - <<'PY'
+          import re,pathlib
+          s=pathlib.Path('/tmp/game.html').read_text()
+          scripts=re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>',s,re.S|re.I)
+          assert scripts
+          pathlib.Path('/tmp/game-check.js').write_text('\n'.join(scripts))
+          PY
+          node --check /tmp/game-check.js
+          sha256sum /tmp/game.html
+          for script in integration/test-r223-final.cjs integration/test-r223-stage2.cjs integration/test-r223-stage3b.cjs integration/test-r223-stage4.cjs integration/test-r223-stage5b.cjs; do node --check "$script"; done
+      - name: Verify exact successfully audited bytes
+        run: |
+          set -euo pipefail
+          echo 'b7bb3c04034b4cb87b70a3966fac5c61da8042509e2342fc2179a45b1e6f9020  /tmp/game.html' | sha256sum -c -
+      - name: Publish only lab-beta after checks
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          test "$(git rev-parse FETCH_HEAD)" = 944cb0e1d64cf75c6650dae35ad5f91021334a04
+          git checkout -B beta-publish FETCH_HEAD
+          hash=$(sha256sum /tmp/game.html | cut -d' ' -f1)
+          cp /tmp/game.html "game-$hash.html"
+          python3 - <<'PY'
+          import hashlib,os,json,pathlib
+          p=pathlib.Path('manifest.json')
+          m=json.loads(p.read_text())
+          assert m['channel']=='beta' and m['revision']==222
+          h=hashlib.sha256(pathlib.Path('/tmp/game.html').read_bytes()).hexdigest()
+          m.update(sha256=h,revision=223,run_id=int(os.environ['GITHUB_RUN_ID']),source_commit='4ae62fb52b2f60647577ad028b0c2e1608a8e66d',url='https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/lab-beta/game-'+h+'.html')
+          p.write_text(json.dumps(m,indent=2)+'\n')
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add manifest.json "game-$hash.html"
+          git commit -m 'BETA 0.50.0 r223: audited perspective, restrained foliage motion and frame pacing'
+          git push origin HEAD:refs/heads/lab-beta
