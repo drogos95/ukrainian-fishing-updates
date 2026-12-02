@@ -85,7 +85,7 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
     const before=await page.evaluate(()=>Tackle3D.debug());
     assert.ok(!before.failed&&before.backend!=='legacy');
     if(software)assert.equal(before.backend,'software');
-    if(html.includes('TACKLE_RIGHT_SHIFT=.05')){const stationary=await page.evaluate(()=>{const g=rigGeometry;rodLinePath(g);const a=Tackle3D.debug();for(let i=0;i<8;i++)rodLinePath(g);const b=Tackle3D.debug();return {a,b}});assert.equal(stationary.a.drawCount,stationary.b.drawCount,'No idle redraw');assert.deepEqual(stationary.a.route,stationary.b.route,'Cached route stable');}
+    if(html.includes('TACKLE_RIGHT_SHIFT=.05')){const stationary=await page.evaluate(()=>{const g=rigGeometry,clock=performance.now.bind(performance),fixed=clock();Object.defineProperty(performance,'now',{configurable:true,value:()=>fixed});try{rodLinePath(g,fixed);const a=Tackle3D.debug();for(let i=0;i<8;i++)rodLinePath(g,fixed);const b=Tackle3D.debug();return {a,b}}finally{delete performance.now}});assert.equal(stationary.a.drawCount,stationary.b.drawCount,'No idle redraw');assert.deepEqual(stationary.a.route,stationary.b.route,'Cached route stable');}
     if(html.includes('function syncLegacyBend(g)')){
       const hidden=await page.evaluate(()=>{const g=rigGeometry,p=g.segments.at(-1),old=g.bend;syncLegacyBend(g);const initial=p.getAttribute('transform');g.bend=old+12;rodLinePath(g);const during=p.getAttribute('transform');syncLegacyBend(g);const fallback=p.getAttribute('transform');g.bend=old;syncLegacyBend(g);rodLinePath(g);return {initial,during,fallback}});
       assert.equal(hidden.initial,hidden.during,'Hidden legacy mesh is not updated during 3D rendering');assert.notEqual(hidden.during,hidden.fallback,'Fallback can synchronize its bend');
@@ -138,6 +138,7 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
             for(let j=0;j<12;j++){
               Tackle3D.wind(.05,600);updateFloatRig(performance.now());
               const r=Tackle3D.debug().route,front=$('tackleUnifiedPath'),rear=$('tackleRearSpan'),layer=$('tackleRearLayer'),canvas=$('tackle3dCanvas');
+               if(j===0&&e===0&&mode==='float')console.log('REAR_SOURCE',Tackle3D.syncLine.toString(),rodLinePath.toString());
               const a=r.points[0],b=r.points[1],length=Math.hypot(b[0]-a[0],b[1]-a[1]),d=rear.getAttribute('d'),nums=d.match(/[-+]?(?:\d*\.\d+|\d+)/g).map(Number);
               const style=getComputedStyle(front),dash=style.strokeDasharray.split(/[, ]+/).map(parseFloat);
               report.push({mode,e,j,active:$('app').classList.contains('tackleUnifiedActive'),order:layer.nextElementSibling===canvas&&canvas.nextElementSibling===$('tackleGuideLayer'),sameZ:getComputedStyle(layer).zIndex===getComputedStyle(canvas).zIndex,behind:rear.parentNode===layer,visible:getComputedStyle(rear).visibility==='visible',offset:parseFloat(style.strokeDashoffset),dash, length,points:nums.length===4&&nums.every((v,i)=>Math.abs(v-[...a,...b][i])<.001),pointError:nums.length===4?Math.max(...nums.map((v,i)=>Math.abs(v-[...a,...b][i]))):null,actualPoints:nums,expectedPoints:[...a,...b],rearPath:d,end:front.getAttribute('d').endsWith($('thread').getAttribute('d').slice($('thread').getAttribute('d').indexOf('C')))});
