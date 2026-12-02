@@ -68,3 +68,4 @@ jobs:
           git add manifest.json "game-$hash.html"
           git commit -m 'BETA 0.50.0 r208: independent laboratory wildlife controls'
           git push origin HEAD:refs/heads/lab-beta
+# Retry publication of unchanged r208 after Actions interruption.
