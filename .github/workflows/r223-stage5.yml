@@ -2,7 +2,7 @@ name: r223 stage 5 - fish catalog and habitats
 on:
   push:
     branches: [lab-r223-work]
-    paths: ['.github/workflows/r223-stage5.yml','integration/test-r223-stage5.cjs','integration/fix-r223-stage5.py']
+    paths: ['.github/workflows/r223-stage5.yml','integration/test-r223-stage5b.cjs','integration/restore-r223-habitats.py']
 permissions:
   contents: read
 concurrency:
@@ -35,6 +35,7 @@ jobs:
           s=s.replace(old,new,1)
           p.write_text(s)
           PY
+          python3 integration/restore-r223-habitats.py /tmp/game.html
           python3 - <<'PY'
           import re,pathlib
           s=pathlib.Path('/tmp/game.html').read_text()
@@ -49,12 +50,12 @@ jobs:
                   print('SOURCE '+name+' '+re.sub(r'data:[^"\s]+','[asset omitted]',excerpt))
           PY
           node --check /tmp/game-check.js
-          node --check integration/test-r223-stage5.cjs
+          node --check integration/test-r223-stage5b.cjs
       - name: Audit fish catalog, habitat assignments and HD textures
         run: |
           set -euo pipefail
           npm install --prefix /tmp/audit-test playwright
-          cp integration/test-r223-stage5.cjs /tmp/audit-test/audit.cjs
+          cp integration/test-r223-stage5b.cjs /tmp/audit-test/audit.cjs
           node /tmp/audit-test/audit.cjs
       - uses: actions/upload-artifact@v4
         if: always()
