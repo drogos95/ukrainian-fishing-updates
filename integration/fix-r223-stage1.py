@@ -1,4 +1,4 @@
-"""r223 stage 1: shared projection guardrails and cached plant geometry.
+"""r223 stage 1: shared projection guardrails and frame scheduling.
 Run against the exact r222 artifact; do not mutate gameplay or publish here.
 """
 from pathlib import Path
@@ -31,7 +31,7 @@ edit("const rows=Math.max(10,Math.ceil(h/(isLeaf?27:34))),cols=isLeaf?10:7;",
 # The previous plant canvas remains visible; wind time is never slowed.
 edit("let plantCost=0,plantFault=false;",
      "let plantCost=0,plantFault=false,plantPaintAt=-Infinity,plantPaintKey='',plantDeferred=0;")
-edit("if(!ready||!maskKey)return;\\n  const start=performance.now(),time=t+(last?Math.min(.25,Math.max(0,(now-last)/1000)):0);",
+edit("if(!ready||!maskKey)return;\n  const start=performance.now(),time=t+(last?Math.min(.25,Math.max(0,(now-last)/1000)):0);",
      """if(!ready||!maskKey)return;
   const key=[s.loc,maskKey,W,H,mode,qualityFactor].join(':');
   const expensive=s.graphics==='auto'&&targetFPS()>=50&&plantCost>5.5;
