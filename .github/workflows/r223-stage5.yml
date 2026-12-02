@@ -49,6 +49,14 @@ jobs:
                   excerpt=s[m.start():m.start()+1400]
                   print('SOURCE '+name+' '+re.sub(r'data:[^"\s]+','[asset omitted]',excerpt))
           PY
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          s=Path('/tmp/game-check.js').read_text()
+          for key in ('baitPools','lurePools','fishByLoc','fishByWater','parentWater','fishAt','fishPool'):
+              for m in list(re.finditer(r'\b'+key+r'\b',s))[:10]:
+                  print('POOL_SOURCE',key,s[max(0,m.start()-350):m.end()+550].replace('\n',' '))
+          PY
           node --check /tmp/game-check.js
           node --check integration/test-r223-stage5b.cjs
       - name: Audit fish catalog, habitat assignments and HD textures
