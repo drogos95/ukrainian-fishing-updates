@@ -1,0 +1,58 @@
+name: Publish BETA 0.50.0 r206 birds and directional hookset
+on:
+  push:
+    branches: [lab-v7-integration]
+    paths: ['.github/workflows/integrate-r206.yml']
+permissions:
+  contents: write
+concurrency:
+  group: lab-v7-integration
+  cancel-in-progress: false
+jobs:
+  integrate:
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/lab-v7-integration'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reproduce and verify r206
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          test "$(git rev-parse FETCH_HEAD)" = db32c838f9987d63db037e48c382b0c7f32e8ff1
+          git show FETCH_HEAD:game-bf212659835e111f7c3c13e1018c3e7eb240ee1b8b6aa6f3e83cb26b44acb1ee.html > /tmp/base.html
+          echo 'bf212659835e111f7c3c13e1018c3e7eb240ee1b8b6aa6f3e83cb26b44acb1ee  /tmp/base.html' | sha256sum -c
+          base64 -d integration/fix-r206.py.gz.b64 | gzip -d > /tmp/fix.py
+          echo 'bc6d6ea770a94a5c00be087a4f903f69e92837e44a24a504a5c1fdce1eb2d3f5  /tmp/fix.py' | sha256sum -c
+          python3 /tmp/fix.py /tmp/base.html /tmp/game.html
+          echo '3d848f98d55d12472dcda1c28dcf01e17aeb539b714992e148befa32b90eccfa  /tmp/game.html' | sha256sum -c
+          python3 - <<'PY'
+          import re,pathlib
+          s=pathlib.Path('/tmp/game.html').read_text()
+          scripts=re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>',s,re.S|re.I)
+          assert scripts and 'function birdDraw' in s and 'BETA 0.50.0' in s
+          pathlib.Path('/tmp/game-check.js').write_text('\n'.join(scripts))
+          PY
+          node --check /tmp/game-check.js
+      - name: Publish only to laboratory BETA
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          test "$(git rev-parse FETCH_HEAD)" = db32c838f9987d63db037e48c382b0c7f32e8ff1
+          git checkout -B beta-publish FETCH_HEAD
+          hash=3d848f98d55d12472dcda1c28dcf01e17aeb539b714992e148befa32b90eccfa
+          cp /tmp/game.html "game-$hash.html"
+          python3 - <<'PY'
+          import os,json,pathlib
+          p=pathlib.Path('manifest.json')
+          m=json.loads(p.read_text())
+          assert m['channel']=='beta' and m['revision']==205
+          h='3d848f98d55d12472dcda1c28dcf01e17aeb539b714992e148befa32b90eccfa'
+          m.update(version='0.50.0',sha256=h,revision=206,run_id=int(os.environ['GITHUB_RUN_ID']),source_commit=os.environ['GITHUB_SHA'],url='https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/lab-beta/game-'+h+'.html')
+          p.write_text(json.dumps(m,indent=2)+'\n')
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add manifest.json "game-$hash.html"
+          git commit -m 'BETA 0.50.0 r206: birds and directional hookset'
+          git push origin HEAD:refs/heads/lab-beta
