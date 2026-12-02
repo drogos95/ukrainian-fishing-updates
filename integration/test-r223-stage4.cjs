@@ -185,11 +185,13 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
         const end=feederCastAnim.end,mid=(feederCastAnim.start+end)/2;updateFloatRig(mid);
         const f=$('floatRig'),model=f.querySelector('.feederFlightModel'),b=model.getBBox(),matrix=f.transform.baseVal.consolidate().matrix,nums=$('thread').getAttribute('d').match(/[-+]?(?:\d*\.\d+|\d+\.?\d*)(?:e[-+]?\d+)?/ig).map(Number),tip=nums.slice(-2);
         const transform=f.getAttribute('transform'),shape=model.innerHTML,first=model.firstElementChild;
-        const error=Math.hypot(matrix.e-tip[0],matrix.f-tip[1]),eye=typeof terminalModel==='function'?model.dataset.anchor==='0 0'&&first.getAttribute('href')===(typeof terminalTextureURL==='function'?terminalTextureURL('basket',i):basketArt(i))&&Number(first.getAttribute('y'))<0:first.getAttribute('cx')==='0'&&first.getAttribute('cy')==='0';
-        updateFloatRig(mid+1);const stable=f.firstElementChild===model;
-        return {i,shape,transform,width:b.width,height:b.height,error,eye,stable,end};
+        const href=first.getAttribute('href'),texture=href?.startsWith('#')?document.getElementById(href.slice(1))?.querySelector('image')?.getAttribute('href'):href;
+         const rotation=f.querySelector('.v7terminal')?.getAttribute('transform')||transform;
+         const error=Math.hypot(matrix.e-tip[0],matrix.f-tip[1]),eye=typeof terminalModel==='function'?model.dataset.anchor==='0 0'&&texture===(typeof terminalTextureURL==='function'?terminalTextureURL('basket',i):basketArt(i))&&Number(first.getAttribute('y'))<0:first.getAttribute('cx')==='0'&&first.getAttribute('cy')==='0';
+        updateFloatRig(mid+1);const stable=f.querySelector('.feederFlightModel')===model;
+        return {i,shape,transform,rotation,width:b.width,height:b.height,error,eye,stable,end};
       },i);
-      assert.ok(v.eye&&v.stable&&v.error<.02&&v.width>8&&v.height>10&&v.transform.includes('rotate('),JSON.stringify(v));
+      assert.ok(v.eye&&v.stable&&v.error<.02&&v.width>8&&v.height>10&&v.rotation.includes('rotate('),JSON.stringify(v));
       results.push(v);await page.screenshot({path:dir+'/feeder-'+i+'.png'});
       assert.ok(await page.evaluate(end=>{updateFloatRig(end+1);return !$('floatRig').firstElementChild},v.end),'Feeder hidden beneath surface');
     }
@@ -206,7 +208,7 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
      const shop=k==='basket'?basketArt(i):k==='lure'?lureArt(i):gearDisplayArt(k,i);
      const model=k==='float'?floatArt(i):k==='basket'?feederFlightArt(i):k==='lure'?lureShape(i):null;
      if((k==='basket'||k==='lure')?shop!==m.src:!shop.includes(menuImage(m.src)))throw Error('Canonical shop mismatch '+k+i);
-     if(model&&!model.includes(typeof terminalTextureURL==='function'?terminalTextureURL(k,i):m.src))throw Error('Canonical scene mismatch '+k+i);
+     if(model){const root=document.createElementNS('http://www.w3.org/2000/svg','svg');root.innerHTML=model;const sprite=root.querySelector('[data-terminal]');const href=sprite?.getAttribute('href');const resolved=href?.startsWith('#')?document.getElementById(href.slice(1))?.querySelector('image')?.getAttribute('href'):href;const canonical=typeof terminalTextureURL==='function'?terminalTextureURL(k,i):m.src;if(resolved!==canonical&&!model.includes(canonical))throw Error('Canonical scene mismatch '+k+i);}
      if(typeof terminalTextureURL==='function'){const a=new Image();a.src=terminalTextureURL(k,i);await a.decode();if(a.naturalWidth!==m.w||a.naturalHeight!==m.h)throw Error('Shared texture decode '+k+i);}
      rows.push({k,i,w:m.w,h:m.h});
     }
