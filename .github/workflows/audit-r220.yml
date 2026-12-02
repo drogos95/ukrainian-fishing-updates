@@ -1,0 +1,77 @@
+name: Full read-only audit of BETA r220
+on:
+  push:
+    branches: [lab-v7-integration]
+    paths: ['.github/workflows/audit-r220.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Load exact published r220
+        run: |
+          git fetch origin refs/heads/lab-beta
+          git show c3913f5f0778faf986ae0d155532f2643ea5a042:game-975cf1ffe191d735ef290ecd493eb81f20c76d18b952d7b303e1b8f49291ee78.html > /tmp/game.html
+          echo '975cf1ffe191d735ef290ecd493eb81f20c76d18b952d7b303e1b8f49291ee78  /tmp/game.html' | sha256sum -c -
+      - name: Audit plant layers, 20 scenes day and night, menus, inventory and catalog
+        run: |
+          npm install --prefix /tmp/audit-test playwright
+          cat > /tmp/audit-test/audit.cjs <<'JS'
+          const {chromium}=require('playwright');
+          const fs=require('node:fs'),{execFileSync}=require('node:child_process');
+          const out='/tmp/r220-full-audit';fs.mkdirSync(out,{recursive:true});
+          const report={scenes:[],menus:[],assets:null,issues:[],errors:[]};
+          (async()=>{
+          const browser=await chromium.launch({executablePath:execFileSync('which',['google-chrome']).toString().trim(),headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
+          try{
+          const page=await browser.newPage({viewport:{width:393,height:852},isMobile:true,hasTouch:true,deviceScaleFactor:1});
+          page.on('pageerror',e=>report.errors.push(e.message));
+          page.on('console',m=>{if(m.type()==='error'||m.type()==='warning'&&/recovery|disabled|vegetation/i.test(m.text()))report.errors.push(m.text().slice(0,500))});
+          await page.addInitScript(()=>{window.__fishingLabIsolated=true});
+          await page.goto('file:///tmp/game.html',{waitUntil:'load',timeout:90000});
+          await page.waitForFunction(()=>typeof autoSaveReady!=='undefined'&&autoSaveReady,undefined,{timeout:30000});
+          await page.evaluate(()=>{s.started=true;$('intro').style.display='none';if(modal)closePanel();s.xp=xpThreshold(100);s.money=10000000;s.graphics='auto';s.frameRate=60;render()});
+          for(const [viewport,minutes] of [[{width:393,height:852},720],[{width:360,height:640},120]]){
+           await page.setViewportSize(viewport);
+           for(let i=0;i<20;i++){
+            try{
+            const row=await page.evaluate(async({i,minutes})=>{
+             if(modal)closePanel();if(phase!=='idle')idle('');travel(i);s.minutes=minutes;refreshScene();WaterFX.invalidate();await WaterFX.whenReady();
+             const wait=ms=>new Promise(r=>setTimeout(r,ms));await wait(600);
+             const snap=()=>{const d=WaterFX.debug(),f=WaterFX.foliageSharpness(),n=WaterFX.naturePerformance(),p=WaterFX.plantReview();return {d,f,n,p}};
+             let a=snap();const start=performance.now();await wait(1100);let b=snap();const seconds=(performance.now()-start)/1000;
+             let visible=0,moving=0;for(let j=3;j<b.f.pixels.length;j+=4){if(b.f.pixels[j]>5)visible++;if(a.f.pixels.length===b.f.pixels.length&&b.f.pixels[j]>5&&a.f.pixels[j]>5&&(Math.abs(b.f.pixels[j-3]-a.f.pixels[j-3])+Math.abs(b.f.pixels[j-2]-a.f.pixels[j-2])+Math.abs(b.f.pixels[j-1]-a.f.pixels[j-1])>6))moving++}
+             return {i,name:locs[i].n,minutes,plant:b.p,visible,moving,leafPixels:b.d.leafPixels,grassPixels:b.d.grassPixels,leafFPS:(b.d.leafFrames-a.d.leafFrames)/seconds,plantFPS:(b.d.grassFrames-a.d.grassFrames)/seconds,natureFPS:(b.n.frames-a.n.frames)/seconds,drawCost:b.d.drawCost,quality:b.d.qualityFactor,leafFailed:b.d.leafFailed,grassFailed:b.d.grassFailed,natureFault:b.n.fault,travelOK:s.loc===i};
+            },{i,minutes});report.scenes.push(row);console.log(JSON.stringify(row));
+            if(row.plant.regions.length&&(!row.visible||!row.moving))report.issues.push({type:'plant movement missing',i,minutes});
+            if(row.plant.regions.length&&row.visible<500)report.issues.push({type:'plant coverage very low; inspect photo',i,minutes});
+            if(row.leafFailed||row.grassFailed||row.natureFault||!row.travelOK)report.issues.push({type:'scene failure',i,minutes});
+            await page.screenshot({path:out+'/scene-'+i+'-'+minutes+'.png'});
+            }catch(e){report.issues.push({type:'scene exception',i,minutes,error:e.message})}
+           }
+          }
+          await page.evaluate(()=>{travel(0);if(modal)closePanel();s.minutes=720;refreshScene()});
+          for(const section of ['menu','loc','shop','gear','gearResale','quicknet','records','orders','achievements','medals','avatars','ency','faq','settings','saves','photos','fishphotos','artifacts']){
+           try{
+           const x=await page.evaluate(async(section)=>{if(modal)closePanel();showPanel(section);const panel=$('panel');await new Promise(r=>setTimeout(r,120));const imgs=[...panel.querySelectorAll('img')];return {section,actual:modal,heading:panel.querySelector('h2')?.textContent,buttons:panel.querySelectorAll('button').length,brokenVisible:imgs.filter(i=>i.complete&&!i.naturalWidth&&i.getBoundingClientRect().height>0).length,overflow:panel.scrollWidth>panel.clientWidth+3,empty:!panel.textContent.trim()};},section);
+           report.menus.push(x);console.log(JSON.stringify(x));if(x.empty||x.brokenVisible||x.overflow)report.issues.push({type:'menu inspect',...x});
+           await page.screenshot({path:out+'/menu-'+section+'.png'});
+           }catch(e){report.issues.push({type:'menu exception',section,error:e.message})}
+          }
+          const tabs=await page.evaluate(()=>Object.entries(shopGroups).flatMap(([g,v])=>v.map(([k])=>[g,k])));
+          for(const [g,k] of tabs){try{const x=await page.evaluate(({g,k})=>{if(modal)closePanel();showPanel('shop');shopSetGroup(g);tab(k);const p=$('panel');return {group:g,tab:k,actual:shopTab,empty:!p.textContent.trim(),overflow:p.scrollWidth>p.clientWidth+3,buttons:p.querySelectorAll('button').length}}, {g,k});report.menus.push(x);if(x.empty||x.overflow||x.actual!==k)report.issues.push({type:'shop inspect',...x});}catch(e){report.issues.push({type:'shop exception',g,k,error:e.message})}}
+          report.assets=await page.evaluate(()=>({fishCount:fish.length,duplicateFishIds:fish.filter((f,i)=>fish.findIndex(v=>v.id===f.id)!==i).map(f=>f.id),invalidFish:fish.filter(f=>!f.n||!Number.isFinite(f.max)||!f.loc.length).map(f=>f.id),missingLocationPhotos:locs.flatMap((l,i)=>photoLocation(i)?.src?[]:[i]),missingCatalogPhotoKeys:allPhotoKeys().filter(k=>!hasPhoto(k)),invalidBag: s.bag.filter(c=>!fish[c.id]||!Number.isFinite(c.w)),saveStatus:saveStatus()}));
+          report.functional=await page.evaluate(()=>{if(modal)closePanel();showPanel('shop');shopSetGroup('float');tab('rod');const i=gear.rod.findIndex((v,i)=>!s.owned.rod.includes(i)&&levelAllows('rod',i));let purchase=null;if(i>=0){const money=s.money,price=shopPrice(gear.rod[i][1]);buyGear(i);purchase={i,owned:s.owned.rod.includes(i),correctPrice:money-s.money===price}}if(modal)closePanel();showPanel('gearResale');const eligible=resaleEligible();return {purchase,resaleEligible:eligible.length,resalePrices:eligible.every(x=>resaleValue(x.e)===Math.floor(x.e.price/2)),bagWeight:bagWeight(),bagCapacity:bagCapacity(),fps:targetFPS()};});
+          console.log(JSON.stringify({assets:report.assets,functional:report.functional,issues:report.issues,errors:report.errors}));
+          }finally{await browser.close();fs.writeFileSync(out+'/report.json',JSON.stringify(report,null,2))}
+          })().catch(e=>{report.errors.push(e.message);fs.writeFileSync(out+'/report.json',JSON.stringify(report,null,2));console.error(e);process.exitCode=1});
+          JS
+          node /tmp/audit-test/audit.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r220-full-audit
+          path: /tmp/r220-full-audit
