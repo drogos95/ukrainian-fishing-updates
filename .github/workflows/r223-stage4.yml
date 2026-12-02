@@ -24,6 +24,18 @@ jobs:
           python3 integration/fix-r223-stage3.py /tmp/stage1.html /tmp/stage3.html
           python3 integration/fix-r223-stage3b.py /tmp/stage3.html /tmp/game.html
           python3 - <<'PY'
+          from pathlib import Path
+          p=Path('/tmp/game.html')
+          s=p.read_text()
+          # r177 maps the rendered path and reel lead, but omitted rollerPhase.
+          # Keep the world-space phase vector intact; map screen-space points once.
+          old="reelLead:next.reelLead?{...next.reelLead,spool:map(next.reelLead.spool),roller:map(next.reelLead.roller)}:null,d:points.map"
+          new="rollerPhase:next.rollerPhase?{...next.rollerPhase,center:map(next.rollerPhase.center),point:map(next.rollerPhase.point),visiblePoint:next.rollerPhase.visiblePoint?map(next.rollerPhase.visiblePoint):undefined}:null,"+old
+          assert s.count(old)==1,('r177 projection anchor',s.count(old))
+          s=s.replace(old,new,1)
+          p.write_text(s)
+          PY
+          python3 - <<'PY'
           import re,pathlib
           s=pathlib.Path('/tmp/game.html').read_text()
           scripts=re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>',s,re.S|re.I)
