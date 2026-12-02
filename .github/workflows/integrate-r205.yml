@@ -1,0 +1,61 @@
+name: Publish BETA r205 shoreline and distance-dependent cast hang
+on:
+  push:
+    branches: [lab-v7-integration]
+    paths: ['.github/workflows/integrate-r205.yml']
+permissions:
+  contents: write
+concurrency:
+  group: lab-v7-integration
+  cancel-in-progress: false
+jobs:
+  integrate:
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/lab-v7-integration'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reproduce and verify r205
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          test "$(git rev-parse FETCH_HEAD)" = 86c8b1f0b63777ce5eee0283a732ade172041d5e
+          git show FETCH_HEAD:game-1693add4f0e1463a21d281fe8bdd2578ea83ce502704b9574580245ee7017476.html > /tmp/base.html
+          echo '1693add4f0e1463a21d281fe8bdd2578ea83ce502704b9574580245ee7017476  /tmp/base.html' | sha256sum -c
+          base64 -d integration/fix-r205.py.gz.b64 | gzip -d > /tmp/fix.py
+          echo '5dc41de62b2243c1cd83ad87b0fa21a857fa8d4d66b2d385a3370161fe1fab31  /tmp/fix.py' | sha256sum -c
+          python3 /tmp/fix.py /tmp/base.html /tmp/intermediate.html
+          echo '816a287776d8f6a1f51c4d3f6d8e9147b34e5b097324724290035f78b38dddf8  /tmp/intermediate.html' | sha256sum -c
+          echo '9d776ea95c4c4b0c724e8d87c1e5d0d28316938082b8dd377b6524bdc633baa9  integration/line-r205.py' | sha256sum -c
+          python3 integration/line-r205.py /tmp/intermediate.html /tmp/game.html
+          echo 'bf212659835e111f7c3c13e1018c3e7eb240ee1b8b6aa6f3e83cb26b44acb1ee  /tmp/game.html' | sha256sum -c
+          python3 - <<'PY'
+          import re,pathlib
+          s=pathlib.Path('/tmp/game.html').read_text()
+          scripts=re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>',s,re.S|re.I)
+          assert scripts and 'function frogShore' in s and 'function profile(nx,ny)' in s
+          pathlib.Path('/tmp/game-check.js').write_text('\n'.join(scripts))
+          PY
+          node --check /tmp/game-check.js
+      - name: Publish only to laboratory BETA
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          test "$(git rev-parse FETCH_HEAD)" = 86c8b1f0b63777ce5eee0283a732ade172041d5e
+          git checkout -B beta-publish FETCH_HEAD
+          hash=bf212659835e111f7c3c13e1018c3e7eb240ee1b8b6aa6f3e83cb26b44acb1ee
+          cp /tmp/game.html "game-$hash.html"
+          python3 - <<'PY'
+          import os,json,pathlib
+          p=pathlib.Path('manifest.json')
+          m=json.loads(p.read_text())
+          assert m['channel']=='beta' and m['revision']==204
+          h='bf212659835e111f7c3c13e1018c3e7eb240ee1b8b6aa6f3e83cb26b44acb1ee'
+          m.update(sha256=h,revision=205,run_id=int(os.environ['GITHUB_RUN_ID']),source_commit=os.environ['GITHUB_SHA'],url='https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/lab-beta/game-'+h+'.html')
+          p.write_text(json.dumps(m,indent=2)+'\n')
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add manifest.json "game-$hash.html"
+          git commit -m 'BETA r205: shoreline frogs, spawn optimization, distance-aware cast hang'
+          git push origin HEAD:refs/heads/lab-beta
