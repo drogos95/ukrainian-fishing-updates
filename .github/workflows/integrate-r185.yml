@@ -1,0 +1,58 @@
+name: Publish BETA r185 unified downward line and cast
+on:
+  push:
+    branches: [lab-v7-integration]
+    paths: ['.github/workflows/integrate-r185.yml']
+permissions:
+  contents: write
+concurrency:
+  group: lab-v7-integration
+  cancel-in-progress: false
+jobs:
+  integrate:
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/lab-v7-integration'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reproduce and verify r185
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          test "$(git rev-parse FETCH_HEAD)" = 7342d74ce10a1457a3a064a152e65962107e51e5
+          git show FETCH_HEAD:game-ac5117127ddfe7ce295f876e665680bf5b1720c615d38229ecad53b6433f3119.html > /tmp/base.html
+          echo 'ac5117127ddfe7ce295f876e665680bf5b1720c615d38229ecad53b6433f3119  /tmp/base.html' | sha256sum -c
+          base64 -d integration/fix-r185.py.gz.b64 | gzip -d > /tmp/patch.py
+          echo 'e08ec7d27c4a6217297b38eefeffa1c990463690f9ac15966b56b296011f8232  /tmp/patch.py' | sha256sum -c
+          python3 /tmp/patch.py /tmp/base.html /tmp/game.html
+          echo 'b0d9dd8846e13e73ed5cd9d3e8a1251bdad5ce576ee7d02a5eb65cb280e30353  /tmp/game.html' | sha256sum -c
+          python3 - <<'PY'
+          import re,pathlib
+          s=pathlib.Path('/tmp/game.html').read_text()
+          scripts=re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>',s,re.S|re.I)
+          assert scripts and 'One quadratic P(v)' in s
+          pathlib.Path('/tmp/game-check.js').write_text('\n'.join(scripts))
+          PY
+          node --check /tmp/game-check.js
+      - name: Publish only to laboratory BETA
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          test "$(git rev-parse FETCH_HEAD)" = 7342d74ce10a1457a3a064a152e65962107e51e5
+          git checkout -B beta-publish FETCH_HEAD
+          hash=b0d9dd8846e13e73ed5cd9d3e8a1251bdad5ce576ee7d02a5eb65cb280e30353
+          cp /tmp/game.html "game-$hash.html"
+          python3 - <<'PY'
+          import os,json,pathlib
+          p=pathlib.Path('manifest.json')
+          m=json.loads(p.read_text())
+          assert m['channel']=='beta' and m['revision']==184
+          h='b0d9dd8846e13e73ed5cd9d3e8a1251bdad5ce576ee7d02a5eb65cb280e30353'
+          m.update(sha256=h,revision=185,run_id=int(os.environ['GITHUB_RUN_ID']),source_commit=os.environ['GITHUB_SHA'],url='https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/lab-beta/game-'+h+'.html')
+          p.write_text(json.dumps(m,indent=2)+'\n')
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add manifest.json "game-$hash.html"
+          git commit -m 'BETA r185: unified downward line and smoother cast'
+          git push origin HEAD:refs/heads/lab-beta
