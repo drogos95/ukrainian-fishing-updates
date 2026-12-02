@@ -140,8 +140,9 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
               const r=Tackle3D.debug().route,front=$('tackleUnifiedPath'),rear=$('tackleRearSpan'),layer=$('tackleRearLayer'),canvas=$('tackle3dCanvas');
                if(j===0&&e===0&&mode==='float')console.log('REAR_SOURCE',Tackle3D.syncLine.toString(),rodLinePath.toString());
               const a=r.points[0],b=r.points[1],length=Math.hypot(b[0]-a[0],b[1]-a[1]),d=rear.getAttribute('d'),nums=d.match(/[-+]?(?:\d*\.\d+|\d+)/g).map(Number);
+               const spool=r.reelLead?.spool;const expected=nums.length===6&&spool?[...spool,...a,...b]:[...a,...b];
               const style=getComputedStyle(front),dash=style.strokeDasharray.split(/[, ]+/).map(parseFloat);
-              report.push({mode,e,j,active:$('app').classList.contains('tackleUnifiedActive'),order:layer.nextElementSibling===canvas&&canvas.nextElementSibling===$('tackleGuideLayer'),sameZ:getComputedStyle(layer).zIndex===getComputedStyle(canvas).zIndex,behind:rear.parentNode===layer,visible:getComputedStyle(rear).visibility==='visible',offset:parseFloat(style.strokeDashoffset),dash, length,points:nums.length===4&&nums.every((v,i)=>Math.abs(v-[...a,...b][i])<.001),pointError:nums.length===4?Math.max(...nums.map((v,i)=>Math.abs(v-[...a,...b][i]))):null,actualPoints:nums,expectedPoints:[...a,...b],rearPath:d,end:front.getAttribute('d').endsWith($('thread').getAttribute('d').slice($('thread').getAttribute('d').indexOf('C')))});
+              report.push({mode,e,j,active:$('app').classList.contains('tackleUnifiedActive'),order:layer.nextElementSibling===canvas&&canvas.nextElementSibling===$('tackleGuideLayer'),sameZ:getComputedStyle(layer).zIndex===getComputedStyle(canvas).zIndex,behind:rear.parentNode===layer,visible:getComputedStyle(rear).visibility==='visible',offset:parseFloat(style.strokeDashoffset),dash, length,points:nums.length===6&&!!spool&&nums.every((v,i)=>Math.abs(v-expected[i])<.001),pointError:nums.length===expected.length?Math.max(...nums.map((v,i)=>Math.abs(v-expected[i]))):null,actualPoints:nums,expectedPoints:expected,rearPath:d,end:front.getAttribute('d').endsWith($('thread').getAttribute('d').slice($('thread').getAttribute('d').indexOf('C')))});
             }
           }
           phase='idle';hold=false;s.spinMode=s.feederMode=false;lastRigLayoutKey='';drawRig();
@@ -150,7 +151,7 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
         assert.equal(frames.report.length,216);
         console.log('REAR_SPAN_DIAGNOSTIC',JSON.stringify({idleHidden:frames.idleHidden,maxError:Math.max(...frames.report.map(f=>f.pointError??Infinity)),bad:frames.report.filter(f=>!f.points).slice(0,8)}));
         assert.ok(frames.idleHidden&&frames.report.every(f=>f.active&&f.order&&f.sameZ&&f.behind&&f.visible&&f.points&&f.end&&Math.abs(f.offset+f.length)<.003&&f.dash.length===2&&f.dash[0]===100000&&Math.abs(f.dash[1]-f.length)<.003),JSON.stringify(frames.report.filter(f=>!f.active||!f.order||!f.points||!f.end||Math.abs(f.offset+f.length)>=.003).slice(0,3)));
-        console.log('PASS reel occlusion in 216 rotating poses; rear span below canvas, foreground starts at first guide');
+        console.log('PASS reel occlusion in 216 rotating poses; spool, roller and first guide behind canvas, foreground starts at first guide');
       }
       console.log('REEL_ROLLER_CONTACT',JSON.stringify(leadCheck));
     }
