@@ -1,0 +1,58 @@
+name: Publish BETA r211 natural wildlife traffic
+on:
+  push:
+    branches: [lab-v7-integration]
+    paths: ['.github/workflows/integrate-r211.yml']
+permissions:
+  contents: write
+concurrency:
+  group: lab-v7-integration
+  cancel-in-progress: false
+jobs:
+  integrate:
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/lab-v7-integration'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reproduce and verify r211
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          test "$(git rev-parse FETCH_HEAD)" = 513f68f76a0791b97a8a5518e2e1866e651c07b0
+          git show FETCH_HEAD:game-b42883d1a15629abc6c9f01ec257e7885e8998105ed25abb615ad69f71702556.html > /tmp/base.html
+          echo 'b42883d1a15629abc6c9f01ec257e7885e8998105ed25abb615ad69f71702556  /tmp/base.html' | sha256sum -c
+          base64 -d integration/fix-r211.py.gz.b64 | gzip -d > /tmp/fix.py
+          echo '606b03293c964a98dad5184d5d0f712ca9543e49c3f70761d77724d3c942f453  /tmp/fix.py' | sha256sum -c
+          python3 /tmp/fix.py /tmp/base.html /tmp/game.html
+          echo '32b00e552a0aacefbe8f3be965ceeb8276fadfc9ea9009cc9d3b11cb5b8159bd  /tmp/game.html' | sha256sum -c
+          python3 - <<'PY'
+          import re,pathlib
+          s=pathlib.Path('/tmp/game.html').read_text()
+          scripts=re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>',s,re.S|re.I)
+          assert scripts and 'function wildlifeFree(box)' in s and 'function wildlifeAdmit(' in s and 'function wildlifeSetMode' in s
+          pathlib.Path('/tmp/game-check.js').write_text('\n'.join(scripts))
+          PY
+          node --check /tmp/game-check.js
+      - name: Publish only to laboratory BETA
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          test "$(git rev-parse FETCH_HEAD)" = 513f68f76a0791b97a8a5518e2e1866e651c07b0
+          git checkout -B beta-publish FETCH_HEAD
+          hash=32b00e552a0aacefbe8f3be965ceeb8276fadfc9ea9009cc9d3b11cb5b8159bd
+          cp /tmp/game.html "game-$hash.html"
+          python3 - <<'PY'
+          import os,json,pathlib
+          p=pathlib.Path('manifest.json')
+          m=json.loads(p.read_text())
+          assert m['channel']=='beta' and m['revision']==210
+          h='32b00e552a0aacefbe8f3be965ceeb8276fadfc9ea9009cc9d3b11cb5b8159bd'
+          m.update(sha256=h,revision=211,run_id=int(os.environ['GITHUB_RUN_ID']),source_commit=os.environ['GITHUB_SHA'],url='https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/lab-beta/game-'+h+'.html')
+          p.write_text(json.dumps(m,indent=2)+'\n')
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add manifest.json "game-$hash.html"
+          git commit -m 'BETA 0.50.0 r211: independent wildlife timing and conflict-free route reservations'
+          git push origin HEAD:refs/heads/lab-beta
