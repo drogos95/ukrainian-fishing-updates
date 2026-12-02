@@ -170,6 +170,8 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
     }
     timing.push({backend:before.backend,median:result.median,p95:result.p95,max:result.max,drawCount:result.after.drawCount-result.before.drawCount});
   }
+  const sectionFailures=[];
+  try{await page.evaluate(()=>{if(modal)closePanel();if(phase!=='idle')idle('');hold=false;s.feederMode=s.spinMode=false;lastRigLayoutKey='';drawRig()});
   if(html.includes('Feeder flight visuals v1')){
     const dir='/tmp/r223-tackle-audit/feeder-models';fs.mkdirSync(dir,{recursive:true});
     const results=[];
@@ -193,12 +195,35 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
       },i);
       assert.ok(v.eye&&v.stable&&v.error<.02&&v.width>8&&v.height>10&&v.rotation.includes('rotate('),JSON.stringify(v));
       results.push(v);await page.screenshot({path:dir+'/feeder-'+i+'.png'});
-      assert.ok(await page.evaluate(end=>{updateFloatRig(end+1);return !$('floatRig').firstElementChild},v.end),'Feeder hidden beneath surface');
+      // Observe the complete actual cast; the legacy animation timer is not the V7 solver clock.
+       const submerged=await page.evaluate(async()=>{
+         const start=performance.now(),samples=[];
+         const hidden=()=>{
+           const rig=$('floatRig'),model=rig.querySelector('.feederFlightModel');
+           if(!model)return true;
+           for(let e=model;e;e=e.parentElement){
+             const cs=getComputedStyle(e);
+             if(cs.display==='none'||cs.visibility==='hidden'||Number(cs.opacity)===0)return true;
+             if(e===rig)break;
+           }
+           return false;
+         };
+         while(performance.now()-start<9000){
+           await new Promise(r=>setTimeout(r,100));
+           const rig=$('floatRig'),h=hidden();
+           samples.push({t:Math.round(performance.now()-start),phase,hidden:h,transform:rig.getAttribute('transform')});
+           if(h)return {ok:true,samples:samples.slice(-4)};
+         }
+         return {ok:false,samples:samples.slice(-8),rig:$('floatRig').outerHTML.slice(0,1200)};
+       });
+       assert.ok(submerged.ok,'Feeder remains visible after full real-time cast '+JSON.stringify(submerged));
     }
     assert.equal(new Set(results.map(v=>v.shape)).size,5);
     await page.evaluate(()=>{if(phase!=='idle')idle('');s.feederMode=s.spinMode=false;lastRigLayoutKey='';drawRig()});
     console.log('FEEDER_FLIGHT_VISUALS',JSON.stringify(results.map(({shape,...v})=>v)));
   }
+ }catch(e){sectionFailures.push({section:"if(html.includes('Feeder flight visuals v1')){",error:String(e)});console.error('SECTION_FAILURE',JSON.stringify(sectionFailures.at(-1)));}
+  try{await page.evaluate(()=>{if(modal)closePanel();if(phase!=='idle')idle('');hold=false;s.feederMode=s.spinMode=false;lastRigLayoutKey='';drawRig()});
   if(await page.evaluate(()=>typeof terminalModel==='function')){
    const terminal=await page.evaluate(async()=>{
     const rows=[];
@@ -216,6 +241,8 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
    });
    assert.equal(terminal.length,32);console.log('CANONICAL_TERMINAL_MODELS',JSON.stringify(terminal));
   }
+ }catch(e){sectionFailures.push({section:"if(await page.evaluate(()=>typeof terminalModel==='function')){",error:String(e)});console.error('SECTION_FAILURE',JSON.stringify(sectionFailures.at(-1)));}
+  try{await page.evaluate(()=>{if(modal)closePanel();if(phase!=='idle')idle('');hold=false;s.feederMode=s.spinMode=false;lastRigLayoutKey='';drawRig()});
   if(html.includes('function magnetEyePose(')){
    const rows=await page.evaluate(()=>{
     const out=[];
@@ -233,6 +260,8 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
    assert.equal(rows.length,30);
    console.log('MAGNET_EYE_ALIGNMENT',JSON.stringify(rows));
   }
+ }catch(e){sectionFailures.push({section:"if(html.includes('function magnetEyePose(')){",error:String(e)});console.error('SECTION_FAILURE',JSON.stringify(sectionFailures.at(-1)));}
+  try{await page.evaluate(()=>{if(modal)closePanel();if(phase!=='idle')idle('');hold=false;s.feederMode=s.spinMode=false;lastRigLayoutKey='';drawRig()});
   if(html.includes('function floatWaterPose(')){
     const dir='/tmp/r223-tackle-audit/float-models';fs.mkdirSync(dir,{recursive:true});
     const report=[];
@@ -259,6 +288,8 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
     await page.evaluate(()=>{phase='idle';lastRigLayoutKey='';drawRig()});assert.equal(await page.locator('#floatRig').getAttribute('visibility'),'hidden');
     fs.writeFileSync(dir+'/report.json',JSON.stringify(report,null,2));console.log('FLOAT_VISUAL_AUDIT',JSON.stringify(report));
   }
+ }catch(e){sectionFailures.push({section:"if(html.includes('function floatWaterPose(')){",error:String(e)});console.error('SECTION_FAILURE',JSON.stringify(sectionFailures.at(-1)));}
+  try{await page.evaluate(()=>{if(modal)closePanel();if(phase!=='idle')idle('');hold=false;s.feederMode=s.spinMode=false;lastRigLayoutKey='';drawRig()});
   if(html.includes('function starterLineCurve(')){
     const report=await page.evaluate(()=>{
       s.feederMode=s.spinMode=false;s.items.rod=s.items.reel=s.items.float=0;
@@ -486,9 +517,12 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
       console.log('LINE_VISIBILITY_V2',JSON.stringify(v));
     }
   }
+ }catch(e){sectionFailures.push({section:'line physics',error:String(e)});console.error('SECTION_FAILURE',JSON.stringify(sectionFailures.at(-1)));}
   const out='/tmp/r223-tackle-audit';fs.mkdirSync(out,{recursive:true});
   await page.screenshot({path:out+'/tackle3d-pov.png'});
+  fs.writeFileSync(out+'/section-failures.json',JSON.stringify(sectionFailures,null,2));
   assert.deepEqual(errors,[]);
+  assert.deepEqual(sectionFailures,[],'Independent tackle section failures');
   console.log('TACKLE_3D_AUDIT',JSON.stringify({checks,allPairs,responsive,timing,errors}));
   fs.writeFileSync(out+'/tackle3d-report.json',JSON.stringify({checks,allPairs,responsive,timing,errors},null,2));
  }finally{await browser.close()}
