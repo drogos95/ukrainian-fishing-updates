@@ -1,0 +1,66 @@
+name: Verify and publish isolated BETA r214
+on:
+  push:
+    branches: [lab-v7-integration]
+    paths: ['.github/workflows/integrate-r214.yml']
+permissions:
+  contents: write
+concurrency:
+  group: lab-v7-integration
+  cancel-in-progress: false
+jobs:
+  integrate:
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/lab-v7-integration'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build from verified r213 and stable 0.42.7
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta refs/heads/main
+          test "$(git rev-parse origin/lab-beta)" = 2c845690953b120083d898f06e24ff50a0a7eb11
+          git show origin/lab-beta:game-1b5716be02251348ed2d364dc6ed7e72a1107ea4081ec714335cd58b06914e68.html > /tmp/base.html
+          git show fac7a25439ffe63d2a18c283696af24160c02a9e:game-0.42.7.html > /tmp/stable.html
+          python3 integration/fix-r214.py /tmp/base.html /tmp/stable.html /tmp/game.html
+          python3 - <<'PY'
+          import re,pathlib
+          s=pathlib.Path('/tmp/game.html').read_text()
+          scripts=re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>',s,re.S|re.I)
+          assert scripts
+          pathlib.Path('/tmp/game-check.js').write_text('\n'.join(scripts))
+          PY
+          node --check /tmp/game-check.js
+      - name: Browser audit all 20 locations day and night
+        run: |
+          npm install --prefix /tmp/r214-test playwright
+          cp integration/test-r214.cjs /tmp/r214-test/test.cjs
+          node /tmp/r214-test/test.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r214-visual-audit
+          path: /tmp/r214-audit
+          if-no-files-found: ignore
+      - name: Publish only lab-beta after all checks
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          test "$(git rev-parse FETCH_HEAD)" = 2c845690953b120083d898f06e24ff50a0a7eb11
+          git checkout -B beta-publish FETCH_HEAD
+          hash=$(sha256sum /tmp/game.html | cut -d' ' -f1)
+          cp /tmp/game.html "game-$hash.html"
+          python3 - <<'PY'
+          import hashlib,os,json,pathlib
+          p=pathlib.Path('manifest.json')
+          m=json.loads(p.read_text())
+          assert m['channel']=='beta' and m['revision']==213
+          h=hashlib.sha256(pathlib.Path('/tmp/game.html').read_bytes()).hexdigest()
+          m.update(sha256=h,revision=214,run_id=int(os.environ['GITHUB_RUN_ID']),source_commit=os.environ['GITHUB_SHA'],url='https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/lab-beta/game-'+h+'.html')
+          p.write_text(json.dumps(m,indent=2)+'\n')
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add manifest.json "game-$hash.html"
+          git commit -m 'BETA 0.50.0 r214: HD wildlife and restored stable animation'
+          git push origin HEAD:refs/heads/lab-beta
