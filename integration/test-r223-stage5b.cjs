@@ -34,7 +34,7 @@ try{
      poolCoverage.push({i,parent:parentWater(i),ids:[...ids],unrecognized});
    }
    s.loc=oldLoc;s.selected=oldBait;
-   return {rows,empty,locationNames,images,poolCoverage,missingKeys:allPhotoKeys().filter(k=>!hasPhoto(k)),poolSource:currentBaitPool.toString()};
+   return {rows,empty,locationNames,images,poolCoverage,confirmed:confirmedWaterIds,availableIds:availableFish.map(f=>f.id),junkIds:junkByWater.flatMap(list=>list.map(f=>f.id)),lureIds:lurePools.flatMap(w=>w.flatMap(pool=>pool.map(([f])=>f.id))),missingKeys:allPhotoKeys().filter(k=>!hasPhoto(k)),poolSource:currentBaitPool.toString()};
  });
  console.log('CATALOG_EMPTY_LOC',JSON.stringify(report.empty));
  console.log('CATALOG_LOCATIONS',JSON.stringify(report.locationNames));
@@ -48,13 +48,24 @@ try{
  assert.equal(report.missingKeys.length,0);
  assert.ok(report.images.every(r=>r.fields.src?.join('x')==='1280x960'&&r.fields.thumb?.join('x')==='240x180'),'Missing or non-HD fish images');
  assert.deepEqual(errors,[]);
- // Empty habitat entries are reported explicitly, and not silently repaired.
- assert.ok(report.locationNames.every(l=>l.fish.length>0),'Empty effective location');
- assert.ok(report.poolCoverage.every(p=>p.ids.length>0&&!p.unrecognized.length),'Unknown or empty catch pool '+JSON.stringify(report.poolCoverage.filter(p=>!p.ids.length||p.unrecognized.length)));
- for(const [id,water] of [[52,2],[57,2],[59,2],[67,4],[82,4],[91,4],[92,4],[93,4]]) {
-   assert.ok(report.poolCoverage.filter(p=>p.parent===water).every(p=>p.ids.includes(id)),'Restored fish not in effective bait pool: '+id);
+ // r222 explicitly excludes unconfirmed species. Preserve its reviewed whitelist.
+ const excluded=[52,57,59,67,82,91,92,93];
+ assert.deepEqual(report.empty.map(f=>f.id).sort((a,b)=>a-b),excluded);
+ for(const row of report.rows.filter(f=>f.permit!=='trash')){
+   const expected=report.confirmed.flatMap((ids,w)=>ids.includes(row.id)?[w]:[]);
+   assert.deepEqual(row.locations,expected,'Confirmed habitat mismatch '+row.id);
  }
- for(const id of [57,59,82,93])assert.equal(report.rows.find(f=>f.id===id).permit,'release','Release protection '+id);
- assert.equal(report.empty.length,0,'Fish with no assigned habitat: '+report.empty.map(f=>f.n).join(', '));
+ assert.equal(report.availableIds.length,92);
+ assert.ok(report.locationNames.every(l=>l.fish.length>0),'Empty effective location');
+ assert.ok(report.poolCoverage.every(p=>p.ids.length>0&&!p.unrecognized.length),'Unknown or empty catch pool');
+ for(const p of report.poolCoverage){
+   assert.deepEqual([...new Set(p.ids)].sort((a,b)=>a-b),[...report.confirmed[p.parent]].sort((a,b)=>a-b),'Bait pool differs from confirmed species at location '+p.i);
+ }
+ for(const id of excluded){
+   assert.ok(!report.availableIds.includes(id)&&!report.lureIds.includes(id)&&report.poolCoverage.every(p=>!p.ids.includes(id)),'Unconfirmed species entered live fishing '+id);
+ }
+ assert.deepEqual([...new Set(report.junkIds)].sort((a,b)=>a-b),[21,22,23]);
+ console.log('CATALOG_VERIFIED',JSON.stringify({records:report.rows.length,catchable:report.availableIds.length,unconfirmed:excluded.length,junk:3,locations:report.poolCoverage.length}));
+
 }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exit(1)});
