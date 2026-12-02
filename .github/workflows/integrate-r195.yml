@@ -1,0 +1,58 @@
+name: Publish BETA r195 midpoint cast and progressive take-up
+on:
+  push:
+    branches: [lab-v7-integration]
+    paths: ['.github/workflows/integrate-r195.yml']
+permissions:
+  contents: write
+concurrency:
+  group: lab-v7-integration
+  cancel-in-progress: false
+jobs:
+  integrate:
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/lab-v7-integration'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify r195
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          test "$(git rev-parse FETCH_HEAD)" = c2644ef085dcba43035e3eefd352c7cbdddf4d2a
+          git show FETCH_HEAD:game-6aba7c478b8b3853ea50ae4e09b3eb1e8c2a37856b420431d43cd59ad636a6b1.html > /tmp/base.html
+          echo '6aba7c478b8b3853ea50ae4e09b3eb1e8c2a37856b420431d43cd59ad636a6b1  /tmp/base.html' | sha256sum -c
+          base64 -d integration/fix-r195.py.gz.b64 | gzip -d > /tmp/fix.py
+          echo 'a46a72fc88ddfe11c6da2256aaa44d758bd1c69f6bda13bb5f062484bb3ad108  /tmp/fix.py' | sha256sum -c
+          python3 /tmp/fix.py /tmp/base.html /tmp/game.html
+          echo 'eff37fb793446164afd08e4facb1a370f074a17afc90aa7fbfeb0258c54f7e98  /tmp/game.html' | sha256sum -c
+          python3 - <<'PY'
+          import re,pathlib
+          s=pathlib.Path('/tmp/game.html').read_text()
+          scripts=re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>',s,re.S|re.I)
+          assert scripts and 'function castTakeup' in s
+          pathlib.Path('/tmp/game-check.js').write_text('\n'.join(scripts))
+          PY
+          node --check /tmp/game-check.js
+      - name: Publish only to laboratory BETA
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          test "$(git rev-parse FETCH_HEAD)" = c2644ef085dcba43035e3eefd352c7cbdddf4d2a
+          git checkout -B beta-publish FETCH_HEAD
+          hash=eff37fb793446164afd08e4facb1a370f074a17afc90aa7fbfeb0258c54f7e98
+          cp /tmp/game.html "game-$hash.html"
+          python3 - <<'PY'
+          import os,json,pathlib
+          p=pathlib.Path('manifest.json')
+          m=json.loads(p.read_text())
+          assert m['channel']=='beta' and m['revision']==194
+          h='eff37fb793446164afd08e4facb1a370f074a17afc90aa7fbfeb0258c54f7e98'
+          m.update(sha256=h,revision=195,run_id=int(os.environ['GITHUB_RUN_ID']),source_commit=os.environ['GITHUB_SHA'],url='https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/lab-beta/game-'+h+'.html')
+          p.write_text(json.dumps(m,indent=2)+'\n')
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add manifest.json "game-$hash.html"
+          git commit -m 'BETA r195: midpoint cast direction and reel take-up after landing'
+          git push origin HEAD:refs/heads/lab-beta
