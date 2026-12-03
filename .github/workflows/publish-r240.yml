@@ -1,0 +1,50 @@
+name: Publish audited BETA 0.52.6 r240 only
+on:
+  push:
+    branches: [lab-r237-photos]
+    paths: ['.github/workflows/publish-r240.yml']
+permissions:
+  contents: write
+jobs:
+  candidate:
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/lab-r237-photos'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 78c289284b28ca5560bf3cc67c318e3ea867d7d2
+      - name: Build exact published r239 with stronger local water relief
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show d24b29d942498b7c8a0041f7544de4824b7b9c92:game-b48b321059a0b4111cf37c4049ee6761f254247004376f809584f605f40a288c.html > /tmp/game.html
+          python3 integration/fix-r240-visible-water.py /tmp/game.html
+          sha256sum /tmp/game.html
+      - name: Verify exact audited candidate
+        run: |
+          set -euo pipefail
+          echo '24318ba28909c8c6335d4dc5d618f3271176972acc4ae06dcbeef41d3d708829  /tmp/game.html' | sha256sum -c -
+      - name: Publish only lab-beta
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          test "$(git rev-parse FETCH_HEAD)" = d24b29d942498b7c8a0041f7544de4824b7b9c92
+          git checkout -B beta-publish FETCH_HEAD
+          hash=$(sha256sum /tmp/game.html | cut -d' ' -f1)
+          cp /tmp/game.html "game-$hash.html"
+          python3 - <<'PY'
+          import hashlib,os,json,pathlib
+          p=pathlib.Path('manifest.json')
+          m=json.loads(p.read_text())
+          assert m['channel']=='beta' and m['revision']==239
+          assert m['sha256']=='b48b321059a0b4111cf37c4049ee6761f254247004376f809584f605f40a288c'
+          h=hashlib.sha256(pathlib.Path('/tmp/game.html').read_bytes()).hexdigest()
+          m.update(version='0.52.6',sha256=h,revision=240,run_id=int(os.environ['GITHUB_RUN_ID']),source_commit='78c289284b28ca5560bf3cc67c318e3ea867d7d2',url='https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/lab-beta/game-'+h+'.html')
+          p.write_text(json.dumps(m,indent=2)+'\n')
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add manifest.json "game-$hash.html"
+          git commit -m 'BETA 0.52.6 r240: stronger visible directional water relief'
+          git push origin HEAD:refs/heads/lab-beta
