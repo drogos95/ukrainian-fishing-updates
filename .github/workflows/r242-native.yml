@@ -1,0 +1,54 @@
+name: r242 native resolution audit
+on:
+  push:
+    branches: [lab-r237-photos]
+    paths: ['.github/workflows/r242-native.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Inventory exact published r241 textures
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show 69f07d323cc76b08f7e270d9794d40856c1b87ff:game-56270452cfa5509bdf1446abf33168550e0809a0906252d9a02414b46fc3cd0c.html > /tmp/game.html
+          echo '56270452cfa5509bdf1446abf33168550e0809a0906252d9a02414b46fc3cd0c  /tmp/game.html' | sha256sum -c -
+          python3 integration/fix-r242-native-resolution.py /tmp/game.html
+          sha256sum /tmp/game.html
+          npm install --prefix /tmp/audit-test playwright
+          cp integration/audit-r242-textures.cjs /tmp/audit-test/audit.cjs
+          node /tmp/audit-test/audit.cjs
+      - name: Inventory source raster budgets and review contact sheets
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import re,pathlib
+          s=pathlib.Path('/tmp/game.html').read_text()
+          for line in s.splitlines():
+              if len(line)<4000 and re.search(r'(imageSmoothing|devicePixelRatio|\.width=\d{2,4};|\.height=\d{2,4};|function (?:cover|resize|drawRiverStrip|natureSize|foliageSize)\()',line):
+                  print('R242_RASTER_SOURCE',line[:1800])
+          PY
+          python3 -m pip install --quiet pillow
+          python3 - <<'PY'
+          from PIL import Image,ImageDraw
+          import pathlib,base64
+          p=pathlib.Path('/tmp/r242')
+          for g in range(4):
+              im=Image.new('RGB',(1200,450),(20,24,27));d=ImageDraw.Draw(im)
+              for j,i in enumerate(range(g*5,g*5+5)):
+                  f=p/f'scene-{i}-720.png'
+                  if not f.exists():continue
+                  a=Image.open(f).convert('RGB');a.thumbnail((235,420));im.paste(a,(j*240,24));d.text((j*240+4,4),str(i),fill='white')
+              f=p/f'contact-{g}.jpg';im.save(f,quality=84)
+              b=base64.b64encode(f.read_bytes()).decode()
+              for k in range(0,len(b),3000):print('R242_CONTACT',g,k//3000,b[k:k+3000])
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r242-native-resolution-audit
+          path: /tmp/r242
