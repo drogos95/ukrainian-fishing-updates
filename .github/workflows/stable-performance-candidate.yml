@@ -1,0 +1,119 @@
+name: Stable 0.42.8 performance candidate (no publish)
+on:
+  push:
+    branches: [stable-0.42.9-performance]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /game-0.42.8.html
+            /update.json
+            /tools/
+      - name: Build from verified production bytes, preserve all media
+        run: |
+          mkdir -p /tmp/fish-candidate
+          python3 - <<'PY'
+          import base64, collections, hashlib, json, re
+          from pathlib import Path
+          m=json.loads(base64.b64decode(json.loads(Path('update.json').read_text())['payload']))
+          raw=Path('game-0.42.8.html').read_bytes()
+          assert m['version']=='0.42.8' and hashlib.sha256(raw).hexdigest()==m['sha256']=='f6cd145b364e15809336731fb99f0932ffae77cf206713680c6b996ba73d7536'
+          s=raw.decode('utf-8')
+          def edit(a,b):
+              global s
+              assert s.count(a)==1, (a[:120],s.count(a))
+              s=s.replace(a,b,1)
+          # Hoist immutable tuning tables out of per-strip/per-frame calls.
+          edit('function localWaterAmplitude(){\n return ({1:1.65,9:1.48,10:1.42,11:.36,12:.82,13:.60,15:.58,4:.67})[s.loc]??1;\n}', 'const stableWaterAmplitude={1:1.65,9:1.48,10:1.42,11:.36,12:.82,13:.60,15:.58,4:.67};\nfunction localWaterAmplitude(){return stableWaterAmplitude[s.loc]??1;}')
+          edit('function localWaterSpeed(){\n return ({1:1.35,9:1.25,10:1.20,11:.67,12:.94,13:.74,15:1.12,4:.88})[s.loc]??1;\n}', 'const stableWaterSpeed={1:1.35,9:1.25,10:1.20,11:.67,12:.94,13:.74,15:1.12,4:.88};\nfunction localWaterSpeed(){return stableWaterSpeed[s.loc]??1;}')
+          edit('function calmRippleMotion(time,parent,j){\n const vx=ratio*(({1:[23,14],9:[21,12],10:[19,11],11:[10,6],15:[24,15]})[s.loc]?.[j]', 'const stableRippleSpeed={1:[23,14],9:[21,12],10:[19,11],11:[10,6],15:[24,15]};\nfunction calmRippleMotion(time,parent,j){\n const vx=ratio*(stableRippleSpeed[s.loc]?.[j]')
+          edit("function drawCalmRippleField(weather,parent){", "const stableRippleBoost={1:1.65,9:1.55,10:1.48,11:.78,15:.90};\nfunction drawCalmRippleField(weather,parent){")
+          edit("({1:1.65,9:1.55,10:1.48,11:.78,15:.90})[s.loc]", "stableRippleBoost[s.loc]")
+          # Same column positions and rounding, no string allocation per water row.
+          edit("let riverColumnsKey='',riverColumns=[];", "let riverColumnsWidth=-1,riverColumnsCount=-1,riverColumns=[];")
+          edit("const key=W+':'+count;\n  if(riverColumnsKey!==key){\n    riverColumnsKey=key;", "if(riverColumnsWidth!==W||riverColumnsCount!==count){\n    riverColumnsWidth=W;riverColumnsCount=count;")
+          # Equivalent location membership without creating a new array for every foliage frame.
+          edit("[0,5,6,7].includes(s.loc)&&graphicsMode()!=='high'", "(s.loc===0||s.loc===5||s.loc===6||s.loc===7)&&graphicsMode()!=='high'")
+          # Never alter or recompress art. Audit exact data URI equality and report duplicates.
+          pat=re.compile(r'data:[^,\s"\x27]{1,120};base64,[A-Za-z0-9+/=]+')
+          before=collections.Counter(pat.findall(raw.decode('utf-8')))
+          after=collections.Counter(pat.findall(s))
+          assert before==after, 'Embedded assets changed'
+          groups=collections.defaultdict(lambda:[0,0])
+          for asset,n in before.items():
+              mime=asset.split(';',1)[0]
+              groups[mime][0]+=len(asset)*n
+              groups[mime][1]+=len(asset)*(n-1)
+          out=Path('/tmp/fish-candidate')
+          (out/'game.html').write_bytes(s.encode('utf-8'))
+          (out/'report.json').write_text(json.dumps({'base':'0.42.8','target':'0.42.9','feature':'stable_performance','draft':True}))
+          report={'baseline_bytes':len(raw),'candidate_bytes':len(s.encode('utf-8')),'embedded_assets':sum(before.values()),'unique_assets':len(before),'asset_bytes_and_duplicate_bytes_by_type':dict(groups),'base_sha256':m['sha256'],'candidate_sha256':hashlib.sha256(s.encode('utf-8')).hexdigest()}
+          (out/'asset-size-audit.json').write_text(json.dumps(report,indent=2))
+          print(json.dumps(report,indent=2))
+          for i,j in enumerate(re.findall(r'<script\b[^>]*>([\s\S]*?)</script\s*>',s,re.I)):
+              Path('/tmp/stable-script-'+str(i)+'.js').write_text(j)
+          PY
+          for f in /tmp/stable-script-*.js; do node --check "$f"; done
+      - name: Verify all embedded photo assets
+        run: |
+          python3 -m pip install Pillow==11.0.0
+          python3 tools/audit_candidate_assets.py /tmp/fish-candidate/game.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-stable-performance-candidate
+          path: /tmp/fish-candidate/
+  test:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [game, water, performance, tackle, ios, nature]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /tools/
+            /lab/
+            /game-0.42.8.html
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-stable-performance-candidate
+          path: /tmp/fish-candidate/
+      - run: npm install --prefix /tmp/fish-tests playwright
+      - if: matrix.suite == 'ios' || matrix.suite == 'nature'
+        run: /tmp/fish-tests/node_modules/.bin/playwright install --with-deps webkit
+      - if: matrix.suite == 'game'
+        run: node tools/test_fish_candidate.cjs
+      - if: matrix.suite == 'water'
+        run: node tools/test_water_animation.cjs
+      - if: matrix.suite == 'performance'
+        run: |
+          node tools/test_keepnet_performance.cjs
+          node tools/test_frame_pacing.cjs
+      - if: matrix.suite == 'tackle'
+        run: node tools/test_tackle_3d.cjs
+      - if: matrix.suite == 'ios'
+        run: node tools/test_ios_touch.cjs
+      - if: matrix.suite == 'nature'
+        run: node tools/test_living_nature.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stable-performance-${{ matrix.suite }}-diagnostics
+          path: |
+            /tmp/keepnet-performance/
+            /tmp/water-clarity/
+            /tmp/living-nature/
+            /tmp/night-visual/
+          if-no-files-found: ignore
