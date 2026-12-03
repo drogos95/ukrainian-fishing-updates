@@ -16,7 +16,7 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),fs=r
    return {i,name:locs[i].n,width:c.width,height:c.height,src,jpg:c.toDataURL('image/jpeg',.96),geometry:WaterFX.r237PhotoGeometry()};
   },i);
   fs.writeFileSync(dir+'/l'+i+'.jpg',Buffer.from(row.jpg.split(',')[1],'base64'));
-  const {src,jpg,...info}=row;rows.push(info);console.log('R237_SOURCE',JSON.stringify(info));
+  const {src,jpg,...info}=row;if(process.env.R237_EXPORT_URIS==='1')fs.writeFileSync(dir+'/l'+i+'.uri',src);rows.push(info);console.log('R237_SOURCE',JSON.stringify(info));
  }
  assert.equal(rows.length,20);fs.writeFileSync(dir+'/geometry.json',JSON.stringify(rows,null,2));
  }finally{await browser.close()}
