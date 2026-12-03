@@ -8,6 +8,7 @@ var catalog = GameCatalog.new()
 var location_picker: OptionButton
 var bait_picker: OptionButton
 var selected_bait: String = ""
+var bait_stock: Dictionary = {}
 var depth_picker: SpinBox
 var selected_depth: float = 1.5
 const TACKLE_KEYS: Array[String] = ["rod", "reel", "line", "hook"]
@@ -86,6 +87,10 @@ func _ready():
 	verify_economy_model()
 	verify_level_model()
 	verify_shop_model()
+	verify_bait_stock_model()
+	for entry in catalog.data.baits:
+		bait_stock[str(entry[0])] = 0
+	bait_stock[str(catalog.data.baits[0][0])] = 20
 	Engine.max_fps = 0
 	fps_label = Label.new()
 	fps_label.position = Vector2(8, 8)
@@ -322,8 +327,8 @@ func advance_bite(delta: float) -> void:
 		if cast_state == CastState.IN_WATER:
 			set_cast_state(CastState.BITE)
 		else:
-			set_cast_state(CastState.IN_WATER)
-			cast_button.text = "Клювання пропущено / Витягнути снасть"
+			set_cast_state(CastState.IDLE)
+			cast_button.text = "Клювання пропущено / Закинути знову"
 	elif cast_state == CastState.BITE:
 		queue_redraw()
 
@@ -429,6 +434,9 @@ func _notification(what: int) -> void:
 
 func toggle_cast() -> void:
 	if cast_state == CastState.IDLE:
+		if int(bait_stock.get(selected_bait, 0)) <= 0:
+			cast_button.text = "Наживка закінчилась / Відкрий магазин"
+			return
 		if keepnet_mass(keepnet) >= KEEPNET_CAPACITY_G:
 			cast_button.text = "Садок повний / Звільни місце"
 			return
@@ -460,6 +468,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		cast_button.text = "Потрібно закинути у воду / Скасувати"
 		get_viewport().set_input_as_handled()
 		return
+	if not consume_bait(bait_stock, selected_bait):
+		set_cast_state(CastState.IDLE)
+		cast_button.text = "Наживка закінчилась"
+		get_viewport().set_input_as_handled()
+		return
+	refresh_bait_picker()
 	cast_uv = uv
 	set_cast_state(CastState.IN_WATER)
 	get_viewport().set_input_as_handled()
@@ -500,9 +514,10 @@ func setup_legacy_import():
 	bait_picker = OptionButton.new()
 	bait_picker.custom_minimum_size.y = 44
 	for entry in catalog.data.baits:
-		bait_picker.add_item("Наживка: " + str(entry[0]))
+		bait_picker.add_item(str(entry[0]))
 	bait_picker.select(0)
 	selected_bait = str(catalog.data.baits[0][0])
+	refresh_bait_picker()
 	bait_picker.item_selected.connect(func(index: int):
 		selected_bait = str(catalog.data.baits[index][0])
 		cast_button.text = "Закинути вудочку"
@@ -684,6 +699,44 @@ func verify_shop_model() -> void:
 	assert(purchase_tackle(sample, "line", 6, xp, 50000, 0) == -1, "Invalid index")
 	print("SHOP_MODEL_PASS")
 
+# Inventory transactions are independent of scene geometry.
+static func consume_bait(stock: Dictionary, name: String) -> bool:
+	var count: int = int(stock.get(name, 0))
+	if count <= 0:
+		return false
+	stock[name] = count - 1
+	return true
+
+static func purchase_bait(stock: Dictionary, name: String, balance: int, price: int) -> int:
+	if not stock.has(name) or price <= 0 or balance < price or int(stock[name]) >= 9999:
+		return -1
+	stock[name] = int(stock[name]) + 1
+	return balance - price
+
+func bait_price_cents(index: int) -> int:
+	return roundi(float(catalog.data.baits[index][1]) * 100.0)
+
+func refresh_bait_picker() -> void:
+	for i in range(bait_picker.item_count):
+		var name: String = str(catalog.data.baits[i][0])
+		bait_picker.set_item_text(i, "%s · %d шт." % [name, int(bait_stock.get(name, 0))])
+
+func verify_bait_stock_model() -> void:
+	var prices: Array[int] = [200, 300, 100, 200, 400, 1200, 1000, 700, 800]
+	assert(catalog.data.baits.size() == prices.size(), "Bait price count")
+	for i in range(prices.size()):
+		assert(bait_price_cents(i) == prices[i], "Original bait price")
+	var sample: Dictionary = {"test": 1}
+	assert(consume_bait(sample, "test") and int(sample["test"]) == 0, "Consume one")
+	assert(not consume_bait(sample, "test"), "Empty stock")
+	assert(not consume_bait(sample, "unknown"), "Unknown bait")
+	assert(purchase_bait(sample, "test", 199, 200) == -1 and int(sample["test"]) == 0, "Insufficient funds")
+	assert(purchase_bait(sample, "test", 200, 200) == 0 and int(sample["test"]) == 1, "Purchase")
+	assert(purchase_bait(sample, "unknown", 200, 200) == -1, "Unknown purchase")
+	assert(purchase_bait(sample, "test", 200, -1) == -1, "Negative price")
+	assert(purchase_bait({"test": 9999}, "test", 200, 200) == -1, "Stock cap")
+	print("BAIT_STOCK_PASS")
+
 func setup_shop() -> void:
 	shop_dialog = AcceptDialog.new()
 	shop_dialog.title = "Магазин (тест)"
@@ -715,6 +768,10 @@ func refresh_shop() -> void:
 			var status: String = " · Є" if owned_tackle[key].has(i) else " · Рів. %d" % TACKLE_UNLOCK_LEVELS[i]
 			shop_items.append({"key": key, "index": i})
 			shop_list.add_item("%s: %s · %.2f грн%s" % [labels[key], str(entry[0]), float(price) / 100.0, status])
+	for i in range(catalog.data.baits.size()):
+		var bait_name: String = str(catalog.data.baits[i][0])
+		shop_items.append({"key": "bait", "index": i})
+		shop_list.add_item("Наживка: %s · %.2f грн/шт. · Є %d" % [bait_name, float(bait_price_cents(i)) / 100.0, int(bait_stock[bait_name])])
 	refresh_buy_button()
 
 func refresh_buy_button() -> void:
@@ -725,7 +782,11 @@ func refresh_buy_button() -> void:
 	var row: Dictionary = shop_items[selected[0]]
 	var key: String = str(row["key"])
 	var index: int = int(row["index"])
-	buy_button.disabled = cast_state != CastState.IDLE or owned_tackle[key].has(index) or not tackle_unlocked(index, lab_xp) or lab_money_cents < gear_price_cents(key, index)
+	if key == "bait":
+		var bait_name: String = str(catalog.data.baits[index][0])
+		buy_button.disabled = cast_state != CastState.IDLE or int(bait_stock[bait_name]) >= 9999 or lab_money_cents < bait_price_cents(index)
+	else:
+		buy_button.disabled = cast_state != CastState.IDLE or owned_tackle[key].has(index) or not tackle_unlocked(index, lab_xp) or lab_money_cents < gear_price_cents(key, index)
 
 func buy_selected_tackle() -> void:
 	if cast_state != CastState.IDLE:
@@ -736,11 +797,20 @@ func buy_selected_tackle() -> void:
 	var row: Dictionary = shop_items[selected[0]]
 	var key: String = str(row["key"])
 	var index: int = int(row["index"])
-	var remaining: int = purchase_tackle(owned_tackle, key, index, lab_xp, lab_money_cents, gear_price_cents(key, index))
+	var remaining: int
+	if key == "bait":
+		var bait_name: String = str(catalog.data.baits[index][0])
+		remaining = purchase_bait(bait_stock, bait_name, lab_money_cents, bait_price_cents(index))
+	else:
+		remaining = purchase_tackle(owned_tackle, key, index, lab_xp, lab_money_cents, gear_price_cents(key, index))
 	if remaining < 0:
 		return
 	lab_money_cents = remaining
+	refresh_bait_picker()
+	var selected_row: int = selected[0]
 	refresh_shop()
+	shop_list.select(selected_row)
+	refresh_buy_button()
 	refresh_tackle_unlocks()
 	update_keepnet()
 
