@@ -6,7 +6,7 @@ func _initialize():
 	var bridge = Bridge.new()
 	var raw := FileAccess.get_file_as_string(args[0])
 	assert(bridge.import_json(raw))
-	var expected := bridge.progress.duplicate(true)
+	var expected: Dictionary = bridge.progress.duplicate(true)
 	assert(not bridge.import_json("{broken"))
 	assert(not bridge.import_json('{"money":-1}'))
 	assert(bridge.progress == expected)
