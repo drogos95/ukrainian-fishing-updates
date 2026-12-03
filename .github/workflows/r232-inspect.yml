@@ -1,0 +1,41 @@
+name: r232 music wildlife and water diagnosis
+on:
+  push:
+    branches: [lab-r232-polish]
+    paths: ['.github/workflows/r232-inspect.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Inspect exact published r231
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show eb2539eb3ccf72dee72f1daa5a5a700a4677ea9f:game-c6605e0572925bca0cf42efea2ebf35b421f84ed1727440af246d08437fabec2.html > /tmp/game.html
+          echo 'c6605e0572925bca0cf42efea2ebf35b421f84ed1727440af246d08437fabec2  /tmp/game.html' | sha256sum -c -
+          python3 - <<'PY'
+          import re,pathlib,json
+          s=pathlib.Path('/tmp/game.html').read_text()
+          a=s.index('function duckForwardSpeed(')
+          b=s.index('function wildlifeCastBlocked(',a)
+          t=s[a:b]
+          for line in t.splitlines():
+              if len(line)<2500:print('DUCK_CODE',line)
+          for m in re.finditer(r'\b(?:musicVolume|menuMusic|MusicAudio|Music|musicAudio|musicGain|musicPlayer|bgMusic|startMusic|stopMusic|playMusic|updateMusic)\b',s,re.I):
+              start=max(0,m.start()-180);end=m.end()+350
+              if end-start<700:print('MUSIC_CONTEXT',s[start:end].replace('\n',' ')[:550])
+          for name in ['birdDrawOne','r230BirdDrawOne','r230InsectDrawOne','frogDraw','butterflyStep','wildlifeDraw','r230RunPair']:
+              m=re.search(r'function '+name+r'\(',s)
+              if m:
+                  t=s[m.start():m.start()+16000]
+                  for q in re.finditer(r'\b(?:dt|last|rest|speed|stageAge|retry|next|natureFPS)\b',t):
+                      if q.start()>6000:break
+                      print('MOTION_CONTEXT',name,t[max(0,q.start()-100):q.start()+170].replace('\n',' '))
+          m=re.search(r'const recordedSamples=(\{.*?\});\n const profiles=',s)
+          for k,v in json.loads(m.group(1)).items():
+              if v.get('loop'):print('WATER_SOURCE',k,{x:y for x,y in v.items() if x!='pcm'})
+          print('PROFILE',re.search(r'const r229Profiles=(\[.*?\]);',s).group(1))
+          PY
