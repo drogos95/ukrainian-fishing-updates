@@ -1,0 +1,48 @@
+name: r226 inspect actual wildlife renderer
+on:
+  push:
+    branches: [lab-r226-wildlife]
+    paths: ['.github/workflows/r226-inspect.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Inspect render calls and test real animation
+        run: |
+          git fetch origin refs/heads/lab-beta
+          git show a25c86baee6505cb5992b97e9eaa719f29b7ed84:game-6d13cfcde21e3d4667c318359ef2eb928ebe9a84cc8e0264949a9a04ffa0f912.html > /tmp/game.html
+          python3 - <<'PY'
+          import re,pathlib
+          s=pathlib.Path('/tmp/game.html').read_text()
+          for m in re.finditer(r'\b(?:wildlifePose|wildlifeDebug|drawWildlife|wildlifeLab|wildlifeModels|wildlifeCastBlocked)\b',s):
+              print('WILD_CONTEXT',s[max(0,m.start()-120):m.start()+380].replace('\n',' '))
+          PY
+          npm install --prefix /tmp/audit-test playwright
+          cat >/tmp/audit-test/real.cjs <<'JS'
+          const {chromium}=require('playwright'),{execFileSync}=require('node:child_process');
+          (async()=>{
+            const browser=await chromium.launch({executablePath:execFileSync('which',['google-chrome']).toString().trim(),headless:true,args:['--no-sandbox','--autoplay-policy=no-user-gesture-required']});
+            try{
+              const page=await browser.newPage({viewport:{width:393,height:852},isMobile:true,hasTouch:true});
+              page.on('pageerror',e=>console.log('PAGE_ERROR',e.message));
+              await page.addInitScript(()=>{window.__fishingLabIsolated=true});
+              await page.goto('file:///tmp/game.html',{waitUntil:'load'});
+              await page.waitForFunction(()=>typeof autoSaveReady!=='undefined'&&autoSaveReady);
+              await page.evaluate(async()=>{
+                s.started=true;$('intro').style.display='none';if(modal)closePanel();s.xp=xpThreshold(100);s.money=10000000;travel(0);s.minutes=720;refreshScene();render();await LakeAudio.unlock();setAudioVolume('ambientVolume',.65);LakeAudio.update();
+                const observe=R224WildlifeAudio.observe;globalThis.actualKinds={};
+                R224WildlifeAudio.observe=function(entity,pose,env){const k=String(pose?.kind),row=actualKinds[k]||={calls:0,passed:0,pose:{kind:pose?.kind,u:pose?.u,depth:pose?.depth,distance:pose?.distance},env};row.calls++;const ok=observe(entity,pose,env);if(ok)row.passed++;return ok};
+              });
+              for(const loc of [0,1,4]){
+                await page.evaluate(i=>{if(modal)closePanel();travel(i);s.minutes=720;refreshScene();WaterFX.invalidate()},loc);
+                await page.waitForTimeout(18000);
+                const report=await page.evaluate(()=>({loc:s.loc,actualKinds,debug:WaterFX.wildlifeDebug(),audio:R224WildlifeAudio.debug()}));
+                console.log('REAL_WILD_AUDIO',JSON.stringify(report).slice(0,16000));
+              }
+            }finally{await browser.close()}
+          })().catch(e=>{console.error(e);process.exit(1)});
+          JS
+          node /tmp/audit-test/real.cjs
