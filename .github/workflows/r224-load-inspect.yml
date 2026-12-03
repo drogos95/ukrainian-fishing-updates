@@ -1,0 +1,23 @@
+name: r224 inspect actual line load
+on:
+  push:
+    branches: [lab-r224-audio]
+    paths: ['.github/workflows/r224-load-inspect.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read actual fishing state
+        run: |
+          git fetch origin refs/heads/lab-beta
+          git show 328e4a81c63867aa324365e940182a12caca5279:game-b7bb3c04034b4cb87b70a3966fac5c61da8042509e2342fc2179a45b1e6f9020.html > /tmp/base.html
+          python3 - <<'PY'
+          import re,pathlib
+          s=pathlib.Path('/tmp/base.html').read_text()
+          s=re.sub(r'data:[^;"\s]+;base64,[A-Za-z0-9+/=]+','[embedded]',s)
+          for m in re.finditer(r'\b(?:phase|energy|tension|lineTension|strain|lineStress|stress|lineLoad|pressure|linePressure|risk)\s*(?:[+*/-]?=(?!=)|[<>]=?)',s):
+              print('LOAD_CONTEXT',s[max(0,m.start()-150):m.start()+190].replace('\n',' '))
+          PY
