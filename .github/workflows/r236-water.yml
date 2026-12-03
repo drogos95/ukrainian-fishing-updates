@@ -1,0 +1,63 @@
+name: r236 photographic flow and natural shoreline - audit
+on:
+  push:
+    branches: [lab-r234-graphics]
+    paths: ['.github/workflows/r236-water.yml']
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build exact r235 replacing synthetic surface with photo flow
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show a2f795d66cd534700d54a81662ebda8a212598ab:game-ce04910ad19cceeac46e9c46e7c12615d453cd2a7595249e4d4d9d9d782afbe6.html > /tmp/game.html
+          python3 integration/fix-r236-water.py /tmp/game.html
+          python3 - <<'PY'
+          import re,pathlib
+          s=pathlib.Path('/tmp/game.html').read_text()
+          pathlib.Path('/tmp/game-check.js').write_text('\n'.join(re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>',s,re.S|re.I)))
+          PY
+          node --check /tmp/game-check.js
+          sha256sum /tmp/game.html | tee /tmp/r236.sha256
+      - name: Capture actual rendered water and verify gameplay
+        run: |
+          set -euo pipefail
+          npm install --prefix /tmp/audit-test playwright
+          cp integration/test-r236-water.cjs /tmp/audit-test/test.cjs
+          node /tmp/audit-test/test.cjs
+          cp integration/test-r233-motion.cjs /tmp/audit-test/wild.cjs
+          node /tmp/audit-test/wild.cjs
+          sha256sum -c /tmp/r236.sha256
+      - name: Contact sheet of the four replaced surfaces
+        if: always()
+        run: |
+          python3 -m pip install --quiet pillow
+          python3 - <<'PY'
+          from PIL import Image,ImageDraw
+          from pathlib import Path
+          import base64
+          p=Path('/tmp/r234-graphics')
+          sheet=Image.new('RGB',(960,850),(16,21,24));d=ImageDraw.Draw(sheet)
+          for k,i in enumerate([4,10,12,19]):
+              for j in range(2):
+                  f=p/f'scene-{i}-{j*2}.png'
+                  if not f.exists():continue
+                  im=Image.open(f).convert('RGB');im.thumbnail((235,400));x=k*240+(240-im.width)//2;y=j*425+18;sheet.paste(im,(x,y));d.text((k*240+8,j*425+2),f'{i} - frame {j}',fill='white')
+          f=p/'r236-contact.jpg';sheet.save(f,quality=80)
+          b=base64.b64encode(f.read_bytes()).decode()
+          for j in range(0,len(b),3000):print('R236_CONTACT',j//3000,b[j:j+3000])
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r236-water-audit
+          path: |
+            /tmp/r234-graphics
+            /tmp/r226-audit
+            /tmp/r236.sha256
+          if-no-files-found: ignore
