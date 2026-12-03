@@ -11,6 +11,14 @@ var tackle_selection: Dictionary = {"rod": 0, "reel": 0, "line": 0, "hook": 0}
 var tackle_button: Button
 var tackle_dialog: AcceptDialog
 var tackle_summary: Label
+# Session-only prototype capacity, not a migrated keepnet upgrade.
+const KEEPNET_CAPACITY_G: int = 10000
+var keepnet: Array[Dictionary] = []
+var keepnet_button: Button
+var keepnet_dialog: AcceptDialog
+var keepnet_list: ItemList
+var keepnet_summary: Label
+var release_button: Button
 var photo: Texture2D
 var info: Dictionary
 var fps_label: Label
@@ -56,6 +64,7 @@ func _ready():
 	verify_bait_pools()
 	verify_depth_model()
 	verify_tackle_model()
+	verify_keepnet_model()
 	Engine.max_fps = 0
 	fps_label = Label.new()
 	fps_label.position = Vector2(8, 8)
@@ -132,6 +141,7 @@ func set_cast_state(next_state: CastState) -> void:
 	depth_picker.editable = cast_state == CastState.IDLE
 	import_button.disabled = cast_state != CastState.IDLE
 	tackle_button.disabled = cast_state != CastState.IDLE
+	keepnet_button.disabled = cast_state != CastState.IDLE
 	match cast_state:
 		CastState.IDLE:
 			hooked_fish = {}
@@ -361,8 +371,12 @@ func advance_fight(delta: float) -> void:
 		var caught_name: String = str(hooked_fish.get("n", "Риба"))
 		var weight_text: String = "%d г" % maxi(1, roundi(hooked_weight * 1000.0)) if hooked_weight < 1.0 else "%.2f кг" % hooked_weight
 		var trophy_text: String = " • Трофей!" if hooked_weight >= float(hooked_fish.trophy) else ""
+		var stored: bool = store_catch(hooked_fish, hooked_weight)
 		set_cast_state(CastState.IDLE)
-		cast_button.text = "%s — %s%s / Закинути" % [caught_name, weight_text, trophy_text]
+		if stored:
+			cast_button.text = "%s — %s%s / У садку" % [caught_name, weight_text, trophy_text]
+		else:
+			cast_button.text = "%s — %s / Не вмістилась, випущено" % [caught_name, weight_text]
 	else:
 		update_fight_display()
 
@@ -377,6 +391,9 @@ func _notification(what: int) -> void:
 
 func toggle_cast() -> void:
 	if cast_state == CastState.IDLE:
+		if keepnet_mass(keepnet) >= KEEPNET_CAPACITY_G:
+			cast_button.text = "Садок повний / Звільни місце"
+			return
 		if bait_pool(active_location_id, selected_bait).is_empty():
 			cast_button.text = "На цю наживку тут не клює / Зміни наживку"
 			return
@@ -465,7 +482,10 @@ func setup_legacy_import():
 	refresh_depth_limit()
 	depth_picker.value_changed.connect(func(value: float): selected_depth = value)
 	bait_depth_row.add_child(depth_picker)
-	setup_tackle_picker(column)
+	var equipment_row := HBoxContainer.new()
+	column.add_child(equipment_row)
+	setup_tackle_picker(equipment_row)
+	setup_keepnet(equipment_row)
 	cast_button = Button.new()
 	cast_button.text = "Закинути вудочку"
 	cast_button.custom_minimum_size.y = 48
@@ -514,10 +534,11 @@ func setup_legacy_import():
 	add_child(import_confirm)
 	import_confirm.confirmed.connect(archive_legacy_import)
 
-func setup_tackle_picker(column: VBoxContainer) -> void:
+func setup_tackle_picker(column: Control) -> void:
 	tackle_button = Button.new()
 	tackle_button.text = "Спорядження (тест)"
 	tackle_button.custom_minimum_size.y = 44
+	tackle_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	column.add_child(tackle_button)
 	tackle_dialog = AcceptDialog.new()
 	tackle_dialog.title = "Тестове спорядження"
@@ -551,6 +572,88 @@ func select_tackle(index: int, key: String) -> void:
 func update_tackle_summary() -> void:
 	tackle_summary.text = "Міцність комплекту (тест): %.0f" % tackle_strength(tackle_selection)
 	tackle_button.text = "Спорядження · міцність %.0f" % tackle_strength(tackle_selection)
+
+static func keepnet_mass(entries: Array[Dictionary]) -> int:
+	var grams: int = 0
+	for entry in entries:
+		grams += int(entry["grams"])
+	return grams
+
+static func append_keepnet(entries: Array[Dictionary], fish_entry: Dictionary, grams: int, capacity: int) -> bool:
+	if grams <= 0 or keepnet_mass(entries) + grams > capacity:
+		return false
+	entries.append({"id": int(fish_entry["id"]), "name": str(fish_entry["n"]),
+		"grams": grams, "trophy": float(grams) / 1000.0 >= float(fish_entry["trophy"])})
+	return true
+
+func verify_keepnet_model() -> void:
+	var sample: Dictionary = {"id": 0, "n": "Test", "trophy": 1.5}
+	var entries: Array[Dictionary] = []
+	assert(append_keepnet(entries, sample, 1000, 2000), "First catch")
+	assert(not append_keepnet(entries, sample, 1001, 2000), "Capacity overflow")
+	assert(append_keepnet(entries, sample, 1000, 2000), "Exact capacity")
+	assert(keepnet_mass(entries) == 2000 and entries.size() == 2, "Keepnet accounting")
+	entries.remove_at(0)
+	assert(keepnet_mass(entries) == 1000, "Release accounting")
+	entries.clear()
+	assert(not append_keepnet(entries, sample, 0, 2000), "Invalid weight")
+	assert(append_keepnet(entries, sample, 1500, 2000) and bool(entries[0]["trophy"]), "Trophy marker")
+	print("KEEPNET_MODEL_PASS")
+
+func store_catch(fish_entry: Dictionary, weight: float) -> bool:
+	var stored: bool = append_keepnet(keepnet, fish_entry, maxi(1, roundi(weight * 1000.0)), KEEPNET_CAPACITY_G)
+	update_keepnet()
+	return stored
+
+func setup_keepnet(row: HBoxContainer) -> void:
+	keepnet_button = Button.new()
+	keepnet_button.custom_minimum_size.y = 44
+	keepnet_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(keepnet_button)
+	keepnet_dialog = AcceptDialog.new()
+	keepnet_dialog.title = "Садок (тест)"
+	keepnet_dialog.ok_button_text = "Закрити"
+	add_child(keepnet_dialog)
+	var column := VBoxContainer.new()
+	keepnet_dialog.add_child(column)
+	keepnet_summary = Label.new()
+	column.add_child(keepnet_summary)
+	keepnet_list = ItemList.new()
+	keepnet_list.custom_minimum_size = Vector2(280, 180)
+	column.add_child(keepnet_list)
+	release_button = Button.new()
+	release_button.text = "Випустити вибрану рибу"
+	release_button.disabled = true
+	column.add_child(release_button)
+	keepnet_list.item_selected.connect(func(_index: int): release_button.disabled = false)
+	release_button.pressed.connect(release_selected_fish)
+	keepnet_button.pressed.connect(func():
+		update_keepnet()
+		keepnet_dialog.popup_centered()
+	)
+	update_keepnet()
+
+func update_keepnet() -> void:
+	var kg: float = float(keepnet_mass(keepnet)) / 1000.0
+	keepnet_button.text = "Садок %.2f/10 кг" % kg
+	keepnet_summary.text = "%d риб · %.3f / 10 кг" % [keepnet.size(), kg]
+	keepnet_list.clear()
+	release_button.disabled = true
+	for entry in keepnet:
+		var trophy_text: String = " · Трофей" if bool(entry["trophy"]) else ""
+		keepnet_list.add_item("%s · %.3f кг%s" % [str(entry["name"]), float(entry["grams"]) / 1000.0, trophy_text])
+
+func release_selected_fish() -> void:
+	if cast_state != CastState.IDLE:
+		return
+	var selected: PackedInt32Array = keepnet_list.get_selected_items()
+	if selected.is_empty():
+		return
+	var index: int = selected[0]
+	if index >= 0 and index < keepnet.size():
+		keepnet.remove_at(index)
+		update_keepnet()
+		cast_button.text = "Закинути вудочку"
 
 func preview_legacy_import(path: String):
 	selected_save_path = ""
