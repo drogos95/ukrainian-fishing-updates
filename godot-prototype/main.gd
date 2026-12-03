@@ -19,6 +19,10 @@ var keepnet_dialog: AcceptDialog
 var keepnet_list: ItemList
 var keepnet_summary: Label
 var release_button: Button
+var sell_button: Button
+# Separate session economy: never writes to migrated progress.
+var lab_money_cents: int = 0
+var lab_xp: int = 0
 var photo: Texture2D
 var info: Dictionary
 var fps_label: Label
@@ -65,6 +69,7 @@ func _ready():
 	verify_depth_model()
 	verify_tackle_model()
 	verify_keepnet_model()
+	verify_economy_model()
 	Engine.max_fps = 0
 	fps_label = Label.new()
 	fps_label.position = Vector2(8, 8)
@@ -371,12 +376,25 @@ func advance_fight(delta: float) -> void:
 		var caught_name: String = str(hooked_fish.get("n", "Риба"))
 		var weight_text: String = "%d г" % maxi(1, roundi(hooked_weight * 1000.0)) if hooked_weight < 1.0 else "%.2f кг" % hooked_weight
 		var trophy_text: String = " • Трофей!" if hooked_weight >= float(hooked_fish.trophy) else ""
-		var stored: bool = store_catch(hooked_fish, hooked_weight)
+		var grams: int = maxi(1, roundi(hooked_weight * 1000.0))
+		var earned_xp: int = catch_xp(hooked_fish, grams)
+		lab_xp += earned_xp
+		var allowed: bool = can_keep_fish(hooked_fish)
+		var is_trash: bool = hooked_fish.get("permit") == "trash"
+		var stored: bool = false
+		if allowed:
+			stored = store_catch(hooked_fish, hooked_weight)
+		else:
+			update_keepnet()
 		set_cast_state(CastState.IDLE)
 		if stored:
-			cast_button.text = "%s — %s%s / У садку" % [caught_name, weight_text, trophy_text]
+			cast_button.text = "%s — %s%s / У садку · +%d XP" % [caught_name, weight_text, trophy_text, earned_xp]
+		elif is_trash:
+			cast_button.text = "%s / Не зараховано" % caught_name
+		elif not allowed:
+			cast_button.text = "%s — %s / Випущено · +%d XP" % [caught_name, weight_text, earned_xp]
 		else:
-			cast_button.text = "%s — %s / Не вмістилась, випущено" % [caught_name, weight_text]
+			cast_button.text = "%s — %s / Не вмістилась, випущено · +%d XP" % [caught_name, weight_text, earned_xp]
 	else:
 		update_fight_display()
 
@@ -600,7 +618,60 @@ func verify_keepnet_model() -> void:
 	assert(append_keepnet(entries, sample, 1500, 2000) and bool(entries[0]["trophy"]), "Trophy marker")
 	print("KEEPNET_MODEL_PASS")
 
+# Original catalog price is used as a per-kg rate in the LAB.
+# Permits are not migrated yet: fail closed for every restricted record.
+static func can_keep_fish(entry: Dictionary) -> bool:
+	var permit: Variant = entry.get("permit")
+	return (permit == null or permit == "") and float(entry.get("price", 0)) > 0.0
+
+static func catch_xp(entry: Dictionary, grams: int) -> int:
+	if grams <= 0 or entry.get("permit") == "trash":
+		return 0
+	# Temporary XP rule, awarded once on landing, including releases.
+	return maxi(1, roundi(float(grams) / 100.0))
+
+static func sale_value_cents(entry: Dictionary, grams: int) -> int:
+	if grams <= 0 or not can_keep_fish(entry):
+		return 0
+	return maxi(0, roundi(float(entry["price"]) * float(grams) / 10.0))
+
+func keepnet_sale_value() -> int:
+	var total: int = 0
+	for entry in keepnet:
+		var id: int = int(entry["id"])
+		if id >= 0 and id < catalog.data.fish.size():
+			total += sale_value_cents(catalog.data.fish[id], int(entry["grams"]))
+	return total
+
+func verify_economy_model() -> void:
+	var sample: Dictionary = {"price": 35}
+	assert(sale_value_cents(sample, 1000) == 3500, "One kg sale")
+	assert(sale_value_cents(sample, 250) == 875, "Fractional kg sale")
+	assert(sale_value_cents(sample, 0) == 0, "Invalid sale")
+	assert(sale_value_cents({"price": 100, "permit": "release"}, 1000) == 0, "Protected fish sale")
+	assert(sale_value_cents({"price": 100, "permit": "Сом"}, 1000) == 0, "Permit required")
+	assert(catch_xp({"permit": "trash"}, 1000) == 0, "Trash XP")
+	assert(catch_xp(sample, 1000) == 10, "Catch XP")
+	for entry in catalog.data.fish:
+		assert(float(entry["price"]) >= 0.0, "Negative catalog price")
+		if entry.get("permit") != null and entry.get("permit") != "":
+			assert(not can_keep_fish(entry), "Restricted fish")
+	print("ECONOMY_MODEL_PASS")
+
+func sell_all_fish() -> void:
+	if cast_state != CastState.IDLE or keepnet.is_empty():
+		return
+	var value: int = keepnet_sale_value()
+	if value <= 0:
+		return
+	lab_money_cents += value
+	keepnet.clear()
+	update_keepnet()
+	cast_button.text = "Улов продано · +%.2f грн" % (float(value) / 100.0)
+
 func store_catch(fish_entry: Dictionary, weight: float) -> bool:
+	if not can_keep_fish(fish_entry):
+		return false
 	var stored: bool = append_keepnet(keepnet, fish_entry, maxi(1, roundi(weight * 1000.0)), KEEPNET_CAPACITY_G)
 	update_keepnet()
 	return stored
@@ -627,6 +698,9 @@ func setup_keepnet(row: HBoxContainer) -> void:
 	column.add_child(release_button)
 	keepnet_list.item_selected.connect(func(_index: int): release_button.disabled = false)
 	release_button.pressed.connect(release_selected_fish)
+	sell_button = Button.new()
+	column.add_child(sell_button)
+	sell_button.pressed.connect(sell_all_fish)
 	keepnet_button.pressed.connect(func():
 		update_keepnet()
 		keepnet_dialog.popup_centered()
@@ -636,7 +710,10 @@ func setup_keepnet(row: HBoxContainer) -> void:
 func update_keepnet() -> void:
 	var kg: float = float(keepnet_mass(keepnet)) / 1000.0
 	keepnet_button.text = "Садок %.2f/10 кг" % kg
-	keepnet_summary.text = "%d риб · %.3f / 10 кг" % [keepnet.size(), kg]
+	keepnet_summary.text = "%d риб · %.3f / 10 кг\nLAB: %.2f грн · %d XP" % [keepnet.size(), kg, float(lab_money_cents) / 100.0, lab_xp]
+	var value: int = keepnet_sale_value()
+	sell_button.text = "Продати весь улов · %.2f грн" % (float(value) / 100.0)
+	sell_button.disabled = keepnet.is_empty() or value <= 0
 	keepnet_list.clear()
 	release_button.disabled = true
 	for entry in keepnet:
