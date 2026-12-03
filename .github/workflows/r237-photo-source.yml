@@ -1,0 +1,44 @@
+name: r237 original location photos and geometry - preparation
+on:
+  push:
+    branches: [lab-r237-photos]
+    paths: ['.github/workflows/r237-photo-source.yml']
+permissions:
+  contents: write
+jobs:
+  source:
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/lab-r237-photos'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract original photos without experimental water shaders
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show 168a711f712f30beb885e50e26db06468f67afc1:game-58dd1514d713efdc0ce331bc1cd40715640dae396494927f99da0a550d407922.html > /tmp/game.html
+          echo '58dd1514d713efdc0ce331bc1cd40715640dae396494927f99da0a550d407922  /tmp/game.html' | sha256sum -c -
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('/tmp/game.html');s=p.read_text()
+          a='return {init,onSceneChanged,draw,wildlifeCastBlocked,wildlifeDebug,'
+          assert s.count(a)==1
+          s=s.replace(a,a+'r237PhotoGeometry:()=>wildlifeLab()?{spec:waterVisualMasks[s.loc]||null,poly:activePoly}:null,',1)
+          p.write_text(s)
+          PY
+          npm install --prefix /tmp/audit-test playwright
+          cp integration/export-r237-photos.cjs /tmp/audit-test/export.cjs
+          node /tmp/audit-test/export.cjs assets/r237/original
+      - name: Store source images only on the working branch
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add assets/r237/original
+          git commit -m 'r237 exact original location photo references and water masks'
+          git push origin HEAD:refs/heads/lab-r237-photos
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r237-original-photos
+          path: assets/r237/original
