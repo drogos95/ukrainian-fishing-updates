@@ -1,0 +1,26 @@
+name: r244 wildlife buffer inspection
+on:
+  push:
+    branches: [lab-r243-performance]
+    paths: ['.github/workflows/r244-wildlife-detail.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show FETCH_HEAD:game-a74c2287360b530faea6ab88911ab487053701505dc3a44548720eed870b3b24.html > /tmp/game.html
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path('/tmp/game.html').read_text().splitlines()
+          for i,line in enumerate(s):
+              if 4300<i<5100 and len(line)<12000:
+                  if any(t in line for t in ('shadow','Shadow','function wildlifeGeometry','function natureLayout','function wildlifeOcclusion','function wildlifeLayer','function wildlifeBegin','function wildlifeEnd','function wetSurfaceDraw')):
+                      print('DETAIL',i+1)
+                      for k in range(max(0,i-3),min(len(s),i+8)):
+                          if len(s[k])<12000:print(k+1,s[k])
+          PY
