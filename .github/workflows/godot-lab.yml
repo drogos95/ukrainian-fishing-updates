@@ -27,6 +27,18 @@ jobs:
           /tmp/godot/Godot* --headless --path godot-prototype --editor --import
           /tmp/godot/Godot* --headless --path godot-prototype --quit-after 120 2>&1 | tee /tmp/godot.log
           ! grep -E 'SCRIPT ERROR|Parse Error|Assertion failed|ERROR:' /tmp/godot.log
+      - name: Verify legacy save round trip and recovery
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/rollback-stable-0.42.7-before-r247
+          git show FETCH_HEAD:game-0.42.7.html > /tmp/stable.html
+          echo '79a0aa3de045571104ba9458a6f864f92bcd55629ceb7007e3841deb8c349e2f  /tmp/stable.html' | sha256sum -c -
+          npm install --prefix /tmp/godot-save-test playwright
+          cp godot-prototype/save_roundtrip.cjs /tmp/godot-save-test/test.cjs
+          export GODOT="$(find /tmp/godot -type f -name 'Godot*' | head -1)"
+          node /tmp/godot-save-test/test.cjs | tee /tmp/save-roundtrip.log
+          grep -q SAVE_BRIDGE_PASS /tmp/save-roundtrip.log
+          grep -q HTML_GODOT_HTML_ROUNDTRIP_PASS /tmp/save-roundtrip.log
       - uses: actions/upload-artifact@v4
         with:
           name: godot-ros-prototype-source
@@ -34,4 +46,5 @@ jobs:
             godot-prototype/project.godot
             godot-prototype/main.tscn
             godot-prototype/main.gd
+            godot-prototype/save_bridge.gd
             godot-prototype/assets/
