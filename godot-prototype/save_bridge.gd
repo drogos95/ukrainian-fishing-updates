@@ -33,7 +33,7 @@ func import_json(raw: String) -> bool:
 	progress = parser.data.duplicate(true)
 	return true
 func export_json() -> String:
-	return JSON.stringify(progress) if validate(progress) else ""
+	return JSON.stringify(progress, "", true, true) if validate(progress) else ""
 func save_progress() -> bool:
 	var raw := export_json()
 	if raw.is_empty():
