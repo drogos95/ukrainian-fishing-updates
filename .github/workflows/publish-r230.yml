@@ -1,0 +1,57 @@
+name: Publish audited BETA 0.51.6 r230 only
+on:
+  push:
+    branches: [lab-r229-water-profiles]
+    paths: ['.github/workflows/publish-r230.yml']
+permissions:
+  contents: write
+jobs:
+  candidate:
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/lab-r229-water-profiles'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: e2cb4bd8b6a50b2619d7cf503ece6ebf7f039680
+      - name: Build from exact r228
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show 8fda6574da2c8c49b406a70ee839fd7ce9b253f0:game-68728fbd62607c3c9e90e546bd31822c8ae8bcab043153c31150c49d8b9feded.html > /tmp/game.html
+          python3 integration/fix-r229-profiles.py /tmp/game.html
+          python3 integration/fix-r230-pairs.py /tmp/game.html
+          python3 - <<'PY'
+          import re,pathlib
+          s=pathlib.Path('/tmp/game.html').read_text()
+          pathlib.Path('/tmp/game-check.js').write_text('\n'.join(re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>',s,re.S|re.I)))
+          PY
+          node --check /tmp/game-check.js
+          sha256sum /tmp/game.html | tee /tmp/r230.sha256
+      - name: Verify exact audited candidate
+        run: |
+          set -euo pipefail
+          echo 'd497c3fad3880574832242b978115c9b666bc7b879b770fb1ecf3ef3b4a7a839  /tmp/game.html' | sha256sum -c -
+      - name: Publish only lab-beta
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          test "$(git rev-parse FETCH_HEAD)" = 8f8f680f2af465c35b792ce66091e1947a480139
+          git checkout -B beta-publish FETCH_HEAD
+          hash=$(sha256sum /tmp/game.html | cut -d' ' -f1)
+          cp /tmp/game.html "game-$hash.html"
+          python3 - <<'PY'
+          import hashlib,os,json,pathlib
+          p=pathlib.Path('manifest.json')
+          m=json.loads(p.read_text())
+          assert m['channel']=='beta' and m['revision']==229
+          assert m['sha256']=='ddfe7ee21cbd5cd1344fd6c93144ba00f304f46309e71f555111784ab8755e48'
+          h=hashlib.sha256(pathlib.Path('/tmp/game.html').read_bytes()).hexdigest()
+          m.update(version='0.51.6',sha256=h,revision=230,run_id=int(os.environ['GITHUB_RUN_ID']),source_commit='e2cb4bd8b6a50b2619d7cf503ece6ebf7f039680',url='https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/lab-beta/game-'+h+'.html')
+          p.write_text(json.dumps(m,indent=2)+'\n')
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add manifest.json "game-$hash.html"
+          git commit -m 'BETA 0.51.6 r230: wildlife pairs and serialized voices'
+          git push origin HEAD:refs/heads/lab-beta
