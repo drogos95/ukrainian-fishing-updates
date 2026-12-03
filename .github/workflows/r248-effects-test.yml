@@ -1,0 +1,39 @@
+name: r248 deterministic weather effects validation
+on:
+  push:
+    branches: [lab-r243-performance]
+    paths: ['.github/workflows/r248-effects-test.yml','integration/fix-r248-effects.py']
+permissions:
+  contents: read
+jobs:
+  profile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Profile exact published r247
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show FETCH_HEAD:game-b5d7235bc8f5105328a31f135effe91bad9ea1bf290703676dc0f22a9ff4ec21.html > /tmp/r247.html
+          echo 'b5d7235bc8f5105328a31f135effe91bad9ea1bf290703676dc0f22a9ff4ec21  /tmp/r247.html' | sha256sum -c -
+          cp /tmp/r247.html /tmp/r248.html
+          python3 integration/fix-r248-layout.py /tmp/r248.html
+          python3 integration/fix-r248-memory.py /tmp/r248.html
+          cp /tmp/r248.html /tmp/r247.html
+          python3 integration/fix-r248-effects.py /tmp/r248.html
+          npm install --prefix /tmp/audit-test playwright
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path('integration/profile-r243.cjs').read_text().replace("['r242','r243']","['r247','r248']").replace('[0,5,7,8,11,17,19]','Array.from({length:20},(_,i)=>i)')
+          a='const row={version,id:i,...fps,hot};'
+          assert s.count(a)==1
+          s=s.replace(a,"const layers=await page.evaluate(()=>({name:locs[s.loc].n,plant:WaterFX.plantPerformance?.(),nature:WaterFX.naturePerformance?.(),debug:WaterFX.debug?.(),canvases:[...document.querySelectorAll('canvas')].map(c=>({id:c.id,w:c.width,h:c.height,cw:c.clientWidth,ch:c.clientHeight}))}));const row={version,id:i,...fps,hot,layers};")
+          Path('/tmp/audit-test/profile.cjs').write_text(s)
+          PY
+          node /tmp/audit-test/profile.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r248-effects-comparison
+          path: /tmp/r243-profile.json
