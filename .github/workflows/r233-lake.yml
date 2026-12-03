@@ -1,0 +1,52 @@
+name: r233 Svitiaz calm water - audit
+on:
+  push:
+    branches: [lab-r233-lake]
+    paths: ['.github/workflows/r233-lake.yml']
+permissions:
+  contents: read
+jobs:
+  candidate:
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/lab-r233-lake'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build from exact published r232 without external audio downloads
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show 22f96d91ec79c97984795d71a0f487f47202b88d:game-583d5b9700e874c8cf7159708b76f3c782cd90b5fded7cf7416c520c07c50143.html > /tmp/game.html
+          python3 integration/fix-r233-lake.py /tmp/game.html
+          python3 - <<'PY'
+          import re,pathlib
+          s=pathlib.Path('/tmp/game.html').read_text()
+          pathlib.Path('/tmp/game-check.js').write_text('\n'.join(re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>',s,re.S|re.I)))
+          PY
+          node --check /tmp/game-check.js
+          sha256sum /tmp/game.html | tee /tmp/r233.sha256
+      - name: Verify all 20 ambient profiles, menu music and wildlife motion
+        run: |
+          set -euo pipefail
+          npm install --prefix /tmp/audit-test playwright
+          mkdir -p /tmp/r229-water-audit /tmp/r224-stage5-audit /tmp/r224-stage6-audit
+          git fetch origin refs/heads/lab-r231-ros
+          git show 72a7c473d6c1ebda3eddadf84245cdff44137040:integration/test-r231-ros.cjs > /tmp/audit-test/water.cjs
+          node /tmp/audit-test/water.cjs
+          cp integration/test-r232-motion.cjs /tmp/audit-test/wild.cjs
+          node /tmp/audit-test/wild.cjs
+          for name in stage5 stage6; do
+            cp "integration/test-r224-$name.cjs" /tmp/audit-test/test.cjs
+            node /tmp/audit-test/test.cjs
+          done
+          sha256sum -c /tmp/r233.sha256
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r233-lake-audit
+          path: |
+            /tmp/r233-lake
+            /tmp/r229-water-audit
+            /tmp/r226-audit
+            /tmp/r233.sha256
+          if-no-files-found: ignore
