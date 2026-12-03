@@ -1,0 +1,67 @@
+[
+  {
+    "name": "duck",
+    "file": "Ducks_snatching.ogg",
+    "sha1": "352ed7cc239838ca34639fc7f416e71092335d2e",
+    "author": "Bert76",
+    "license": "CC0 1.0",
+    "lic": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "dur": 2.3,
+    "hp": 180,
+    "page": "https://commons.wikimedia.org/wiki/File:Ducks_snatching.ogg",
+    "start": 0.0,
+    "rms": 0.10211504441278327,
+    "pcmsha": "7bec5371ea28069499ff1dc3e4250392a826cfabf50e272b95518d91253f395d"
+  },
+  {
+    "name": "frog",
+    "file": "Marsh_frog_(Pelophylax_ridibundus)_call.ogg",
+    "sha1": "49294b84fc88ebb3621bd9fba940354a459c6112",
+    "author": "Llivermore",
+    "license": "CC BY-SA 4.0",
+    "lic": "https://creativecommons.org/licenses/by-sa/4.0/",
+    "dur": 1.8,
+    "hp": 160,
+    "page": "https://commons.wikimedia.org/wiki/File:Marsh_frog_%28Pelophylax_ridibundus%29_call.ogg",
+    "start": 0.8,
+    "rms": 0.07699490154352585,
+    "pcmsha": "739430db5dca34aa7b1f1f88c6a191b04ac114754c03e4495d67f7a9cddfb8d5"
+  },
+  {
+    "name": "gull",
+    "file": "XC707075_-_European_Herring_Gull_-_Larus_argentatus.mp3",
+    "sha1": "ce240bd56d8930b07729d0f4324548bd10967e88",
+    "author": "Sonothèque ADVL",
+    "license": "CC0 1.0",
+    "lic": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "dur": 2.5,
+    "hp": 200,
+    "page": "https://commons.wikimedia.org/wiki/File:XC707075_-_European_Herring_Gull_-_Larus_argentatus.mp3",
+    "start": 5.1,
+    "rms": 0.09548391189484283,
+    "pcmsha": "5d3314a2f4c8b8d0dd72f08c5403eba821fd2a9c6a9b58132bc0e89ec2598bda"
+  },
+  {
+    "name": "bird",
+    "file": "BarnSwallows.ogg",
+    "sha1": "1c7e5e962281cd0a842fa67b41446ed5f6f32b33",
+    "author": "Justin Wasack",
+    "license": "CC BY 3.0",
+    "lic": "https://creativecommons.org/licenses/by/3.0/",
+    "dur": 2.0,
+    "hp": 400,
+    "page": "https://commons.wikimedia.org/wiki/File:BarnSwallows.ogg",
+    "start": 23.3,
+    "rms": 0.09340850259325253,
+    "pcmsha": "a9ebe358d8d1ccfea931ff62a53f37ba31a9648cf7bb82f8ae13cfe932c8fe68"
+  },
+  {
+    "name": "insect",
+    "author": "antoineopeng",
+    "license": "CC0 1.0",
+    "lic": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "page": "https://freesound.org/people/antoineopeng/sounds/447319/",
+    "start": 20.6,
+    "pcmsha": "6e7de624abd97a8e51b2080267f306ad58607624b45b8d41acf612601baf6df2"
+  }
+]
