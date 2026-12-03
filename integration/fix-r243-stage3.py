@@ -12,7 +12,7 @@ def edit(a,b):
 edit(" const isLeaf=kind==='leaf',field=isLeaf?leafBend:depthPlantBend;", " const isLeaf=kind==='leaf',field=isLeaf?leafBend:depthPlantBend;")
 # Avoid rebuilding the final foliage composite on an RAF where neither
 # constituent animation is due. Invalidation and explicit draws remain intact.
-edit("   const expensive=s.graphics==='auto'&&targetFPS()>=50&&plantCost>5.5;", """   const expensive=s.graphics==='auto'&&targetFPS()>=50&&plantCost>5.5;
+edit("const expensive=s.graphics==='auto'&&targetFPS()>=50&&plantCost>5.5;", """const expensive=s.graphics==='auto'&&targetFPS()>=50&&plantCost>5.5;
    const r243Time=t+(last?Math.min(.25,Math.max(0,(now-last)/1000)):0),r243Step=1/targetFPS()-.002;
    if(key===plantPaintKey&&leafBase===baseKey&&grassBase===baseKey&&r243Time>=leafLast&&r243Time>=grassLast&&r243Time-leafLast<r243Step&&r243Time-grassLast<r243Step)return;""")
 # Reuse same resolution photo directly, avoiding the full-size duplicate
