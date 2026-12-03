@@ -1,0 +1,36 @@
+name: r244 reserve graphics validation
+on:
+  push:
+    branches: [lab-r243-performance]
+    paths: ['.github/workflows/r244-reserve.yml','integration/fix-r244-reserve.py']
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build exact r243 and selective r244
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show FETCH_HEAD:game-a74c2287360b530faea6ab88911ab487053701505dc3a44548720eed870b3b24.html > /tmp/r242.html
+          echo 'a74c2287360b530faea6ab88911ab487053701505dc3a44548720eed870b3b24  /tmp/r242.html' | sha256sum -c -
+          cp /tmp/r242.html /tmp/r243.html
+          python3 integration/fix-r244-selective.py /tmp/r243.html
+          python3 integration/fix-r244-reserve.py /tmp/r243.html
+          cp /tmp/r243.html /tmp/game.html
+          npm install --prefix /tmp/audit-test playwright
+          cp integration/audit-r242-textures.cjs /tmp/audit-test/audit.cjs
+          node /tmp/audit-test/audit.cjs
+          cp integration/profile-r243.cjs /tmp/audit-test/profile.cjs
+          node /tmp/audit-test/profile.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r244-reserve-results
+          path: |
+            /tmp/r242/report.json
+            /tmp/r242/*.png
+            /tmp/r243-profile.json
