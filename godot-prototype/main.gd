@@ -23,6 +23,10 @@ var sell_button: Button
 # Separate session economy: never writes to migrated progress.
 var lab_money_cents: int = 0
 var lab_xp: int = 0
+# Temporary LAB progression; original XP curve and unlock rules not yet ported.
+const LAB_MAX_LEVEL: int = 100
+const TACKLE_UNLOCK_LEVELS: Array[int] = [1, 5, 10, 15, 25, 40]
+var tackle_pickers: Dictionary = {}
 var photo: Texture2D
 var info: Dictionary
 var fps_label: Label
@@ -70,6 +74,7 @@ func _ready():
 	verify_tackle_model()
 	verify_keepnet_model()
 	verify_economy_model()
+	verify_level_model()
 	Engine.max_fps = 0
 	fps_label = Label.new()
 	fps_label.position = Vector2(8, 8)
@@ -378,7 +383,9 @@ func advance_fight(delta: float) -> void:
 		var trophy_text: String = " • Трофей!" if hooked_weight >= float(hooked_fish.trophy) else ""
 		var grams: int = maxi(1, roundi(hooked_weight * 1000.0))
 		var earned_xp: int = catch_xp(hooked_fish, grams)
+		var old_level: int = lab_level(lab_xp)
 		lab_xp += earned_xp
+		var leveled_up: bool = lab_level(lab_xp) > old_level
 		var allowed: bool = can_keep_fish(hooked_fish)
 		var is_trash: bool = hooked_fish.get("permit") == "trash"
 		var stored: bool = false
@@ -395,6 +402,8 @@ func advance_fight(delta: float) -> void:
 			cast_button.text = "%s — %s / Випущено · +%d XP" % [caught_name, weight_text, earned_xp]
 		else:
 			cast_button.text = "%s — %s / Не вмістилась, випущено · +%d XP" % [caught_name, weight_text, earned_xp]
+		if leveled_up:
+			cast_button.text += " · Рівень %d!" % lab_level(lab_xp)
 	else:
 		update_fight_display()
 
@@ -571,25 +580,68 @@ func setup_tackle_picker(column: Control) -> void:
 		choices_column.add_child(caption)
 		var picker := OptionButton.new()
 		picker.custom_minimum_size.y = 44
-		for entry in catalog.data.gear[key]:
-			picker.add_item(str(entry[0]))
+		for i in range(catalog.data.gear[key].size()):
+			var entry: Array = catalog.data.gear[key][i]
+			picker.add_item("%s · рів. %d" % [str(entry[0]), TACKLE_UNLOCK_LEVELS[i]])
+		tackle_pickers[key] = picker
 		picker.select(int(tackle_selection[key]))
 		picker.item_selected.connect(select_tackle.bind(key))
 		choices_column.add_child(picker)
 	tackle_summary = Label.new()
 	choices_column.add_child(tackle_summary)
 	update_tackle_summary()
-	tackle_button.pressed.connect(func(): tackle_dialog.popup_centered())
+	tackle_button.pressed.connect(func():
+		refresh_tackle_unlocks()
+		update_tackle_summary()
+		tackle_dialog.popup_centered()
+	)
+	refresh_tackle_unlocks()
 
 func select_tackle(index: int, key: String) -> void:
-	if cast_state != CastState.IDLE:
+	if cast_state != CastState.IDLE or not TACKLE_KEYS.has(key):
+		return
+	if not tackle_unlocked(index, lab_xp):
+		var picker: OptionButton = tackle_pickers[key]
+		picker.select(int(tackle_selection[key]))
 		return
 	tackle_selection[key] = index
 	update_tackle_summary()
 
 func update_tackle_summary() -> void:
-	tackle_summary.text = "Міцність комплекту (тест): %.0f" % tackle_strength(tackle_selection)
+	tackle_summary.text = "Рівень %d · Міцність комплекту: %.0f" % [lab_level(lab_xp), tackle_strength(tackle_selection)]
 	tackle_button.text = "Спорядження · міцність %.0f" % tackle_strength(tackle_selection)
+
+static func lab_xp_threshold(level: int) -> int:
+	var bounded: int = clampi(level, 1, LAB_MAX_LEVEL)
+	return 20 * (bounded - 1) * bounded
+
+static func lab_level(xp: int) -> int:
+	var level: int = 1
+	while level < LAB_MAX_LEVEL and xp >= lab_xp_threshold(level + 1):
+		level += 1
+	return level
+
+static func tackle_unlocked(index: int, xp: int) -> bool:
+	return index >= 0 and index < TACKLE_UNLOCK_LEVELS.size() and lab_level(xp) >= TACKLE_UNLOCK_LEVELS[index]
+
+func refresh_tackle_unlocks() -> void:
+	for key in TACKLE_KEYS:
+		var picker: OptionButton = tackle_pickers[key]
+		for i in range(picker.item_count):
+			picker.set_item_disabled(i, not tackle_unlocked(i, lab_xp))
+
+func verify_level_model() -> void:
+	assert(lab_level(0) == 1 and lab_level(-1) == 1, "Starting level")
+	for level in range(2, LAB_MAX_LEVEL + 1):
+		assert(lab_level(lab_xp_threshold(level) - 1) == level - 1, "Level boundary")
+		assert(lab_level(lab_xp_threshold(level)) == level, "Level threshold")
+	assert(lab_level(100000000) == LAB_MAX_LEVEL, "Level cap")
+	assert(tackle_unlocked(0, 0) and not tackle_unlocked(1, 0), "Starter unlock")
+	for i in range(1, TACKLE_UNLOCK_LEVELS.size()):
+		var threshold: int = lab_xp_threshold(TACKLE_UNLOCK_LEVELS[i])
+		assert(not tackle_unlocked(i, threshold - 1) and tackle_unlocked(i, threshold), "Unlock boundary")
+	assert(not tackle_unlocked(-1, 0) and not tackle_unlocked(6, 100000000), "Invalid gear")
+	print("LEVEL_MODEL_PASS")
 
 static func keepnet_mass(entries: Array[Dictionary]) -> int:
 	var grams: int = 0
@@ -710,7 +762,9 @@ func setup_keepnet(row: HBoxContainer) -> void:
 func update_keepnet() -> void:
 	var kg: float = float(keepnet_mass(keepnet)) / 1000.0
 	keepnet_button.text = "Садок %.2f/10 кг" % kg
-	keepnet_summary.text = "%d риб · %.3f / 10 кг\nLAB: %.2f грн · %d XP" % [keepnet.size(), kg, float(lab_money_cents) / 100.0, lab_xp]
+	var level: int = lab_level(lab_xp)
+	var progress: String = "%d / %d XP" % [lab_xp, lab_xp_threshold(level + 1)] if level < LAB_MAX_LEVEL else "%d XP · MAX" % lab_xp
+	keepnet_summary.text = "%d риб · %.3f / 10 кг\nLAB: %.2f грн · Рів. %d · %s" % [keepnet.size(), kg, float(lab_money_cents) / 100.0, level, progress]
 	var value: int = keepnet_sale_value()
 	sell_button.text = "Продати весь улов · %.2f грн" % (float(value) / 100.0)
 	sell_button.disabled = keepnet.is_empty() or value <= 0
