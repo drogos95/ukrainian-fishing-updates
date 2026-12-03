@@ -1,4 +1,4 @@
-name: Restore pre-HD r237 to lab
+name: Restore pre-HD r237 to lab (retry)
 on:
   push:
     branches: [lab-r243-performance]
@@ -22,7 +22,7 @@ jobs:
           import json,os,pathlib
           p=pathlib.Path('manifest.json')
           m=json.loads(p.read_text())
-          assert m['channel']=='beta' and m['revision'] in (245,246)
+          assert m['channel']=='beta' and m['revision']==246
           m.update(version='0.52.13',revision=247,sha256='b5d7235bc8f5105328a31f135effe91bad9ea1bf290703676dc0f22a9ff4ec21',run_id=int(os.environ['GITHUB_RUN_ID']),source_commit='7d4a356d00e843aea6afd0495bb77f6ff7dc20d9',url='https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/lab-beta/game-b5d7235bc8f5105328a31f135effe91bad9ea1bf290703676dc0f22a9ff4ec21.html')
           p.write_text(json.dumps(m,indent=2)+'\n')
           PY
