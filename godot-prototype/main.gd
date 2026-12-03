@@ -16,8 +16,8 @@ var tackle_selection: Dictionary = {"rod": 0, "reel": 0, "line": 0, "hook": 0}
 var tackle_button: Button
 var tackle_dialog: AcceptDialog
 var tackle_summary: Label
-# Session-only prototype capacity, not a migrated keepnet upgrade.
-const KEEPNET_CAPACITY_G: int = 10000
+# Session-only keepnet tier; original IDs and capacities from the legacy catalog.
+var keepnet_tier: int = 0
 var keepnet: Array[Dictionary] = []
 var keepnet_button: Button
 var keepnet_dialog: AcceptDialog
@@ -88,6 +88,7 @@ func _ready():
 	verify_level_model()
 	verify_shop_model()
 	verify_bait_stock_model()
+	verify_keepnet_upgrades()
 	for entry in catalog.data.baits:
 		bait_stock[str(entry[0])] = 0
 	bait_stock[str(catalog.data.baits[0][0])] = 20
@@ -437,7 +438,7 @@ func toggle_cast() -> void:
 		if int(bait_stock.get(selected_bait, 0)) <= 0:
 			cast_button.text = "Наживка закінчилась / Відкрий магазин"
 			return
-		if keepnet_mass(keepnet) >= KEEPNET_CAPACITY_G:
+		if keepnet_mass(keepnet) >= keepnet_capacity_g():
 			cast_button.text = "Садок повний / Звільни місце"
 			return
 		if bait_pool(active_location_id, selected_bait).is_empty():
@@ -772,6 +773,11 @@ func refresh_shop() -> void:
 		var bait_name: String = str(catalog.data.baits[i][0])
 		shop_items.append({"key": "bait", "index": i})
 		shop_list.add_item("Наживка: %s · %.2f грн/шт. · Є %d" % [bait_name, float(bait_price_cents(i)) / 100.0, int(bait_stock[bait_name])])
+	# The starter keepnet is already equipped and never listed for purchase.
+	for i in range(keepnet_tier + 1, catalog.data.keepnets.size()):
+		var entry: Array = catalog.data.keepnets[i]
+		shop_items.append({"key": "keepnet", "index": i})
+		shop_list.add_item("Садок: %s · %d кг · %.2f грн · Рів. %d" % [str(entry[0]), int(entry[1]), float(keepnet_price_cents(i)) / 100.0, int(catalog.data.keepnetLevels[i])])
 	refresh_buy_button()
 
 func refresh_buy_button() -> void:
@@ -782,7 +788,9 @@ func refresh_buy_button() -> void:
 	var row: Dictionary = shop_items[selected[0]]
 	var key: String = str(row["key"])
 	var index: int = int(row["index"])
-	if key == "bait":
+	if key == "keepnet":
+		buy_button.disabled = cast_state != CastState.IDLE or not can_upgrade_keepnet(index)
+	elif key == "bait":
 		var bait_name: String = str(catalog.data.baits[index][0])
 		buy_button.disabled = cast_state != CastState.IDLE or int(bait_stock[bait_name]) >= 9999 or lab_money_cents < bait_price_cents(index)
 	else:
@@ -798,7 +806,12 @@ func buy_selected_tackle() -> void:
 	var key: String = str(row["key"])
 	var index: int = int(row["index"])
 	var remaining: int
-	if key == "bait":
+	if key == "keepnet":
+		if not can_upgrade_keepnet(index):
+			return
+		remaining = lab_money_cents - keepnet_price_cents(index)
+		keepnet_tier = index
+	elif key == "bait":
 		var bait_name: String = str(catalog.data.baits[index][0])
 		remaining = purchase_bait(bait_stock, bait_name, lab_money_cents, bait_price_cents(index))
 	else:
@@ -809,7 +822,8 @@ func buy_selected_tackle() -> void:
 	refresh_bait_picker()
 	var selected_row: int = selected[0]
 	refresh_shop()
-	shop_list.select(selected_row)
+	if key != "keepnet" and selected_row < shop_list.item_count:
+		shop_list.select(selected_row)
 	refresh_buy_button()
 	refresh_tackle_unlocks()
 	update_keepnet()
@@ -839,6 +853,36 @@ static func append_keepnet(entries: Array[Dictionary], fish_entry: Dictionary, g
 	entries.append({"id": int(fish_entry["id"]), "name": str(fish_entry["n"]),
 		"grams": grams, "trophy": float(grams) / 1000.0 >= float(fish_entry["trophy"])})
 	return true
+
+func keepnet_capacity_g() -> int:
+	return roundi(float(catalog.data.keepnets[keepnet_tier][1]) * 1000.0)
+
+func keepnet_price_cents(index: int) -> int:
+	return roundi(float(catalog.data.keepnets[index][2]) * 100.0)
+
+static func valid_keepnet_upgrade(current: int, target: int, level: int, required: int, balance: int, price: int) -> bool:
+	return target > current and target < 5 and level >= required and price >= 0 and balance >= price
+
+func can_upgrade_keepnet(index: int) -> bool:
+	if index <= keepnet_tier or index >= catalog.data.keepnets.size():
+		return false
+	return valid_keepnet_upgrade(keepnet_tier, index, lab_level(lab_xp), int(catalog.data.keepnetLevels[index]), lab_money_cents, keepnet_price_cents(index))
+
+func verify_keepnet_upgrades() -> void:
+	var capacities: Array[int] = [30, 60, 120, 250, 500]
+	var prices: Array[int] = [0, 120000, 450000, 1500000, 4500000]
+	assert(catalog.data.keepnets.size() == 5 and catalog.data.keepnetLevels.size() == 5, "Keepnet catalog")
+	for i in range(5):
+		assert(int(catalog.data.keepnets[i][1]) == capacities[i] and keepnet_price_cents(i) == prices[i], "Original keepnet data")
+		if i > 0:
+			var required: int = int(catalog.data.keepnetLevels[i])
+			assert(valid_keepnet_upgrade(0, i, required, required, prices[i], prices[i]), "Exact purchase")
+			assert(not valid_keepnet_upgrade(0, i, required - 1, required, prices[i], prices[i]), "Level gate")
+			assert(not valid_keepnet_upgrade(0, i, required, required, prices[i] - 1, prices[i]), "Funds gate")
+			assert(not valid_keepnet_upgrade(i, i, required, required, prices[i], prices[i]), "Duplicate gate")
+	assert(keepnet_capacity_g() == 30000, "Starter capacity")
+	assert(not valid_keepnet_upgrade(0, 5, 100, 1, 10000000, 0), "Invalid tier")
+	print("KEEPNET_UPGRADES_PASS")
 
 func verify_keepnet_model() -> void:
 	var sample: Dictionary = {"id": 0, "n": "Test", "trophy": 1.5}
@@ -908,7 +952,7 @@ func sell_all_fish() -> void:
 func store_catch(fish_entry: Dictionary, weight: float) -> bool:
 	if not can_keep_fish(fish_entry):
 		return false
-	var stored: bool = append_keepnet(keepnet, fish_entry, maxi(1, roundi(weight * 1000.0)), KEEPNET_CAPACITY_G)
+	var stored: bool = append_keepnet(keepnet, fish_entry, maxi(1, roundi(weight * 1000.0)), keepnet_capacity_g())
 	update_keepnet()
 	return stored
 
@@ -945,10 +989,11 @@ func setup_keepnet(row: HBoxContainer) -> void:
 
 func update_keepnet() -> void:
 	var kg: float = float(keepnet_mass(keepnet)) / 1000.0
-	keepnet_button.text = "Садок %.2f/10 кг" % kg
+	var capacity_kg: float = float(keepnet_capacity_g()) / 1000.0
+	keepnet_button.text = "Садок %.2f/%.0f кг" % [kg, capacity_kg]
 	var level: int = lab_level(lab_xp)
 	var progress: String = "%d / %d XP" % [lab_xp, lab_xp_threshold(level + 1)] if level < LAB_MAX_LEVEL else "%d XP · MAX" % lab_xp
-	keepnet_summary.text = "%d риб · %.3f / 10 кг\nLAB: %.2f грн · Рів. %d · %s" % [keepnet.size(), kg, float(lab_money_cents) / 100.0, level, progress]
+	keepnet_summary.text = "%s · %d риб · %.3f / %.0f кг\nLAB: %.2f грн · Рів. %d · %s" % [str(catalog.data.keepnets[keepnet_tier][0]), keepnet.size(), kg, capacity_kg, float(lab_money_cents) / 100.0, level, progress]
 	var value: int = keepnet_sale_value()
 	sell_button.text = "Продати весь улов · %.2f грн" % (float(value) / 100.0)
 	sell_button.disabled = keepnet.is_empty() or value <= 0

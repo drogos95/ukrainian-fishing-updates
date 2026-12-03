@@ -7,10 +7,15 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('node:ass
   await page.waitForFunction(()=>typeof autoSaveReady!=='undefined'&&autoSaveReady);
   const catalog=await page.evaluate(()=>({
    locations:locs.map((loc,id)=>({...loc,id,spot:spotTitle(id),water:parentWater(id),meta:spotMeta[id]||null})),
-   fish,gear,baits,spinRods,spinLures,feederRods,baskets,waterGroups,waterNames
+   fish,gear,baits,spinRods,spinLures,feederRods,baskets,waterGroups,waterNames,
+   keepnets,keepnetLevels:keepnets.map((_,i)=>requiredLevel('keepnet',i))
   }));
   assert.equal(catalog.locations.length,20);
   assert.equal(catalog.fish.length,103);
+  assert.deepEqual(catalog.keepnets.map(x=>x[1]),[30,60,120,250,500]);
+  assert.deepEqual(catalog.keepnets.map(x=>x[2]),[0,1200,4500,15000,45000]);
+  assert.ok(catalog.keepnetLevels.every(x=>Number.isInteger(x)&&x>=0));
+  console.log('KEEPNET_LEVELS',JSON.stringify(catalog.keepnetLevels));
   catalog.fish.forEach((f,id)=>{assert.equal(f.id,id);assert.ok(f.n)});
   for(const [k,count] of Object.entries({rod:6,reel:6,line:6,hook:6,float:7}))assert.equal(catalog.gear[k].length,count);
   fs.writeFileSync('godot-prototype/assets/catalog.json',JSON.stringify(catalog));
