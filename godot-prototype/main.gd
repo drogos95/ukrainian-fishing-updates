@@ -13,6 +13,7 @@ enum CastState { IDLE, AIMING, IN_WATER, BITE, HOOKED }
 const BITE_WINDOW: float = 2.0
 var bite_time_left: float = 0.0
 var hooked_fish: Dictionary = {}
+var hooked_weight: float = 0.0
 # Temporary laboratory fight model; no inventory or save mutations.
 var fight_distance: float = 1.0
 var fight_tension: float = 0.0
@@ -42,6 +43,7 @@ func _ready():
 		assert(outline.size() >= 3, "Missing or unsupported original water outline for location %d" % i)
 	verify_fight_model()
 	verify_fish_pools()
+	verify_catch_parameters()
 	Engine.max_fps = 0
 	fps_label = Label.new()
 	fps_label.position = Vector2(8, 8)
@@ -118,11 +120,13 @@ func set_cast_state(next_state: CastState) -> void:
 	match cast_state:
 		CastState.IDLE:
 			hooked_fish = {}
+			hooked_weight = 0.0
 			cast_button.text = "Закинути вудочку"
 		CastState.AIMING:
 			cast_button.text = "Обери точку на воді / Скасувати"
 		CastState.IN_WATER:
 			hooked_fish = {}
+			hooked_weight = 0.0
 			bite_time_left = randf_range(3.0, 7.0)
 			cast_button.text = "Очікуємо клювання / Витягнути снасть"
 		CastState.BITE:
@@ -131,7 +135,8 @@ func set_cast_state(next_state: CastState) -> void:
 				set_cast_state(CastState.IDLE)
 				cast_button.text = "Немає риби в каталозі цієї водойми"
 				return
-			hooked_fish = pool[randi_range(0, pool.size() - 1)]
+			hooked_fish = choose_catch(pool)
+			hooked_weight = sample_weight(hooked_fish, randf())
 			bite_time_left = BITE_WINDOW
 			cast_button.text = "Клює! Підсікти"
 		CastState.HOOKED:
@@ -169,6 +174,44 @@ func verify_fish_pools() -> void:
 	assert(fish_pool(-1).is_empty() and fish_pool(20).is_empty(), "Invalid location accepted")
 	print("FISH_POOLS_PASS")
 
+# Provisional sampling rules; original catalog values remain unchanged.
+static func rarity_weight(entry: Dictionary) -> float:
+	var rarity: float = clampf(float(entry.get("rarity", 1)), 1.0, 5.0)
+	return 1.0 / (rarity * rarity)
+
+func choose_catch(pool: Array[Dictionary]) -> Dictionary:
+	var total: float = 0.0
+	for entry in pool:
+		total += rarity_weight(entry)
+	var roll: float = randf() * total
+	for entry in pool:
+		roll -= rarity_weight(entry)
+		if roll <= 0.0:
+			return entry
+	return pool.back()
+
+static func sample_weight(entry: Dictionary, roll: float) -> float:
+	var average: float = float(entry.avg)
+	var maximum: float = float(entry.max)
+	var floor_weight: float = average * 0.1
+	var exponent: float = (maximum - floor_weight) / (average - floor_weight) - 1.0
+	return clampf(floor_weight + (maximum - floor_weight) * pow(clampf(roll, 0.0, 1.0), maxf(exponent, 0.01)), floor_weight, maximum)
+
+static func catch_resistance(entry: Dictionary, weight: float) -> float:
+	var relative_weight: float = sqrt(maxf(0.0, weight) / float(entry.avg))
+	return clampf(0.08 * float(entry.pull) * relative_weight, 0.015, 0.20)
+
+func verify_catch_parameters() -> void:
+	assert(rarity_weight({"rarity": 1}) > rarity_weight({"rarity": 5}), "Rarity ordering")
+	for entry in catalog.data.fish:
+		assert(float(entry.avg) > 0.0 and float(entry.max) >= float(entry.avg), "Invalid weight parameters")
+		assert(float(entry.pull) > 0.0, "Invalid resistance")
+		for roll in [0.0, 0.25, 0.5, 0.99, 1.0]:
+			var weight: float = sample_weight(entry, roll)
+			assert(weight > 0.0 and weight <= float(entry.max), "Weight out of bounds")
+		assert(catch_resistance(entry, float(entry.max)) >= catch_resistance(entry, float(entry.avg)), "Resistance ordering")
+	print("CATCH_PARAMETERS_PASS")
+
 func advance_bite(delta: float) -> void:
 	if cast_state != CastState.IN_WATER and cast_state != CastState.BITE:
 		return
@@ -202,7 +245,8 @@ func advance_fight(delta: float) -> void:
 	if cast_state != CastState.HOOKED:
 		return
 	fight_elapsed += delta
-	var pull: float = 0.10 + 0.09 * sin(fight_elapsed * 2.4)
+	var base_pull: float = catch_resistance(hooked_fish, hooked_weight)
+	var pull: float = base_pull * (1.0 + 0.4 * sin(fight_elapsed * 2.4))
 	var result: Vector2 = fight_step(fight_distance, fight_tension, reeling, delta, pull)
 	fight_distance = result.x
 	fight_tension = result.y
@@ -211,8 +255,10 @@ func advance_fight(delta: float) -> void:
 		cast_button.text = "Волосінь обірвалася / Закинути знову"
 	elif fight_distance <= 0.0:
 		var caught_name: String = str(hooked_fish.get("n", "Риба"))
+		var weight_text: String = "%d г" % maxi(1, roundi(hooked_weight * 1000.0)) if hooked_weight < 1.0 else "%.2f кг" % hooked_weight
+		var trophy_text: String = " • Трофей!" if hooked_weight >= float(hooked_fish.trophy) else ""
 		set_cast_state(CastState.IDLE)
-		cast_button.text = "Спіймано: %s (тест) / Закинути знову" % caught_name
+		cast_button.text = "%s — %s%s / Закинути" % [caught_name, weight_text, trophy_text]
 	else:
 		update_fight_display()
 
