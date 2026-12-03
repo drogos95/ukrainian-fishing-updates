@@ -1,0 +1,56 @@
+name: r245 direct GPU foliage validation
+on:
+  push:
+    branches: [lab-r243-performance]
+    paths: ['.github/workflows/r245-plant-gpu.yml','integration/fix-r245-plant-gpu.py','integration/fix-r245-gpu-diagnostics.py']
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build exact r243 and selective r244
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show FETCH_HEAD:game-a963749af97b24c6f10c7a5d091ec10636663ba26d8245916bd3923b964b3c1b.html > /tmp/r242.html
+          echo 'a963749af97b24c6f10c7a5d091ec10636663ba26d8245916bd3923b964b3c1b  /tmp/r242.html' | sha256sum -c -
+          cp /tmp/r242.html /tmp/r243.html
+          python3 integration/fix-r245-plant-raster.py /tmp/r243.html
+          python3 integration/fix-r245-gpu-diagnostics.py /tmp/r243.html
+          cp /tmp/r243.html /tmp/r242.html
+          python3 integration/fix-r245-plant-gpu.py /tmp/r243.html
+          cp /tmp/r243.html /tmp/game.html
+          npm install --prefix /tmp/audit-test playwright
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path('integration/audit-r242-textures.cjs').read_text()
+          a='rows.push(row);'
+          assert s.count(a)==1
+          s=s.replace(a,"row.far=await page.evaluate(()=>WaterFX.r244FarAudit());assert.equal(row.debug.leafFailed,false);assert.equal(row.debug.grassFailed,false);"+a)
+          s=s.replace("assert.equal(rows.length,20);","assert.equal(rows.length,20);console.log('R244_FAR_SUMMARY',JSON.stringify(rows.map(r=>({id:r.id,...r.far}))));")
+          s=s.replace("s.graphics='high';s.frameRate=60;render()", "s.graphics='high';s.frameRate=60;window.__fishingDirectGPU=true;render()")
+          s=s.replace("rows.push(row);","row.gpu=await page.evaluate(()=>({water:WaterFX.r243GPUStatus(),plants:WaterFX.r245PlantStatus()}));assert.equal(row.gpu.water.active,true);assert.equal(row.gpu.plants.leaf.fault,'');assert.equal(row.gpu.plants.grass.fault,'');rows.push(row);")
+          s=s.replace("assert.equal(rows.length,20);","assert.equal(rows.length,20);assert.ok(rows.some(r=>r.gpu.plants.grass.active));console.log('R245_GPU_SUMMARY',JSON.stringify(rows.map(r=>({id:r.id,...r.gpu}))));")
+          Path('/tmp/audit-test/audit.cjs').write_text(s)
+          PY
+          node /tmp/audit-test/audit.cjs
+          sed 's/\[0,5,7,8,11,17,19\]/Array.from({length:20},(_,i)=>i)/' integration/profile-r243.cjs > /tmp/audit-test/profile.cjs
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('/tmp/audit-test/profile.cjs');s=p.read_text()
+          s=s.replace("s.graphics='high';s.frameRate=60;render()", "s.graphics='high';s.frameRate=60;window.__fishingDirectGPU=true;render()")
+          s=s.replace("const row={version,id:i,...fps,hot};","const gpu=await page.evaluate(()=>({water:WaterFX.r243GPUStatus(),plants:WaterFX.r245PlantStatus?.()||null}));assert.equal(gpu.water.active,true);if(gpu.plants){assert.equal(gpu.plants.leaf.fault,'');assert.equal(gpu.plants.grass.fault,'')}const row={version,id:i,...fps,hot,gpu};")
+          p.write_text(s)
+          PY
+          node /tmp/audit-test/profile.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r245-plant-gpu-results
+          path: |
+            /tmp/r242/report.json
+            /tmp/r242/*.png
+            /tmp/r243-profile.json
