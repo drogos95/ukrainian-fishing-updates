@@ -5,7 +5,7 @@ p=Path(sys.argv[1]);s=p.read_text()
 out=Path('/tmp/r224-stage4-audit');out.mkdir(exist_ok=True)
 sources=[
  {'name':'river','url':'https://upload.wikimedia.org/wikipedia/commons/8/84/Swale.ogg','sha1':'4f97748c715d90fda6357073f14a12e68f294d73','credit':'Siddharth Patil (Ksd5), CC0 1.0','page':'https://commons.wikimedia.org/wiki/File:Swale.ogg'},
- {'name':'sea','url':'https://upload.wikimedia.org/wikipedia/commons/d/dc/Ocean_surface_waves_10.ogv','sha1':'32ea4100dc6b5abae85e6a7102e69630fd1faa8a','credit':'Mostafameraji, CC0 1.0','page':'https://commons.wikimedia.org/wiki/File:Ocean_surface_waves_10.ogv'}
+ {'name':'sea','url':'https://upload.wikimedia.org/wikipedia/commons/f/f1/Oceanwavescrushing.ogg','sha1':'3a598af423610eefef04c06bed6bcd6be8a28680','credit':'Luftrum, Oceanwavescrushing.ogg, CC BY 3.0; trimmed, filtered, normalized, mono and crossfaded','page':'https://commons.wikimedia.org/wiki/File:Oceanwavescrushing.ogg','license':'https://creativecommons.org/licenses/by/3.0/'}
 ]
 pack={}
 def encode(values,source):
@@ -18,6 +18,9 @@ for source in sources:
  f=out/(source['name']+'.input')
  subprocess.run(['curl','--fail','--location','--retry','2','--max-time','120','--user-agent','UkrainianFishingAudioBuild/1.0 (github.com/drogos95/ukrainian-fishing-updates)','-o',str(f),source['url']],check=True)
  assert hashlib.sha1(f.read_bytes()).hexdigest()==source['sha1'],source['name']
+ streams=json.loads(subprocess.check_output(['ffprobe','-v','error','-select_streams','a:0','-show_entries','stream=codec_name,sample_rate','-of','json',str(f)]))['streams']
+ assert streams,('No audio track',source['name'])
+ print('AUDIO_STREAM',source['name'],streams)
  pcm=subprocess.check_output(['ffmpeg','-v','error','-ss','1','-i',str(f),'-map','0:a:0','-vn','-t','8','-ac','1','-ar','24000','-af','highpass=f=75','-f','s16le','-'])
  samples=array.array('h');samples.frombytes(pcm)
  n=6000;assert len(samples)>=144000,(source['name'],len(samples))
@@ -73,6 +76,7 @@ part=part[:m.start()]+hook+part[m.start():m.end()]+"""
   }
  """+part[m.end():]
 s=s[:start]+part+s[end:]
+edit('Усі звуки працюють офлайн.</small>', 'Усі звуки працюють офлайн.</small><small>Морські хвилі: Luftrum, Oceanwavescrushing.ogg (CC BY 3.0); обрізано, відфільтровано, нормалізовано, моно, плавний цикл. Джерело: commons.wikimedia.org/wiki/File:Oceanwavescrushing.ogg. Ліцензія: creativecommons.org/licenses/by/3.0/.</small>')
 p.write_text(s)
 (out/'sources.json').write_text(json.dumps(sources,ensure_ascii=False,indent=2))
 print('WATER_AUDIO_SOURCES',json.dumps(sources,ensure_ascii=False))
