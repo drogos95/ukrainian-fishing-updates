@@ -4,6 +4,8 @@ var catalog = GameCatalog.new()
 var location_picker: OptionButton
 var bait_picker: OptionButton
 var selected_bait: String = ""
+var depth_picker: SpinBox
+var selected_depth: float = 1.5
 var photo: Texture2D
 var info: Dictionary
 var fps_label: Label
@@ -47,6 +49,7 @@ func _ready():
 	verify_fish_pools()
 	verify_catch_parameters()
 	verify_bait_pools()
+	verify_depth_model()
 	Engine.max_fps = 0
 	fps_label = Label.new()
 	fps_label.position = Vector2(8, 8)
@@ -120,6 +123,7 @@ func set_cast_state(next_state: CastState) -> void:
 	controls_panel.offset_top = -455 if fight_panel.visible else -340
 	location_picker.disabled = cast_state != CastState.IDLE
 	bait_picker.disabled = cast_state != CastState.IDLE
+	depth_picker.editable = cast_state == CastState.IDLE
 	import_button.disabled = cast_state != CastState.IDLE
 	match cast_state:
 		CastState.IDLE:
@@ -139,7 +143,7 @@ func set_cast_state(next_state: CastState) -> void:
 				set_cast_state(CastState.IDLE)
 				cast_button.text = "На цю наживку тут не клює"
 				return
-			hooked_fish = choose_catch(pool)
+			hooked_fish = choose_catch(pool, selected_depth)
 			hooked_weight = sample_weight(hooked_fish, randf())
 			bite_time_left = BITE_WINDOW
 			cast_button.text = "Клює! Підсікти"
@@ -209,13 +213,43 @@ static func rarity_weight(entry: Dictionary) -> float:
 	var rarity: float = clampf(float(entry.get("rarity", 1)), 1.0, 5.0)
 	return 1.0 / (rarity * rarity)
 
-func choose_catch(pool: Array[Dictionary]) -> Dictionary:
+# Soft preference using original species depth in metres.
+# The response curve and fallback limit are provisional laboratory balance.
+static func depth_weight(entry: Dictionary, depth: float) -> float:
+	var preferred: float = float(entry.depth)
+	var tolerance: float = maxf(0.5, preferred * 0.5)
+	var mismatch: float = (depth - preferred) / tolerance
+	return 0.05 + 0.95 * exp(-0.5 * mismatch * mismatch)
+
+func depth_limit(location_id: int) -> float:
+	var metadata: Variant = catalog.data.locations[location_id].get("meta")
+	if metadata is Dictionary and metadata.has("max"):
+		return maxf(0.2, float(metadata.max))
+	return 5.5
+
+func refresh_depth_limit() -> void:
+	depth_picker.max_value = depth_limit(active_location_id)
+	depth_picker.set_value_no_signal(clampf(selected_depth, depth_picker.min_value, depth_picker.max_value))
+	selected_depth = depth_picker.value
+
+func verify_depth_model() -> void:
+	for entry in catalog.data.fish:
+		var preferred: float = float(entry.depth)
+		assert(preferred > 0.0 and is_finite(preferred), "Invalid species depth")
+		assert(is_equal_approx(depth_weight(entry, preferred), 1.0), "Preferred depth peak")
+		assert(depth_weight(entry, preferred + 1.0) < depth_weight(entry, preferred), "Depth preference")
+		assert(depth_weight(entry, preferred + 100.0) >= 0.05, "Soft depth floor")
+	for i in range(catalog.data.locations.size()):
+		assert(depth_limit(i) >= 0.2, "Invalid location depth limit")
+	print("DEPTH_MODEL_PASS")
+
+func choose_catch(pool: Array[Dictionary], depth: float) -> Dictionary:
 	var total: float = 0.0
 	for entry in pool:
-		total += rarity_weight(entry)
+		total += rarity_weight(entry) * depth_weight(entry, depth)
 	var roll: float = randf() * total
 	for entry in pool:
-		roll -= rarity_weight(entry)
+		roll -= rarity_weight(entry) * depth_weight(entry, depth)
 		if roll <= 0.0:
 			return entry
 	return pool.back()
@@ -378,7 +412,19 @@ func setup_legacy_import():
 		selected_bait = str(catalog.data.baits[index][0])
 		cast_button.text = "Закинути вудочку"
 	)
-	column.add_child(bait_picker)
+	var bait_depth_row := HBoxContainer.new()
+	column.add_child(bait_depth_row)
+	bait_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bait_depth_row.add_child(bait_picker)
+	depth_picker = SpinBox.new()
+	depth_picker.min_value = 0.2
+	depth_picker.step = 0.05
+	depth_picker.custom_minimum_size.x = 100
+	depth_picker.suffix = "м"
+	depth_picker.tooltip_text = "Глибина ловлі"
+	refresh_depth_limit()
+	depth_picker.value_changed.connect(func(value: float): selected_depth = value)
+	bait_depth_row.add_child(depth_picker)
 	cast_button = Button.new()
 	cast_button.text = "Закинути вудочку"
 	cast_button.custom_minimum_size.y = 48
@@ -456,6 +502,8 @@ func show_location_preview(id: int):
 	if texture != null:
 		photo = texture
 		active_location_id = id
+		if depth_picker != null:
+			refresh_depth_limit()
 		water_outline = read_water_outline(catalog.scenes[id])
 		if cast_state == CastState.IDLE and cast_button != null:
 			cast_button.text = "Закинути вудочку"
