@@ -8,7 +8,10 @@ var fps_label: Label
 var elapsed := 0.0
 var frames := 0
 # Preview-only casting state: no changes to legacy save or economy.
-enum CastState { IDLE, AIMING, IN_WATER }
+enum CastState { IDLE, AIMING, IN_WATER, BITE, HOOKED }
+# Temporary laboratory timings; original fishing balance will be migrated separately.
+const BITE_WINDOW: float = 2.0
+var bite_time_left: float = 0.0
 var cast_state := CastState.IDLE
 var cast_uv := Vector2.ZERO
 var active_location_id: int = 5
@@ -36,7 +39,8 @@ func _ready():
 	setup_legacy_import()
 	get_viewport().size_changed.connect(queue_redraw)
 	queue_redraw()
-func _process(delta):
+func _process(delta: float):
+	advance_bite(delta)
 	elapsed += delta
 	frames += 1
 	if elapsed >= 1.0:
@@ -49,8 +53,10 @@ func _draw():
 	var size: Vector2 = get_viewport_rect().size
 	var photo_rect: Rect2 = get_photo_rect(size)
 	draw_texture_rect(photo, photo_rect, false)
-	if cast_state == CastState.IN_WATER:
+	if cast_state == CastState.IN_WATER or cast_state == CastState.BITE or cast_state == CastState.HOOKED:
 		var point: Vector2 = photo_rect.position + cast_uv * photo_rect.size
+		if cast_state == CastState.BITE:
+			point.y += 4.0 + 3.0 * sin(bite_time_left * 16.0)
 		draw_line(Vector2(size.x * 0.5, size.y), point, Color(0.9, 0.9, 0.9, 0.65), 1.0, true)
 		draw_circle(point, 6.0, Color.BLACK, true, -1.0, true)
 		draw_circle(point, 4.5, Color.WHITE, true, -1.0, true)
@@ -89,6 +95,7 @@ func get_photo_rect(viewport_size: Vector2) -> Rect2:
 
 func set_cast_state(next_state: CastState) -> void:
 	cast_state = next_state
+	bite_time_left = 0.0
 	location_picker.disabled = cast_state != CastState.IDLE
 	import_button.disabled = cast_state != CastState.IDLE
 	match cast_state:
@@ -97,12 +104,33 @@ func set_cast_state(next_state: CastState) -> void:
 		CastState.AIMING:
 			cast_button.text = "Обери точку на воді / Скасувати"
 		CastState.IN_WATER:
-			cast_button.text = "Витягнути снасть"
+			bite_time_left = randf_range(3.0, 7.0)
+			cast_button.text = "Очікуємо клювання / Витягнути снасть"
+		CastState.BITE:
+			bite_time_left = BITE_WINDOW
+			cast_button.text = "Клює! Підсікти"
+		CastState.HOOKED:
+			cast_button.text = "Риба підсічена / Завершити тест"
 	queue_redraw()
+
+func advance_bite(delta: float) -> void:
+	if cast_state != CastState.IN_WATER and cast_state != CastState.BITE:
+		return
+	bite_time_left = maxf(0.0, bite_time_left - delta)
+	if bite_time_left <= 0.0:
+		if cast_state == CastState.IN_WATER:
+			set_cast_state(CastState.BITE)
+		else:
+			set_cast_state(CastState.IN_WATER)
+			cast_button.text = "Клювання пропущено / Витягнути снасть"
+	elif cast_state == CastState.BITE:
+		queue_redraw()
 
 func toggle_cast() -> void:
 	if cast_state == CastState.IDLE:
 		set_cast_state(CastState.AIMING)
+	elif cast_state == CastState.BITE:
+		set_cast_state(CastState.HOOKED)
 	else:
 		set_cast_state(CastState.IDLE)
 
