@@ -299,6 +299,18 @@ if gameplay and request['feature']=='lab_r247_promotion':
     lab=Path('/tmp/lab-r247.html').read_bytes()
     assert hashlib.sha256(lab).hexdigest()=='b5d7235bc8f5105328a31f135effe91bad9ea1bf290703676dc0f22a9ff4ec21'
     candidate=lab.decode()
+    # r237 replaced the full beach photo but retained old metadata.
+    # Correct only the actual dimensions, not pixels or cast polygons.
+    pos=candidate.index('const embeddedPhotoPack=')+len('const embeddedPhotoPack=')
+    lab_pack,used=json.JSONDecoder().raw_decode(candidate[pos:])
+    entry=lab_pack['l4']
+    with Image.open(io.BytesIO(base64.b64decode(entry['src'].split(',',1)[1],validate=True))) as im:
+        actual=im.size
+    old=(entry['w'],entry['h'])
+    assert abs(actual[0]/actual[1]-old[0]/old[1])<.012,(old,actual)
+    entry['w'],entry['h']=actual
+    candidate=candidate[:pos]+json.dumps(lab_pack,ensure_ascii=False,separators=(',',':'))+candidate[pos+used:]
+    print('Beach metadata corrected:',old,actual)
     # Preserve production storage identifiers; no lab isolation flag is enabled.
     for key in ('SAVE_KEY','MANUAL_SAVE_KEY','LEGACY_SAVE_KEYS'):
         pattern=r'\b'+key+r'\s*=\s*([^;\n]+)'
