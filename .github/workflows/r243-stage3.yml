@@ -1,0 +1,36 @@
+name: r243 stage 3 validation
+on:
+  push:
+    branches: [lab-r243-performance]
+    paths: ['.github/workflows/r243-stage3.yml','integration/fix-r243-stage3.py']
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and validate all three stages
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show 196ba91b71adadba5cdbdf7f622705d2b6b9062d:game-40dc83aeed6f193158ed40dff23db6aa77ca119109208903f044b8738957ab2a.html > /tmp/r242.html
+          echo '40dc83aeed6f193158ed40dff23db6aa77ca119109208903f044b8738957ab2a  /tmp/r242.html' | sha256sum -c -
+          cp /tmp/r242.html /tmp/r243.html
+          python3 integration/fix-r243-stage1.py /tmp/r243.html
+          python3 integration/fix-r243-stage2.py /tmp/r243.html
+          python3 integration/fix-r243-stage3.py /tmp/r243.html
+          cp /tmp/r243.html /tmp/game.html
+          npm install --prefix /tmp/audit-test playwright
+          cp integration/audit-r242-textures.cjs /tmp/audit-test/audit.cjs
+          node /tmp/audit-test/audit.cjs
+          cp integration/profile-r243.cjs /tmp/audit-test/profile.cjs
+          node /tmp/audit-test/profile.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r243-stage3-results
+          path: |
+            /tmp/r242/report.json
+            /tmp/r243-profile.json
