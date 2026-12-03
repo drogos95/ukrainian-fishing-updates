@@ -1,0 +1,66 @@
+name: Publish audited BETA 0.51.3 r227 only
+on:
+  push:
+    branches: [lab-r227-recordings]
+    paths: ['.github/workflows/publish-r227.yml']
+permissions:
+  contents: write
+jobs:
+  candidate:
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/lab-r227-recordings'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 1efc156022e26e8b7be3b67890f454d7ae61aed6
+      - name: Install audio conversion dependency
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+      - name: Build from exact r226
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show 1d3552edefb54073d49827ee6aba5da2c1fd68ef:game-9da341ee24e5f174f0f7255b3967ad1bfb7a78b06df0b5db07cbcb676e103c39.html > /tmp/game.html
+          python3 integration/fix-r227-recordings.py /tmp/game.html
+          python3 - <<'PY'
+          import re,pathlib
+          s=pathlib.Path('/tmp/game.html').read_text()
+          pathlib.Path('/tmp/game-check.js').write_text('\n'.join(re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>',s,re.S|re.I)))
+          PY
+          node --check /tmp/game-check.js
+          sha256sum /tmp/game.html | tee /tmp/r227.sha256
+      - name: Verify exact audited candidate and exported recordings
+        run: |
+          set -euo pipefail
+          echo '49bddd8ef1975442c306e9bf65344c0970d1c28323502e940206cadbebb8d923  /tmp/game.html' | sha256sum -c -
+          test -s /tmp/r227-recordings/LICENSES.txt
+          for name in duck frog gull bird insect; do test -s "/tmp/r227-recordings/$name.wav"; done
+      - name: Publish only lab-beta
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          test "$(git rev-parse FETCH_HEAD)" = 1d3552edefb54073d49827ee6aba5da2c1fd68ef
+          git checkout -B beta-publish FETCH_HEAD
+          hash=$(sha256sum /tmp/game.html | cut -d' ' -f1)
+          cp /tmp/game.html "game-$hash.html"
+          mkdir -p audio/r227
+          cp /tmp/r227-recordings/*.wav /tmp/r227-recordings/LICENSES.txt /tmp/r227-recordings/sources.json audio/r227/
+          python3 - <<'PY'
+          import hashlib,os,json,pathlib
+          p=pathlib.Path('manifest.json')
+          m=json.loads(p.read_text())
+          assert m['channel']=='beta' and m['revision']==226
+          assert m['sha256']=='9da341ee24e5f174f0f7255b3967ad1bfb7a78b06df0b5db07cbcb676e103c39'
+          h=hashlib.sha256(pathlib.Path('/tmp/game.html').read_bytes()).hexdigest()
+          m.update(version='0.51.3',sha256=h,revision=227,run_id=int(os.environ['GITHUB_RUN_ID']),source_commit='1efc156022e26e8b7be3b67890f454d7ae61aed6',url='https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/lab-beta/game-'+h+'.html')
+          p.write_text(json.dumps(m,indent=2)+'\n')
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add manifest.json "game-$hash.html" audio/r227/
+          git commit -m 'BETA 0.51.3 r227: distinct recorded wildlife calls with source audio credits'
+          git push origin HEAD:refs/heads/lab-beta
