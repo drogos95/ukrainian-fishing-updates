@@ -1,0 +1,37 @@
+name: Restore HD r242 as BETA r246
+on:
+  push:
+    branches: [lab-r243-performance]
+    paths: ['.github/workflows/restore-r242-as-r246.yml']
+permissions:
+  contents: write
+jobs:
+  restore:
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/lab-r243-performance'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify and restore exact historical HD payload
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta 196ba91b71adadba5cdbdf7f622705d2b6b9062d
+          git checkout -B beta-restore origin/lab-beta
+          test "$(git rev-parse HEAD)" = d1c5f22ff8913d6dce96101507cabd763fc055d9
+          git show 196ba91b71adadba5cdbdf7f622705d2b6b9062d:game-40dc83aeed6f193158ed40dff23db6aa77ca119109208903f044b8738957ab2a.html > /tmp/restore.html
+          echo '40dc83aeed6f193158ed40dff23db6aa77ca119109208903f044b8738957ab2a  /tmp/restore.html' | sha256sum -c -
+          cp /tmp/restore.html game-40dc83aeed6f193158ed40dff23db6aa77ca119109208903f044b8738957ab2a.html
+          python3 - <<'PY'
+          import json,os,pathlib
+          p=pathlib.Path('manifest.json')
+          m=json.loads(p.read_text())
+          assert m['channel']=='beta' and m['revision']==245
+          assert m['sha256']=='b662e25b4081001fee53889d6e52befe1cd99c16bb70ff3fc96d0b7dfa6ce40c'
+          h='40dc83aeed6f193158ed40dff23db6aa77ca119109208903f044b8738957ab2a'
+          m.update(version='0.52.12',revision=246,sha256=h,run_id=int(os.environ['GITHUB_RUN_ID']),source_commit='593ce4cecd121ace8def192b63ed63e84ec9cf01',url='https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/lab-beta/game-'+h+'.html')
+          p.write_text(json.dumps(m,indent=2)+'\n')
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add manifest.json game-40dc83aeed6f193158ed40dff23db6aa77ca119109208903f044b8738957ab2a.html
+          git commit -m 'BETA r246: restore exact HD r242 payload'
+          git push origin HEAD:refs/heads/lab-beta
