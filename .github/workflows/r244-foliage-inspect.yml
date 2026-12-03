@@ -1,0 +1,28 @@
+name: r244 foliage depth inspection
+on:
+  push:
+    branches: [lab-r243-performance]
+    paths: ['.github/workflows/r244-foliage-inspect.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show FETCH_HEAD:game-a74c2287360b530faea6ab88911ab487053701505dc3a44548720eed870b3b24.html > /tmp/game.html
+          echo 'a74c2287360b530faea6ab88911ab487053701505dc3a44548720eed870b3b24  /tmp/game.html' | sha256sum -c -
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path('/tmp/game.html').read_text().splitlines()
+          terms=['function renderSeamlessFoliage','function foliageSize','function layoutGrass','function layoutLeaf','function depthPlantBend','function plantRegionWeight','function plantUV','function drawFoliageLayer','budget=high','function plantGeometry']
+          for term in terms:
+              for i,line in enumerate(s):
+                  if term in line and len(line)<20000:
+                      print('FOLIAGE_SOURCE',term,i+1)
+                      for k in range(max(0,i-2),min(len(s),i+45)):
+                          if len(s[k])<12000: print(k+1,s[k])
+          PY
