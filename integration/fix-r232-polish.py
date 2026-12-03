@@ -10,7 +10,7 @@ def edit(a,b):
 # Explicit menu visibility, no sticky homeOrigin flag keeping music playing
 # during fishing. The main menu (intro) and actual menu panel qualify.
 edit("function isHome(){return !sessionEnded&&!document.hidden && (getComputedStyle(intro).display!=='none'||homeOrigin)}",
-"function isHome(){return !sessionEnded&&!document.hidden&&(getComputedStyle(intro).display!=='none'||modal==='menu'||(!!homeOrigin&&!!modal))}")
+"function isHome(){return !sessionEnded&&!document.hidden&&(getComputedStyle(intro).display!=='none'||modal==='menu'||(!!homeOrigin&&!!modal))}\n if(window.__fishingLabIsolated===true)window.__r232MusicState=()=>({allowed:isHome(),target:lastTarget,ready:!!ctx&&!!gain,volume:volume()});")
 # Original rest multiplier .10 versus .70 causes a conspicuous 7x drop.
 # Smooth the motion instead, preserving the established escape acceleration.
 edit("function duckForwardSpeed(d){return d.speed*(1+.09*Math.sin(d.age*2.1))*(d.escaping?1.85:d.rest>0?.10:.70);}",
