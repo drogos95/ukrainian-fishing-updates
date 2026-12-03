@@ -1,0 +1,30 @@
+name: r247 production promotion preflight
+on:
+  push:
+    branches: [lab-godot-prototype]
+    paths: ['.github/workflows/r247-promotion-preflight.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -euo pipefail
+          git fetch origin refs/heads/main refs/heads/lab-beta
+          git show origin/main:game-0.42.7.html > /tmp/stable.html
+          git show origin/lab-beta:game-b5d7235bc8f5105328a31f135effe91bad9ea1bf290703676dc0f22a9ff4ec21.html > /tmp/lab.html
+          echo '79a0aa3de045571104ba9458a6f864f92bcd55629ceb7007e3841deb8c349e2f  /tmp/stable.html' | sha256sum -c -
+          echo 'b5d7235bc8f5105328a31f135effe91bad9ea1bf290703676dc0f22a9ff4ec21  /tmp/lab.html' | sha256sum -c -
+          python3 - <<'PY'
+          import re,hashlib
+          from pathlib import Path
+          for name in ['stable','lab']:
+            s=Path('/tmp/'+name+'.html').read_text()
+            s=re.sub(r'data:[^"\s\x27]+;base64,[A-Za-z0-9+/=]+','MEDIA',s)
+            print('SOURCE',name)
+            for i,l in enumerate(s.splitlines()):
+              if re.search(r'__fishingLab|wildlifeLab\(|0\.42\.[67]|0\.52\.\d+|sessionMaintenance|session_maintenance|localStorage|indexedDB|AndroidBridge|update\.json|labOnly|LAB_ONLY',l,re.I):
+                print(i+1,l[:900])
+          PY
