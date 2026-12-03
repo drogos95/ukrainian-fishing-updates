@@ -1,0 +1,66 @@
+name: Publish audited BETA 0.51.4 r228 only
+on:
+  push:
+    branches: [lab-r228-water]
+    paths: ['.github/workflows/publish-r228.yml']
+permissions:
+  contents: write
+jobs:
+  candidate:
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/lab-r228-water'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dabcddc119c5277b3ef807789dce743cc2490de1
+      - name: Install audio conversion dependency
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+      - name: Build from exact r227
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show 545322bc951d6b50e2642d7e7c557bafeddbd8c4:game-49bddd8ef1975442c306e9bf65344c0970d1c28323502e940206cadbebb8d923.html > /tmp/game.html
+          python3 integration/fix-r228-water.py /tmp/game.html
+          python3 - <<'PY'
+          import re,pathlib
+          s=pathlib.Path('/tmp/game.html').read_text()
+          pathlib.Path('/tmp/game-check.js').write_text('\n'.join(re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>',s,re.S|re.I)))
+          PY
+          node --check /tmp/game-check.js
+          sha256sum /tmp/game.html | tee /tmp/r228.sha256
+      - name: Verify exact audited candidate and exported recordings
+        run: |
+          set -euo pipefail
+          echo '68728fbd62607c3c9e90e546bd31822c8ae8bcab043153c31150c49d8b9feded  /tmp/game.html' | sha256sum -c -
+          test -s /tmp/r228-recordings/LICENSES.txt
+          for name in river lake sea rain wind reeds; do test -s "/tmp/r228-recordings/$name.wav"; done
+      - name: Publish only lab-beta
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          test "$(git rev-parse FETCH_HEAD)" = 545322bc951d6b50e2642d7e7c557bafeddbd8c4
+          git checkout -B beta-publish FETCH_HEAD
+          hash=$(sha256sum /tmp/game.html | cut -d' ' -f1)
+          cp /tmp/game.html "game-$hash.html"
+          mkdir -p audio/r228
+          cp /tmp/r228-recordings/*.wav /tmp/r228-recordings/LICENSES.txt /tmp/r228-recordings/sources.json audio/r228/
+          python3 - <<'PY'
+          import hashlib,os,json,pathlib
+          p=pathlib.Path('manifest.json')
+          m=json.loads(p.read_text())
+          assert m['channel']=='beta' and m['revision']==227
+          assert m['sha256']=='49bddd8ef1975442c306e9bf65344c0970d1c28323502e940206cadbebb8d923'
+          h=hashlib.sha256(pathlib.Path('/tmp/game.html').read_bytes()).hexdigest()
+          m.update(version='0.51.4',sha256=h,revision=228,run_id=int(os.environ['GITHUB_RUN_ID']),source_commit='dabcddc119c5277b3ef807789dce743cc2490de1',url='https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/lab-beta/game-'+h+'.html')
+          p.write_text(json.dumps(m,indent=2)+'\n')
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add manifest.json "game-$hash.html" audio/r228/
+          git commit -m 'BETA 0.51.4 r228: six distinct recorded water and weather loops'
+          git push origin HEAD:refs/heads/lab-beta
