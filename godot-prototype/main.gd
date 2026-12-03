@@ -6,6 +6,11 @@ var bait_picker: OptionButton
 var selected_bait: String = ""
 var depth_picker: SpinBox
 var selected_depth: float = 1.5
+const TACKLE_KEYS: Array[String] = ["rod", "reel", "line", "hook"]
+var tackle_selection: Dictionary = {"rod": 0, "reel": 0, "line": 0, "hook": 0}
+var tackle_button: Button
+var tackle_dialog: AcceptDialog
+var tackle_summary: Label
 var photo: Texture2D
 var info: Dictionary
 var fps_label: Label
@@ -50,6 +55,7 @@ func _ready():
 	verify_catch_parameters()
 	verify_bait_pools()
 	verify_depth_model()
+	verify_tackle_model()
 	Engine.max_fps = 0
 	fps_label = Label.new()
 	fps_label.position = Vector2(8, 8)
@@ -120,11 +126,12 @@ func set_cast_state(next_state: CastState) -> void:
 	bite_time_left = 0.0
 	reeling = false
 	fight_panel.visible = cast_state == CastState.HOOKED
-	controls_panel.offset_top = -455 if fight_panel.visible else -340
+	controls_panel.offset_top = -505 if fight_panel.visible else -390
 	location_picker.disabled = cast_state != CastState.IDLE
 	bait_picker.disabled = cast_state != CastState.IDLE
 	depth_picker.editable = cast_state == CastState.IDLE
 	import_button.disabled = cast_state != CastState.IDLE
+	tackle_button.disabled = cast_state != CastState.IDLE
 	match cast_state:
 		CastState.IDLE:
 			hooked_fish = {}
@@ -305,11 +312,44 @@ func verify_fight_model() -> void:
 	assert(is_zero_approx(fight_step(0.05, 0.1, true, 1.0, 0.0).x), "Landing threshold")
 	print("FIGHT_MODEL_PASS")
 
+# Use the catalog's third numeric parameter as relative tackle strength.
+# Scaling is temporary; no purchase, wear, or inventory changes.
+func tackle_strength(selection: Dictionary) -> float:
+	var strength: float = INF
+	for key in TACKLE_KEYS:
+		var index: int = int(selection.get(key, 0))
+		var choices: Array = catalog.data.gear[key]
+		if index < 0 or index >= choices.size():
+			return 0.0
+		strength = minf(strength, float(choices[index][2]))
+	return strength
+
+static func tackle_load(weight: float, strength: float) -> float:
+	return clampf(weight / maxf(strength, 0.01), 0.05, 4.0)
+
+func verify_tackle_model() -> void:
+	for key in TACKLE_KEYS:
+		assert(catalog.data.gear[key].size() == 6, "Original tackle count")
+		var previous: float = 0.0
+		for entry in catalog.data.gear[key]:
+			assert(float(entry[2]) > previous, "Tackle strength ordering")
+			previous = float(entry[2])
+	var starter: Dictionary = {"rod": 0, "reel": 0, "line": 0, "hook": 0}
+	var best: Dictionary = {"rod": 5, "reel": 5, "line": 5, "hook": 5}
+	var mixed: Dictionary = best.duplicate()
+	mixed["line"] = 0
+	assert(is_equal_approx(tackle_strength(starter), 2.0), "Starter strength")
+	assert(is_equal_approx(tackle_strength(best), 55.0), "Maximum strength")
+	assert(is_equal_approx(tackle_strength(mixed), 2.0), "Weakest link")
+	assert(tackle_load(5.0, 2.0) > tackle_load(5.0, 55.0), "Stronger tackle reduces load")
+	print("TACKLE_MODEL_PASS")
+
 func advance_fight(delta: float) -> void:
 	if cast_state != CastState.HOOKED:
 		return
 	fight_elapsed += delta
-	var base_pull: float = catch_resistance(hooked_fish, hooked_weight)
+	var load_factor: float = tackle_load(hooked_weight, tackle_strength(tackle_selection))
+	var base_pull: float = catch_resistance(hooked_fish, hooked_weight) * (0.6 + 0.8 * load_factor)
 	var pull: float = base_pull * (1.0 + 0.4 * sin(fight_elapsed * 2.4))
 	var result: Vector2 = fight_step(fight_distance, fight_tension, reeling, delta, pull)
 	fight_distance = result.x
@@ -390,7 +430,7 @@ func setup_legacy_import():
 	panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	panel.offset_left = 12
 	panel.offset_right = -12
-	panel.offset_top = -340
+	panel.offset_top = -390
 	panel.offset_bottom = -12
 	var column := VBoxContainer.new()
 	panel.add_child(column)
@@ -425,6 +465,7 @@ func setup_legacy_import():
 	refresh_depth_limit()
 	depth_picker.value_changed.connect(func(value: float): selected_depth = value)
 	bait_depth_row.add_child(depth_picker)
+	setup_tackle_picker(column)
 	cast_button = Button.new()
 	cast_button.text = "Закинути вудочку"
 	cast_button.custom_minimum_size.y = 48
@@ -472,6 +513,44 @@ func setup_legacy_import():
 	import_confirm.ok_button_text = "Перенести прогрес"
 	add_child(import_confirm)
 	import_confirm.confirmed.connect(archive_legacy_import)
+
+func setup_tackle_picker(column: VBoxContainer) -> void:
+	tackle_button = Button.new()
+	tackle_button.text = "Спорядження (тест)"
+	tackle_button.custom_minimum_size.y = 44
+	column.add_child(tackle_button)
+	tackle_dialog = AcceptDialog.new()
+	tackle_dialog.title = "Тестове спорядження"
+	tackle_dialog.ok_button_text = "Готово"
+	add_child(tackle_dialog)
+	var choices_column := VBoxContainer.new()
+	tackle_dialog.add_child(choices_column)
+	var labels: Dictionary = {"rod": "Вудочка", "reel": "Котушка", "line": "Волосінь", "hook": "Гачок"}
+	for key in TACKLE_KEYS:
+		var caption := Label.new()
+		caption.text = str(labels[key])
+		choices_column.add_child(caption)
+		var picker := OptionButton.new()
+		picker.custom_minimum_size.y = 44
+		for entry in catalog.data.gear[key]:
+			picker.add_item(str(entry[0]))
+		picker.select(int(tackle_selection[key]))
+		picker.item_selected.connect(select_tackle.bind(key))
+		choices_column.add_child(picker)
+	tackle_summary = Label.new()
+	choices_column.add_child(tackle_summary)
+	update_tackle_summary()
+	tackle_button.pressed.connect(func(): tackle_dialog.popup_centered())
+
+func select_tackle(index: int, key: String) -> void:
+	if cast_state != CastState.IDLE:
+		return
+	tackle_selection[key] = index
+	update_tackle_summary()
+
+func update_tackle_summary() -> void:
+	tackle_summary.text = "Міцність комплекту (тест): %.0f" % tackle_strength(tackle_selection)
+	tackle_button.text = "Спорядження · міцність %.0f" % tackle_strength(tackle_selection)
 
 func preview_legacy_import(path: String):
 	selected_save_path = ""
