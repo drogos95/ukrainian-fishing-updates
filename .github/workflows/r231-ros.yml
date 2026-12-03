@@ -1,0 +1,65 @@
+name: r231 Ros natural river candidate - audit
+on:
+  push:
+    branches: [lab-r231-ros]
+    paths: ['.github/workflows/r231-ros.yml','integration/fix-r231-ros.py','integration/test-r231-ros.cjs']
+permissions:
+  contents: read
+jobs:
+  candidate:
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/lab-r231-ros'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build from exact r229
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show 8f8f680f2af465c35b792ce66091e1947a480139:game-ddfe7ee21cbd5cd1344fd6c93144ba00f304f46309e71f555111784ab8755e48.html > /tmp/game.html
+          python3 integration/fix-r231-ros.py /tmp/game.html
+          python3 - <<'PY'
+          import re,pathlib
+          s=pathlib.Path('/tmp/game.html').read_text()
+          pathlib.Path('/tmp/game-check.js').write_text('\n'.join(re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>',s,re.S|re.I)))
+          PY
+          node --check /tmp/game-check.js
+          sha256sum /tmp/game.html | tee /tmp/r231.sha256
+      - name: Verify visible animal audio and retained water and tackle
+        run: |
+          set -euo pipefail
+          npm install --prefix /tmp/audit-test playwright
+          mkdir -p /tmp/r229-water-audit /tmp/r224-stage4-audit /tmp/r224-stage5-audit /tmp/r224-stage6-audit
+          cp integration/test-r231-ros.cjs /tmp/audit-test/water.cjs
+          node /tmp/audit-test/water.cjs
+          cp integration/test-r226-wildlife.cjs /tmp/audit-test/wild.cjs
+          node /tmp/audit-test/wild.cjs
+          python3 - <<'PY'
+          import json,pathlib
+          data=json.loads(pathlib.Path('/tmp/r226-audit/report.json').read_text())
+          for row in data['rows']:
+              kind=row['kind']
+              if kind in ('duck','frog','gull','bird','songbird'):
+                  assert kind+':false' in row['audio']['engine']['recorded'],kind
+          print('R227_ALL_FIVE_FIELD_RECORDINGS_PLAYED')
+          PY
+          for name in stage5 stage6; do
+            cp "integration/test-r224-$name.cjs" /tmp/audit-test/test.cjs
+            node /tmp/audit-test/test.cjs
+            echo "PASS retained $name"
+          done
+          sha256sum -c /tmp/r231.sha256
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r231-ros-audit
+          path: |
+            /tmp/r226-audit
+            /tmp/r229-profiles.json
+            /tmp/r231-ros
+            /tmp/r229-water-audit
+            /tmp/r231.sha256
+            /tmp/r224-stage4-audit
+            /tmp/r224-stage5-audit
+            /tmp/r224-stage6-audit
+          if-no-files-found: ignore
