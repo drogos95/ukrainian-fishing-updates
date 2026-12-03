@@ -1,0 +1,74 @@
+name: Publish audited BETA 0.52.3 r237 only
+on:
+  push:
+    branches: [lab-r237-photos]
+    paths: ['.github/workflows/publish-r237.yml']
+permissions:
+  contents: write
+jobs:
+  candidate:
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/lab-r237-photos'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7d4a356d00e843aea6afd0495bb77f6ff7dc20d9
+      - name: Restore original r233 renderer and extract exact source URIs
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show 168a711f712f30beb885e50e26db06468f67afc1:game-58dd1514d713efdc0ce331bc1cd40715640dae396494927f99da0a550d407922.html > /tmp/r233-original.html
+          echo '58dd1514d713efdc0ce331bc1cd40715640dae396494927f99da0a550d407922  /tmp/r233-original.html' | sha256sum -c -
+          cp /tmp/r233-original.html /tmp/game.html
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('/tmp/game.html');s=p.read_text()
+          a='return {init,onSceneChanged,draw,wildlifeCastBlocked,wildlifeDebug,'
+          assert s.count(a)==1
+          p.write_text(s.replace(a,a+'r237PhotoGeometry:()=>wildlifeLab()?{spec:waterVisualMasks[s.loc]||null,poly:activePoly}:null,',1))
+          PY
+          npm install --prefix /tmp/audit-test playwright
+          cp integration/export-r237-photos.cjs /tmp/audit-test/export.cjs
+          R237_EXPORT_URIS=1 node /tmp/audit-test/export.cjs /tmp/r237-source
+          cmp /tmp/r237-source/geometry.json assets/r237/original/geometry.json
+          cp /tmp/r233-original.html /tmp/game.html
+      - name: Rebuild seven actual background image assets offline
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet pillow numpy opencv-python-headless
+          python3 integration/fix-r237-photo-assets.py /tmp/game.html
+          python3 - <<'PY'
+          import re,pathlib
+          s=pathlib.Path('/tmp/game.html').read_text()
+          pathlib.Path('/tmp/game-check.js').write_text('\n'.join(re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>',s,re.S|re.I)))
+          PY
+          node --check /tmp/game-check.js
+          sha256sum /tmp/game.html | tee /tmp/r237.sha256
+      - name: Verify exact audited candidate
+        run: |
+          set -euo pipefail
+          echo 'b5d7235bc8f5105328a31f135effe91bad9ea1bf290703676dc0f22a9ff4ec21  /tmp/game.html' | sha256sum -c -
+      - name: Publish only lab-beta
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          test "$(git rev-parse FETCH_HEAD)" = 7ca8cd760e443d9b034fb64c2cccae5a57c25ef2
+          git checkout -B beta-publish FETCH_HEAD
+          hash=$(sha256sum /tmp/game.html | cut -d' ' -f1)
+          cp /tmp/game.html "game-$hash.html"
+          python3 - <<'PY'
+          import hashlib,os,json,pathlib
+          p=pathlib.Path('manifest.json')
+          m=json.loads(p.read_text())
+          assert m['channel']=='beta' and m['revision']==236
+          assert m['sha256']=='82927326e18b9f1dc1dbc1783bf0d99bf08d1465ca4da51ba9257e471e71f6a9'
+          h=hashlib.sha256(pathlib.Path('/tmp/game.html').read_bytes()).hexdigest()
+          m.update(version='0.52.3',sha256=h,revision=237,run_id=int(os.environ['GITHUB_RUN_ID']),source_commit='7d4a356d00e843aea6afd0495bb77f6ff7dc20d9',url='https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/lab-beta/game-'+h+'.html')
+          p.write_text(json.dumps(m,indent=2)+'\n')
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add manifest.json "game-$hash.html"
+          git commit -m 'BETA 0.52.3 r237: seven calm location background photos'
+          git push origin HEAD:refs/heads/lab-beta
