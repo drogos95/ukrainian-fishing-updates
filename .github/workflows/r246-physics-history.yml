@@ -1,0 +1,44 @@
+name: r246 fishing physics regression history
+on:
+  push:
+    branches: [lab-r243-performance]
+    paths: ['.github/workflows/r246-physics-history.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compare exact historical payloads
+        run: |
+          git fetch --unshallow origin refs/heads/lab-beta || git fetch origin refs/heads/lab-beta
+          python3 - <<'PY'
+          import subprocess as sp,json,re,hashlib,difflib
+          def git(*args):return sp.check_output(['git',*args])
+          hist=git('log','--format=%H','FETCH_HEAD','--','manifest.json').decode().splitlines()
+          prev=None
+          for commit in reversed(hist):
+           m=json.loads(git('show',commit+':manifest.json'))
+           rev=m.get('revision',0)
+           if not isinstance(rev,int) or not 198<=rev<=245:continue
+           path='game-'+m['sha256']+'.html'
+           raw=git('show',commit+':'+path)
+           assert hashlib.sha256(raw).hexdigest()==m['sha256']
+           s=raw.decode()
+           # Remove embedded media to keep output readable; preserve all code.
+           s=re.sub(r'data:[^"\s\x27]+;base64,[A-Za-z0-9+/=]+','MEDIA',s)
+           lines=s.splitlines()
+           if prev:
+            diff=list(difflib.unified_diff(prev[1],lines,n=1))
+            terms=re.compile(r'cast|rod|reel|line|tension|hook|float|sink|depth|retrieve|frameRate|deltaTime|requestAnimationFrame|pixelRatio',re.I)
+            hits=[]
+            for i,l in enumerate(diff):
+             if l.startswith(('+','-')) and not l.startswith(('+++','---')) and terms.search(l):
+              hits.append(l[:1800])
+            print('PHYSICS_DIFF',prev[0],rev,'all_diff_lines',len(diff),'matching',len(hits),flush=True)
+            for l in hits[:90]:print(l,flush=True)
+           prev=(rev,lines)
+          print('PHYSICS_HISTORY_COMPLETE',flush=True)
+          PY
