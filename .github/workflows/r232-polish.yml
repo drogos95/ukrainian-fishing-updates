@@ -1,0 +1,80 @@
+name: r232 menu music, wildlife motion and natural waters - audit
+on:
+  push:
+    branches: [lab-r232-polish]
+    paths: ['.github/workflows/r232-polish.yml']
+permissions:
+  contents: read
+jobs:
+  candidate:
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/lab-r232-polish'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install decoder
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+      - name: Build from exact published r231
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show eb2539eb3ccf72dee72f1daa5a5a700a4677ea9f:game-c6605e0572925bca0cf42efea2ebf35b421f84ed1727440af246d08437fabec2.html > /tmp/game.html
+          python3 integration/fix-r232-polish.py /tmp/game.html
+          python3 - <<'PY'
+          import re,pathlib
+          s=pathlib.Path('/tmp/game.html').read_text()
+          pathlib.Path('/tmp/game-check.js').write_text('\n'.join(re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>',s,re.S|re.I)))
+          PY
+          node --check /tmp/game-check.js
+          sha256sum /tmp/game.html | tee /tmp/r232.sha256
+      - name: Verify all species, water profiles, music and tackle
+        run: |
+          set -euo pipefail
+          npm install --prefix /tmp/audit-test playwright
+          mkdir -p /tmp/r229-water-audit /tmp/r224-stage4-audit /tmp/r224-stage5-audit /tmp/r224-stage6-audit
+          git fetch origin refs/heads/lab-r231-ros
+          git show 72a7c473d6c1ebda3eddadf84245cdff44137040:integration/test-r231-ros.cjs > /tmp/audit-test/water.cjs
+          node /tmp/audit-test/water.cjs
+          cp integration/test-r230-pairs.cjs /tmp/audit-test/pairs.cjs
+          node /tmp/audit-test/pairs.cjs
+          cp integration/test-r232-motion.cjs /tmp/audit-test/wild.cjs
+          node /tmp/audit-test/wild.cjs
+          python3 - <<'PY'
+          import json,pathlib
+          p=json.loads(pathlib.Path('/tmp/r229-profiles.json').read_text())
+          assert len(p)==20
+          assert all(p[i]['bed']=='dnipro' for i in [2,11,12,13])
+          assert all(p[i]['bed']=='lake' for i in [1,8,9,10])
+          assert all(p[i]['bed']=='river' for i in [3,14,15,16])
+          data=json.loads(pathlib.Path('/tmp/r226-audit/report.json').read_text())
+          for row in data['rows']:
+              kind=row['kind']
+              if kind in ('duck','frog','gull','bird','songbird'):
+                  assert kind+':false' in row['audio']['engine']['recorded'],kind
+          print('R232_ALL_MOTION_AND_AUDIO_OK')
+          PY
+          for name in stage5 stage6; do
+            cp "integration/test-r224-$name.cjs" /tmp/audit-test/test.cjs
+            node /tmp/audit-test/test.cjs
+            echo "PASS retained $name"
+          done
+          sha256sum -c /tmp/r232.sha256
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r232-polish-audit
+          path: |
+            /tmp/r226-audit
+            /tmp/r229-profiles.json
+            /tmp/r230-audit
+            /tmp/r232-water
+            /tmp/r229-water-audit
+            /tmp/r232.sha256
+            /tmp/r224-stage4-audit
+            /tmp/r224-stage5-audit
+            /tmp/r224-stage6-audit
+          if-no-files-found: ignore
