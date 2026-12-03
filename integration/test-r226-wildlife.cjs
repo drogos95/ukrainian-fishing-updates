@@ -1,0 +1,62 @@
+const {chromium}=require('playwright'),assert=require('node:assert/strict'),{execFileSync}=require('node:child_process'),fs=require('node:fs');
+(async()=>{
+ const browser=await chromium.launch({executablePath:execFileSync('which',['google-chrome']).toString().trim(),headless:true,args:['--no-sandbox','--disable-dev-shm-usage','--autoplay-policy=no-user-gesture-required']});
+ const errors=[],rows=[];
+ try{
+ const page=await browser.newPage({viewport:{width:393,height:852},isMobile:true,hasTouch:true,deviceScaleFactor:1});
+ page.on('pageerror',e=>errors.push(e.message));
+ await page.addInitScript(()=>{window.__fishingLabIsolated=true});
+ await page.goto('file:///tmp/game.html',{waitUntil:'load',timeout:90000});
+ await page.waitForFunction(()=>typeof autoSaveReady!=='undefined'&&autoSaveReady,undefined,{timeout:30000});
+ await page.evaluate(async()=>{s.started=true;$('intro').style.display='none';if(modal)closePanel();s.xp=xpThreshold(100);s.money=10000000;s.graphics='auto';s.frameRate=60;render();await LakeAudio.unlock();setAudioVolume('ambientVolume',.65);LakeAudio.update()});
+ await page.waitForFunction(()=>R224WildlifeAudio.debug().engine?.state==='running');
+ await page.evaluate(()=>{
+  globalThis.wildEvents=[];globalThis.wildCounts={};
+  const observe=R224WildlifeAudio.observe;
+  R224WildlifeAudio.observe=function(entity,pose,env){
+   const kind=pose?.kind;const row=wildCounts[kind]||={calls:0,visible:0,played:0};row.calls++;
+   if(pose.u>=.02&&pose.u<=.98&&pose.v>=.02&&pose.v<=.98)row.visible++;
+   const ok=observe(entity,pose,env);
+   if(ok){row.played++;wildEvents.push({kind,loc:env.loc,u:pose.u,v:pose.v,distance:pose.distance,audio:R224WildlifeAudio.debug().last});}
+   return ok;
+  };
+ });
+ const kinds=['duck','frog','songbird','bird','dragonfly','butterfly','gull'];
+ for(const kind of kinds){
+  const loc=kind==='gull'?4:0;
+  const setup=await page.evaluate(async({kind,loc,kinds})=>{
+   if(modal)closePanel();if(phase!=='idle')idle('');travel(loc);s.minutes=720;refreshScene();WaterFX.invalidate();await WaterFX.whenReady();
+   for(const k of kinds)WaterFX.r226Mode(k,'off');
+   wildCounts={};wildEvents=[];const spawned=WaterFX.r226Spawn(kind);return {spawned,loc:s.loc};
+  },{kind,loc,kinds});
+  assert.ok(setup.spawned,kind+' not allowed in test habitat');
+  let timeout=false;
+  try{await page.waitForFunction(k=>k==='butterfly'?(wildCounts[k]?.visible||0)>10:wildEvents.some(e=>e.kind===k),kind,{timeout:35000});}catch(e){timeout=true;}
+  const row=await page.evaluate(kind=>({kind,counts:wildCounts,events:wildEvents,audio:R224WildlifeAudio.debug(),render:WaterFX.naturePerformance()}),kind);
+  console.log('R226_VISIBLE_EVENT',JSON.stringify({timeout,...row}));rows.push({timeout,...row});
+  assert.ok(!timeout,kind+' never reached audible/visible frame: '+JSON.stringify(row.counts));
+  if(kind==='butterfly')assert.equal(row.events.length,0);
+  else{
+   assert.ok(row.events.some(e=>e.kind===kind&&e.audio.kind===kind&&e.audio.level>0));
+   assert.ok(row.events.every(e=>e.u>=.02&&e.u<=.98&&e.v>=.02&&e.v<=.98));
+   if(kind==='duck'||kind==='gull')assert.ok(row.events.every(e=>e.audio.name===kind));
+  }
+ }
+ // Actual renderer plus deterministic repeated-frame guard for the same entity.
+ const guard=await page.evaluate(()=>{
+  for(const k of ['duck','frog','songbird','bird','dragonfly','butterfly','gull'])WaterFX.r226Mode(k,'off');
+  const e={},before=R224WildlifeAudio.debug().played;
+  for(let i=0;i<60;i++)WaterFX.r224AudioProbe(e,'frog',.5,.9);
+  const after=R224WildlifeAudio.debug().played;
+  setAudioVolume('ambientVolume',0);const muted=R224WildlifeAudio.debug().played;
+  for(let i=0;i<60;i++)WaterFX.r224AudioProbe({},'frog',.5,.9);
+  const still=R224WildlifeAudio.debug().played;
+  setAudioVolume('ambientVolume',.65);
+  return {before,after,muted,still};
+ });
+ assert.ok(guard.after-guard.before<=1);assert.equal(guard.muted,guard.still);
+ assert.deepEqual(errors,[]);
+ fs.mkdirSync('/tmp/r226-audit',{recursive:true});fs.writeFileSync('/tmp/r226-audit/report.json',JSON.stringify({rows,guard,errors},null,2));
+ console.log('R226_REAL_RENDER_PASS',JSON.stringify(guard));
+ }finally{await browser.close()}
+})().catch(e=>{console.error(e);process.exit(1)});
