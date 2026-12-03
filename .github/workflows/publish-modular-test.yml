@@ -1,0 +1,118 @@
+name: Publish approved signed modular OTA test
+on:
+  push:
+    branches: [lab-modular-ota]
+    paths: ['.github/workflows/publish-modular-test.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: modular-test-only
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/lab-modular-ota'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '69675a5b8847adb46149533c52ad73479a647a59'
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /tools/
+            /game-0.42.8.html
+      - name: Verify exact successful test run and archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh api repos/drogos95/ukrainian-fishing-updates/actions/runs/47203306103 > /tmp/test-run.json
+          gh api repos/drogos95/ukrainian-fishing-updates/actions/artifacts/15774096112 > /tmp/test-artifact.json
+          python - <<'PY'
+          import json
+          r=json.load(open('/tmp/test-run.json'))
+          a=json.load(open('/tmp/test-artifact.json'))
+          assert r['conclusion']=='success' and r['head_branch']=='lab-modular-ota' and r['head_sha']=='69675a5b8847adb46149533c52ad73479a647a59'
+          assert a['workflow_run']['id']==47203306103 and a['name']=='modular-ota-UNSIGNED-TEST-ONLY' and not a['expired']
+          PY
+          gh api repos/drogos95/ukrainian-fishing-updates/actions/artifacts/15774096112/zip > /tmp/test.zip
+          echo 'c82b6fb31a9695b3abef7c2f0f24f2acdc2d0ce791dc755a4927204336b6aeb9  /tmp/test.zip' | sha256sum -c -
+          mkdir /tmp/tested
+          unzip -q /tmp/test.zip -d /tmp/tested
+          echo 'f6cd145b364e15809336731fb99f0932ffae77cf206713680c6b996ba73d7536  game-0.42.8.html' | sha256sum -c -
+          python tools/build_modular_ota.py game-0.42.8.html /tmp/rebuilt --base https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/lab-modular-ota/packs/
+          diff -qr /tmp/tested /tmp/rebuilt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-modular-test
+          path: /tmp/rebuilt/
+          if-no-files-found: error
+          retention-days: 1
+  publish-test:
+    needs: prepare
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/lab-modular-ota'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /tools/
+            /.github/workflows/
+            /update.json
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-modular-test
+          path: /tmp/verified-modular
+      - name: Verify parts and sign isolated manifest
+        env:
+          FISH_SIGNING_KEY: ${{ secrets.FISH_SIGNING_KEY }}
+        run: |
+          python - <<'PY'
+          import base64,hashlib,json,os,sys
+          from pathlib import Path
+          sys.path.insert(0,'tools')
+          from release_universal import sign_payload, verify_signature, public_key
+          p=Path('/tmp/verified-modular')
+          m=json.loads((p/'manifest-test-only.json').read_text())
+          def sha(b):return hashlib.sha256(b).hexdigest()
+          assert m['sha']=='f6cd145b364e15809336731fb99f0932ffae77cf206713680c6b996ba73d7536'
+          buf=bytearray()
+          for part in m['parts']:
+              name=part['sha']+'.bin'
+              b=(p/'packs'/name).read_bytes()
+              assert len(b)==part['size'] and sha(b)==part['sha']
+              assert part['url']=='https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/lab-modular-ota/packs/'+name
+              buf.extend(b)
+          assert sha(buf)==m['sha'] and len(buf)==m['size']
+          html=(p/'game.html').read_bytes()
+          assert len(html)<50*1024*1024
+          payload=json.dumps(dict(version='0.42.8',url='https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/lab-modular-ota/game-modular-0.42.8.html',sha256=sha(html),notes='ТЕСТ: модульне оновлення 0.42.8 без заміни APK. Перший запуск завантажує 8 перевірених частин. Зробіть резервну копію прогресу перед встановленням.',minShell=1),ensure_ascii=False,separators=(',',':')).encode()
+          key=os.environ.pop('FISH_SIGNING_KEY','').strip()
+          assert key,'Signing key unavailable'
+          sig=sign_payload(payload,key)
+          verify_signature(public_key(),payload,sig)
+          (p/'update.json').write_text(json.dumps(dict(payload=base64.b64encode(payload).decode(),signature=base64.b64encode(sig).decode()),indent=2)+'\n')
+          print('Signed test manifest verified; bootstrap bytes',len(html),'SHA256',sha(html))
+          PY
+      - name: Publish only isolated test branch
+        run: |
+          set -eu
+          test "$GITHUB_REF" = refs/heads/lab-modular-ota
+          git fetch origin lab-modular-ota
+          test "$(git rev-parse HEAD)" = "$(git rev-parse origin/lab-modular-ota)"
+          git sparse-checkout add /packs/ /game-modular-0.42.8.html
+          mkdir -p packs
+          cp /tmp/verified-modular/packs/*.bin packs/
+          cp /tmp/verified-modular/game.html game-modular-0.42.8.html
+          cp /tmp/verified-modular/update.json update.json
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- packs/ game-modular-0.42.8.html update.json
+          git commit -m 'Publish signed modular OTA test only'
+          git push origin HEAD:refs/heads/lab-modular-ota
