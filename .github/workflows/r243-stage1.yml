@@ -1,0 +1,27 @@
+name: r243 stage 1 validation
+on:
+  push:
+    branches: [lab-r243-performance]
+    paths: ['.github/workflows/r243-stage1.yml','integration/fix-r243-stage1.py']
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build from exact published r242
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show 196ba91b71adadba5cdbdf7f622705d2b6b9062d:game-40dc83aeed6f193158ed40dff23db6aa77ca119109208903f044b8738957ab2a.html > /tmp/game.html
+          python3 integration/fix-r243-stage1.py /tmp/game.html
+          npm install --prefix /tmp/audit-test playwright
+          cp integration/audit-r242-textures.cjs /tmp/audit-test/audit.cjs
+          node /tmp/audit-test/audit.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r243-stage1-report
+          path: /tmp/r242/report.json
