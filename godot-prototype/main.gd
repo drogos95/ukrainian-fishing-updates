@@ -36,11 +36,14 @@ func _draw():
 	draw_texture_rect(photo, Rect2((size-dims)*0.5,dims),false)
 
 
-# Prototype migration UI. The archived state is not yet applied to gameplay.
+# Prototype migration UI. Runtime progress is loaded independently of the scene preview.
 const LegacySave = preload("res://legacy_save.gd")
+const MigrationState = preload("res://migration_state.gd")
+var migration = MigrationState.new()
 var import_picker: FileDialog
 var import_confirm: ConfirmationDialog
 var import_status: Label
+var progress_status: Label
 var selected_save_path := ""
 var selected_save_hash := ""
 
@@ -52,7 +55,7 @@ func setup_legacy_import():
 	panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	panel.offset_left = 12
 	panel.offset_right = -12
-	panel.offset_top = -124
+	panel.offset_top = -190
 	panel.offset_bottom = -12
 	var column := VBoxContainer.new()
 	panel.add_child(column)
@@ -64,6 +67,11 @@ func setup_legacy_import():
 	import_status.text = "Обери ua-fishing-save.json. Стара гра не змінюється."
 	import_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	column.add_child(import_status)
+	progress_status = Label.new()
+	progress_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(progress_status)
+	migration.restore()
+	refresh_progress_status()
 	import_picker = FileDialog.new()
 	import_picker.access = FileDialog.ACCESS_FILESYSTEM
 	import_picker.file_mode = FileDialog.FILE_MODE_OPEN_FILE
@@ -74,7 +82,7 @@ func setup_legacy_import():
 	button.pressed.connect(func(): import_picker.popup_centered_ratio(0.85))
 	import_confirm = ConfirmationDialog.new()
 	import_confirm.title = "Підтвердити перенесення"
-	import_confirm.ok_button_text = "Зберегти копію"
+	import_confirm.ok_button_text = "Перенести прогрес"
 	add_child(import_confirm)
 	import_confirm.confirmed.connect(archive_legacy_import)
 
@@ -87,16 +95,22 @@ func preview_legacy_import(path: String):
 		return
 	selected_save_path = path
 	selected_save_hash = result.sha256
-	import_confirm.dialog_text = LegacySave.summary(result.data) + "\n\nБуде створено окрему копію. Старий файл залишиться без змін."
+	import_confirm.dialog_text = LegacySave.summary(result.data) + "\n\nБуде створено окремий архів, а активний прогрес Godot замінено. Стара гра та її файл залишаться без змін."
 	import_confirm.popup_centered()
 
 func archive_legacy_import():
 	if selected_save_path.is_empty():
 		return
-	var result := LegacySave.archive(selected_save_path, selected_save_hash)
+	var result: Dictionary = migration.activate(selected_save_path, selected_save_hash)
 	selected_save_path = ""
 	selected_save_hash = ""
 	if not result.ok:
 		import_status.text = result.error
 		return
-	import_status.text = "Копія збережена. " + LegacySave.summary(result.data)
+	import_status.text = "Прогрес перенесено. Оригінальний файл не змінено."
+	refresh_progress_status()
+
+func refresh_progress_status():
+	var state: Dictionary = migration.snapshot()
+	progress_status.text = "Активний прогрес: ще не перенесено." if state.is_empty() else "Активний прогрес: " + LegacySave.summary(state)
+

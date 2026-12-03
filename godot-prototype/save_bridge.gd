@@ -61,13 +61,16 @@ func save_progress() -> bool:
 		if parser.parse(old) != OK or not validate(parser.data):
 			# Never replace a valid backup with a corrupt primary.
 			return DirAccess.rename_absolute(ProjectSettings.globalize_path(tmp),ProjectSettings.globalize_path(SAVE_PATH)) == OK
-		var backup := FileAccess.open(BACKUP_PATH,FileAccess.WRITE)
+		var backup_tmp := BACKUP_PATH + ".tmp"
+		var backup := FileAccess.open(backup_tmp,FileAccess.WRITE)
 		if backup == null:
 			return false
 		backup.store_string(old)
 		backup.flush()
 		backup.close()
-		if FileAccess.get_file_as_string(BACKUP_PATH) != old:
+		if FileAccess.get_file_as_string(backup_tmp) != old:
+			return false
+		if DirAccess.rename_absolute(ProjectSettings.globalize_path(backup_tmp),ProjectSettings.globalize_path(BACKUP_PATH)) != OK:
 			return false
 	return DirAccess.rename_absolute(ProjectSettings.globalize_path(tmp),ProjectSettings.globalize_path(SAVE_PATH)) == OK
 func load_progress() -> bool:
