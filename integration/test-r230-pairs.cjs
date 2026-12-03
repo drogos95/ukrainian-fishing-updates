@@ -34,7 +34,17 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),{exe
    const row=await page.evaluate(k=>({state:WaterFX.r230PairDebug(),render:WaterFX.naturePerformance(),audio:R224WildlifeAudio.debug(),events:r230Events.slice(-20),loc:s.loc}),kind);
    console.log('R230_PAIR_ATTEMPT',JSON.stringify({kind,loc,reached,...row}));rows.push({kind,loc,reached,...row});
    assert.ok(Object.entries(row.state).every(([k,d])=>d.count<=(['duck','butterfly','dragonfly','gull'].includes(k)?2:1)));
-   if(reached){pair=row;assert.ok(row.state[kind].primary.some(p=>visible(p.pose))&&row.state[kind].secondary.some(p=>visible(p.pose)));assert.ok(row.state[kind].primary.every(a=>row.state[kind].secondary.every(b=>separated(a.route,b.route))),'Overlapping reserved routes '+kind);break;}
+   if(reached){pair=row;assert.ok(row.state[kind].primary.some(p=>visible(p.pose))&&row.state[kind].secondary.some(p=>visible(p.pose)));if(kind==='duck'){
+    // Two ducks intentionally share a safe water route, but must maintain
+    // longitudinal separation at each rendered frame while both are visible.
+    const a=row.state.duck.primary[0],b=row.state.duck.secondary[0];
+    assert.deepEqual(a.route,b.route);
+    assert.ok(a.q-b.q>=.16,'Duck follower too close');
+    const samples=await page.evaluate(async()=>{const rows=[];for(let i=0;i<20;i++){await new Promise(r=>setTimeout(r,100));const d=WaterFX.r230PairDebug().duck;if(d.primary.length&&d.secondary.length){const a=d.primary[0],b=d.secondary[0];rows.push({gap:a.q-b.q,poseA:a.pose,poseB:b.pose});}}return rows;});
+    assert.ok(samples.length>=5,'Insufficient shared-route samples');
+    assert.ok(samples.every(s=>s.gap>=.16),'Ducks converged during swimming');
+    console.log('R230_DUCK_SPACING',JSON.stringify(samples));
+   }else assert.ok(row.state[kind].primary.every(a=>row.state[kind].secondary.every(b=>separated(a.route,b.route))),'Overlapping reserved routes '+kind);break;}
   }
   assert.ok(pair,'No simultaneous visible pair for '+kind);
   assert.ok(await setup(kind,pair.loc,1));
