@@ -12,6 +12,16 @@ enum CastState { IDLE, AIMING, IN_WATER, BITE, HOOKED }
 # Temporary laboratory timings; original fishing balance will be migrated separately.
 const BITE_WINDOW: float = 2.0
 var bite_time_left: float = 0.0
+# Temporary laboratory fight model; no inventory or save mutations.
+var fight_distance: float = 1.0
+var fight_tension: float = 0.0
+var fight_elapsed: float = 0.0
+var reeling: bool = false
+var controls_panel: PanelContainer
+var fight_panel: VBoxContainer
+var fight_label: Label
+var tension_bar: ProgressBar
+var reel_button: Button
 var cast_state := CastState.IDLE
 var cast_uv := Vector2.ZERO
 var active_location_id: int = 5
@@ -29,6 +39,7 @@ func _ready():
 	for i in range(catalog.scenes.size()):
 		var outline: PackedVector2Array = read_water_outline(catalog.scenes[i])
 		assert(outline.size() >= 3, "Missing or unsupported original water outline for location %d" % i)
+	verify_fight_model()
 	Engine.max_fps = 0
 	fps_label = Label.new()
 	fps_label.position = Vector2(8, 8)
@@ -41,6 +52,7 @@ func _ready():
 	queue_redraw()
 func _process(delta: float):
 	advance_bite(delta)
+	advance_fight(delta)
 	elapsed += delta
 	frames += 1
 	if elapsed >= 1.0:
@@ -96,6 +108,9 @@ func get_photo_rect(viewport_size: Vector2) -> Rect2:
 func set_cast_state(next_state: CastState) -> void:
 	cast_state = next_state
 	bite_time_left = 0.0
+	reeling = false
+	fight_panel.visible = cast_state == CastState.HOOKED
+	controls_panel.offset_top = -405 if fight_panel.visible else -290
 	location_picker.disabled = cast_state != CastState.IDLE
 	import_button.disabled = cast_state != CastState.IDLE
 	match cast_state:
@@ -110,7 +125,11 @@ func set_cast_state(next_state: CastState) -> void:
 			bite_time_left = BITE_WINDOW
 			cast_button.text = "Клює! Підсікти"
 		CastState.HOOKED:
-			cast_button.text = "Риба підсічена / Завершити тест"
+			fight_distance = 1.0
+			fight_tension = 0.2
+			fight_elapsed = 0.0
+			cast_button.text = "Відпустити рибу"
+			update_fight_display()
 	queue_redraw()
 
 func advance_bite(delta: float) -> void:
@@ -125,6 +144,48 @@ func advance_bite(delta: float) -> void:
 			cast_button.text = "Клювання пропущено / Витягнути снасть"
 	elif cast_state == CastState.BITE:
 		queue_redraw()
+
+# x is remaining distance, y is line tension, both normalized to 0..1.
+static func fight_step(distance: float, tension: float, held: bool, delta: float, pull: float) -> Vector2:
+	var distance_rate: float = -0.22 if held else 0.045
+	var tension_rate: float = 0.24 + pull if held else -0.40 + pull
+	return Vector2(clampf(distance + distance_rate * delta, 0.0, 1.0),
+		clampf(tension + tension_rate * delta, 0.0, 1.0))
+
+func verify_fight_model() -> void:
+	var held: Vector2 = fight_step(0.7, 0.4, true, 1.0, 0.1)
+	var slack: Vector2 = fight_step(0.7, 0.4, false, 1.0, 0.1)
+	assert(held.x < 0.7 and held.y > 0.4, "Reeling must approach shore and raise tension")
+	assert(slack.x > 0.7 and slack.y < 0.4, "Releasing must lower tension")
+	assert(is_equal_approx(fight_step(0.5, 0.99, true, 1.0, 0.1).y, 1.0), "Line break threshold")
+	assert(is_zero_approx(fight_step(0.05, 0.1, true, 1.0, 0.0).x), "Landing threshold")
+	print("FIGHT_MODEL_PASS")
+
+func advance_fight(delta: float) -> void:
+	if cast_state != CastState.HOOKED:
+		return
+	fight_elapsed += delta
+	var pull: float = 0.10 + 0.09 * sin(fight_elapsed * 2.4)
+	var result: Vector2 = fight_step(fight_distance, fight_tension, reeling, delta, pull)
+	fight_distance = result.x
+	fight_tension = result.y
+	if fight_tension >= 1.0:
+		set_cast_state(CastState.IDLE)
+		cast_button.text = "Волосінь обірвалася / Закинути знову"
+	elif fight_distance <= 0.0:
+		set_cast_state(CastState.IDLE)
+		cast_button.text = "Рибу виважено (тест) / Закинути знову"
+	else:
+		update_fight_display()
+
+func update_fight_display() -> void:
+	fight_label.text = "До берега: %d%% | %s" % [roundi(fight_distance * 100.0),
+		"Послаб натяг!" if fight_tension >= 0.75 else "Контролюй волосінь"]
+	tension_bar.value = fight_tension * 100.0
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		reeling = false
 
 func toggle_cast() -> void:
 	if cast_state == CastState.IDLE:
@@ -173,6 +234,7 @@ func setup_legacy_import():
 	var overlay := CanvasLayer.new()
 	add_child(overlay)
 	var panel := PanelContainer.new()
+	controls_panel = panel
 	overlay.add_child(panel)
 	panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	panel.offset_left = 12
@@ -194,6 +256,21 @@ func setup_legacy_import():
 	cast_button.custom_minimum_size.y = 48
 	cast_button.pressed.connect(toggle_cast)
 	column.add_child(cast_button)
+	fight_panel = VBoxContainer.new()
+	fight_panel.hide()
+	column.add_child(fight_panel)
+	fight_label = Label.new()
+	fight_panel.add_child(fight_label)
+	tension_bar = ProgressBar.new()
+	tension_bar.max_value = 100.0
+	tension_bar.custom_minimum_size.y = 24
+	fight_panel.add_child(tension_bar)
+	reel_button = Button.new()
+	reel_button.text = "Підмотувати (утримуй)"
+	reel_button.custom_minimum_size.y = 48
+	reel_button.button_down.connect(func(): reeling = true)
+	reel_button.button_up.connect(func(): reeling = false)
+	fight_panel.add_child(reel_button)
 	var button := Button.new()
 	import_button = button
 	button.text = "Перенести прогрес зі старої гри"
