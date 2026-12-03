@@ -41,7 +41,7 @@ for a in sources:
  matches=re.findall(r'https://cdn\.freesound\.org/previews/'+str(sid//1000)+'/'+str(sid)+r'_[0-9]+-(?:hq|lq)\.mp3',html.unescape(markup))
  assert matches,('No preview',page)
  url=next((u for u in matches if '-hq.mp3' in u),matches[0]);src=out/(a['name']+'.mp3')
- subprocess.run(['curl','--fail','--location','--retry','2','--max-time','75','-o',str(src),url],check=True)
+ subprocess.run(['curl','--fail','--location','--retry','2','--retry-all-errors','--connect-timeout','30','--max-time','300','--retry-max-time','620','--silent','--show-error','-o',str(src),url],check=True)
  # Keep original dynamics and open-air high frequencies; remove only
  # sub-bass wind rumble, no artificial reverberation or low-pass shaping.
  raw=subprocess.check_output(['ffmpeg','-v','error','-ss',str(a['start']),'-i',str(src),'-t',str(a['duration']),'-ac','1','-ar',str(rate),'-af','highpass=f=45','-f','s16le','-'])
