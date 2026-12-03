@@ -1,0 +1,89 @@
+name: r237 calm location photo replacements - audit
+on:
+  push:
+    branches: [lab-r237-photos]
+    paths: ['.github/workflows/r237-photos.yml']
+permissions:
+  contents: read
+jobs:
+  candidate:
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/lab-r237-photos'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore original r233 renderer and extract exact source URIs
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show 168a711f712f30beb885e50e26db06468f67afc1:game-58dd1514d713efdc0ce331bc1cd40715640dae396494927f99da0a550d407922.html > /tmp/r233-original.html
+          echo '58dd1514d713efdc0ce331bc1cd40715640dae396494927f99da0a550d407922  /tmp/r233-original.html' | sha256sum -c -
+          cp /tmp/r233-original.html /tmp/game.html
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('/tmp/game.html');s=p.read_text()
+          a='return {init,onSceneChanged,draw,wildlifeCastBlocked,wildlifeDebug,'
+          assert s.count(a)==1
+          p.write_text(s.replace(a,a+'r237PhotoGeometry:()=>wildlifeLab()?{spec:waterVisualMasks[s.loc]||null,poly:activePoly}:null,',1))
+          PY
+          npm install --prefix /tmp/audit-test playwright
+          cp integration/export-r237-photos.cjs /tmp/audit-test/export.cjs
+          R237_EXPORT_URIS=1 node /tmp/audit-test/export.cjs /tmp/r237-source
+          cmp /tmp/r237-source/geometry.json assets/r237/original/geometry.json
+          cp /tmp/r233-original.html /tmp/game.html
+      - name: Rebuild seven actual background image assets offline
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet pillow numpy opencv-python-headless
+          python3 integration/fix-r237-photo-assets.py /tmp/game.html
+          python3 - <<'PY'
+          import re,pathlib
+          s=pathlib.Path('/tmp/game.html').read_text()
+          pathlib.Path('/tmp/game-check.js').write_text('\n'.join(re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>',s,re.S|re.I)))
+          PY
+          node --check /tmp/game-check.js
+          sha256sum /tmp/game.html | tee /tmp/r237.sha256
+      - name: Audit all twenty rendered locations and retained wildlife and music
+        run: |
+          set -euo pipefail
+          cp integration/test-r234-graphics-baseline.cjs /tmp/audit-test/test.cjs
+          node /tmp/audit-test/test.cjs
+          python3 - <<'PY'
+          import json
+          p=json.load(open('/tmp/r234-graphics/report.json'))
+          assert len(p['rows'])==20 and not p['errors']
+          assert all(not r['debug']['leafFailed'] and not r['debug']['grassFailed'] and not r['nature']['fault'] and not r['plant']['fault'] for r in p['rows'])
+          print('R237_ALL_20_SCENES_PASS')
+          PY
+          cp integration/test-r233-motion.cjs /tmp/audit-test/wild.cjs
+          node /tmp/audit-test/wild.cjs
+          sha256sum -c /tmp/r237.sha256
+      - name: Before and after full background review
+        if: always()
+        run: |
+          python3 - <<'PY'
+          from PIL import Image,ImageDraw,ImageOps
+          from pathlib import Path
+          import base64
+          p=Path('/tmp/r237-edited');p.mkdir(exist_ok=True)
+          for start,ids in enumerate([[1,4,10,12],[17,18,19]]):
+              sheet=Image.new('RGB',(960,len(ids)*365),(15,20,24));d=ImageDraw.Draw(sheet)
+              for k,i in enumerate(ids):
+                  for j,f in enumerate([Path(f'assets/r237/original/l{i}.jpg'),p/f'l{i}.jpg',Path(f'/tmp/r234-graphics/scene-{i}-0.png')]):
+                      if not f.exists():continue
+                      im=Image.open(f).convert('RGB');im.thumbnail((310,340));sheet.paste(im,(j*320+(320-im.width)//2,k*365+20))
+                  d.text((6,k*365+4),f'{i}: original / replacement photo / game',fill='white')
+              f=p/f'contact-{start}.jpg';sheet.save(f,quality=83)
+              b=base64.b64encode(f.read_bytes()).decode()
+              for j in range(0,len(b),3000):print('R237_CONTACT',start,j//3000,b[j:j+3000])
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r237-photo-audit
+          path: |
+            /tmp/r237-edited
+            /tmp/r234-graphics
+            /tmp/r226-audit
+            /tmp/r237.sha256
+          if-no-files-found: ignore
