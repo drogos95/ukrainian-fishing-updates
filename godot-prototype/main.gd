@@ -7,6 +7,12 @@ var info: Dictionary
 var fps_label: Label
 var elapsed := 0.0
 var frames := 0
+# Preview-only casting state: no changes to legacy save or economy.
+enum CastState { IDLE, AIMING, IN_WATER }
+var cast_state := CastState.IDLE
+var cast_uv := Vector2.ZERO
+var cast_button: Button
+var import_button: Button
 func _ready():
 	assert(catalog.load_catalog(), "Catalog or locations missing")
 	var f = FileAccess.open("res://assets/scene.json", FileAccess.READ)
@@ -38,6 +44,49 @@ func _draw():
 	var scale_factor = maxf(size.x/photo.get_width(), size.y/photo.get_height())
 	var dims = photo.get_size()*scale_factor
 	draw_texture_rect(photo, Rect2((size-dims)*0.5,dims),false)
+	if cast_state == CastState.IN_WATER:
+		var point := cast_uv * size
+		draw_line(Vector2(size.x * 0.5, size.y), point, Color(0.9, 0.9, 0.9, 0.65), 1.0, true)
+		draw_circle(point, 6.0, Color.BLACK, true, -1.0, true)
+		draw_circle(point, 4.5, Color.WHITE, true, -1.0, true)
+		draw_circle(point - Vector2(0, 3), 3.0, Color.RED, true, -1.0, true)
+
+func set_cast_state(next_state: CastState) -> void:
+	cast_state = next_state
+	location_picker.disabled = cast_state != CastState.IDLE
+	import_button.disabled = cast_state != CastState.IDLE
+	match cast_state:
+		CastState.IDLE:
+			cast_button.text = "Закинути вудочку"
+		CastState.AIMING:
+			cast_button.text = "Обери точку на фото / Скасувати"
+		CastState.IN_WATER:
+			cast_button.text = "Витягнути снасть"
+	queue_redraw()
+
+func toggle_cast() -> void:
+	if cast_state == CastState.IDLE:
+		set_cast_state(CastState.AIMING)
+	else:
+		set_cast_state(CastState.IDLE)
+
+func _unhandled_input(event: InputEvent) -> void:
+	if cast_state != CastState.AIMING:
+		return
+	var point: Vector2
+	if event is InputEventScreenTouch and event.pressed:
+		point = event.position
+	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		point = event.position
+	else:
+		return
+	var size := get_viewport_rect().size
+	if size.x <= 0 or size.y <= 0 or not Rect2(Vector2.ZERO, size).has_point(point):
+		return
+	# Water-boundary validation is deliberately reserved for the next stage.
+	cast_uv = point / size
+	set_cast_state(CastState.IN_WATER)
+	get_viewport().set_input_as_handled()
 
 
 # Prototype migration UI. Runtime progress is loaded independently of the scene preview.
@@ -59,7 +108,7 @@ func setup_legacy_import():
 	panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	panel.offset_left = 12
 	panel.offset_right = -12
-	panel.offset_top = -235
+	panel.offset_top = -290
 	panel.offset_bottom = -12
 	var column := VBoxContainer.new()
 	panel.add_child(column)
@@ -71,7 +120,13 @@ func setup_legacy_import():
 	location_picker.item_selected.connect(show_location_preview)
 	column.add_child(location_picker)
 	location_picker.select(5)
+	cast_button = Button.new()
+	cast_button.text = "Закинути вудочку"
+	cast_button.custom_minimum_size.y = 48
+	cast_button.pressed.connect(toggle_cast)
+	column.add_child(cast_button)
 	var button := Button.new()
+	import_button = button
 	button.text = "Перенести прогрес зі старої гри"
 	button.custom_minimum_size.y = 48
 	column.add_child(button)
