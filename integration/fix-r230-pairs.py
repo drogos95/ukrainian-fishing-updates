@@ -50,7 +50,7 @@ edit("function wildlifeReset(){","function wildlifeReset(){for(const kind of Obj
 # Butterflies use a narrower primary flight reservation first, so a second can
 # fly independently in another safe band, with the broad route as fallback.
 edit("const bands=[[.19,1.05],...wildlifeShuffle([[.22,.48],[.43,.70],[.68,.98],[.23,.67],[.55,1.05]])];",
-"const bands=[...wildlifeShuffle([[.22,.48],[.43,.70],[.68,.98],[.23,.67],[.55,1.05]]),[.19,1.05]];")
+"const bands=[...wildlifeShuffle([[.22,.32],[.83,1.01]]),...wildlifeShuffle([[.22,.48],[.43,.70],[.68,.98],[.23,.67],[.55,1.05]]),[.19,1.05]];")
 # Existing bird/insect drawing functions keep all motion and habitat checks.
 edit("function birdDrawOne(weather,mode,time,a,b,dark,f,only){",
 """function birdDrawOne(weather,mode,time,a,b,dark,f,only){
