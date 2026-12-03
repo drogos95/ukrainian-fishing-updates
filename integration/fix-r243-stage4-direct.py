@@ -11,8 +11,7 @@ edit("function drawRiverStrip(y,h,parent,strength,span){",r"""
 // changing displacement, tile positions, lighting, or shoreline masks.
 let r243GPU=null,r243Batch=null,r243GPUFailed=false,r243GPUKey='';
 function r243Begin(){
- if(r243GPU)r243GPU.c.style.display='none';
- if(r243GPUFailed||graphicsMode()!=='high'||window.__fishingDirectGPU!==true||window.__fishingCanvasOnly===true||riverFullReference)return;
+ if(r243GPUFailed||graphicsMode()!=='high'||window.__fishingDirectGPU!==true||window.__fishingCanvasOnly===true||riverFullReference){if(r243GPU)r243GPU.c.style.display='none';return;}
  try{
   if(!r243GPU){
    const c=document.createElement('canvas'),g=c.getContext('webgl',{alpha:true,premultipliedAlpha:true,antialias:false,preserveDrawingBuffer:false});
@@ -46,7 +45,7 @@ function r243Begin(){
   if(r243GPU.maskRev!==maskRevision){g.activeTexture(g.TEXTURE1);g.texImage2D(g.TEXTURE_2D,0,g.RGBA,g.RGBA,g.UNSIGNED_BYTE,mask);g.activeTexture(g.TEXTURE0);if(g.getError()!==g.NO_ERROR)throw Error('mask upload');r243GPU.maskRev=maskRevision}
   g.uniform2f(g.getUniformLocation(r243GPU.pr,'viewport'),W,H);
   r243Batch=[];
- }catch(e){r243GPUFailed=true;r243Batch=null;console.warn('r243 WebGL fallback',e)}
+ }catch(e){r243GPUFailed=true;r243Batch=null;if(r243GPU)r243GPU.c.style.display='none';console.warn('r243 WebGL fallback',e)}
 }
 function r243Tile(sx,y,sw,h,x,w){
  if(r243Batch===null){ctx.drawImage(base,sx,y,sw,h,x,y,w,h);return}
@@ -57,13 +56,13 @@ function r243End(){
  const tiles=r243Batch;r243Batch=null;
  try{
   const {c,g}=r243GPU;if(g.isContextLost())throw Error('context lost');
-  const vertices=new Float32Array(tiles.length*4);let n=0;
+  const needed=tiles.length*4;let vertices=r243GPU.vertices;if(!vertices||vertices.length<needed)vertices=r243GPU.vertices=new Float32Array(Math.max(needed,vertices?vertices.length*2:4096));let n=0;
   for(let i=0;i<tiles.length;i+=6){
    const [sx,y,sw,h,x,w]=tiles.slice(i,i+6),l=x/W*2-1,r=(x+w)/W*2-1,a=1-y/H*2,b=1-(y+h)/H*2,u=sx/W,v=(sx+sw)/W,q=y/H,z=(y+h)/H;
    for(const value of [l,a,u,q,r,a,v,q,l,b,u,z,l,b,u,z,r,a,v,q,r,b,v,z])vertices[n++]=value;
   }
   g.viewport(0,0,W,H);g.clearColor(0,0,0,0);g.clear(g.COLOR_BUFFER_BIT);
-  g.bufferData(g.ARRAY_BUFFER,vertices,g.STREAM_DRAW);g.drawArrays(g.TRIANGLES,0,n/4);
+  g.bufferData(g.ARRAY_BUFFER,vertices.subarray(0,n),g.STREAM_DRAW);g.drawArrays(g.TRIANGLES,0,n/4);
   if(g.getError()!==g.NO_ERROR||g.isContextLost())throw Error('draw failed');
   c.style.display='block';
  }catch(e){
