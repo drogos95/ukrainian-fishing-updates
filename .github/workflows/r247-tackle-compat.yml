@@ -1,0 +1,20 @@
+name: r247 production tackle compatibility test
+on:
+  push:
+    branches: [lab-godot-prototype]
+    paths: ['.github/workflows/r247-tackle-compat.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -euo pipefail
+          git fetch origin refs/heads/main refs/heads/lab-beta
+          mkdir -p /tmp/fish-candidate
+          git show origin/lab-beta:game-b5d7235bc8f5105328a31f135effe91bad9ea1bf290703676dc0f22a9ff4ec21.html > /tmp/fish-candidate/game.html
+          cp integration/test-r247-production-tackle.cjs /tmp/test-tackle.cjs
+          npm install --prefix /tmp/fish-tests playwright
+          node /tmp/test-tackle.cjs
