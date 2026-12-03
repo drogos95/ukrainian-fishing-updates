@@ -1,0 +1,33 @@
+name: r247 feeder flight diagnostic
+on:
+  push:
+    branches: [lab-godot-prototype]
+    paths: ['.github/workflows/r247-feeder-diagnostic.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -euo pipefail
+          git fetch origin refs/heads/main refs/heads/lab-beta
+          mkdir -p /tmp/fish-candidate
+          git show origin/lab-beta:game-b5d7235bc8f5105328a31f135effe91bad9ea1bf290703676dc0f22a9ff4ec21.html > /tmp/fish-candidate/game.html
+          git show origin/main:tools/test_tackle_3d.cjs > /tmp/test-tackle.cjs
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          s=Path('/tmp/fish-candidate/game.html').read_text()
+          s=re.sub(r'data:[^"\s\x27]+;base64,[A-Za-z0-9+/=]+','MEDIA',s)
+          for i,l in enumerate(s.splitlines()):
+            if re.search(r'feederFlightModel|function feederFlightArt|function sceneTerminalArt|function updateFloatRig|function terminalModel|r178-terminal|feederCastAnim|terminalTextureURL',l) and len(l)<15000:
+              print('REAR_SOURCE',i+1,l[:7000])
+          p=Path('/tmp/test-tackle.cjs');s=p.read_text()
+          a='return {i,shape,transform,width:b.width,height:b.height,error,eye,stable,end};'
+          assert s.count(a)==1
+          p.write_text(s.replace(a,"return {i,shape,transform,width:b.width,height:b.height,error,eye,stable,end,anchor:model.dataset.anchor,modelTag:model.tagName,first:first.outerHTML,expectedHref:typeof terminalTextureURL==='function'?terminalTextureURL('basket',i):basketArt(i),after:f.innerHTML.slice(0,1000)};"))
+          PY
+          npm install --prefix /tmp/fish-tests playwright
+          node /tmp/test-tackle.cjs
