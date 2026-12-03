@@ -1,0 +1,92 @@
+name: r224 audio stage 1 - foundation and existing sound audit
+on:
+  push:
+    branches: [lab-r224-audio]
+    paths: ['.github/workflows/r224-audio-stage1.yml','integration/r224-soundscape.js']
+permissions:
+  contents: read
+concurrency:
+  group: r224-audio-stage1
+  cancel-in-progress: false
+jobs:
+  audio:
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/lab-r224-audio'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Inspect exact r223 audio and event interfaces
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show 328e4a81c63867aa324365e940182a12caca5279:game-b7bb3c04034b4cb87b70a3966fac5c61da8042509e2342fc2179a45b1e6f9020.html > /tmp/base.html
+          echo 'b7bb3c04034b4cb87b70a3966fac5c61da8042509e2342fc2179a45b1e6f9020  /tmp/base.html' | sha256sum -c -
+          node --check integration/r224-soundscape.js
+          mkdir -p /tmp/r224-audio-audit
+          python3 - <<'PY'
+          import re,json,pathlib
+          s=pathlib.Path('/tmp/base.html').read_text()
+          assets=re.findall(r'data:audio/[^;"\s]+;base64,[A-Za-z0-9+/=]+',s)
+          s=re.sub(r'data:[^;"\s]+;base64,[A-Za-z0-9+/=]+','[embedded]',s)
+          pats=[r'\b(?:AudioContext|webkitAudioContext|new Audio|createOscillator|createBufferSource|createGain|playSound|soundEnabled|musicVolume|sfxVolume|soundVolume|audioVolume)\b',r'\bfunction\s+\w*(?:audio|music|sound|sfx|ambient|beep|splash|weather|natureDraw|wildlifePose|cast|reel)\w*\s*\(',r'\b(?:visibilitychange|pointerdown)\b']
+          lines=s.splitlines()
+          hits=[]
+          for i,l in enumerate(lines):
+              if any(re.search(p,l,re.I) for p in pats):
+                  hits.append({'line':i+1,'source':l[:1800]})
+          report={'embeddedAudio':len(assets),'audioSizes':[len(a) for a in assets],'hits':hits}
+          pathlib.Path('/tmp/r224-audio-audit/source.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          print('EXISTING_AUDIO',json.dumps(report,ensure_ascii=False)[:42000])
+          PY
+      - name: Test isolated audio core in Chromium with Web Audio
+        run: |
+          set -euo pipefail
+          npm install --prefix /tmp/audit-test playwright
+          cp integration/r224-soundscape.js /tmp/audit-test/soundscape.js
+          cat > /tmp/audit-test/test.cjs <<'JS'
+          const {chromium}=require('playwright'),assert=require('node:assert/strict'),fs=require('node:fs'),{execFileSync}=require('node:child_process');
+          (async()=>{
+            const browser=await chromium.launch({executablePath:execFileSync('which',['google-chrome']).toString().trim(),headless:true,args:['--no-sandbox','--autoplay-policy=no-user-gesture-required']});
+            try{
+              const page=await browser.newPage(),errors=[];
+              page.on('pageerror',e=>errors.push(e.message));
+              await page.setContent('<button id="start">start</button>');
+              await page.addScriptTag({path:'/tmp/audit-test/soundscape.js'});
+              await page.evaluate(()=>{window.audio=createR224Soundscape();document.querySelector('#start').onclick=()=>window.unlocked=audio.unlock()});
+              assert.equal(await page.evaluate(()=>audio.debug().state),'locked');
+              assert.equal(await page.evaluate(()=>audio.emit('bird')),false);
+              await page.click('#start');
+              assert.equal(await page.evaluate(()=>window.unlocked),true);
+              const result=await page.evaluate(async()=>{
+                const wait=ms=>new Promise(r=>setTimeout(r,ms));
+                audio.setVolume('nature',.45);audio.setVolume('tackle',.8);
+                audio.ambient({water:'river',wind:.5,rain:.5,reeds:.2});
+                const river=audio.debug();
+                audio.ambient({water:'sea',wind:.1,rain:0,reeds:0});
+                const sea=audio.debug();
+                let played=0;
+                for(let i=0;i<20;i++)if(audio.emit('bird',{pan:i%2?1:-1,depth:.4}))played++;
+                const capped=audio.debug();
+                await wait(700);const finished=audio.debug();
+                audio.silence();const silent=audio.debug();
+                await audio.dispose();const closed=audio.debug();
+                return {river,sea,played,capped,finished,silent,closed};
+              });
+              assert.equal(result.river.loops.length,4);
+              assert.deepEqual(result.sea.loops.sort(),['sea','wind']);
+              assert.equal(result.played,12);assert.equal(result.capped.voices,12);
+              assert.equal(result.finished.voices,0);assert.equal(result.silent.loops.length,0);
+              assert.equal(result.closed.state,'closed');assert.equal(result.closed.bufferCount,0);
+              assert.equal(result.river.volume.nature,.45);assert.equal(result.river.volume.tackle,.8);
+              assert.deepEqual(errors,[]);
+              fs.writeFileSync('/tmp/r224-audio-audit/engine.json',JSON.stringify(result,null,2));console.log('AUDIO_ENGINE_PASS',JSON.stringify(result));
+            }finally{await browser.close()}
+          })().catch(e=>{console.error(e);process.exit(1)});
+          JS
+          node /tmp/audit-test/test.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r224-audio-audit
+          path: /tmp/r224-audio-audit
+          if-no-files-found: ignore
