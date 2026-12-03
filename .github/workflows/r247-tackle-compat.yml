@@ -2,7 +2,7 @@ name: r247 production tackle compatibility test
 on:
   push:
     branches: [lab-godot-prototype]
-    paths: ['.github/workflows/r247-tackle-compat.yml']
+    paths: ['.github/workflows/r247-tackle-compat.yml','integration/test-r247-production-tackle.cjs']
 permissions:
   contents: read
 jobs:
