@@ -1,0 +1,39 @@
+name: r245 all-location bottleneck profile
+on:
+  push:
+    branches: [lab-r243-performance]
+    paths: ['.github/workflows/r245-all-map-profile.yml']
+permissions:
+  contents: read
+jobs:
+  profile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Profile exact published r244
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show FETCH_HEAD:game-a963749af97b24c6f10c7a5d091ec10636663ba26d8245916bd3923b964b3c1b.html > /tmp/r244.html
+          echo 'a963749af97b24c6f10c7a5d091ec10636663ba26d8245916bd3923b964b3c1b  /tmp/r244.html' | sha256sum -c -
+          npm install --prefix /tmp/audit-test playwright
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('/tmp/r244.html');s=p.read_text()
+          a='return {r244FarAudit:'
+          assert s.count(a)==1
+          s=s.replace(a,"return {r245LayerProfile:()=>({waterMs:drawCost,plantMs:plantCost,natureMs:natureCost,waterFrames:windowDraws,target:targetFPS(),mode:graphicsMode(),ratio,qualityFactor,width:W,height:H,waterTiles:riverTileWork,photo:images.map(im=>({w:im.naturalWidth,h:im.naturalHeight})),gpu:window.__fishingDirectGPU}),r244FarAudit:",1)
+          p.write_text(s)
+          s=Path('integration/profile-r243.cjs').read_text().replace("['r242','r243']","['r244']").replace('[0,5,7,8,11,17,19]','Array.from({length:20},(_,i)=>i)')
+          a='const row={version,id:i,...fps,hot};'
+          assert s.count(a)==1
+          s=s.replace(a,"const layers=await page.evaluate(()=>({name:locs[s.loc].n,...WaterFX.r245LayerProfile(),plant:WaterFX.plantPerformance(),nature:WaterFX.naturePerformance(),canvases:[...document.querySelectorAll('canvas')].map(c=>({id:c.id,w:c.width,h:c.height,cw:c.clientWidth,ch:c.clientHeight}))}));const row={version,id:i,...fps,hot,layers};")
+          Path('/tmp/audit-test/profile.cjs').write_text(s)
+          PY
+          node /tmp/audit-test/profile.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r245-all-location-profile
+          path: /tmp/r243-profile.json
