@@ -40,12 +40,12 @@ func _process(delta):
 func _draw():
 	if photo == null:
 		return
-	var size = get_viewport_rect().size
+	var size: Vector2 = get_viewport_rect().size
 	var scale_factor = maxf(size.x/photo.get_width(), size.y/photo.get_height())
 	var dims = photo.get_size()*scale_factor
 	draw_texture_rect(photo, Rect2((size-dims)*0.5,dims),false)
 	if cast_state == CastState.IN_WATER:
-		var point := cast_uv * size
+		var point: Vector2 = cast_uv * size
 		draw_line(Vector2(size.x * 0.5, size.y), point, Color(0.9, 0.9, 0.9, 0.65), 1.0, true)
 		draw_circle(point, 6.0, Color.BLACK, true, -1.0, true)
 		draw_circle(point, 4.5, Color.WHITE, true, -1.0, true)
