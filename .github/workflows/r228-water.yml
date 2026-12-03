@@ -1,0 +1,70 @@
+name: r228 natural water and weather recordings - audit
+on:
+  push:
+    branches: [lab-r228-water]
+    paths: ['.github/workflows/r228-water.yml','integration/fix-r228-water.py','integration/test-r228-water.cjs']
+permissions:
+  contents: read
+jobs:
+  candidate:
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/lab-r228-water'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install audio conversion dependency
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+      - name: Build from exact r227
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show 545322bc951d6b50e2642d7e7c557bafeddbd8c4:game-49bddd8ef1975442c306e9bf65344c0970d1c28323502e940206cadbebb8d923.html > /tmp/game.html
+          python3 integration/fix-r228-water.py /tmp/game.html
+          python3 - <<'PY'
+          import re,pathlib
+          s=pathlib.Path('/tmp/game.html').read_text()
+          pathlib.Path('/tmp/game-check.js').write_text('\n'.join(re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>',s,re.S|re.I)))
+          PY
+          node --check /tmp/game-check.js
+          sha256sum /tmp/game.html | tee /tmp/r228.sha256
+      - name: Verify visible animal audio and retained water and tackle
+        run: |
+          set -euo pipefail
+          npm install --prefix /tmp/audit-test playwright
+          mkdir -p /tmp/r228-water-audit /tmp/r224-stage4-audit /tmp/r224-stage5-audit /tmp/r224-stage6-audit
+          cp integration/test-r228-water.cjs /tmp/audit-test/water.cjs
+          node /tmp/audit-test/water.cjs
+          cp integration/test-r226-wildlife.cjs /tmp/audit-test/wild.cjs
+          node /tmp/audit-test/wild.cjs
+          python3 - <<'PY'
+          import json,pathlib
+          data=json.loads(pathlib.Path('/tmp/r226-audit/report.json').read_text())
+          for row in data['rows']:
+              kind=row['kind']
+              if kind in ('duck','frog','gull','bird','songbird'):
+                  assert kind+':false' in row['audio']['engine']['recorded'],kind
+          print('R227_ALL_FIVE_FIELD_RECORDINGS_PLAYED')
+          PY
+          for name in stage5 stage6; do
+            cp "integration/test-r224-$name.cjs" /tmp/audit-test/test.cjs
+            node /tmp/audit-test/test.cjs
+            echo "PASS retained $name"
+          done
+          sha256sum -c /tmp/r228.sha256
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r228-water-audit
+          path: |
+            /tmp/r226-audit
+            /tmp/r228-recordings
+            /tmp/r228-water-audit
+            /tmp/r228.sha256
+            /tmp/r224-stage4-audit
+            /tmp/r224-stage5-audit
+            /tmp/r224-stage6-audit
+          if-no-files-found: ignore
