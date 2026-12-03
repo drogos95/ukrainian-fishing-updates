@@ -54,10 +54,10 @@ edit("const bands=[[.19,1.05],...wildlifeShuffle([[.22,.48],[.43,.70],[.68,.98],
 # Gull pair paths: two distinct sky lanes, bounded by actual vertical sprite
 # extent plus the existing sinusoidal flight displacement. Keep birds above
 # the water; use the original flight motion, never teleport.
-edit("const q=top+.045+Math.random()*.075,lane=wildlifeBand(q,q+.018,.067);if(wildlifeFree(lane)){v=q;route=lane;break;}", """const offsets=kind==='gull'?[.045,.128]:[.045+Math.random()*.075];
+edit("const q=top+.045+Math.random()*.075,lane=wildlifeBand(q,q+.018,.067);if(wildlifeFree(lane)){v=q;route=lane;break;}", """const pad=kind==='gull'?Math.max(.012,Math.max(wildlifeScale('gull',.86),wildlifeScale('gull',.97))*.56+.004):.067;
+    const offsets=kind==='gull'?[Math.max(.045,pad+.012),Math.max(.045,pad+.012)+2*pad+.035]:[.045+Math.random()*.075];
     const ordered=kind==='gull'&&Math.random()<.5?offsets.slice().reverse():offsets;
-    for(const offset of ordered){const q=top+offset+(Math.random()-.5)*.004;
-     const pad=kind==='gull'?Math.max(.012,wildlifeScale('gull',.97)*.56+.004):.067;
+    for(const offset of ordered){const q=top+offset;
      const lane=wildlifeBand(q,q+.018,pad);
      if(wildlifeFree(lane)){v=q;route=lane;break;}}
     if(route)break;""")
