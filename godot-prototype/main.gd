@@ -2,6 +2,8 @@ extends Node2D
 const GameCatalog = preload("res://game_catalog.gd")
 var catalog = GameCatalog.new()
 var location_picker: OptionButton
+var bait_picker: OptionButton
+var selected_bait: String = ""
 var photo: Texture2D
 var info: Dictionary
 var fps_label: Label
@@ -44,6 +46,7 @@ func _ready():
 	verify_fight_model()
 	verify_fish_pools()
 	verify_catch_parameters()
+	verify_bait_pools()
 	Engine.max_fps = 0
 	fps_label = Label.new()
 	fps_label.position = Vector2(8, 8)
@@ -114,8 +117,9 @@ func set_cast_state(next_state: CastState) -> void:
 	bite_time_left = 0.0
 	reeling = false
 	fight_panel.visible = cast_state == CastState.HOOKED
-	controls_panel.offset_top = -405 if fight_panel.visible else -290
+	controls_panel.offset_top = -455 if fight_panel.visible else -340
 	location_picker.disabled = cast_state != CastState.IDLE
+	bait_picker.disabled = cast_state != CastState.IDLE
 	import_button.disabled = cast_state != CastState.IDLE
 	match cast_state:
 		CastState.IDLE:
@@ -130,10 +134,10 @@ func set_cast_state(next_state: CastState) -> void:
 			bite_time_left = randf_range(3.0, 7.0)
 			cast_button.text = "Очікуємо клювання / Витягнути снасть"
 		CastState.BITE:
-			var pool: Array[Dictionary] = fish_pool(active_location_id)
+			var pool: Array[Dictionary] = bait_pool(active_location_id, selected_bait)
 			if pool.is_empty():
 				set_cast_state(CastState.IDLE)
-				cast_button.text = "Немає риби в каталозі цієї водойми"
+				cast_button.text = "На цю наживку тут не клює"
 				return
 			hooked_fish = choose_catch(pool)
 			hooked_weight = sample_weight(hooked_fish, randf())
@@ -161,6 +165,32 @@ func fish_pool(location_id: int) -> Array[Dictionary]:
 				result.append(entry)
 				break
 	return result
+
+# Laboratory strict filtering from original fish.baits; no stock consumption yet.
+func bait_pool(location_id: int, bait: String) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	for entry in fish_pool(location_id):
+		var allowed: Variant = entry.get("baits")
+		if allowed is Array and allowed.has(bait):
+			result.append(entry)
+	return result
+
+func verify_bait_pools() -> void:
+	var expected: Array = [
+		[15, 12, 9, 9, 7, 6, 3, 1, 1],
+		[18, 14, 7, 8, 6, 8, 4, 0, 1],
+		[40, 35, 16, 16, 10, 13, 11, 3, 8],
+		[15, 13, 3, 4, 1, 5, 0, 0, 0],
+		[9, 6, 4, 0, 0, 19, 42, 19, 42]
+	]
+	assert(catalog.data.baits.size() == 9, "Original bait count")
+	for i in range(catalog.data.locations.size()):
+		var water_id: int = int(catalog.data.locations[i].water)
+		for j in range(catalog.data.baits.size()):
+			var bait_name: String = str(catalog.data.baits[j][0])
+			assert(bait_pool(i, bait_name).size() == int(expected[water_id][j]), "Bait pool mismatch at spot %d bait %d" % [i, j])
+		assert(bait_pool(i, "").is_empty(), "Empty bait accepted")
+	print("BAIT_POOLS_PASS")
 
 func verify_fish_pools() -> void:
 	var expected: Array[int] = [21, 23, 48, 17, 49]
@@ -273,6 +303,9 @@ func _notification(what: int) -> void:
 
 func toggle_cast() -> void:
 	if cast_state == CastState.IDLE:
+		if bait_pool(active_location_id, selected_bait).is_empty():
+			cast_button.text = "На цю наживку тут не клює / Зміни наживку"
+			return
 		set_cast_state(CastState.AIMING)
 	elif cast_state == CastState.BITE:
 		set_cast_state(CastState.HOOKED)
@@ -323,7 +356,7 @@ func setup_legacy_import():
 	panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	panel.offset_left = 12
 	panel.offset_right = -12
-	panel.offset_top = -290
+	panel.offset_top = -340
 	panel.offset_bottom = -12
 	var column := VBoxContainer.new()
 	panel.add_child(column)
@@ -335,6 +368,17 @@ func setup_legacy_import():
 	location_picker.item_selected.connect(show_location_preview)
 	column.add_child(location_picker)
 	location_picker.select(5)
+	bait_picker = OptionButton.new()
+	bait_picker.custom_minimum_size.y = 44
+	for entry in catalog.data.baits:
+		bait_picker.add_item("Наживка: " + str(entry[0]))
+	bait_picker.select(0)
+	selected_bait = str(catalog.data.baits[0][0])
+	bait_picker.item_selected.connect(func(index: int):
+		selected_bait = str(catalog.data.baits[index][0])
+		cast_button.text = "Закинути вудочку"
+	)
+	column.add_child(bait_picker)
 	cast_button = Button.new()
 	cast_button.text = "Закинути вудочку"
 	cast_button.custom_minimum_size.y = 48
@@ -413,6 +457,8 @@ func show_location_preview(id: int):
 		photo = texture
 		active_location_id = id
 		water_outline = read_water_outline(catalog.scenes[id])
+		if cast_state == CastState.IDLE and cast_button != null:
+			cast_button.text = "Закинути вудочку"
 		queue_redraw()
 
 func refresh_progress_status():
