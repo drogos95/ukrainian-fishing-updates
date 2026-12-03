@@ -2,7 +2,7 @@ name: r230 wildlife pairs and serialized audio - audit
 on:
   push:
     branches: [lab-r229-water-profiles]
-    paths: ['.github/workflows/r230-pairs.yml','integration/fix-r230-pairs.py','integration/test-r230-pairs.cjs']
+    paths: ['.github/workflows/r230-pairs.yml','integration/fix-r230-pairs.py','integration/test-r230-pairs.cjs','integration/test-r230-voices.cjs']
 permissions:
   contents: read
 jobs:
@@ -35,7 +35,7 @@ jobs:
           node /tmp/audit-test/pairs.cjs
           cp integration/test-r229-profiles.cjs /tmp/audit-test/water.cjs
           node /tmp/audit-test/water.cjs
-          cp integration/test-r226-wildlife.cjs /tmp/audit-test/wild.cjs
+          cp integration/test-r230-voices.cjs /tmp/audit-test/wild.cjs
           node /tmp/audit-test/wild.cjs
           python3 - <<'PY'
           import json,pathlib
