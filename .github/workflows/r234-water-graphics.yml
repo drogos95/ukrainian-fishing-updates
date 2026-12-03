@@ -1,0 +1,44 @@
+name: r234 stage 1 moving water graphics - audit
+on:
+  push:
+    branches: [lab-r234-graphics]
+    paths: ['.github/workflows/r234-water-graphics.yml']
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build exact r233 plus water graphics stage
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show 168a711f712f30beb885e50e26db06468f67afc1:game-58dd1514d713efdc0ce331bc1cd40715640dae396494927f99da0a550d407922.html > /tmp/game.html
+          python3 integration/fix-r234-water-graphics.py /tmp/game.html
+          python3 - <<'PY'
+          import re,pathlib
+          s=pathlib.Path('/tmp/game.html').read_text()
+          pathlib.Path('/tmp/game-check.js').write_text('\n'.join(re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>',s,re.S|re.I)))
+          PY
+          node --check /tmp/game-check.js
+          sha256sum /tmp/game.html | tee /tmp/r234.sha256
+      - name: Verify actual animated pixels and all location renderers
+        run: |
+          set -euo pipefail
+          npm install --prefix /tmp/audit-test playwright
+          cp integration/test-r234-water-graphics.cjs /tmp/audit-test/test.cjs
+          node /tmp/audit-test/test.cjs
+          cp integration/test-r233-motion.cjs /tmp/audit-test/wild.cjs
+          node /tmp/audit-test/wild.cjs
+          sha256sum -c /tmp/r234.sha256
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r234-water-graphics-audit
+          path: |
+            /tmp/r234-graphics
+            /tmp/r226-audit
+            /tmp/r234.sha256
+          if-no-files-found: ignore
