@@ -1,0 +1,20 @@
+name: r241 restored water source review
+on:
+  push:
+    branches: [lab-r237-photos]
+    paths: ['.github/workflows/r241-restore.yml']
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore and inspect original motion
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show d81f2b987934d146161639b0f6eade83aab8e871:game-24318ba28909c8c6335d4dc5d618f3271176972acc4ae06dcbeef41d3d708829.html > /tmp/game.html
+          git show 168a711f712f30beb885e50e26db06468f67afc1:game-58dd1514d713efdc0ce331bc1cd40715640dae396494927f99da0a550d407922.html > /tmp/old.html
+          python3 integration/fix-r241-restore-water.py /tmp/game.html /tmp/old.html
+          sha256sum /tmp/game.html
