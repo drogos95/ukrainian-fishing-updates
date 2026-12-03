@@ -74,16 +74,33 @@ edit("function insectDrawOne(weather,mode,time,a,b,dark,f,only){",
   if(wildlifeAllowed(only))r230RunPair(only,f,time,other=>{if(!other.art)other.art=f.art;r230InsectDrawOne(weather,mode,time,a,b,dark,other,only);});
  }
  function r230InsectDrawOne(weather,mode,time,a,b,dark,f,only){""")
-# Duck routes use independently admitted safe water lanes. The existing
-# casting hit test and debug must receive both actual drawn ducks.
-edit("function wildlifeDraw(weather,mode,time,a,b,dark){\n const w=wildlife;",
-"""function wildlifeDraw(weather,mode,time,a,b,dark){
-  r230DuckDraw(weather,mode,time,a,b,dark,wildlife);
-  const other=r230Secondary.duck;
-  if(wildlifeAllowed('duck'))r230RunPair('duck',wildlife,time,f=>{if(!f.sprites)f.sprites=wildlife.sprites;r230DuckDraw(weather,mode,time,a,b,dark,f);});
-  if(other.key===s.loc+':'+sourceKey&&wildlifeAllowed('duck')&&!modal&&other.drawn.length)wildlife.drawn.push(...other.drawn);
- }
- function r230DuckDraw(weather,mode,time,a,b,dark,w){""")
+# Ducks naturally swim in loose single file. A shared verified water path
+# avoids requiring two disjoint full-width bands on narrow waterways.
+# The follower trails the leader by more than two maximum body widths;
+# the existing route is reserved for the group and never crosses dry land.
+edit("w.ducks.push(make(0,Math.random()<.5));w.passes++;",
+"""const male=Math.random()<.5,leader=make(0,male);
+    const paired=wildlifeLab()&&r230LabCount.duck!=null?r230LabCount.duck===2:Math.random()<.45;
+    if(paired){
+      const gap=.17+Math.random()*.08,follower=make(gap,Math.random()<.5);
+      follower.r230Leader=leader;follower.r230Gap=gap;follower.r230Follower=true;
+      w.ducks.push(follower);
+    }
+    w.ducks.push(leader);w.passes++;""")
+# Existing renderer iterates from the end of the list (leader first).
+# A follower advances along the same already validated route, keeping its
+# body separation even when the leader rests or flees. After the leader
+# exits, the follower continues with the unmodified swimming behaviour.
+a=s.index("if(active&&dist(d.u,d.v,tx,ty)<.12)d.alarm",s.index("function wildlifeDraw("))
+b=s.index("const width=size(d.v,d.u)*b",a)
+original=s[a:b]
+s=s[:a]+"""if(d.r230Leader&&w.ducks.includes(d.r230Leader)){
+    const leader=d.r230Leader,q=leader.q-d.r230Gap,[u,v]=position(q);
+    if(u<left||u>right||safe(u,v)){d.q=q;d.u=u;d.v=v;}
+    d.escaping=leader.escaping;d.rest=leader.rest;
+   }else{
+    d.r230Leader=null;
+    """+original+"\n   }\n   "+s[b:]
 # Ensure only one animal call plays at a time, including second members of a pair.
 # Existing per-entity delay is preserved. Check actual AudioContext voices rather
 # than guessing clip lengths. Nature beds and tackle remain independent.
@@ -99,5 +116,5 @@ edit("return {unlock,setVolume,ambient,emit,silence,silenceGroup,dispose,debug:"
 edit("r226Spawn:(kind)=>wildlifeLab()?wildlifeSetMode(kind,'spawn'):false,",
 """r226Spawn:(kind)=>wildlifeLab()?wildlifeSetMode(kind,'spawn'):false,
  r230PairMode:(kind,n)=>{if(!wildlifeLab()||!r230Secondary[kind]||![1,2].includes(n))return false;r230LabCount[kind]=n;return true;},
- r230PairDebug:()=>wildlifeLab()?Object.fromEntries(Object.keys(wildlifeModels).map(k=>{const a=wildlifeTestState(k),b=r230Secondary[k];const items=f=>f?(f.ducks||f.items||(f.item?[f.item]:[])):[];return [k,{count:r230Count(a)+(b?r230Count(b):0),primary:items(a).map(p=>({route:p.route,pose:p.pose?{u:p.pose.u,v:p.pose.v,size:p.pose.size}:null})),secondary:items(b).map(p=>({route:p.route,pose:p.pose?{u:p.pose.u,v:p.pose.v,size:p.pose.size}:null})),choice:r230Choices[k]||null}]})):null,""")
+ r230PairDebug:()=>wildlifeLab()?Object.fromEntries(Object.keys(wildlifeModels).map(k=>{const a=wildlifeTestState(k),b=r230Secondary[k];const items=f=>f?(f.ducks||f.items||(f.item?[f.item]:[])):[];const pack=p=>({route:p.route,q:p.q,gap:p.r230Gap,pose:p.pose?{u:p.pose.u,v:p.pose.v,size:p.pose.size}:null});const primary=k==='duck'?items(a).filter(p=>!p.r230Follower):items(a),secondary=k==='duck'?items(a).filter(p=>p.r230Follower):items(b);return [k,{count:primary.length+secondary.length,primary:primary.map(pack),secondary:secondary.map(pack),choice:r230Choices[k]||null}]})):null,""")
 p.write_text(s)
