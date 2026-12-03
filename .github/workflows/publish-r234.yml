@@ -1,0 +1,55 @@
+name: Publish audited BETA 0.52.0 r234 only
+on:
+  push:
+    branches: [lab-r234-graphics]
+    paths: ['.github/workflows/publish-r234.yml']
+permissions:
+  contents: write
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 85acec1e8a5fc7b41cb82cc39d48f844447bf5a7
+      - name: Build exact r233 plus water graphics stage
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show 168a711f712f30beb885e50e26db06468f67afc1:game-58dd1514d713efdc0ce331bc1cd40715640dae396494927f99da0a550d407922.html > /tmp/game.html
+          python3 integration/fix-r234-water-graphics.py /tmp/game.html
+          python3 - <<'PY'
+          import re,pathlib
+          s=pathlib.Path('/tmp/game.html').read_text()
+          pathlib.Path('/tmp/game-check.js').write_text('\n'.join(re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>',s,re.S|re.I)))
+          PY
+          node --check /tmp/game-check.js
+          sha256sum /tmp/game.html | tee /tmp/r234.sha256
+      - name: Verify exact audited candidate
+        run: |
+          set -euo pipefail
+          echo '0bc6e60e736143153a97a4dd99103d004f77d65bcf275784a0be04684e16146f  /tmp/game.html' | sha256sum -c -
+      - name: Publish only lab-beta
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          test "$(git rev-parse FETCH_HEAD)" = 168a711f712f30beb885e50e26db06468f67afc1
+          git checkout -B beta-publish FETCH_HEAD
+          hash=$(sha256sum /tmp/game.html | cut -d' ' -f1)
+          cp /tmp/game.html "game-$hash.html"
+          python3 - <<'PY'
+          import hashlib,os,json,pathlib
+          p=pathlib.Path('manifest.json')
+          m=json.loads(p.read_text())
+          assert m['channel']=='beta' and m['revision']==233
+          assert m['sha256']=='58dd1514d713efdc0ce331bc1cd40715640dae396494927f99da0a550d407922'
+          h=hashlib.sha256(pathlib.Path('/tmp/game.html').read_bytes()).hexdigest()
+          m.update(version='0.52.0',sha256=h,revision=234,run_id=int(os.environ['GITHUB_RUN_ID']),source_commit='85acec1e8a5fc7b41cb82cc39d48f844447bf5a7',url='https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/lab-beta/game-'+h+'.html')
+          p.write_text(json.dumps(m,indent=2)+'\n')
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add manifest.json "game-$hash.html"
+          git commit -m 'BETA 0.52.0 r234: first moving water graphics stage'
+          git push origin HEAD:refs/heads/lab-beta
