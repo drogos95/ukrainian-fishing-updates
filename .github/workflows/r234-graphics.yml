@@ -1,0 +1,61 @@
+name: r234 full graphics and static-water diagnosis
+on:
+  push:
+    branches: [lab-r234-graphics]
+    paths: ['.github/workflows/r234-graphics.yml']
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract exact published game
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show 168a711f712f30beb885e50e26db06468f67afc1:game-58dd1514d713efdc0ce331bc1cd40715640dae396494927f99da0a550d407922.html > /tmp/game.html
+          echo '58dd1514d713efdc0ce331bc1cd40715640dae396494927f99da0a550d407922  /tmp/game.html' | sha256sum -c -
+      - name: Capture full location and animated graphics baseline
+        run: |
+          set -euo pipefail
+          npm install --prefix /tmp/audit-test playwright
+          cp integration/test-r234-graphics-baseline.cjs /tmp/audit-test/test.cjs
+          node /tmp/audit-test/test.cjs
+          python3 -m pip install --quiet pillow numpy
+          python3 - <<'PY'
+          from PIL import Image,ImageDraw
+          from pathlib import Path
+          import numpy as np,json,base64
+          p=Path('/tmp/r234-graphics')
+          report=json.loads((p/'report.json').read_text())
+          for start in range(0,20,5):
+              sheet=Image.new('RGB',(960,5*184),(15,20,23));d=ImageDraw.Draw(sheet)
+              for i in range(start,start+5):
+                  y=(i-start)*184
+                  for k,f in enumerate([p/f'photo-{i}.jpg',p/f'scene-{i}-0.png',p/f'scene-{i}-2.png']):
+                      im=Image.open(f).convert('RGB');im.thumbnail((314,164));sheet.paste(im,(k*320+(320-im.width)//2,y+18))
+                  d.text((5,y+2),f'{i} | original / rendered t0 / rendered t+0.8s',fill='white')
+              path=p/f'contact-{start}.jpg';sheet.save(path,quality=73)
+              b=base64.b64encode(path.read_bytes()).decode()
+              for j in range(0,len(b),3000):print('R234_CONTACT',start,j//3000,b[j:j+3000])
+          PY
+      - name: Inspect actual rendering source
+        run: |
+          python3 - <<'PY'
+          import re,pathlib
+          s=pathlib.Path('/tmp/game.html').read_text()
+          a=s.index('const WaterFX=')
+          t=s[a:]
+          for line in t.splitlines():
+              if len(line)>2200:continue
+              if re.search(r'function .*?(?:water|wave|reflect|render|paint|texture|raster|light|resize|mask)|imageSmoothing|graphicsMode\(\)|qualityFactor|devicePixelRatio|drawImage\(.*(?:water|scene|photo)|getImageData|putImageData',line,re.I):
+                  print('R234_RENDER',line)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r234-graphics-baseline
+          path: /tmp/r234-graphics
+          if-no-files-found: error
