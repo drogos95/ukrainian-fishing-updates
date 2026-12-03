@@ -1,0 +1,30 @@
+name: r243 raster bottleneck audit
+on:
+  push:
+    branches: [lab-r243-performance]
+    paths: ['.github/workflows/r243-raster-audit.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Inspect exact r242 water and raster routines
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show 196ba91b71adadba5cdbdf7f622705d2b6b9062d:game-40dc83aeed6f193158ed40dff23db6aa77ca119109208903f044b8738957ab2a.html > /tmp/game.html
+          echo '40dc83aeed6f193158ed40dff23db6aa77ca119109208903f044b8738957ab2a  /tmp/game.html' | sha256sum -c -
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          lines=Path('/tmp/game.html').read_text().splitlines()
+          for i,l in enumerate(lines):
+              if len(l)<5000 and re.search(r'function (drawRiverStrip|drawCalmRippleField|renderPlants|renderNature|natureDraw|resize|draw|frame|drawGrass|drawLeaf|visualMask|drawWater)\(',l) and 3000<i<5100:
+                  print('RASTER_FUNCTION',i+1)
+                  for j in range(i,min(i+100,len(lines))):
+                      if j>i and lines[j].startswith('function '): break
+                      if len(lines[j])<5000: print(j+1,lines[j])
+          PY
