@@ -64,6 +64,14 @@ jobs:
           python -m pip install --only-binary=:all: Pillow==11.0.0
       - name: Test release signature and rejection paths
         run: python tools/test_release_universal.py
+      - name: Materialize pinned lab source for promotion
+        if: steps.pending.outputs.exists == 'true'
+        run: |
+          if test -f gameplay-0.42.8.json && grep -q '"lab_r247_promotion"' gameplay-0.42.8.json; then
+            git fetch --no-tags origin refs/heads/lab-beta
+            git show FETCH_HEAD:game-b5d7235bc8f5105328a31f135effe91bad9ea1bf290703676dc0f22a9ff4ec21.html > /tmp/lab-r247.html
+            echo 'b5d7235bc8f5105328a31f135effe91bad9ea1bf290703676dc0f22a9ff4ec21  /tmp/lab-r247.html' | sha256sum -c -
+          fi
       - name: Build candidate
         if: steps.pending.outputs.exists == 'true'
         run: python tools/build_fish_candidate.py
