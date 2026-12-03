@@ -41,6 +41,30 @@ for a in sources:
  with wave.open(str(out/(a['name']+'.wav')),'wb') as w:w.setnchannels(1);w.setsampwidth(2);w.setframerate(rate);w.writeframes(values.tobytes())
  a.update(page=page,start=start/rate,rms=rms,pcmsha=hashlib.sha256(values.tobytes()).hexdigest());f.unlink()
  print('R227_REAL_SAMPLE',json.dumps(a,ensure_ascii=False))
+# Use the public playback preview of the CC0 dragonfly recording if available.
+# No login, authentication bypass, or fabricated sample URL.
+try:
+ page='https://freesound.org/people/antoineopeng/sounds/447319/'
+ markup=subprocess.check_output(['curl','--fail','--location','--max-time','20','--user-agent','Mozilla/5.0',page],text=True)
+ matches=re.findall(r'https://cdn\.freesound\.org/previews/447/447319_[0-9]+-(?:hq|lq)\.mp3',html.unescape(markup))
+ if not matches:raise ValueError('No public preview URL exposed')
+ url=next((u for u in matches if '-hq.mp3' in u),matches[0])
+ f=out/'insect.source'
+ subprocess.run(['curl','--fail','--location','--max-time','30','-o',str(f),url],check=True)
+ raw=subprocess.check_output(['ffmpeg','-v','error','-i',str(f),'-vn','-ac','1','-ar','24000','-af','highpass=f=100,lowpass=f=6500','-f','s16le','-'])
+ pcm=array.array('h');pcm.frombytes(raw);window=24000;hop=2400
+ assert len(pcm)>=window
+ start=max(range(0,len(pcm)-window+1,hop),key=lambda i:sum(v*v for v in pcm[i:i+window]))
+ seg=pcm[start:start+window];peak=max(abs(v) for v in seg);assert peak>100
+ gain=min(4,16000/peak)
+ vals=array.array('h',(round(v*gain*min(1,i/1200,(window-1-i)/2400)) for i,v in enumerate(seg)))
+ pack['insect']={'rate':24000,'pcm':base64.b64encode(vals.tobytes()).decode(),'credit':'antoineopeng; CC0 1.0; trimmed, filtered, mono and level adjusted','page':page,'license':'https://creativecommons.org/publicdomain/zero/1.0/'}
+ with wave.open(str(out/'insect.wav'),'wb') as w:w.setnchannels(1);w.setsampwidth(2);w.setframerate(24000);w.writeframes(vals.tobytes())
+ sources.append(dict(name='insect',author='antoineopeng',license='CC0 1.0',lic='https://creativecommons.org/publicdomain/zero/1.0/',page=page,start=start/24000,pcmsha=hashlib.sha256(vals.tobytes()).hexdigest()))
+ f.unlink()
+ print('R227_DRAGONFLY_REAL',url)
+except (subprocess.SubprocessError,ValueError,AssertionError) as e:
+ print('R227_DRAGONFLY_FALLBACK',str(e))
 # Keep existing real blackbird recording, other ambient and tackle unchanged.
 assert all(pack[k]['pcm']==v for k,v in before.items() if k not in ('duck','frog','gull','bird'))
 assert len({pack[k]['pcm'] for k in ('duck','frog','gull','bird','songbird')})==5
