@@ -1,0 +1,90 @@
+"""r230: bounded wildlife pairs, existing route checks, serialized animal calls."""
+import hashlib,re,sys
+from pathlib import Path
+p=Path(sys.argv[1]);s=p.read_text()
+assert hashlib.sha256(p.read_bytes()).hexdigest()=='ddfe7ee21cbd5cd1344fd6c93144ba00f304f46309e71f555111784ab8755e48'
+def edit(a,b):
+ global s
+ assert s.count(a)==1,(a[:180],s.count(a))
+ s=s.replace(a,b,1)
+# A secondary slot per eligible species, never an extra animation loop.
+# Reserve its route through the original wildlifeFree check.
+edit("function wildlifeFree(box){const key=s.loc+':'+sourceKey;for(const kind of Object.keys(wildlifeModels)){const f=wildlifeTestState(kind);",
+"""function wildlifeFree(box){const key=s.loc+':'+sourceKey;for(const [kind,f] of [...Object.keys(wildlifeModels).map(k=>[k,wildlifeTestState(k)]),...Object.entries(r230Secondary)]){""")
+edit("const wildlifeForce=new Set();",
+"""const r230Secondary={
+ duck:{key:null,ducks:[],drawn:[],last:0,next:Infinity,retry:0,passes:0,blocked:0},
+ butterfly:{key:null,items:[],last:0,next:Infinity,art:null,drawn:0},
+ dragonfly:{key:null,items:[],last:0,next:Infinity,art:null,drawn:0},
+ gull:{key:null,last:0,next:Infinity,item:null,drawn:null}
+ };
+ const r230Choices=Object.create(null),r230LabCount=Object.create(null);
+ const r230Count=f=>f.ducks?f.ducks.length:f.items?f.items.length:f.item?1:0;
+ function r230Clear(kind){const f=r230Secondary[kind];if(!f)return;f.key=null;f.item=null;if(f.ducks)f.ducks.length=0;if(f.items)f.items.length=0;f.drawn=f.ducks?[]:f.items?0:null;f.next=Infinity;f.retry=0;f.last=0;delete r230Choices[kind];}
+ function r230RunPair(kind,primary,time,draw){
+  const secondary=r230Secondary[kind];if(!secondary)return;
+  const key=s.loc+':'+sourceKey;
+  if(secondary.key!==key){r230Clear(kind);secondary.key=key;secondary.last=time;}
+  const count=r230Count(primary);
+  if(!count&&!r230Count(secondary)){delete r230Choices[kind];secondary.next=Infinity;return;}
+  if(count&&!r230Choices[kind]){
+   const paired=wildlifeLab()&&r230LabCount[kind]!=null?r230LabCount[kind]===2:Math.random()<.45;
+   r230Choices[kind]={paired,admitted:false};secondary.next=paired?time+.4+Math.random()*.8:Infinity;secondary.retry=0;
+  }
+  const choice=r230Choices[kind];
+  if(!choice?.paired)return;
+  const existing=r230Count(secondary);
+  if(!existing&&(choice.admitted||!count))return;
+  secondary.last=Math.max(secondary.last||time,time-.12);
+  if(!existing&&time<secondary.next)return;
+  draw(secondary);
+  if(r230Count(secondary))choice.admitted=true;
+ }
+ const wildlifeForce=new Set();""")
+# Clear secondary state along with primary controls and scene resets.
+edit("wildlifeTestModes[kind]=mode;wildlifeForce.delete(kind);f.retry=0;",
+"wildlifeTestModes[kind]=mode;wildlifeForce.delete(kind);f.retry=0;if(mode==='off')r230Clear(kind);")
+edit("function wildlifeReset(){","function wildlifeReset(){for(const kind of Object.keys(r230Secondary))r230Clear(kind);")
+# Butterflies use a narrower primary flight reservation first, so a second can
+# fly independently in another safe band, with the broad route as fallback.
+edit("const bands=[[.19,1.05],...wildlifeShuffle([[.22,.48],[.43,.70],[.68,.98],[.23,.67],[.55,1.05]])];",
+"const bands=[...wildlifeShuffle([[.22,.48],[.43,.70],[.68,.98],[.23,.67],[.55,1.05]]),[.19,1.05]];")
+# Existing bird/insect drawing functions keep all motion and habitat checks.
+edit("function birdDrawOne(weather,mode,time,a,b,dark,f,only){",
+"""function birdDrawOne(weather,mode,time,a,b,dark,f,only){
+  r230BirdDrawOne(weather,mode,time,a,b,dark,f,only);
+  if(only==='gull'&&wildlifeAllowed(only))r230RunPair(only,f,time,other=>r230BirdDrawOne(weather,mode,time,a,b,dark,other,only));
+ }
+ function r230BirdDrawOne(weather,mode,time,a,b,dark,f,only){""")
+edit("function insectDrawOne(weather,mode,time,a,b,dark,f,only){",
+"""function insectDrawOne(weather,mode,time,a,b,dark,f,only){
+  r230InsectDrawOne(weather,mode,time,a,b,dark,f,only);
+  if(wildlifeAllowed(only))r230RunPair(only,f,time,other=>{if(!other.art)other.art=f.art;r230InsectDrawOne(weather,mode,time,a,b,dark,other,only);});
+ }
+ function r230InsectDrawOne(weather,mode,time,a,b,dark,f,only){""")
+# Duck routes use independently admitted safe water lanes. The existing
+# casting hit test and debug must receive both actual drawn ducks.
+edit("function wildlifeDraw(weather,mode,time,a,b,dark){\n const w=wildlife;",
+"""function wildlifeDraw(weather,mode,time,a,b,dark){
+  r230DuckDraw(weather,mode,time,a,b,dark,wildlife);
+  const other=r230Secondary.duck;
+  if(wildlifeAllowed('duck'))r230RunPair('duck',wildlife,time,f=>{if(!f.sprites)f.sprites=wildlife.sprites;r230DuckDraw(weather,mode,time,a,b,dark,f);});
+  if(other.key===s.loc+':'+sourceKey&&wildlifeAllowed('duck')&&!modal&&other.drawn.length)wildlife.drawn.push(...other.drawn);
+ }
+ function r230DuckDraw(weather,mode,time,a,b,dark,w){""")
+# Ensure only one animal call plays at a time, including second members of a pair.
+# Existing per-entity delay is preserved. Check actual AudioContext voices rather
+# than guessing clip lengths. Nature beds and tackle remain independent.
+edit("function mute(){sound?.silence();}","function mute(){sound?.silence();}")
+edit("if((seen.get(entity)||0)>now)return false;",
+"if((seen.get(entity)||0)>now||now<nextAt||sound.debug().natureVoices>0)return false;")
+edit("seen.set(entity,now+9000+Math.random()*6000);played++;",
+"seen.set(entity,now+9000+Math.random()*6000);nextAt=now+350+Math.random()*400;played++;")
+edit("voices:voices.size,bufferCount:buffers.size","voices:voices.size,natureVoices:[...voices].filter(v=>v.group==='nature').length,bufferCount:buffers.size")
+# Clear choice when actual scene changes; old audio voice remains serialized
+# until natural end. Test-only count overrides never ship as player UI.
+edit("r226Spawn:(kind)=>wildlifeLab()?wildlifeSetMode(kind,'spawn'):false,",
+"""r226Spawn:(kind)=>wildlifeLab()?wildlifeSetMode(kind,'spawn'):false,
+ r230PairMode:(kind,n)=>{if(!wildlifeLab()||!r230Secondary[kind]||![1,2].includes(n))return false;r230LabCount[kind]=n;return true;},
+ r230PairDebug:()=>wildlifeLab()?Object.fromEntries(Object.keys(wildlifeModels).map(k=>{const a=wildlifeTestState(k),b=r230Secondary[k];const items=f=>f?(f.ducks||f.items||(f.item?[f.item]:[])):[];return [k,{count:r230Count(a)+(b?r230Count(b):0),primary:items(a).map(p=>({route:p.route,pose:p.pose?{u:p.pose.u,v:p.pose.v,size:p.pose.size}:null})),secondary:items(b).map(p=>({route:p.route,pose:p.pose?{u:p.pose.u,v:p.pose.v,size:p.pose.size}:null})),choice:r230Choices[k]||null}]})):null,""")
+p.write_text(s)
