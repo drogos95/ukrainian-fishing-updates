@@ -38,6 +38,11 @@ var shop_list: ItemList
 var shop_balance: Label
 var buy_button: Button
 var shop_items: Array[Dictionary] = []
+var resale_dialog: AcceptDialog
+var resale_list: ItemList
+var resale_balance: Label
+var resale_sell_button: Button
+var resale_items: Array[Dictionary] = []
 var photo: Texture2D
 var info: Dictionary
 var fps_label: Label
@@ -87,6 +92,7 @@ func _ready():
 	verify_economy_model()
 	verify_level_model()
 	verify_shop_model()
+	verify_resale_model()
 	verify_bait_stock_model()
 	verify_keepnet_upgrades()
 	for entry in catalog.data.baits:
@@ -620,6 +626,17 @@ func setup_tackle_picker(column: Control) -> void:
 	open_shop.text = "Магазин спорядження"
 	choices_column.add_child(open_shop)
 	setup_shop()
+	var open_resale := Button.new()
+	open_resale.text = "Продати спорядження"
+	choices_column.add_child(open_resale)
+	setup_resale()
+	open_resale.pressed.connect(func():
+		if cast_state != CastState.IDLE:
+			return
+		tackle_dialog.hide()
+		refresh_resale()
+		resale_dialog.popup_centered()
+	)
 	open_shop.pressed.connect(func():
 		tackle_dialog.hide()
 		refresh_shop()
@@ -682,6 +699,105 @@ static func purchase_tackle(owned: Dictionary, key: String, index: int, xp: int,
 
 func gear_price_cents(key: String, index: int) -> int:
 	return roundi(float(catalog.data.gear[key][index][1]) * 100.0)
+
+# Resale uses half the original base price, rounded down to whole hryvnias.
+# Starter and equipped tackle are never eligible. No scene dependencies.
+static func resale_value_cents(price: int) -> int:
+	return maxi(0, floori(float(price) / 200.0) * 100)
+
+static func resale_eligible(owned: Dictionary, equipped: Dictionary, key: String, index: int) -> bool:
+	return TACKLE_KEYS.has(key) and index > 0 and index < TACKLE_UNLOCK_LEVELS.size() and owned.has(key) and equipped.has(key) and owned[key].has(index) and int(equipped[key]) != index
+
+static func sell_tackle(owned: Dictionary, equipped: Dictionary, key: String, index: int, price: int) -> int:
+	if not resale_eligible(owned, equipped, key, index) or price <= 0:
+		return -1
+	var value: int = resale_value_cents(price)
+	if value <= 0:
+		return -1
+	owned[key].erase(index)
+	return value
+
+func verify_resale_model() -> void:
+	var sample: Dictionary = {"rod": [0, 1, 2]}
+	var equipped: Dictionary = {"rod": 2}
+	assert(resale_value_cents(45000) == 22500, "Half price")
+	assert(resale_value_cents(10100) == 5000, "Whole hryvnia rounding")
+	assert(sell_tackle(sample, equipped, "rod", 0, 10000) == -1, "Starter protected")
+	assert(sell_tackle(sample, equipped, "rod", 2, 10000) == -1, "Equipped protected")
+	assert(sell_tackle(sample, equipped, "rod", 3, 10000) == -1, "Unowned protected")
+	assert(sell_tackle(sample, equipped, "rod", 1, -1) == -1, "Invalid price")
+	assert(sample["rod"].size() == 3, "Rejected sale mutated inventory")
+	assert(sell_tackle(sample, equipped, "rod", 1, 45000) == 22500, "Valid resale")
+	assert(not sample["rod"].has(1), "Sold gear removed")
+	assert(sell_tackle(sample, equipped, "rod", 1, 45000) == -1, "Duplicate sale")
+	assert(purchase_tackle(sample, "rod", 1, lab_xp_threshold(5), 45000, 45000) == 0, "Repurchase")
+	assert(sample["rod"].has(1), "Repurchase ownership")
+	print("RESALE_MODEL_PASS")
+
+func setup_resale() -> void:
+	resale_dialog = AcceptDialog.new()
+	resale_dialog.title = "Продати спорядження (тест)"
+	resale_dialog.ok_button_text = "Закрити"
+	add_child(resale_dialog)
+	var column := VBoxContainer.new()
+	resale_dialog.add_child(column)
+	resale_balance = Label.new()
+	column.add_child(resale_balance)
+	resale_list = ItemList.new()
+	resale_list.custom_minimum_size = Vector2(300, 200)
+	column.add_child(resale_list)
+	resale_sell_button = Button.new()
+	resale_sell_button.text = "Продати вибране"
+	resale_sell_button.disabled = true
+	column.add_child(resale_sell_button)
+	resale_list.item_selected.connect(func(_index: int): refresh_resale_button())
+	resale_sell_button.pressed.connect(sell_selected_tackle)
+
+func refresh_resale() -> void:
+	resale_balance.text = "Баланс: %.2f грн · Продаж за півціни" % (float(lab_money_cents) / 100.0)
+	resale_items.clear()
+	resale_list.clear()
+	var labels: Dictionary = {"rod": "Вудочка", "reel": "Котушка", "line": "Волосінь", "hook": "Гачок"}
+	for key in TACKLE_KEYS:
+		for i in range(catalog.data.gear[key].size()):
+			if not resale_eligible(owned_tackle, tackle_selection, key, i):
+				continue
+			var entry: Array = catalog.data.gear[key][i]
+			resale_items.append({"key": key, "index": i})
+			resale_list.add_item("%s: %s · %.2f грн" % [labels[key], str(entry[0]), float(resale_value_cents(gear_price_cents(key, i))) / 100.0])
+	if resale_items.is_empty():
+		resale_list.add_item("Немає спорядження для продажу", null, false)
+	refresh_resale_button()
+
+func refresh_resale_button() -> void:
+	resale_sell_button.disabled = true
+	resale_sell_button.text = "Продати вибране"
+	var selected: PackedInt32Array = resale_list.get_selected_items()
+	if selected.is_empty() or selected[0] >= resale_items.size():
+		return
+	var row: Dictionary = resale_items[selected[0]]
+	var key: String = str(row["key"])
+	var index: int = int(row["index"])
+	resale_sell_button.disabled = cast_state != CastState.IDLE or not resale_eligible(owned_tackle, tackle_selection, key, index)
+	resale_sell_button.text = "Продати · +%.2f грн" % (float(resale_value_cents(gear_price_cents(key, index))) / 100.0)
+
+func sell_selected_tackle() -> void:
+	if cast_state != CastState.IDLE:
+		return
+	var selected: PackedInt32Array = resale_list.get_selected_items()
+	if selected.is_empty() or selected[0] >= resale_items.size():
+		return
+	var row: Dictionary = resale_items[selected[0]]
+	var key: String = str(row["key"])
+	var index: int = int(row["index"])
+	var value: int = sell_tackle(owned_tackle, tackle_selection, key, index, gear_price_cents(key, index))
+	if value < 0:
+		return
+	lab_money_cents += value
+	refresh_resale()
+	refresh_tackle_unlocks()
+	update_tackle_summary()
+	update_keepnet()
 
 func verify_shop_model() -> void:
 	for key in TACKLE_KEYS:
