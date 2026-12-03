@@ -11,6 +11,8 @@ var frames := 0
 enum CastState { IDLE, AIMING, IN_WATER }
 var cast_state := CastState.IDLE
 var cast_uv := Vector2.ZERO
+var active_location_id: int = 5
+var water_outline: PackedVector2Array = PackedVector2Array()
 var cast_button: Button
 var import_button: Button
 func _ready():
@@ -20,6 +22,10 @@ func _ready():
 	info = JSON.parse_string(f.get_as_text())
 	photo = load(info.image)
 	assert(photo != null)
+	water_outline = read_water_outline(catalog.scenes[active_location_id])
+	for i in range(catalog.scenes.size()):
+		var outline: PackedVector2Array = read_water_outline(catalog.scenes[i])
+		assert(outline.size() >= 3, "Missing or unsupported original water outline for location %d" % i)
 	Engine.max_fps = 0
 	fps_label = Label.new()
 	fps_label.position = Vector2(8, 8)
@@ -41,15 +47,45 @@ func _draw():
 	if photo == null:
 		return
 	var size: Vector2 = get_viewport_rect().size
-	var scale_factor = maxf(size.x/photo.get_width(), size.y/photo.get_height())
-	var dims = photo.get_size()*scale_factor
-	draw_texture_rect(photo, Rect2((size-dims)*0.5,dims),false)
+	var photo_rect: Rect2 = get_photo_rect(size)
+	draw_texture_rect(photo, photo_rect, false)
 	if cast_state == CastState.IN_WATER:
-		var point: Vector2 = cast_uv * size
+		var point: Vector2 = photo_rect.position + cast_uv * photo_rect.size
 		draw_line(Vector2(size.x * 0.5, size.y), point, Color(0.9, 0.9, 0.9, 0.65), 1.0, true)
 		draw_circle(point, 6.0, Color.BLACK, true, -1.0, true)
 		draw_circle(point, 4.5, Color.WHITE, true, -1.0, true)
 		draw_circle(point - Vector2(0, 3), 3.0, Color.RED, true, -1.0, true)
+
+# The legacy outline is in normalized photo coordinates, not viewport coordinates.
+# Reject unknown geometry rather than accepting casts on land.
+func read_water_outline(scene: Dictionary) -> PackedVector2Array:
+	var result := PackedVector2Array()
+	var raw: Variant = scene.get("poly")
+	if not raw is Array:
+		return result
+	for entry in raw:
+		var p: Vector2
+		if entry is Array and entry.size() == 2:
+			if not (entry[0] is float or entry[0] is int) or not (entry[1] is float or entry[1] is int):
+				return PackedVector2Array()
+			p = Vector2(float(entry[0]), float(entry[1]))
+		elif entry is Dictionary and entry.has("x") and entry.has("y"):
+			if not (entry.x is float or entry.x is int) or not (entry.y is float or entry.y is int):
+				return PackedVector2Array()
+			p = Vector2(float(entry.x), float(entry.y))
+		else:
+			return PackedVector2Array()
+		if not p.is_finite() or p.x < 0.0 or p.x > 1.0 or p.y < 0.0 or p.y > 1.0:
+			return PackedVector2Array()
+		result.append(p)
+	if result.size() < 3 or Geometry2D.triangulate_polygon(result).is_empty():
+		return PackedVector2Array()
+	return result
+
+func get_photo_rect(viewport_size: Vector2) -> Rect2:
+	var scale_factor: float = maxf(viewport_size.x / photo.get_width(), viewport_size.y / photo.get_height())
+	var dims: Vector2 = photo.get_size() * scale_factor
+	return Rect2((viewport_size - dims) * 0.5, dims)
 
 func set_cast_state(next_state: CastState) -> void:
 	cast_state = next_state
@@ -59,7 +95,7 @@ func set_cast_state(next_state: CastState) -> void:
 		CastState.IDLE:
 			cast_button.text = "Закинути вудочку"
 		CastState.AIMING:
-			cast_button.text = "Обери точку на фото / Скасувати"
+			cast_button.text = "Обери точку на воді / Скасувати"
 		CastState.IN_WATER:
 			cast_button.text = "Витягнути снасть"
 	queue_redraw()
@@ -83,8 +119,13 @@ func _unhandled_input(event: InputEvent) -> void:
 	var size := get_viewport_rect().size
 	if size.x <= 0 or size.y <= 0 or not Rect2(Vector2.ZERO, size).has_point(point):
 		return
-	# Water-boundary validation is deliberately reserved for the next stage.
-	cast_uv = point / size
+	var photo_rect: Rect2 = get_photo_rect(size)
+	var uv: Vector2 = (point - photo_rect.position) / photo_rect.size
+	if water_outline.size() < 3 or not Geometry2D.is_point_in_polygon(uv, water_outline):
+		cast_button.text = "Потрібно закинути у воду / Скасувати"
+		get_viewport().set_input_as_handled()
+		return
+	cast_uv = uv
 	set_cast_state(CastState.IN_WATER)
 	get_viewport().set_input_as_handled()
 
@@ -181,6 +222,8 @@ func show_location_preview(id: int):
 	var texture: Texture2D = catalog.location_texture(id)
 	if texture != null:
 		photo = texture
+		active_location_id = id
+		water_outline = read_water_outline(catalog.scenes[id])
 		queue_redraw()
 
 func refresh_progress_status():
