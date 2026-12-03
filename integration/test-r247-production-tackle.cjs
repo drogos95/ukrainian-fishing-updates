@@ -84,7 +84,7 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
     const before=await page.evaluate(()=>Tackle3D.debug());
     assert.ok(!before.failed&&before.backend!=='legacy');
     if(software)assert.equal(before.backend,'software');
-    if(html.includes('TACKLE_RIGHT_SHIFT=.05')){const stationary=await page.evaluate(()=>{const g=rigGeometry;rodLinePath(g);const a=Tackle3D.debug();for(let i=0;i<8;i++)rodLinePath(g);const b=Tackle3D.debug();return {a,b}});assert.equal(stationary.a.drawCount,stationary.b.drawCount,'No idle redraw');assert.deepEqual(stationary.a.route,stationary.b.route,'Cached route stable');}
+    if(html.includes('TACKLE_RIGHT_SHIFT=.05')){const stationary=await page.evaluate(()=>{const g=rigGeometry,now=performance.now();rodLinePath(g,now);const a=structuredClone(Tackle3D.debug());for(let i=0;i<8;i++)rodLinePath(g,now);const b=structuredClone(Tackle3D.debug());return {a,b}});assert.equal(stationary.a.drawCount,stationary.b.drawCount,'No idle redraw');assert.deepEqual(stationary.a.route,stationary.b.route,'Cached route stable');}
     if(html.includes('function syncLegacyBend(g)')){
       const hidden=await page.evaluate(()=>{const g=rigGeometry,p=g.segments.at(-1),old=g.bend;syncLegacyBend(g);const initial=p.getAttribute('transform');g.bend=old+12;rodLinePath(g);const during=p.getAttribute('transform');syncLegacyBend(g);const fallback=p.getAttribute('transform');g.bend=old;syncLegacyBend(g);rodLinePath(g);return {initial,during,fallback}});
       assert.equal(hidden.initial,hidden.during,'Hidden legacy mesh is not updated during 3D rendering');assert.notEqual(hidden.during,hidden.fallback,'Fallback can synchronize its bend');
