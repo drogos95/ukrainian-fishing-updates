@@ -1,0 +1,46 @@
+name: r224 audio stage 2 - spatial wildlife integration
+on:
+  push:
+    branches: [lab-r224-audio]
+    paths: ['.github/workflows/r224-audio-stage2.yml','integration/fix-r224-stage2.py','integration/test-r224-stage2.cjs','integration/r224-wildlife-audio.js']
+permissions:
+  contents: read
+concurrency:
+  group: r224-audio-stage2
+  cancel-in-progress: false
+jobs:
+  candidate:
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/lab-r224-audio'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build pinned r223 with spatial wildlife audio
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show 328e4a81c63867aa324365e940182a12caca5279:game-b7bb3c04034b4cb87b70a3966fac5c61da8042509e2342fc2179a45b1e6f9020.html > /tmp/base.html
+          python3 integration/fix-r224-stage2.py /tmp/base.html /tmp/game.html
+          python3 - <<'PY'
+          import re,pathlib
+          s=pathlib.Path('/tmp/game.html').read_text()
+          pathlib.Path('/tmp/game-check.js').write_text('\n'.join(re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>',s,re.S|re.I)))
+          PY
+          node --check /tmp/game-check.js
+          node --check integration/test-r224-stage2.cjs
+      - name: Verify integrated audio and existing wildlife render cadence
+        run: |
+          set -euo pipefail
+          npm install --prefix /tmp/audit-test playwright
+          cp integration/test-r224-stage2.cjs /tmp/audit-test/audio.cjs
+          node /tmp/audit-test/audio.cjs
+          cp integration/test-r223-stage2.cjs /tmp/audit-test/wildlife.cjs
+          node /tmp/audit-test/wildlife.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r224-stage2-audit
+          path: |
+            /tmp/r224-stage2-audit
+            /tmp/r223-wildlife-audit
+          if-no-files-found: ignore
