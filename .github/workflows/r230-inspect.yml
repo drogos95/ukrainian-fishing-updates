@@ -1,0 +1,32 @@
+name: r230 inspect wildlife group spawning
+on:
+  push:
+    branches: [lab-r229-water-profiles]
+    paths: ['.github/workflows/r230-inspect.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Inspect actual wildlife spawn and route code
+        run: |
+          git fetch origin refs/heads/lab-beta
+          git show 8fda6574da2c8c49b406a70ee839fd7ce9b253f0:game-68728fbd62607c3c9e90e546bd31822c8ae8bcab043153c31150c49d8b9feded.html > /tmp/game.html
+          python3 - <<'PY'
+          import re,pathlib
+          s=pathlib.Path('/tmp/game.html').read_text()
+          a=s.index('const wildlifeHabitat=')
+          b=s.index('function wildlifeDebug()',a)
+          t=s[a:b]
+          for m in re.finditer(r'function\s+([A-Za-z0-9_$]+)\s*\(',t):
+              print('WILD_FUNCTION',m.group(1))
+          for m in re.finditer(r'\b(?:ducks|items|item)\.(?:length|push|splice|filter)|\b(?:ducks|items|item)\s*=|\bfunction\s+(?:wildlifeReset|wildlifeSetMode|wildlifeFree|wildlifeConsume|wildlifeForced|wildlifeBand)\(',t):
+              print('SPAWN_CONTEXT',t[max(0,m.start()-260):m.start()+430].replace('\n',' '))
+          for m in re.finditer(r'\b(?:wildlifeBirds|wildlifeInsects)\b',t):
+              print('GROUP_CONTEXT',t[max(0,m.start()-150):m.start()+450].replace('\n',' '))
+          a=s.index(' function observe(entity,pose,env){')
+          b=s.index(' function mute()',a)
+          print('AUDIO_OBSERVE',s[a:b])
+          PY
