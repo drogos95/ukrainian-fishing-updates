@@ -1,0 +1,33 @@
+name: Restore pre-HD r237 to lab
+on:
+  push:
+    branches: [lab-r243-performance]
+    paths: ['.github/workflows/restore-r237.yml']
+permissions:
+  contents: write
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta 8e5b1a30540d04bef3d51a09f260c254eb3327c0
+          git checkout -B beta-restore FETCH_HEAD
+          git checkout -B beta-restore origin/lab-beta
+          git show 8e5b1a30540d04bef3d51a09f260c254eb3327c0:game-b5d7235bc8f5105328a31f135effe91bad9ea1bf290703676dc0f22a9ff4ec21.html > /tmp/restore.html
+          echo 'b5d7235bc8f5105328a31f135effe91bad9ea1bf290703676dc0f22a9ff4ec21  /tmp/restore.html' | sha256sum -c -
+          cp /tmp/restore.html game-b5d7235bc8f5105328a31f135effe91bad9ea1bf290703676dc0f22a9ff4ec21.html
+          python3 - <<'PY'
+          import json,os,pathlib
+          p=pathlib.Path('manifest.json')
+          m=json.loads(p.read_text())
+          assert m['channel']=='beta' and m['revision'] in (245,246)
+          m.update(version='0.52.13',revision=247,sha256='b5d7235bc8f5105328a31f135effe91bad9ea1bf290703676dc0f22a9ff4ec21',run_id=int(os.environ['GITHUB_RUN_ID']),source_commit='7d4a356d00e843aea6afd0495bb77f6ff7dc20d9',url='https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/lab-beta/game-b5d7235bc8f5105328a31f135effe91bad9ea1bf290703676dc0f22a9ff4ec21.html')
+          p.write_text(json.dumps(m,indent=2)+'\n')
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add manifest.json game-b5d7235bc8f5105328a31f135effe91bad9ea1bf290703676dc0f22a9ff4ec21.html
+          git commit -m 'BETA r247: exact pre-HD r237 restoration'
+          git push origin HEAD:refs/heads/lab-beta
