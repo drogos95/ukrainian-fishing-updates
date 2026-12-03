@@ -9,7 +9,7 @@ jobs:
   candidate:
     if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/lab-r232-polish'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - name: Install decoder
@@ -18,7 +18,7 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y --no-install-recommends ffmpeg
           fi
-      - name: Build from exact published r231
+      - name: Build from exact published r231 with resilient recording downloads
         run: |
           set -euo pipefail
           git fetch origin refs/heads/lab-beta
