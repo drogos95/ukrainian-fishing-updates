@@ -1,0 +1,33 @@
+name: r243 vegetation baseline
+on:
+  push:
+    branches: [lab-r243-performance]
+    paths: ['.github/workflows/r243-vegetation-audit.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract exact r242 and inspect plant renderer
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show 196ba91b71adadba5cdbdf7f622705d2b6b9062d:game-40dc83aeed6f193158ed40dff23db6aa77ca119109208903f044b8738957ab2a.html > /tmp/game.html
+          echo '40dc83aeed6f193158ed40dff23db6aa77ca119109208903f044b8738957ab2a  /tmp/game.html' | sha256sum -c -
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          s=Path('/tmp/game.html').read_text()
+          lines=s.splitlines()
+          pattern=re.compile(r'plantTileCache|function (?:plantTiles|renderSeamlessFoliage|drawFoliageLayer|drawLeafLayer|natureSize|foliageSize)\(|plantPerformance:|naturePerformance:')
+          for i,line in enumerate(lines):
+              if len(line)<5000 and pattern.search(line):
+                  print(f'LINE {i+1}: {line[:2000]}')
+                  if 'function ' in line:
+                      for v in lines[i+1:i+65]:
+                          if len(v)<3000: print(v)
+                          if v.startswith('function '): break
+          PY
