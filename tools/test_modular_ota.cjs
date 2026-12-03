@@ -24,7 +24,11 @@ const {execFileSync}=require('node:child_process');
  old=false;await page.reload({waitUntil:'domcontentloaded'});
  await page.locator('#otaRetry').waitFor({state:'visible',timeout:120000});
  assert.match(await page.locator('#otaError').innerText(),/Контрольна сума/);
- assert.equal(await page.evaluate(()=>localStorage.getItem('uaFish036Main')),before.raw,'failed resource must not modify save');
+ // The outgoing game performs a normal final save on pagehide, refreshing _savedAt.
+ const afterFailure=await page.evaluate(()=>localStorage.getItem('uaFish036Main'));
+ const normalize=raw=>{const v=JSON.parse(raw);delete v._savedAt;return v;};
+ assert.deepEqual(normalize(afterFailure),normalize(before.raw),'failed resource must not modify gameplay progress');
+ console.log('CORRUPT_PART_REJECTED_SAVE_UNCHANGED');
  fail=false;requests=[];await page.locator('#otaRetry').click();
  await page.waitForFunction(()=>typeof autoSaveReady!=='undefined'&&autoSaveReady,undefined,{timeout:180000});
  assert(!requests.includes(meta.parts[0].sha+'.bin'),'already verified chunk was not reused');
