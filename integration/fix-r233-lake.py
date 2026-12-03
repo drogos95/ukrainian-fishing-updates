@@ -47,6 +47,11 @@ for i in [1,8,9,10]:
  profiles[i]['wave']*=.45
 assert all(profiles[i]==old[i] for i in range(20) if i not in [1,8,9,10])
 s=s[:m.start(1)]+json.dumps(profiles,ensure_ascii=False,separators=(',',':'))+s[m.end(1):]
+# Main title screen only; all submenus and in-game panels remain silent.
+old="function isHome(){return !sessionEnded&&!document.hidden&&(getComputedStyle(intro).display!=='none'||modal==='menu'||(!!homeOrigin&&!!modal))}"
+new="function isHome(){return !sessionEnded&&!document.hidden&&!modal&&getComputedStyle(intro).display!=='none'}"
+assert s.count(old)==1
+s=s.replace(old,new,1)
 p.write_text(s)
 out=Path('/tmp/r233-lake');out.mkdir(exist_ok=True)
 with wave.open(str(out/'lake.wav'),'wb') as w:w.setnchannels(1);w.setsampwidth(2);w.setframerate(rate);w.writeframes(data)
