@@ -1,0 +1,106 @@
+name: r224 audio final - audio, graphics and save regression
+on:
+  push:
+    branches: [lab-r224-audio]
+    paths: ['.github/workflows/r224-audio-final.yml','integration/test-r224-final.cjs']
+permissions:
+  contents: read
+concurrency:
+  group: r224-audio-final
+  cancel-in-progress: false
+jobs:
+  candidate:
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/lab-r224-audio'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ensure audio conversion dependency
+        run: |
+          set -euo pipefail
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          ffmpeg -version | head -n 1
+      - name: Build pinned r223 with spatial wildlife audio
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show 328e4a81c63867aa324365e940182a12caca5279:game-b7bb3c04034b4cb87b70a3966fac5c61da8042509e2342fc2179a45b1e6f9020.html > /tmp/base.html
+          python3 integration/fix-r224-stage2.py /tmp/base.html /tmp/game.html
+          python3 integration/fix-r224-stage3.py /tmp/game.html
+          python3 integration/fix-r224-stage4.py /tmp/game.html
+          python3 integration/fix-r224-stage5.py /tmp/game.html
+          python3 integration/fix-r224-stage6.py /tmp/game.html
+          python3 - <<'PY'
+          import re,pathlib
+          s=pathlib.Path('/tmp/game.html').read_text()
+          pathlib.Path('/tmp/game-check.js').write_text('\n'.join(re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>',s,re.S|re.I)))
+          PY
+          node --check /tmp/game-check.js
+          node --check integration/test-r224-stage2.cjs
+          sha256sum /tmp/game.html | tee /tmp/r224-candidate.sha256
+      - name: Verify integrated audio and existing wildlife render cadence
+        run: |
+          set -euo pipefail
+          npm install --prefix /tmp/audit-test playwright
+          cp integration/test-r224-stage2.cjs /tmp/audit-test/audio.cjs
+          node /tmp/audit-test/audio.cjs
+          cat > /tmp/audit-test/recordings.cjs <<'JS'
+          const {chromium}=require('playwright'),assert=require('node:assert/strict'),{execFileSync}=require('node:child_process');
+          (async()=>{
+            const browser=await chromium.launch({executablePath:execFileSync('which',['google-chrome']).toString().trim(),headless:true,args:['--no-sandbox','--autoplay-policy=no-user-gesture-required']});
+            try{
+              const page=await browser.newPage();
+              await page.goto('file:///tmp/game.html',{waitUntil:'load',timeout:90000});
+              const result=await page.evaluate(async()=>{
+                const audio=createR224Soundscape();
+                const ok=await audio.unlock();
+                const bird=audio.emit('songbird',{group:'nature',pan:-.5,depth:.7});
+                const frog=audio.emit('frog',{group:'nature',pan:.5,depth:.5});
+                const report=audio.debug();
+                await audio.dispose();
+                return {ok,bird,frog,report};
+              });
+              assert.ok(result.ok&&result.bird&&result.frog);
+              assert.deepEqual(result.report.recorded.sort(),['frog:false','songbird:false']);
+              console.log('FIELD_AUDIO_PASS',JSON.stringify(result));
+            }finally{await browser.close()}
+          })().catch(e=>{console.error(e);process.exit(1)});
+          JS
+          node /tmp/audit-test/recordings.cjs
+          cp integration/test-r224-stage4.cjs /tmp/audit-test/ambient.cjs
+          node /tmp/audit-test/ambient.cjs
+          cp integration/test-r224-stage5.cjs /tmp/audit-test/tackle-audio.cjs
+          node /tmp/audit-test/tackle-audio.cjs
+          cp integration/test-r224-stage6.cjs /tmp/audit-test/drag-audio.cjs
+          node /tmp/audit-test/drag-audio.cjs
+          cp integration/test-r223-stage2.cjs /tmp/audit-test/wildlife.cjs
+          node /tmp/audit-test/wildlife.cjs
+          for name in stage3b stage4 stage5b; do
+            cp "integration/test-r223-$name.cjs" /tmp/audit-test/regression.cjs
+            node /tmp/audit-test/regression.cjs
+            echo "PASS retained $name"
+          done
+          cp integration/test-r224-final.cjs /tmp/audit-test/final.cjs
+          node /tmp/audit-test/final.cjs
+          sha256sum -c /tmp/r224-candidate.sha256
+          echo 'R224_FINAL_PASS'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r224-final-audit
+          path: |
+            /tmp/r224-stage2-audit
+            /tmp/r224-stage3-audit
+            /tmp/r224-stage4-audit
+            /tmp/r224-stage5-audit
+            /tmp/r224-stage6-audit
+            /tmp/r224-final-audit
+            /tmp/r224-candidate.sha256
+            /tmp/r223-stage3b-audit
+            /tmp/r223-tackle-audit
+            /tmp/r223-catalog-audit
+            /tmp/r223-wildlife-audit
+          if-no-files-found: ignore
