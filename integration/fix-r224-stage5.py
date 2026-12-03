@@ -65,7 +65,7 @@ m=re.search(r'\bfunction play\(\s*(\w+)[^)]*\)\s*\{',part)
 if 'cast' in calls and m:
  arg=m.group(1)
  part=part[:m.end()]+f"""
-  if({arg}==='cast'&&R224WildlifeAudio.tackle('cast',{{active:s.started,hidden:document.hidden,menu:!!modal,volume:s.effectsVolume,u:.5,distance:2,level:.48}}))return;
+  if({arg}==='cast'&&R224WildlifeAudio.tackle('cast',{{active:s.started,hidden:document.hidden,menu:!!modal,volume:s.effectsVolume,u:.5,distance:2,level:.48}})){{splash(.23,.8);return;}}
  """+part[m.end():]
  print('R224_CAST_HOOK','existing event')
 else:
@@ -81,7 +81,7 @@ else:
 # Lab-only probes invoke the actual existing audio functions and inspect its reel buffer.
 a="function splash(amp=.30,scale=1){"
 assert part.count(a)==1
-part=part.replace(a,"if(window.__fishingLabIsolated)globalThis.__r224SplashProbe=()=>splash();\\n "+a,1)
+part=part.replace(a,"if(window.__fishingLabIsolated)globalThis.__r224SplashProbe=()=>splash();\n "+a,1)
 a="reel={n,bp,g};"
 assert part.count(a)==1
 part=part.replace(a,a+"if(window.__fishingLabIsolated)globalThis.__r224ReelAudioProbe=()=>({duration:reel.n.buffer.duration,loop:reel.n.loop,rate:reel.n.buffer.sampleRate});",1)
