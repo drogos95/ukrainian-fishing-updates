@@ -17,6 +17,7 @@ func _ready():
 	fps_label.add_theme_constant_override("shadow_offset_x", 2)
 	fps_label.add_theme_constant_override("shadow_offset_y", 2)
 	add_child(fps_label)
+	setup_legacy_import()
 	get_viewport().size_changed.connect(queue_redraw)
 	queue_redraw()
 func _process(delta):
@@ -33,3 +34,69 @@ func _draw():
 	var scale_factor = maxf(size.x/photo.get_width(), size.y/photo.get_height())
 	var dims = photo.get_size()*scale_factor
 	draw_texture_rect(photo, Rect2((size-dims)*0.5,dims),false)
+
+
+# Prototype migration UI. The archived state is not yet applied to gameplay.
+const LegacySave = preload("res://legacy_save.gd")
+var import_picker: FileDialog
+var import_confirm: ConfirmationDialog
+var import_status: Label
+var selected_save_path := ""
+var selected_save_hash := ""
+
+func setup_legacy_import():
+	var overlay := CanvasLayer.new()
+	add_child(overlay)
+	var panel := PanelContainer.new()
+	overlay.add_child(panel)
+	panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	panel.offset_left = 12
+	panel.offset_right = -12
+	panel.offset_top = -124
+	panel.offset_bottom = -12
+	var column := VBoxContainer.new()
+	panel.add_child(column)
+	var button := Button.new()
+	button.text = "Перенести прогрес зі старої гри"
+	button.custom_minimum_size.y = 48
+	column.add_child(button)
+	import_status = Label.new()
+	import_status.text = "Обери ua-fishing-save.json. Стара гра не змінюється."
+	import_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(import_status)
+	import_picker = FileDialog.new()
+	import_picker.access = FileDialog.ACCESS_FILESYSTEM
+	import_picker.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	import_picker.use_native_dialog = true
+	import_picker.filters = PackedStringArray(["*.json ; Збереження JSON ; application/json"])
+	add_child(import_picker)
+	import_picker.file_selected.connect(preview_legacy_import)
+	button.pressed.connect(func(): import_picker.popup_centered_ratio(0.85))
+	import_confirm = ConfirmationDialog.new()
+	import_confirm.title = "Підтвердити перенесення"
+	import_confirm.ok_button_text = "Зберегти копію"
+	add_child(import_confirm)
+	import_confirm.confirmed.connect(archive_legacy_import)
+
+func preview_legacy_import(path: String):
+	selected_save_path = ""
+	selected_save_hash = ""
+	var result := LegacySave.preview(path)
+	if not result.ok:
+		import_status.text = result.error
+		return
+	selected_save_path = path
+	selected_save_hash = result.sha256
+	import_confirm.dialog_text = LegacySave.summary(result.data) + "\n\nБуде створено окрему копію. Старий файл залишиться без змін."
+	import_confirm.popup_centered()
+
+func archive_legacy_import():
+	if selected_save_path.is_empty():
+		return
+	var result := LegacySave.archive(selected_save_path, selected_save_hash)
+	selected_save_path = ""
+	selected_save_hash = ""
+	if not result.ok:
+		import_status.text = result.error
+		return
+	import_status.text = "Копія збережена. " + LegacySave.summary(result.data)
