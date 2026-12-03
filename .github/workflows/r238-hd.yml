@@ -1,0 +1,103 @@
+name: r238 high definition graphics and lighting review - audit
+on:
+  push:
+    branches: [lab-r237-photos]
+    paths: ['.github/workflows/r238-hd.yml']
+permissions:
+  contents: read
+jobs:
+  candidate:
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/lab-r237-photos'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore original r233 renderer and extract exact source URIs
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show 168a711f712f30beb885e50e26db06468f67afc1:game-58dd1514d713efdc0ce331bc1cd40715640dae396494927f99da0a550d407922.html > /tmp/r233-original.html
+          echo '58dd1514d713efdc0ce331bc1cd40715640dae396494927f99da0a550d407922  /tmp/r233-original.html' | sha256sum -c -
+          cp /tmp/r233-original.html /tmp/game.html
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('/tmp/game.html');s=p.read_text()
+          a='return {init,onSceneChanged,draw,wildlifeCastBlocked,wildlifeDebug,'
+          assert s.count(a)==1
+          p.write_text(s.replace(a,a+'r237PhotoGeometry:()=>wildlifeLab()?{spec:waterVisualMasks[s.loc]||null,poly:activePoly}:null,',1))
+          PY
+          npm install --prefix /tmp/audit-test playwright
+          cp integration/export-r237-photos.cjs /tmp/audit-test/export.cjs
+          R237_EXPORT_URIS=1 node /tmp/audit-test/export.cjs /tmp/r237-source
+          cmp /tmp/r237-source/geometry.json assets/r237/original/geometry.json
+          cp /tmp/r233-original.html /tmp/game.html
+      - name: Rebuild seven actual background image assets offline
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet pillow numpy opencv-python-headless
+          python3 integration/fix-r237-photo-assets.py /tmp/game.html
+          python3 - <<'PY'
+          import re,pathlib
+          s=pathlib.Path('/tmp/game.html').read_text()
+          pathlib.Path('/tmp/game-check.js').write_text('\n'.join(re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>',s,re.S|re.I)))
+          PY
+          node --check /tmp/game-check.js
+          sha256sum /tmp/game.html | tee /tmp/r237.sha256
+      - name: Build high definition candidate on exact r237
+        run: |
+          set -euo pipefail
+          echo 'b5d7235bc8f5105328a31f135effe91bad9ea1bf290703676dc0f22a9ff4ec21  /tmp/game.html' | sha256sum -c -
+          python3 integration/fix-r238-hd.py /tmp/game.html
+          python3 - <<'PY'
+          import re,pathlib
+          s=pathlib.Path('/tmp/game.html').read_text()
+          pathlib.Path('/tmp/game-check.js').write_text('\n'.join(re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>',s,re.S|re.I)))
+          PY
+          node --check /tmp/game-check.js
+          sha256sum /tmp/game.html | tee /tmp/r238.sha256
+      - name: High resolution mobile and all scene regression
+        run: |
+          set -euo pipefail
+          cp integration/test-r238-hd.cjs /tmp/audit-test/hd.cjs
+          node /tmp/audit-test/hd.cjs
+          cp integration/test-r234-graphics-baseline.cjs /tmp/audit-test/test.cjs
+          node /tmp/audit-test/test.cjs
+          cp integration/test-r233-motion.cjs /tmp/audit-test/wild.cjs
+          node /tmp/audit-test/wild.cjs
+          sha256sum -c /tmp/r238.sha256
+      - name: Review lighting and weather implementation
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import pathlib,re
+          s=pathlib.Path('/tmp/game.html').read_text()
+          for m in re.finditer(r'function (?:lightState|lightingTextureWeights|refreshScene|applyLight|skyLight|weatherState|rainDraw|cover)\(',s):
+              print('R238_LIGHT_SOURCE',s[m.start():m.start()+1800].split('\n\n')[0][:1800])
+          for line in s.splitlines():
+              if len(line)<1000 and re.search(r'(?:--light|--night|--dawn|--dusk|--sun|--fog|\.style\.filter|\.style\.backgroundImage)',line):
+                  print('R238_LIGHT_STYLE',line[:1000])
+          from PIL import Image,ImageDraw
+          import base64
+          p=pathlib.Path('/tmp/r238-hd')
+          if p.exists():
+              sheet=Image.new('RGB',(960,5*375),(15,20,24));d=ImageDraw.Draw(sheet)
+              for k,i in enumerate([0,4,5,12,19]):
+                  for j,m in enumerate([330,720,1140,0]):
+                      f=p/f'scene-{i}-{m}.png'
+                      if not f.exists():continue
+                      im=Image.open(f).convert('RGB');im.thumbnail((235,348));sheet.paste(im,(j*240+(240-im.width)//2,k*375+20))
+                      d.text((j*240+6,k*375+4),f'{i} | {m//60:02}:{m%60:02}',fill='white')
+              f=p/'contact.jpg';sheet.save(f,quality=80)
+              b=base64.b64encode(f.read_bytes()).decode()
+              for j in range(0,len(b),3000):print('R238_CONTACT',j//3000,b[j:j+3000])
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r238-hd-graphics-audit
+          path: |
+            /tmp/r238-hd
+            /tmp/r234-graphics
+            /tmp/r226-audit
+            /tmp/r238.sha256
+          if-no-files-found: ignore
