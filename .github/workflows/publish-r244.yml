@@ -1,0 +1,48 @@
+name: Publish audited BETA 0.52.10 r244
+on:
+  push:
+    branches: [lab-r243-performance]
+    paths: ['.github/workflows/publish-r244.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/lab-r243-performance'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 095d9619b2b23b8ba1d0123fd23e870520647ddb
+      - name: Rebuild audited candidate
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          test "$(git rev-parse FETCH_HEAD)" = f5a1a3c7c2b5092304b0541fadd41ed1b925c38b
+          git show FETCH_HEAD:game-a74c2287360b530faea6ab88911ab487053701505dc3a44548720eed870b3b24.html > /tmp/game.html
+          echo 'a74c2287360b530faea6ab88911ab487053701505dc3a44548720eed870b3b24  /tmp/game.html' | sha256sum -c -
+          for stage in selective reserve far-foliage wildlife occlusion; do python3 integration/fix-r244-$stage.py /tmp/game.html; done
+          sha256sum /tmp/game.html
+      - name: Publish only lab-beta
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          test "$(git rev-parse FETCH_HEAD)" = f5a1a3c7c2b5092304b0541fadd41ed1b925c38b
+          git checkout -B beta-publish FETCH_HEAD
+          hash=$(sha256sum /tmp/game.html | cut -d' ' -f1)
+          cp /tmp/game.html "game-$hash.html"
+          python3 - <<'PY'
+          import hashlib,os,json,pathlib
+          p=pathlib.Path('manifest.json')
+          m=json.loads(p.read_text())
+          assert m['channel']=='beta' and m['revision']==243
+          assert m['sha256']=='a74c2287360b530faea6ab88911ab487053701505dc3a44548720eed870b3b24'
+          h=hashlib.sha256(pathlib.Path('/tmp/game.html').read_bytes()).hexdigest()
+          m.update(version='0.52.10',revision=244,sha256=h,run_id=int(os.environ['GITHUB_RUN_ID']),source_commit='095d9619b2b23b8ba1d0123fd23e870520647ddb',url='https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/lab-beta/game-'+h+'.html')
+          p.write_text(json.dumps(m,indent=2)+'\n')
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add manifest.json "game-$hash.html"
+          git commit -m 'BETA 0.52.10 r244: selective graphics and memory optimization'
+          git push origin HEAD:refs/heads/lab-beta
