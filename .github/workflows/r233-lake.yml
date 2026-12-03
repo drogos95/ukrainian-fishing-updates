@@ -1,4 +1,4 @@
-name: r233 Svitiaz calm water - audit
+name: r233 Svitiaz calm water and title-only music - audit
 on:
   push:
     branches: [lab-r233-lake]
@@ -33,7 +33,7 @@ jobs:
           git fetch origin refs/heads/lab-r231-ros
           git show 72a7c473d6c1ebda3eddadf84245cdff44137040:integration/test-r231-ros.cjs > /tmp/audit-test/water.cjs
           node /tmp/audit-test/water.cjs
-          cp integration/test-r232-motion.cjs /tmp/audit-test/wild.cjs
+          cp integration/test-r233-motion.cjs /tmp/audit-test/wild.cjs
           node /tmp/audit-test/wild.cjs
           for name in stage5 stage6; do
             cp "integration/test-r224-$name.cjs" /tmp/audit-test/test.cjs
