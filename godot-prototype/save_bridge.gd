@@ -3,6 +3,8 @@ extends RefCounted
 const SAVE_PATH = "user://legacy-progress.json"
 const BACKUP_PATH = "user://legacy-progress.backup.json"
 var progress: Dictionary = {}
+var source_raw := ""
+var source_snapshot := ""
 func validate(data: Variant) -> bool:
 	if not data is Dictionary:
 		return false
@@ -31,9 +33,15 @@ func import_json(raw: String) -> bool:
 	if parser.parse(raw.trim_prefix("\ufeff")) != OK or not validate(parser.data):
 		return false
 	progress = parser.data.duplicate(true)
+	source_raw = raw.trim_prefix("\ufeff")
+	source_snapshot = JSON.stringify(progress, "", true, true)
 	return true
 func export_json() -> String:
-	return JSON.stringify(progress, "", true, true) if validate(progress) else ""
+	if not validate(progress):
+		return ""
+	var canonical := JSON.stringify(progress, "", true, true)
+	# Unmodified legacy saves retain original number tokens, ordering and fields.
+	return source_raw if canonical == source_snapshot else canonical
 func save_progress() -> bool:
 	var raw := export_json()
 	if raw.is_empty():
@@ -49,6 +57,10 @@ func save_progress() -> bool:
 		return false
 	if FileAccess.file_exists(SAVE_PATH):
 		var old := FileAccess.get_file_as_string(SAVE_PATH)
+		var parser := JSON.new()
+		if parser.parse(old) != OK or not validate(parser.data):
+			# Never replace a valid backup with a corrupt primary.
+			return DirAccess.rename_absolute(ProjectSettings.globalize_path(tmp),ProjectSettings.globalize_path(SAVE_PATH)) == OK
 		var backup := FileAccess.open(BACKUP_PATH,FileAccess.WRITE)
 		if backup == null:
 			return false
