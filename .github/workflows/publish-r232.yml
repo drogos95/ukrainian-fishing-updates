@@ -1,0 +1,70 @@
+name: Publish audited BETA 0.51.8 r232 only
+on:
+  push:
+    branches: [lab-r232-polish]
+    paths: ['.github/workflows/publish-r232.yml']
+permissions:
+  contents: write
+jobs:
+  candidate:
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/lab-r232-polish'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 2243650f19ec14a98e1761639f6e8f6f9073469a
+      - name: Install decoder
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+      - name: Build from exact published r231 with resilient recording downloads
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show eb2539eb3ccf72dee72f1daa5a5a700a4677ea9f:game-c6605e0572925bca0cf42efea2ebf35b421f84ed1727440af246d08437fabec2.html > /tmp/game.html
+          python3 integration/fix-r232-polish.py /tmp/game.html
+          python3 - <<'PY'
+          import re,pathlib
+          s=pathlib.Path('/tmp/game.html').read_text()
+          pathlib.Path('/tmp/game-check.js').write_text('\n'.join(re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>',s,re.S|re.I)))
+          PY
+          node --check /tmp/game-check.js
+          sha256sum /tmp/game.html | tee /tmp/r232.sha256
+      - name: Verify exact audited candidate and recording hashes
+        run: |
+          set -euo pipefail
+          echo '583d5b9700e874c8cf7159708b76f3c782cd90b5fded7cf7416c520c07c50143  /tmp/game.html' | sha256sum -c -
+          python3 - <<'PY'
+          import json,pathlib
+          a=json.loads(pathlib.Path('/tmp/r232-water/sources.json').read_text())
+          expected={'lake':'9211b68542fdb640e950e462e90c147890f0a92b4f59932e6b17c6afb5947d08','dnipro':'ed0eebd214b24eb8c3a6d7bbcfbf0a4ab5cd5173745110225a2bf53fa4b240a4','river':'3e6f8731be0aa7429d8260d3381f7d1e9d088f2122d1712407801c0acd3dce09'}
+          assert {x['name']:x['pcmsha'] for x in a}==expected
+          PY
+      - name: Publish only lab-beta
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          test "$(git rev-parse FETCH_HEAD)" = eb2539eb3ccf72dee72f1daa5a5a700a4677ea9f
+          git checkout -B beta-publish FETCH_HEAD
+          hash=$(sha256sum /tmp/game.html | cut -d' ' -f1)
+          cp /tmp/game.html "game-$hash.html"
+          mkdir -p audio/r232
+          cp /tmp/r232-water/*.wav /tmp/r232-water/sources.json audio/r232/
+          python3 - <<'PY'
+          import hashlib,os,json,pathlib
+          p=pathlib.Path('manifest.json')
+          m=json.loads(p.read_text())
+          assert m['channel']=='beta' and m['revision']==231
+          assert m['sha256']=='c6605e0572925bca0cf42efea2ebf35b421f84ed1727440af246d08437fabec2'
+          h=hashlib.sha256(pathlib.Path('/tmp/game.html').read_bytes()).hexdigest()
+          m.update(version='0.51.8',sha256=h,revision=232,run_id=int(os.environ['GITHUB_RUN_ID']),source_commit='2243650f19ec14a98e1761639f6e8f6f9073469a',url='https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/lab-beta/game-'+h+'.html')
+          p.write_text(json.dumps(m,indent=2)+'\n')
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add manifest.json "game-$hash.html" audio/r232
+          git commit -m 'BETA 0.51.8 r232: menu music, continuous swimming and distinct inland water ambience'
+          git push origin HEAD:refs/heads/lab-beta
