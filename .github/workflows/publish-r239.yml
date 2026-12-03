@@ -1,0 +1,60 @@
+name: Publish audited BETA 0.52.5 r239 only
+on:
+  push:
+    branches: [lab-r237-photos]
+    paths: ['.github/workflows/publish-r239.yml']
+permissions:
+  contents: write
+jobs:
+  candidate:
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/lab-r237-photos'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 48ceec8116f4eff5a30f4543609136c14b89f368
+      - name: Build exact r237, retain green HD improvements, apply r239
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show 8e5b1a30540d04bef3d51a09f260c254eb3327c0:game-b5d7235bc8f5105328a31f135effe91bad9ea1bf290703676dc0f22a9ff4ec21.html > /tmp/game.html
+          echo 'b5d7235bc8f5105328a31f135effe91bad9ea1bf290703676dc0f22a9ff4ec21  /tmp/game.html' | sha256sum -c -
+          python3 integration/fix-r238-hd.py /tmp/game.html
+          echo 'dd4eed8d8531c7acd214ad9b79c64c9dacafae73d299840a6cc12e16f09fc867  /tmp/game.html' | sha256sum -c -
+          python3 -m pip install --quiet pillow
+          python3 integration/fix-r239-visual-audio.py /tmp/game.html
+          python3 - <<'PY'
+          import re,pathlib
+          s=pathlib.Path('/tmp/game.html').read_text()
+          pathlib.Path('/tmp/game-check.js').write_text('\n'.join(re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>',s,re.S|re.I)))
+          PY
+          node --check /tmp/game-check.js
+          sha256sum /tmp/game.html | tee /tmp/r239.sha256
+      - name: Verify exact audited candidate
+        run: |
+          set -euo pipefail
+          echo 'b48b321059a0b4111cf37c4049ee6761f254247004376f809584f605f40a288c  /tmp/game.html' | sha256sum -c -
+      - name: Publish only lab-beta
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          test "$(git rev-parse FETCH_HEAD)" = 8e5b1a30540d04bef3d51a09f260c254eb3327c0
+          git checkout -B beta-publish FETCH_HEAD
+          hash=$(sha256sum /tmp/game.html | cut -d' ' -f1)
+          cp /tmp/game.html "game-$hash.html"
+          python3 - <<'PY'
+          import hashlib,os,json,pathlib
+          p=pathlib.Path('manifest.json')
+          m=json.loads(p.read_text())
+          assert m['channel']=='beta' and m['revision']==237
+          assert m['sha256']=='b5d7235bc8f5105328a31f135effe91bad9ea1bf290703676dc0f22a9ff4ec21'
+          h=hashlib.sha256(pathlib.Path('/tmp/game.html').read_bytes()).hexdigest()
+          m.update(version='0.52.5',sha256=h,revision=239,run_id=int(os.environ['GITHUB_RUN_ID']),source_commit='48ceec8116f4eff5a30f4543609136c14b89f368',url='https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/lab-beta/game-'+h+'.html')
+          p.write_text(json.dumps(m,indent=2)+'\n')
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add manifest.json "game-$hash.html"
+          git commit -m 'BETA 0.52.5 r239: HD graphics, coherent photos, directional water and lake ambience'
+          git push origin HEAD:refs/heads/lab-beta
