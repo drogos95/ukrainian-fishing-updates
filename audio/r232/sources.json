@@ -1,0 +1,50 @@
+[
+  {
+    "name": "lake",
+    "author": "TRP",
+    "id": 573163,
+    "title": "Gentle lapping lake water waves",
+    "start": 4,
+    "duration": 56,
+    "rms": 0.055,
+    "page": "https://freesound.org/people/TRP/sounds/573163/",
+    "preview": "https://cdn.freesound.org/previews/573/573163_97550-hq.mp3",
+    "preview_sha256": "915e37f389c9ffa74a58e66170e18385d1d6496a1bddd72e07a1cf935b043694",
+    "pcmsha": "9211b68542fdb640e950e462e90c147890f0a92b4f59932e6b17c6afb5947d08",
+    "seconds": 53.0,
+    "actualRms": 0.008275303901052721,
+    "seam": 0.001190185546875
+  },
+  {
+    "name": "dnipro",
+    "author": "Garuda1982",
+    "id": 707576,
+    "title": "gentle river flow",
+    "start": 8,
+    "duration": 56,
+    "rms": 0.055,
+    "page": "https://freesound.org/people/Garuda1982/sounds/707576/",
+    "preview": "https://cdn.freesound.org/previews/707/707576_2061858-hq.mp3",
+    "preview_sha256": "b213df0c228895a3c094807d9fd5eca0764dbc056b1629f9fcdbddf4a2a34da8",
+    "pcmsha": "ed0eebd214b24eb8c3a6d7bbcfbf0a4ab5cd5173745110225a2bf53fa4b240a4",
+    "seconds": 53.0,
+    "actualRms": 0.05500000632922446,
+    "seam": 0.019775390625
+  },
+  {
+    "name": "river",
+    "author": "bassimat",
+    "id": 869104,
+    "title": "Mountain Stream Flowing Past from the Riverbank",
+    "start": 20,
+    "duration": 56,
+    "rms": 0.065,
+    "page": "https://freesound.org/people/bassimat/sounds/869104/",
+    "preview": "https://cdn.freesound.org/previews/869/869104_15636277-hq.mp3",
+    "preview_sha256": "8ff4dd7c0935dbc0dc5251e748a60e517fbb88edd0bdf9b9fa91221b98251c72",
+    "pcmsha": "3e6f8731be0aa7429d8260d3381f7d1e9d088f2122d1712407801c0acd3dce09",
+    "seconds": 53.0,
+    "actualRms": 0.06162867039084484,
+    "seam": 0.0091552734375
+  }
+]
