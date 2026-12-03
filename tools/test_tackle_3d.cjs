@@ -84,7 +84,7 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
     const before=await page.evaluate(()=>Tackle3D.debug());
     assert.ok(!before.failed&&before.backend!=='legacy');
     if(software)assert.equal(before.backend,'software');
-    if(html.includes('TACKLE_RIGHT_SHIFT=.05')){const stationary=await page.evaluate(()=>{const g=rigGeometry;rodLinePath(g);const a=Tackle3D.debug();for(let i=0;i<8;i++)rodLinePath(g);const b=Tackle3D.debug();return {a,b}});assert.equal(stationary.a.drawCount,stationary.b.drawCount,'No idle redraw');assert.deepEqual(stationary.a.route,stationary.b.route,'Cached route stable');}
+    if(html.includes('TACKLE_RIGHT_SHIFT=.05')){const stationary=await page.evaluate(()=>{const g=rigGeometry,now=performance.now();rodLinePath(g,now);const a=structuredClone(Tackle3D.debug());for(let i=0;i<8;i++)rodLinePath(g,now);const b=structuredClone(Tackle3D.debug());return {a,b}});assert.equal(stationary.a.drawCount,stationary.b.drawCount,'No idle redraw');assert.deepEqual(stationary.a.route,stationary.b.route,'Cached route stable');}
     if(html.includes('function syncLegacyBend(g)')){
       const hidden=await page.evaluate(()=>{const g=rigGeometry,p=g.segments.at(-1),old=g.bend;syncLegacyBend(g);const initial=p.getAttribute('transform');g.bend=old+12;rodLinePath(g);const during=p.getAttribute('transform');syncLegacyBend(g);const fallback=p.getAttribute('transform');g.bend=old;syncLegacyBend(g);rodLinePath(g);return {initial,during,fallback}});
       assert.equal(hidden.initial,hidden.during,'Hidden legacy mesh is not updated during 3D rendering');assert.notEqual(hidden.during,hidden.fallback,'Fallback can synchronize its bend');
@@ -180,14 +180,29 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
         if(phase!=='wait'||!feederCastAnim)throw Error('No feeder flight '+i+' '+notice);
         const end=feederCastAnim.end,mid=(feederCastAnim.start+end)/2;updateFloatRig(mid);
         const f=$('floatRig'),model=f.querySelector('.feederFlightModel'),b=model.getBBox(),matrix=f.transform.baseVal.consolidate().matrix,nums=$('thread').getAttribute('d').match(/[-+]?(?:\d*\.\d+|\d+\.?\d*)(?:e[-+]?\d+)?/ig).map(Number),tip=nums.slice(-2);
-        const transform=f.getAttribute('transform'),shape=model.innerHTML,first=model.firstElementChild;
-        const error=Math.hypot(matrix.e-tip[0],matrix.f-tip[1]),eye=typeof terminalModel==='function'?model.dataset.anchor==='0 0'&&first.getAttribute('href')===(typeof terminalTextureURL==='function'?terminalTextureURL('basket',i):basketArt(i))&&Number(first.getAttribute('y'))<0:first.getAttribute('cx')==='0'&&first.getAttribute('cy')==='0';
-        updateFloatRig(mid+1);const stable=f.firstElementChild===model;
+        const transform=f.getAttribute('transform')+' '+(model.parentElement.classList.contains('v7terminal')?model.parentElement.getAttribute('transform'):'') ,shape=model.innerHTML,first=model.firstElementChild;
+        const error=Math.hypot(matrix.e-tip[0],matrix.f-tip[1]),eye=typeof terminalModel==='function'?model.dataset.anchor==='0 0'&&(()=>{const href=first.getAttribute('href'),url=typeof terminalTextureURL==='function'?terminalTextureURL('basket',i):basketArt(i);return href===url||(href==='#r178-terminal-basket-'+i&&document.getElementById(href.slice(1))?.querySelector('image')?.getAttribute('href')===url)})()&&Number(first.getAttribute('y'))<0:first.getAttribute('cx')==='0'&&first.getAttribute('cy')==='0';
+        updateFloatRig(mid+1);const stable=f.querySelector('.feederFlightModel')===model;
         return {i,shape,transform,width:b.width,height:b.height,error,eye,stable,end};
       },i);
       assert.ok(v.eye&&v.stable&&v.error<.02&&v.width>8&&v.height>10&&v.transform.includes('rotate('),JSON.stringify(v));
       results.push(v);await page.screenshot({path:dir+'/feeder-'+i+'.png'});
-      assert.ok(await page.evaluate(end=>{updateFloatRig(end+1);return !$('floatRig').firstElementChild},v.end),'Feeder hidden beneath surface');
+      const landing=await page.evaluate(end=>{
+        const rows=[];
+        for(const dt of [1,100,300,600,1000,1500,2500]){
+          updateFloatRig(end+dt);
+          const root=$('floatRig'),model=root.querySelector('.feederFlightModel');
+          let visible=!!model;
+          for(let n=model;n&&n!==root.parentNode;n=n.parentNode){
+            const css=getComputedStyle(n);
+            if(css.display==='none'||css.visibility==='hidden'||Number(css.opacity)<=.001)visible=false;
+          }
+          rows.push({dt,visible,rootVisibility:root.getAttribute('visibility'),model:!!model,html:root.innerHTML.slice(0,350)});
+        }
+        return rows;
+      },v.end);
+      console.log('FEEDER_LANDING',i,JSON.stringify(landing));
+      assert.ok(landing.every(row=>!row.visible),'Feeder remains visible after settling: '+JSON.stringify(landing));
     }
     assert.equal(new Set(results.map(v=>v.shape)).size,5);
     await page.evaluate(()=>{if(phase!=='idle')idle('');s.feederMode=s.spinMode=false;lastRigLayoutKey='';drawRig()});
@@ -202,7 +217,7 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
      const shop=k==='basket'?basketArt(i):k==='lure'?lureArt(i):gearDisplayArt(k,i);
      const model=k==='float'?floatArt(i):k==='basket'?feederFlightArt(i):k==='lure'?lureShape(i):null;
      if((k==='basket'||k==='lure')?shop!==m.src:!shop.includes(menuImage(m.src)))throw Error('Canonical shop mismatch '+k+i);
-     if(model&&!model.includes(typeof terminalTextureURL==='function'?terminalTextureURL(k,i):m.src))throw Error('Canonical scene mismatch '+k+i);
+     if(model){const url=typeof terminalTextureURL==='function'?terminalTextureURL(k,i):m.src,id='r178-terminal-'+k+'-'+i;if(!model.includes(url)&&!(model.includes('href="#'+id+'"')&&document.getElementById(id)?.querySelector('image')?.getAttribute('href')===url))throw Error('Canonical scene mismatch '+k+i);}
      if(typeof terminalTextureURL==='function'){const a=new Image();a.src=terminalTextureURL(k,i);await a.decode();if(a.naturalWidth!==m.w||a.naturalHeight!==m.h)throw Error('Shared texture decode '+k+i);}
      rows.push({k,i,w:m.w,h:m.h});
     }
@@ -240,7 +255,7 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
         const f=$('floatRig'),moving=f.querySelector('.floatMoving'),clip=f.querySelector('.floatSurfaceClip'),ring=f.querySelector('.floatSurface');
         const bb=moving.getBBox(),expected=[x*rigGeometry.W,y*rigGeometry.H];
         const end=$('thread').getAttribute('d').trim().split(/\s+/).slice(-2).map(Number);
-        const src=typeof terminalModel==='function'?terminalModel('float',i).src:itemPhoto('gfloat-'+i),im=new Image();im.src=src;await im.decode();if(typeof terminalModel==='function'){const sprite=moving.querySelector('image');if(sprite?.getAttribute('href')!==(typeof terminalTextureURL==='function'?terminalTextureURL('float',i):src)||!gearDisplayArt('float',i).includes(menuImage(src)))throw Error('Float shop/live mismatch '+i);}
+        const src=typeof terminalModel==='function'?terminalModel('float',i).src:itemPhoto('gfloat-'+i),im=new Image();im.src=src;await im.decode();if(typeof terminalModel==='function'){const sprite=moving.querySelector('image,use'),href=sprite?.getAttribute('href'),url=typeof terminalTextureURL==='function'?terminalTextureURL('float',i):src;const matches=href===url||(href==='#r178-terminal-float-'+i&&document.getElementById(href.slice(1))?.querySelector('image')?.getAttribute('href')===url);if(!matches||!gearDisplayArt('float',i).includes(menuImage(src)))throw Error('Float shop/live mismatch '+i);}
         return {i,name:gear.float[i][0],near:near.scale,far:far.scale,waitDip:wait.dip,biteDip:bite.dip,antennaPx:-p.top*z*far.scale,top:p.top,body:p.body,clip:clip.getAttribute('overflow'),clipBottom:+clip.getAttribute('y')+ +clip.getAttribute('height'),ring:!!ring,visible:f.getAttribute('visibility'),bbox:[bb.x,bb.y,bb.width,bb.height],lineError:Math.hypot(end[0]-expected[0],end[1]-expected[1]),photo:[im.naturalWidth,im.naturalHeight],nightGlow:!!moving.querySelector('.floatGlow')};
       },i);
       assert.ok(result.near>result.far&&result.far>=.65&&result.antennaPx>=9,JSON.stringify(result));
