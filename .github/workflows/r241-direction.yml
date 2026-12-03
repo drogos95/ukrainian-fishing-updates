@@ -1,0 +1,35 @@
+name: r241 restored directional water audit
+on:
+  push:
+    branches: [lab-r237-photos]
+    paths: ['.github/workflows/r241-direction.yml']
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore and inspect original motion
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show d81f2b987934d146161639b0f6eade83aab8e871:game-24318ba28909c8c6335d4dc5d618f3271176972acc4ae06dcbeef41d3d708829.html > /tmp/game.html
+          git show 168a711f712f30beb885e50e26db06468f67afc1:game-58dd1514d713efdc0ce331bc1cd40715640dae396494927f99da0a550d407922.html > /tmp/old.html
+          python3 integration/fix-r241-restore-water.py /tmp/game.html /tmp/old.html
+          sha256sum /tmp/game.html
+          python3 integration/fix-r241-direction.py /tmp/game.html
+          sha256sum /tmp/game.html | tee /tmp/r241.sha256
+          npm install --prefix /tmp/audit-test playwright
+          cp integration/test-r234-graphics-baseline.cjs /tmp/audit-test/test.cjs
+          node /tmp/audit-test/test.cjs
+          cp integration/test-r233-motion.cjs /tmp/audit-test/wild.cjs
+          node /tmp/audit-test/wild.cjs
+          sha256sum -c /tmp/r241.sha256
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r241-restored-water-audit
+          path: |
+            /tmp/r234-graphics
+            /tmp/r241.sha256
