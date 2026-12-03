@@ -51,6 +51,16 @@ edit("function wildlifeReset(){","function wildlifeReset(){for(const kind of Obj
 # fly independently in another safe band, with the broad route as fallback.
 edit("const bands=[[.19,1.05],...wildlifeShuffle([[.22,.48],[.43,.70],[.68,.98],[.23,.67],[.55,1.05]])];",
 "const bands=[...wildlifeShuffle([[.22,.32],[.83,1.01]]),...wildlifeShuffle([[.22,.48],[.43,.70],[.68,.98],[.23,.67],[.55,1.05]]),[.19,1.05]];")
+# Gull pair paths: two distinct sky lanes, bounded by actual vertical sprite
+# extent plus the existing sinusoidal flight displacement. Keep birds above
+# the water; use the original flight motion, never teleport.
+edit("const q=top+.045+Math.random()*.075,lane=wildlifeBand(q,q+.018,.067);if(wildlifeFree(lane)){v=q;route=lane;break;}", """const offsets=kind==='gull'?[.045,.128]:[.045+Math.random()*.075];
+    const ordered=kind==='gull'&&Math.random()<.5?offsets.slice().reverse():offsets;
+    for(const offset of ordered){const q=top+offset+(Math.random()-.5)*.004;
+     const pad=kind==='gull'?Math.max(.012,wildlifeScale('gull',.97)*.56+.004):.067;
+     const lane=wildlifeBand(q,q+.018,pad);
+     if(wildlifeFree(lane)){v=q;route=lane;break;}}
+    if(route)break;""")
 # Existing bird/insect drawing functions keep all motion and habitat checks.
 edit("function birdDrawOne(weather,mode,time,a,b,dark,f,only){",
 """function birdDrawOne(weather,mode,time,a,b,dark,f,only){
