@@ -18,7 +18,7 @@ edit("const wildlifeForce=new Set();",
  dragonfly:{key:null,items:[],last:0,next:Infinity,art:null,drawn:0},
  gull:{key:null,last:0,next:Infinity,item:null,drawn:null}
  };
- const r230Choices=Object.create(null),r230LabCount=Object.create(null);
+ const r230Choices=Object.create(null),r230LabCount=Object.create(null);let r230Forcing=null;
  const r230Count=f=>f.ducks?f.ducks.length:f.items?f.items.length:f.item?1:0;
  function r230Clear(kind){const f=r230Secondary[kind];if(!f)return;f.key=null;f.item=null;if(f.ducks)f.ducks.length=0;if(f.items)f.items.length=0;f.drawn=f.ducks?[]:f.items?0:null;f.next=Infinity;f.retry=0;f.last=0;delete r230Choices[kind];}
  function r230RunPair(kind,primary,time,draw){
@@ -37,10 +37,12 @@ edit("const wildlifeForce=new Set();",
   if(!existing&&(choice.admitted||!count))return;
   secondary.last=Math.max(secondary.last||time,time-.12);
   if(!existing&&time<secondary.next)return;
-  draw(secondary);
+  const oldForce=r230Forcing;r230Forcing=!existing&&wildlifeLab()&&r230LabCount[kind]===2?kind:null;
+  try{draw(secondary)}finally{r230Forcing=oldForce;}
   if(r230Count(secondary))choice.admitted=true;
  }
  const wildlifeForce=new Set();""")
+edit("function wildlifeForced(kind){return wildlifeLab()&&wildlifeForce.has(kind);}", "function wildlifeForced(kind){return wildlifeLab()&&(wildlifeForce.has(kind)||r230Forcing===kind);}")
 # Clear secondary state along with primary controls and scene resets.
 edit("wildlifeTestModes[kind]=mode;wildlifeForce.delete(kind);f.retry=0;",
 "wildlifeTestModes[kind]=mode;wildlifeForce.delete(kind);f.retry=0;if(mode==='off')r230Clear(kind);")
@@ -75,12 +77,12 @@ edit("function wildlifeDraw(weather,mode,time,a,b,dark){\n const w=wildlife;",
 # Ensure only one animal call plays at a time, including second members of a pair.
 # Existing per-entity delay is preserved. Check actual AudioContext voices rather
 # than guessing clip lengths. Nature beds and tackle remain independent.
-edit("function mute(){sound?.silence();}","function mute(){sound?.silence();}")
 edit("if((seen.get(entity)||0)>now)return false;",
-"if((seen.get(entity)||0)>now||now<nextAt||sound.debug().natureVoices>0)return false;")
+"if((seen.get(entity)||0)>now||now<nextAt||sound.natureVoiceActive())return false;")
 edit("seen.set(entity,now+9000+Math.random()*6000);played++;",
 "seen.set(entity,now+9000+Math.random()*6000);nextAt=now+350+Math.random()*400;played++;")
 edit("voices:voices.size,bufferCount:buffers.size","voices:voices.size,natureVoices:[...voices].filter(v=>v.group==='nature').length,bufferCount:buffers.size")
+edit("return {unlock,setVolume,ambient,emit,silence,silenceGroup,dispose,debug:", "return {unlock,setVolume,ambient,emit,silence,silenceGroup,dispose,natureVoiceActive:()=>{for(const v of voices)if(v.group==='nature')return true;return false;},debug:")
 # Clear choice when actual scene changes; old audio voice remains serialized
 # until natural end. Test-only count overrides never ship as player UI.
 edit("r226Spawn:(kind)=>wildlifeLab()?wildlifeSetMode(kind,'spawn'):false,",
