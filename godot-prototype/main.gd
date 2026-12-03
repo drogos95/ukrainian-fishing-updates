@@ -1,4 +1,8 @@
 extends Node2D
+# Roadmap: finish gameplay first. Photo rendering is temporary; do not animate
+# photo masks further. Prototype Ros in 3D with shared water, wind, vegetation,
+# weather and lighting; benchmark on Android before converting the other 19 spots.
+# Keep economy, inventory, fish IDs and gameplay rules independent of scene geometry.
 const GameCatalog = preload("res://game_catalog.gd")
 var catalog = GameCatalog.new()
 var location_picker: OptionButton
@@ -27,6 +31,12 @@ var lab_xp: int = 0
 const LAB_MAX_LEVEL: int = 100
 const TACKLE_UNLOCK_LEVELS: Array[int] = [1, 5, 10, 15, 25, 40]
 var tackle_pickers: Dictionary = {}
+var owned_tackle: Dictionary = {"rod": [0], "reel": [0], "line": [0], "hook": [0]}
+var shop_dialog: AcceptDialog
+var shop_list: ItemList
+var shop_balance: Label
+var buy_button: Button
+var shop_items: Array[Dictionary] = []
 var photo: Texture2D
 var info: Dictionary
 var fps_label: Label
@@ -75,6 +85,7 @@ func _ready():
 	verify_keepnet_model()
 	verify_economy_model()
 	verify_level_model()
+	verify_shop_model()
 	Engine.max_fps = 0
 	fps_label = Label.new()
 	fps_label.position = Vector2(8, 8)
@@ -589,6 +600,15 @@ func setup_tackle_picker(column: Control) -> void:
 		choices_column.add_child(picker)
 	tackle_summary = Label.new()
 	choices_column.add_child(tackle_summary)
+	var open_shop := Button.new()
+	open_shop.text = "Магазин спорядження"
+	choices_column.add_child(open_shop)
+	setup_shop()
+	open_shop.pressed.connect(func():
+		tackle_dialog.hide()
+		refresh_shop()
+		shop_dialog.popup_centered()
+	)
 	update_tackle_summary()
 	tackle_button.pressed.connect(func():
 		refresh_tackle_unlocks()
@@ -600,7 +620,7 @@ func setup_tackle_picker(column: Control) -> void:
 func select_tackle(index: int, key: String) -> void:
 	if cast_state != CastState.IDLE or not TACKLE_KEYS.has(key):
 		return
-	if not tackle_unlocked(index, lab_xp):
+	if not tackle_unlocked(index, lab_xp) or not owned_tackle[key].has(index):
 		var picker: OptionButton = tackle_pickers[key]
 		picker.select(int(tackle_selection[key]))
 		return
@@ -628,7 +648,101 @@ func refresh_tackle_unlocks() -> void:
 	for key in TACKLE_KEYS:
 		var picker: OptionButton = tackle_pickers[key]
 		for i in range(picker.item_count):
-			picker.set_item_disabled(i, not tackle_unlocked(i, lab_xp))
+			var owned: bool = owned_tackle[key].has(i)
+			var entry: Array = catalog.data.gear[key][i]
+			var status: String = "" if owned else " · Не придбано"
+			picker.set_item_text(i, "%s · рів. %d%s" % [str(entry[0]), TACKLE_UNLOCK_LEVELS[i], status])
+			picker.set_item_disabled(i, not tackle_unlocked(i, lab_xp) or not owned)
+
+# Pure purchase transaction: no dependency on camera, scene or UI.
+# Wallet is stored in integer cents. Returns -1 on rejection without mutation.
+static func purchase_tackle(owned: Dictionary, key: String, index: int, xp: int, balance: int, price: int) -> int:
+	if not TACKLE_KEYS.has(key) or not owned.has(key) or not tackle_unlocked(index, xp):
+		return -1
+	if price < 0 or balance < price or owned[key].has(index):
+		return -1
+	owned[key].append(index)
+	return balance - price
+
+func gear_price_cents(key: String, index: int) -> int:
+	return roundi(float(catalog.data.gear[key][index][1]) * 100.0)
+
+func verify_shop_model() -> void:
+	for key in TACKLE_KEYS:
+		assert(gear_price_cents(key, 0) == 0, "Free starter gear")
+		for i in range(1, catalog.data.gear[key].size()):
+			assert(gear_price_cents(key, i) > 0, "Invalid catalog price")
+	var sample: Dictionary = {"rod": [0], "line": [0]}
+	var xp: int = lab_xp_threshold(5)
+	assert(purchase_tackle(sample, "rod", 1, 0, 50000, 45000) == -1, "Locked purchase")
+	assert(purchase_tackle(sample, "rod", 1, xp, 44999, 45000) == -1, "Insufficient funds")
+	assert(sample["rod"].size() == 1, "Rejected purchase mutated inventory")
+	assert(purchase_tackle(sample, "rod", 1, xp, 45000, 45000) == 0, "Exact balance purchase")
+	assert(sample["rod"].has(1), "Ownership missing")
+	assert(purchase_tackle(sample, "rod", 1, xp, 50000, 45000) == -1, "Duplicate purchase")
+	assert(purchase_tackle(sample, "line", 1, xp, 50000, -1) == -1, "Negative price")
+	assert(purchase_tackle(sample, "line", 6, xp, 50000, 0) == -1, "Invalid index")
+	print("SHOP_MODEL_PASS")
+
+func setup_shop() -> void:
+	shop_dialog = AcceptDialog.new()
+	shop_dialog.title = "Магазин (тест)"
+	shop_dialog.ok_button_text = "Закрити"
+	add_child(shop_dialog)
+	var column := VBoxContainer.new()
+	shop_dialog.add_child(column)
+	shop_balance = Label.new()
+	column.add_child(shop_balance)
+	shop_list = ItemList.new()
+	shop_list.custom_minimum_size = Vector2(320, 220)
+	column.add_child(shop_list)
+	buy_button = Button.new()
+	buy_button.text = "Придбати"
+	buy_button.disabled = true
+	column.add_child(buy_button)
+	shop_list.item_selected.connect(func(_index: int): refresh_buy_button())
+	buy_button.pressed.connect(buy_selected_tackle)
+
+func refresh_shop() -> void:
+	shop_balance.text = "Баланс: %.2f грн · Рівень %d" % [float(lab_money_cents) / 100.0, lab_level(lab_xp)]
+	shop_items.clear()
+	shop_list.clear()
+	var labels: Dictionary = {"rod": "Вудочка", "reel": "Котушка", "line": "Волосінь", "hook": "Гачок"}
+	for key in TACKLE_KEYS:
+		for i in range(catalog.data.gear[key].size()):
+			var entry: Array = catalog.data.gear[key][i]
+			var price: int = gear_price_cents(key, i)
+			var status: String = " · Є" if owned_tackle[key].has(i) else " · Рів. %d" % TACKLE_UNLOCK_LEVELS[i]
+			shop_items.append({"key": key, "index": i})
+			shop_list.add_item("%s: %s · %.2f грн%s" % [labels[key], str(entry[0]), float(price) / 100.0, status])
+	refresh_buy_button()
+
+func refresh_buy_button() -> void:
+	buy_button.disabled = true
+	var selected: PackedInt32Array = shop_list.get_selected_items()
+	if selected.is_empty():
+		return
+	var row: Dictionary = shop_items[selected[0]]
+	var key: String = str(row["key"])
+	var index: int = int(row["index"])
+	buy_button.disabled = cast_state != CastState.IDLE or owned_tackle[key].has(index) or not tackle_unlocked(index, lab_xp) or lab_money_cents < gear_price_cents(key, index)
+
+func buy_selected_tackle() -> void:
+	if cast_state != CastState.IDLE:
+		return
+	var selected: PackedInt32Array = shop_list.get_selected_items()
+	if selected.is_empty():
+		return
+	var row: Dictionary = shop_items[selected[0]]
+	var key: String = str(row["key"])
+	var index: int = int(row["index"])
+	var remaining: int = purchase_tackle(owned_tackle, key, index, lab_xp, lab_money_cents, gear_price_cents(key, index))
+	if remaining < 0:
+		return
+	lab_money_cents = remaining
+	refresh_shop()
+	refresh_tackle_unlocks()
+	update_keepnet()
 
 func verify_level_model() -> void:
 	assert(lab_level(0) == 1 and lab_level(-1) == 1, "Starting level")
