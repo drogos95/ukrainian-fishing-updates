@@ -15,5 +15,30 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('node:ass
   for(const [k,count] of Object.entries({rod:6,reel:6,line:6,hook:6,float:7}))assert.equal(catalog.gear[k].length,count);
   fs.writeFileSync('godot-prototype/assets/catalog.json',JSON.stringify(catalog));
   console.log('CATALOG_EXPORT_PASS',catalog.locations.length,catalog.fish.length);
+  // Inspect original keepnet rules separately: baskets is the feeder cage catalog.
+  // Only collect relevant source declarations, never the player save values.
+  const html=fs.readFileSync('/tmp/r247.html','utf8');
+  const names=[...new Set([...html.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=/g)]
+   .map(m=>m[1]).filter(n=>/bag|keepnet|sadok/i.test(n)))].slice(0,80);
+  const keepnet=await page.evaluate(names=>{
+   const tables={}, functions={};
+   const relevant=[...new Set([...names,...Object.keys(window).filter(n=>/bag|keepnet|sadok/i.test(n)), 'bagCapacity','fitsBag'])];
+   for(const name of relevant){
+    if(!/^[A-Za-z_$][\w$]*$/.test(name))continue;
+    try{
+     const value=eval(name);
+     if(typeof value==='function')functions[name]=String(value).slice(0,3000);
+     else if(Array.isArray(value)&&value.length<=100){
+      const raw=JSON.stringify(value);
+      if(raw&&raw.length<=12000)tables[name]=value;
+     }
+    }catch{}
+   }
+   return {tables,functions,stateKeys:Object.keys(s).filter(n=>/bag|keepnet|sadok/i.test(n)),starterCapacity:bagCapacity()};
+  },names);
+  assert.ok(Number.isFinite(keepnet.starterCapacity)&&keepnet.starterCapacity>0);
+  assert.ok(keepnet.functions.bagCapacity);
+  fs.writeFileSync('godot-prototype/assets/keepnet-source-audit.json',JSON.stringify(keepnet,null,2));
+  console.log('KEEPNET_SOURCE_AUDIT',JSON.stringify(keepnet).slice(0,16000));
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exit(1)});
