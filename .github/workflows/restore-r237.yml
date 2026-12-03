@@ -13,8 +13,8 @@ jobs:
       - run: |
           set -euo pipefail
           git fetch origin refs/heads/lab-beta 8e5b1a30540d04bef3d51a09f260c254eb3327c0
+                    git fetch origin refs/heads/lab-beta
           git checkout -B beta-restore FETCH_HEAD
-          git checkout -B beta-restore origin/lab-beta
           git show 8e5b1a30540d04bef3d51a09f260c254eb3327c0:game-b5d7235bc8f5105328a31f135effe91bad9ea1bf290703676dc0f22a9ff4ec21.html > /tmp/restore.html
           echo 'b5d7235bc8f5105328a31f135effe91bad9ea1bf290703676dc0f22a9ff4ec21  /tmp/restore.html' | sha256sum -c -
           cp /tmp/restore.html game-b5d7235bc8f5105328a31f135effe91bad9ea1bf290703676dc0f22a9ff4ec21.html
