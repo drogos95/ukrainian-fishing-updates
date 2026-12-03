@@ -78,6 +78,13 @@ else:
  r224CastingSound=castingSound;
  """,1)
  print('R224_CAST_HOOK','solver transition')
+# Lab-only probes invoke the actual existing audio functions and inspect its reel buffer.
+a="function splash(amp=.30,scale=1){"
+assert part.count(a)==1
+part=part.replace(a,"if(window.__fishingLabIsolated)globalThis.__r224SplashProbe=()=>splash();\\n "+a,1)
+a="reel={n,bp,g};"
+assert part.count(a)==1
+part=part.replace(a,a+"if(window.__fishingLabIsolated)globalThis.__r224ReelAudioProbe=()=>({duration:reel.n.buffer.duration,loop:reel.n.loop,rate:reel.n.buffer.sampleRate});",1)
 # Recompute offsets after adding the solver hook.
 start=s.index('const LakeAudio=');end=s.index('function audioSettings()',start)
 s=s[:start]+part+s[end:]
