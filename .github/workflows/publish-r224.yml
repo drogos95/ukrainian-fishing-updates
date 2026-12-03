@@ -1,0 +1,82 @@
+name: Publish audited BETA 0.51 r224 only
+on:
+  push:
+    branches: [lab-r224-audio]
+    paths: ['.github/workflows/publish-r224.yml']
+permissions:
+  contents: write
+concurrency:
+  group: r224-publish
+  cancel-in-progress: false
+jobs:
+  candidate:
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/lab-r224-audio'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: e74071c224f34f7386768070e5f8ff80553d49ea
+      - name: Ensure audio conversion dependency
+        run: |
+          set -euo pipefail
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          ffmpeg -version | head -n 1
+      - name: Build pinned r223 with spatial wildlife audio
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show 328e4a81c63867aa324365e940182a12caca5279:game-b7bb3c04034b4cb87b70a3966fac5c61da8042509e2342fc2179a45b1e6f9020.html > /tmp/base.html
+          python3 integration/fix-r224-stage2.py /tmp/base.html /tmp/game.html
+          python3 integration/fix-r224-stage3.py /tmp/game.html
+          python3 integration/fix-r224-stage4.py /tmp/game.html
+          python3 integration/fix-r224-stage5.py /tmp/game.html
+          python3 integration/fix-r224-stage6.py /tmp/game.html
+          # Keep the complete attribution without overflowing the mobile settings panel.
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('/tmp/game.html')
+          s=p.read_text()
+          old='<small>Морські хвилі: Luftrum, Oceanwavescrushing.ogg (CC BY 3.0); обрізано, відфільтровано, нормалізовано, моно, плавний цикл. Джерело: commons.wikimedia.org/wiki/File:Oceanwavescrushing.ogg. Ліцензія: creativecommons.org/licenses/by/3.0/.</small>'
+          new='<small style="display:block;max-width:100%;min-width:0;white-space:normal;overflow-wrap:anywhere;word-break:break-word">Морські хвилі: Luftrum, Oceanwavescrushing.ogg. <a href="https://commons.wikimedia.org/wiki/File:Oceanwavescrushing.ogg" target="_blank" rel="noopener noreferrer">Джерело</a> · <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener noreferrer">CC BY 3.0</a>. Обрізано, відфільтровано, нормалізовано, моно, плавний цикл.</small>'
+          assert s.count(old)==1
+          p.write_text(s.replace(old,new,1))
+          PY
+          python3 - <<'PY'
+          import re,pathlib
+          s=pathlib.Path('/tmp/game.html').read_text()
+          pathlib.Path('/tmp/game-check.js').write_text('\n'.join(re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>',s,re.S|re.I)))
+          PY
+          node --check /tmp/game-check.js
+          node --check integration/test-r224-stage2.cjs
+          sha256sum /tmp/game.html | tee /tmp/r224-candidate.sha256
+      - name: Verify exact audited candidate
+        run: |
+          set -euo pipefail
+          echo '439b8d79bdabb09dcec315a587e7b933f3868666c2c22f2cd2df1cf18937b936  /tmp/game.html' | sha256sum -c -
+      - name: Publish 0.51 to lab-beta only
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          test "$(git rev-parse FETCH_HEAD)" = 328e4a81c63867aa324365e940182a12caca5279
+          git checkout -B beta-publish FETCH_HEAD
+          hash=$(sha256sum /tmp/game.html | cut -d' ' -f1)
+          cp /tmp/game.html "game-$hash.html"
+          python3 - <<'PY'
+          import hashlib,os,json,pathlib
+          p=pathlib.Path('manifest.json')
+          m=json.loads(p.read_text())
+          assert m['channel']=='beta' and m['revision']==223
+          assert m['sha256']=='b7bb3c04034b4cb87b70a3966fac5c61da8042509e2342fc2179a45b1e6f9020'
+          h=hashlib.sha256(pathlib.Path('/tmp/game.html').read_bytes()).hexdigest()
+          m.update(version='0.51.0',sha256=h,revision=224,run_id=int(os.environ['GITHUB_RUN_ID']),source_commit='e74071c224f34f7386768070e5f8ff80553d49ea',url='https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/lab-beta/game-'+h+'.html')
+          p.write_text(json.dumps(m,indent=2)+'\n')
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add manifest.json "game-$hash.html"
+          git commit -m 'BETA 0.51.0 r224: audited positional nature audio, water, weather and fishing effects'
+          git push origin HEAD:refs/heads/lab-beta
