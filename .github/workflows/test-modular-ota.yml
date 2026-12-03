@@ -1,0 +1,37 @@
+name: Test modular OTA for legacy Android
+on:
+  push:
+    branches: [lab-modular-ota]
+    paths:
+      - 'tools/modular_ota_*.js'
+      - 'tools/build_modular_ota.py'
+      - 'tools/test_modular_ota.cjs'
+      - '.github/workflows/test-modular-ota.yml'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /tools/
+            /game-0.42.7.html
+            /game-0.42.8.html
+      - name: Verify original stable candidate
+        run: echo 'f6cd145b364e15809336731fb99f0932ffae77cf206713680c6b996ba73d7536  game-0.42.8.html' | sha256sum -c -
+      - name: Build unsigned modular package and verify exact reconstruction
+        run: python tools/build_modular_ota.py game-0.42.8.html /tmp/modular-ota --base https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/lab-modular-ota/packs/
+      - name: Install browser test dependencies
+        run: npm install --prefix /tmp/fish-tests playwright
+      - name: Test old save, corrupted part, retry and offline boot
+        run: node tools/test_modular_ota.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: modular-ota-UNSIGNED-TEST-ONLY
+          path: /tmp/modular-ota/
+          if-no-files-found: error
