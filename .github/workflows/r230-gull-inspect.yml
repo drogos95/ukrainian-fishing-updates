@@ -1,0 +1,22 @@
+name: r230 inspect gull lanes
+on:
+  push:
+    branches: [lab-r229-water-profiles]
+    paths: ['.github/workflows/r230-gull-inspect.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          git fetch origin refs/heads/lab-beta
+          git show 8f8f680f2af465c35b792ce66091e1947a480139:game-ddfe7ee21cbd5cd1344fd6c93144ba00f304f46309e71f555111784ab8755e48.html > /tmp/game.html
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path('/tmp/game.html').read_text()
+          a=s.index('function birdDrawOne(')
+          b=s.index('const p=f.item;if(!p)return;',a)
+          print(s[a:b])
+          PY
