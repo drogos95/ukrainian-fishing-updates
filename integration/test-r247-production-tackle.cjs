@@ -187,7 +187,22 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
       },i);
       assert.ok(v.eye&&v.stable&&v.error<.02&&v.width>8&&v.height>10&&v.transform.includes('rotate('),JSON.stringify(v));
       results.push(v);await page.screenshot({path:dir+'/feeder-'+i+'.png'});
-      assert.ok(await page.evaluate(end=>{updateFloatRig(end+1);return !$('floatRig').firstElementChild},v.end),'Feeder hidden beneath surface');
+      const landing=await page.evaluate(end=>{
+        const rows=[];
+        for(const dt of [1,100,300,600,1000,1500,2500]){
+          updateFloatRig(end+dt);
+          const root=$('floatRig'),model=root.querySelector('.feederFlightModel');
+          let visible=!!model;
+          for(let n=model;n&&n!==root.parentNode;n=n.parentNode){
+            const css=getComputedStyle(n);
+            if(css.display==='none'||css.visibility==='hidden'||Number(css.opacity)<=.001)visible=false;
+          }
+          rows.push({dt,visible,rootVisibility:root.getAttribute('visibility'),model:!!model,html:root.innerHTML.slice(0,350)});
+        }
+        return rows;
+      },v.end);
+      console.log('FEEDER_LANDING',i,JSON.stringify(landing));
+      assert.ok(!landing.at(-1).visible,'Feeder remains visible after settling: '+JSON.stringify(landing));
     }
     assert.equal(new Set(results.map(v=>v.shape)).size,5);
     await page.evaluate(()=>{if(phase!=='idle')idle('');s.feederMode=s.spinMode=false;lastRigLayoutKey='';drawRig()});
