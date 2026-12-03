@@ -1,0 +1,30 @@
+name: r243 targeted performance profile
+on:
+  push:
+    branches: [lab-r243-performance]
+    paths: ['.github/workflows/r243-profile.yml','integration/profile-r243.cjs']
+permissions:
+  contents: read
+jobs:
+  profile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and profile both versions
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show 196ba91b71adadba5cdbdf7f622705d2b6b9062d:game-40dc83aeed6f193158ed40dff23db6aa77ca119109208903f044b8738957ab2a.html > /tmp/r242.html
+          echo '40dc83aeed6f193158ed40dff23db6aa77ca119109208903f044b8738957ab2a  /tmp/r242.html' | sha256sum -c -
+          cp /tmp/r242.html /tmp/r243.html
+          python3 integration/fix-r243-stage1.py /tmp/r243.html
+          python3 integration/fix-r243-stage2.py /tmp/r243.html
+          npm install --prefix /tmp/audit-test playwright
+          cp integration/profile-r243.cjs /tmp/audit-test/profile.cjs
+          node /tmp/audit-test/profile.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r243-hotspots
+          path: /tmp/r243-profile.json
