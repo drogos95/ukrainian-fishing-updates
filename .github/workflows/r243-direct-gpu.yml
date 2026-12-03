@@ -1,0 +1,48 @@
+name: r243 direct GPU validation
+on:
+  push:
+    branches: [lab-r243-performance]
+    paths: ['.github/workflows/r243-direct-gpu.yml','integration/fix-r243-stage4-direct.py']
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build stage 3 baseline and direct GPU candidate
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show 196ba91b71adadba5cdbdf7f622705d2b6b9062d:game-40dc83aeed6f193158ed40dff23db6aa77ca119109208903f044b8738957ab2a.html > /tmp/r242.html
+          echo '40dc83aeed6f193158ed40dff23db6aa77ca119109208903f044b8738957ab2a  /tmp/r242.html' | sha256sum -c -
+          for stage in 1 2 3; do python3 integration/fix-r243-stage$stage.py /tmp/r242.html; done
+          cp /tmp/r242.html /tmp/r243.html
+          python3 integration/fix-r243-stage4-direct.py /tmp/r243.html
+          cp /tmp/r243.html /tmp/game.html
+          npm install --prefix /tmp/audit-test playwright
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path('integration/audit-r242-textures.cjs').read_text()
+          s=s.replace('window.__fishingLabIsolated=true','window.__fishingLabIsolated=true;window.__fishingDirectGPU=true')
+          a="rows.push(row);"
+          assert s.count(a)==1
+          s=s.replace(a,"row.gpu=await page.evaluate(()=>WaterFX.r243GPUStatus());assert.equal(row.gpu.active,true,JSON.stringify(row.gpu));"+a)
+          Path('/tmp/audit-test/audit.cjs').write_text(s)
+          s=Path('integration/profile-r243.cjs').read_text()
+          s=s.replace('window.__fishingLabIsolated=true','window.__fishingLabIsolated=true;window.__fishingDirectGPU=true')
+          a='const row={version,id:i,...fps,hot};'
+          assert s.count(a)==1
+          s=s.replace(a,"const gpu=await page.evaluate(()=>WaterFX.r243GPUStatus?.()??null);if(version==='r243')assert.equal(gpu?.active,true);const row={version,id:i,...fps,hot,gpu};")
+          Path('/tmp/audit-test/profile.cjs').write_text(s)
+          PY
+          node /tmp/audit-test/audit.cjs
+          node /tmp/audit-test/profile.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r243-direct-gpu-results
+          path: |
+            /tmp/r242/report.json
+            /tmp/r243-profile.json
