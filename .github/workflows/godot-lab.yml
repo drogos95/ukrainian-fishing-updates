@@ -1,0 +1,37 @@
+name: Godot prototype import and smoke test
+on:
+  push:
+    branches: [lab-godot-prototype]
+    paths: ['godot-prototype/**','.github/workflows/godot-lab.yml']
+permissions:
+  contents: read
+jobs:
+  prototype:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract exact r247 source assets
+        run: |
+          git fetch origin refs/heads/lab-beta
+          git show FETCH_HEAD:game-b5d7235bc8f5105328a31f135effe91bad9ea1bf290703676dc0f22a9ff4ec21.html > /tmp/r247.html
+          echo 'b5d7235bc8f5105328a31f135effe91bad9ea1bf290703676dc0f22a9ff4ec21  /tmp/r247.html' | sha256sum -c -
+          python3 godot-prototype/extract.py /tmp/r247.html
+      - name: Install Godot 4.5.1
+        run: |
+          curl -fL --retry 3 -o /tmp/godot.zip https://github.com/godotengine/godot-builds/releases/download/4.5.1-stable/Godot_v4.5.1-stable_linux.x86_64.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          chmod +x /tmp/godot/Godot*
+      - name: Import and run native project
+        run: |
+          /tmp/godot/Godot* --headless --path godot-prototype --editor --import
+          /tmp/godot/Godot* --headless --path godot-prototype --quit-after 120 2>&1 | tee /tmp/godot.log
+          ! grep -E 'SCRIPT ERROR|Parse Error|Assertion failed|ERROR:' /tmp/godot.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: godot-ros-prototype-source
+          path: |
+            godot-prototype/project.godot
+            godot-prototype/main.tscn
+            godot-prototype/main.gd
+            godot-prototype/assets/
