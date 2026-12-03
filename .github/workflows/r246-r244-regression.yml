@@ -1,0 +1,27 @@
+name: Exact r244 versus r245 regression
+on:
+  push:
+    branches: [lab-r243-performance]
+    paths: ['.github/workflows/r246-r244-regression.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compare exact published payloads
+        run: |
+          git fetch origin 75e3518f144bb6e2c7f8c6d663bc011159b66726 d1c5f22ff8913d6dce96101507cabd763fc055d9
+          git show 75e3518f144bb6e2c7f8c6d663bc011159b66726:game-a963749af97b24c6f10c7a5d091ec10636663ba26d8245916bd3923b964b3c1b.html > /tmp/r244.html
+          git show d1c5f22ff8913d6dce96101507cabd763fc055d9:game-b662e25b4081001fee53889d6e52befe1cd99c16bb70ff3fc96d0b7dfa6ce40c.html > /tmp/r245.html
+          python3 - <<'PY'
+          from pathlib import Path
+          import difflib,hashlib,re
+          a,b=[Path('/tmp/r%d.html'%r).read_text() for r in (244,245)]
+          for r,s in [(244,a),(245,b)]:
+           print('PAYLOAD',r,hashlib.sha256(s.encode()).hexdigest())
+           print('MEDIA_HASH',r,hashlib.sha256(''.join(re.findall(r'data:[^"\s\x27]+;base64,[A-Za-z0-9+/=]+',s)).encode()).hexdigest())
+          for line in difflib.unified_diff(a.splitlines(),b.splitlines(),n=2):
+           print(line[:1800])
+          PY
