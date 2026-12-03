@@ -1,0 +1,32 @@
+name: r248 inspect pre-HD hot paths
+on:
+  push:
+    branches: [lab-r243-performance]
+    paths: ['.github/workflows/r248-layout-inspect.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show FETCH_HEAD:game-b5d7235bc8f5105328a31f135effe91bad9ea1bf290703676dc0f22a9ff4ec21.html > /tmp/base.html
+          echo 'b5d7235bc8f5105328a31f135effe91bad9ea1bf290703676dc0f22a9ff4ec21  /tmp/base.html' | sha256sum -c -
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          s=Path('/tmp/base.html').read_text()
+          s=re.sub(r'data:[^"\s\x27]+;base64,[A-Za-z0-9+/=]+','MEDIA',s)
+          lines=s.splitlines()
+          for name in ['layoutGrass','drawGrass','renderSeamlessFoliage','foliageSize','depthPlantBend','plantTiles','drawRiverStrip','natureLayout','frame','compose']:
+           hits=[i for i,l in enumerate(lines) if re.search(r'function '+name+r'\(',l)]
+           for i in hits:
+            print('HOT_SOURCE',name,i+1,flush=True)
+            end=next((j for j in range(i+1,len(lines)) if re.match(r'\s*function \w+\(',lines[j])),min(i+200,len(lines)))
+            for j in range(i,min(end,i+180)):print(j+1,lines[j][:1800],flush=True)
+          for i,l in enumerate(lines):
+           if re.search(r'grassKey|grassBase|plantGeometryKey|grassMask|plantPaintKey',l) and len(l)<1800:print('DEPENDENCY',i+1,l,flush=True)
+          PY
