@@ -12,6 +12,7 @@ enum CastState { IDLE, AIMING, IN_WATER, BITE, HOOKED }
 # Temporary laboratory timings; original fishing balance will be migrated separately.
 const BITE_WINDOW: float = 2.0
 var bite_time_left: float = 0.0
+var hooked_fish: Dictionary = {}
 # Temporary laboratory fight model; no inventory or save mutations.
 var fight_distance: float = 1.0
 var fight_tension: float = 0.0
@@ -40,6 +41,7 @@ func _ready():
 		var outline: PackedVector2Array = read_water_outline(catalog.scenes[i])
 		assert(outline.size() >= 3, "Missing or unsupported original water outline for location %d" % i)
 	verify_fight_model()
+	verify_fish_pools()
 	Engine.max_fps = 0
 	fps_label = Label.new()
 	fps_label.position = Vector2(8, 8)
@@ -115,13 +117,21 @@ func set_cast_state(next_state: CastState) -> void:
 	import_button.disabled = cast_state != CastState.IDLE
 	match cast_state:
 		CastState.IDLE:
+			hooked_fish = {}
 			cast_button.text = "Закинути вудочку"
 		CastState.AIMING:
 			cast_button.text = "Обери точку на воді / Скасувати"
 		CastState.IN_WATER:
+			hooked_fish = {}
 			bite_time_left = randf_range(3.0, 7.0)
 			cast_button.text = "Очікуємо клювання / Витягнути снасть"
 		CastState.BITE:
+			var pool: Array[Dictionary] = fish_pool(active_location_id)
+			if pool.is_empty():
+				set_cast_state(CastState.IDLE)
+				cast_button.text = "Немає риби в каталозі цієї водойми"
+				return
+			hooked_fish = pool[randi_range(0, pool.size() - 1)]
 			bite_time_left = BITE_WINDOW
 			cast_button.text = "Клює! Підсікти"
 		CastState.HOOKED:
@@ -131,6 +141,33 @@ func set_cast_state(next_state: CastState) -> void:
 			cast_button.text = "Відпустити рибу"
 			update_fight_display()
 	queue_redraw()
+
+# Original fish.loc references parent water IDs, not individual fishing spots.
+func fish_pool(location_id: int) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	if location_id < 0 or location_id >= catalog.data.locations.size():
+		return result
+	var water_id: int = int(catalog.data.locations[location_id].water)
+	for entry in catalog.data.fish:
+		if not entry is Dictionary or not entry.get("loc") is Array:
+			continue
+		for habitat in entry.loc:
+			if int(habitat) == water_id:
+				result.append(entry)
+				break
+	return result
+
+func verify_fish_pools() -> void:
+	var expected: Array[int] = [21, 23, 48, 17, 49]
+	for i in range(catalog.data.locations.size()):
+		var water_id: int = int(catalog.data.locations[i].water)
+		assert(water_id >= 0 and water_id < expected.size(), "Unknown water ID")
+		var pool: Array[Dictionary] = fish_pool(i)
+		assert(pool.size() == expected[water_id], "Unexpected original fish pool at location %d" % i)
+		for entry in pool:
+			assert(entry.has("id") and not str(entry.get("n", "")).is_empty(), "Invalid fish record")
+	assert(fish_pool(-1).is_empty() and fish_pool(20).is_empty(), "Invalid location accepted")
+	print("FISH_POOLS_PASS")
 
 func advance_bite(delta: float) -> void:
 	if cast_state != CastState.IN_WATER and cast_state != CastState.BITE:
@@ -173,8 +210,9 @@ func advance_fight(delta: float) -> void:
 		set_cast_state(CastState.IDLE)
 		cast_button.text = "Волосінь обірвалася / Закинути знову"
 	elif fight_distance <= 0.0:
+		var caught_name: String = str(hooked_fish.get("n", "Риба"))
 		set_cast_state(CastState.IDLE)
-		cast_button.text = "Рибу виважено (тест) / Закинути знову"
+		cast_button.text = "Спіймано: %s (тест) / Закинути знову" % caught_name
 	else:
 		update_fight_display()
 
