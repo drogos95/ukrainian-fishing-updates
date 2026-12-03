@@ -1,0 +1,70 @@
+<!doctype html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Українська риболовля</title><style>body{margin:0;background:#101d19;color:#f1f5ed;font:17px system-ui;display:grid;place-items:center;min-height:100vh}main{max-width:420px;padding:24px;text-align:center}button{font:inherit;padding:12px;background:#294c38;color:inherit;border:1px solid #93ad7a;border-radius:12px;margin:6px}progress{width:100%;accent-color:#a6d481}</style></head><body><main><h2>Українська риболовля</h2><p id="otaStatus">Підготовка ресурсів…</p><progress id="otaProgress" value="0" max="1"></progress><p id="otaError" role="alert"></p><button id="otaRetry" hidden>Повторити</button><button id="otaRollback">Попередня версія</button></main><script>const OTA_META={"schema":1,"sha":"f6cd145b364e15809336731fb99f0932ffae77cf206713680c6b996ba73d7536","size":59941179,"parts":[{"sha":"8fdce970f6eee38dd3e73014de6e79d062ac3006da48642e4d3bd2213626bb06","size":8388608,"url":"https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/lab-modular-ota/packs/8fdce970f6eee38dd3e73014de6e79d062ac3006da48642e4d3bd2213626bb06.bin"},{"sha":"445b34baf2572398242a079fbbdb9a9452bb6274b4e36cbdd3e30edab0a538e3","size":8388608,"url":"https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/lab-modular-ota/packs/445b34baf2572398242a079fbbdb9a9452bb6274b4e36cbdd3e30edab0a538e3.bin"},{"sha":"a1a789500d423e36b725f7db268a15107cb02c616f8da50b687213e8d17dd701","size":8388608,"url":"https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/lab-modular-ota/packs/a1a789500d423e36b725f7db268a15107cb02c616f8da50b687213e8d17dd701.bin"},{"sha":"2bd5508f203ca541a53b6ccd6c92522611d406e7639d3fad3e906776d25764ff","size":8388608,"url":"https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/lab-modular-ota/packs/2bd5508f203ca541a53b6ccd6c92522611d406e7639d3fad3e906776d25764ff.bin"},{"sha":"f7875fbb0156f76ebb19f0c2a53e145b27be026533c51f2f66bbbd76cbe41ce1","size":8388608,"url":"https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/lab-modular-ota/packs/f7875fbb0156f76ebb19f0c2a53e145b27be026533c51f2f66bbbd76cbe41ce1.bin"},{"sha":"09b9f37b435e96da3bb7909508884526b1e8d9f5b2a0d721f32c79408f99152b","size":8388608,"url":"https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/lab-modular-ota/packs/09b9f37b435e96da3bb7909508884526b1e8d9f5b2a0d721f32c79408f99152b.bin"},{"sha":"a2760536bdb23f57347de1a9d7afe41d7aa1aac8b313a528ddd97672d60c1f59","size":8388608,"url":"https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/lab-modular-ota/packs/a2760536bdb23f57347de1a9d7afe41d7aa1aac8b313a528ddd97672d60c1f59.bin"},{"sha":"b9006806b23effacd8d1dc4d760d16a1c852a999687bdb06177d21befe8e1279","size":1220923,"url":"https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/lab-modular-ota/packs/b9006806b23effacd8d1dc4d760d16a1c852a999687bdb06177d21befe8e1279.bin"}]};const OTA_BRIDGE="(() => {\n'use strict';\nif(location.origin!=='https://appassets.androidplatform.net')return;\nfunction repair(){\n const root=location.origin,action=name=>{location.href=root+'/native/update/'+name;};\n const grid=document.getElementById('homegrid');\n if(grid&&!document.getElementById('androidShellMenu')){\n  const b=document.createElement('button');b.id='androidShellMenu';b.type='button';\n  const t=document.createElement('span');t.className='homeBtnT';t.textContent='\u041e\u043d\u043e\u0432\u043b\u0435\u043d\u043d\u044f';\n  const sub=document.createElement('small');sub.textContent='\u0412\u0435\u0440\u0441\u0456\u044f \u0433\u0440\u0438';b.append(t,sub);\n  b.onclick=()=>{location.href=root+'/native/menu';};grid.appendChild(b);\n }\n if(!window.__fishShell){\n  window.__fishShell=true;\n  if(typeof exportSave==='function')window.exportSave=function(){try{save()}catch(e){}location.href=root+'/native/export';};\n }\n if(window.fishUpdateUI&&document.getElementById('fishUpdateOverlay'))return;\n // Minimal fallback for older WebViews that do not re-run native injection after document.write.\n const d=document.createElement('div');d.id='fishUpdateOverlay';\n Object.assign(d.style,{position:'fixed',inset:'0',display:'none',alignItems:'center',justifyContent:'center',background:'#07110ddd',zIndex:'10000'});\n const c=document.createElement('section');Object.assign(c.style,{width:'min(90%,380px)',padding:'18px',background:'#183529',border:'1px solid #b9aa71',borderRadius:'16px',color:'#f1f5ed'});d.append(c);document.body.append(d);\n let current='';\n function close(){d.style.display='none';}\n function draw(title,body){c.replaceChildren();const h=document.createElement('h2');h.textContent=title;c.append(h);if(body){const p=document.createElement('p');p.textContent=body;c.append(p);}d.style.display='flex';}\n function button(label,fn){const b=document.createElement('button');b.type='button';b.textContent=label;Object.assign(b.style,{display:'block',width:'100%',padding:'10px',margin:'7px 0'});b.onclick=fn;c.append(b);}\n function home(v){if(v)current=v;draw('\u041e\u043d\u043e\u0432\u043b\u0435\u043d\u043d\u044f \u0433\u0440\u0438',current);button('\u041f\u0435\u0440\u0435\u0432\u0456\u0440\u0438\u0442\u0438 \u043e\u043d\u043e\u0432\u043b\u0435\u043d\u043d\u044f',()=>action('check'));button('\u0412\u0441\u0442\u0430\u043d\u043e\u0432\u0438\u0442\u0438 \u0437 \u0444\u0430\u0439\u043b\u0443',()=>action('zip'));button('\u041a\u0430\u043d\u0430\u043b \u043e\u043d\u043e\u0432\u043b\u0435\u043d\u044c',()=>action('channel'));button('\u041f\u043e\u043f\u0435\u0440\u0435\u0434\u043d\u044f \u0432\u0435\u0440\u0441\u0456\u044f',()=>ui.rollback());button('\u0417\u0430\u043a\u0440\u0438\u0442\u0438',close);}\n const ui={open:home,offer(v,n,cur){if(cur)current=cur;draw('\u0414\u043e\u0441\u0442\u0443\u043f\u043d\u0435 \u043e\u043d\u043e\u0432\u043b\u0435\u043d\u043d\u044f '+v,n);button('\u041e\u043d\u043e\u0432\u0438\u0442\u0438',()=>action('install'));button('\u041f\u0456\u0437\u043d\u0456\u0448\u0435',close);},busy(t){draw('\u041e\u043d\u043e\u0432\u043b\u0435\u043d\u043d\u044f',t);},message(t){draw('\u041e\u043d\u043e\u0432\u043b\u0435\u043d\u043d\u044f',t);button('\u0414\u043e\u0431\u0440\u0435',()=>home());button('\u0417\u0430\u043a\u0440\u0438\u0442\u0438',close);},rollback(){draw('\u041f\u043e\u043f\u0435\u0440\u0435\u0434\u043d\u044f \u0432\u0435\u0440\u0441\u0456\u044f','\u041f\u043e\u0442\u043e\u0447\u043d\u0438\u0439 \u043f\u0440\u043e\u0433\u0440\u0435\u0441 \u0431\u0443\u0434\u0435 \u0437\u0431\u0435\u0440\u0435\u0436\u0435\u043d\u043e \u043e\u043a\u0440\u0435\u043c\u043e.');button('\u041f\u043e\u0432\u0435\u0440\u043d\u0443\u0442\u0438',()=>action('rollback-confirm'));button('\u0421\u043a\u0430\u0441\u0443\u0432\u0430\u0442\u0438',()=>home());},channel(url){draw('\u041a\u0430\u043d\u0430\u043b \u043e\u043d\u043e\u0432\u043b\u0435\u043d\u044c');const i=document.createElement('input');i.type='url';i.value=url||'';c.append(i);button('\u0417\u0431\u0435\u0440\u0435\u0433\u0442\u0438',()=>action('channel-save/'+encodeURIComponent(i.value.trim())));button('\u041d\u0430\u0437\u0430\u0434',()=>home());},notice(v){const b=document.querySelector('#androidShellMenu small');if(b)b.textContent=v?'\u0414\u043e\u0441\u0442\u0443\u043f\u043d\u0430 \u0432\u0435\u0440\u0441\u0456\u044f '+v:'\u0412\u0435\u0440\u0441\u0456\u044f \u0433\u0440\u0438';},close,back(){if(d.style.display==='none')return false;close();return true;}};\n window.fishUpdateUI=ui;\n}\nif(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>setTimeout(repair,1200),{once:true});else setTimeout(repair,1200);\n})();";
+(() => {
+'use strict';
+const $=id=>document.getElementById(id);
+const status=$('otaStatus'),progress=$('otaProgress'),error=$('otaError'),retry=$('otaRetry'),rollback=$('otaRollback');
+const native=location.origin==='https://appassets.androidplatform.net';
+let running=false;
+const req=r=>new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error);});
+const done=t=>new Promise((ok,no)=>{t.oncomplete=ok;t.onabort=()=>no(t.error||new Error('Запис скасовано'));t.onerror=()=>no(t.error);});
+async function open(){
+ const r=indexedDB.open('uf_modular_ota_v1',1);
+ r.onupgradeneeded=()=>r.result.createObjectStore('parts');
+ return req(r);
+}
+async function get(db,key){return req(db.transaction('parts','readonly').objectStore('parts').get(key));}
+async function put(db,key,bytes){const t=db.transaction('parts','readwrite'),p=done(t);t.objectStore('parts').put(bytes,key);await p;}
+async function hash(bytes){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');}
+async function valid(bytes,p){return bytes instanceof ArrayBuffer&&bytes.byteLength===p.size&&await hash(bytes)===p.sha;}
+async function download(p){
+ const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),120000);
+ try{
+  const u=new URL(p.url);
+  if(u.protocol!=='https:')throw Error('Потрібне HTTPS');
+  const r=await fetch(u.href,{mode:'cors',credentials:'omit',cache:'no-store',redirect:'error',signal:controller.signal});
+  if(!r.ok)throw Error('HTTP '+r.status);
+  if(!r.body||!r.body.getReader){const b=await r.arrayBuffer();if(b.byteLength!==p.size)throw Error('Розмір частини не збігається');return b;}
+  const reader=r.body.getReader(),bytes=new Uint8Array(p.size);let used=0;
+  try{while(true){const x=await reader.read();if(x.done)break;if(x.value.byteLength>p.size-used)throw Error('Частина завелика');bytes.set(x.value,used);used+=x.value.byteLength;}
+  if(used!==p.size)throw Error('Неповна частина');return bytes.buffer;
+  }finally{try{await reader.cancel()}catch(e){}}
+ }finally{clearTimeout(timeout)}
+}
+async function run(){
+ if(running)return;running=true;retry.hidden=true;error.textContent='';let db;
+ try{
+  if(!window.crypto||!crypto.subtle||!window.indexedDB)throw Error('Ця оболонка не підтримує перевірене локальне кешування');
+  db=await open();
+  const whole=new Uint8Array(OTA_META.size);let offset=0,number=0;
+  for(const p of OTA_META.parts){
+   status.textContent='Ресурси '+(++number)+' / '+OTA_META.parts.length;
+   let bytes=await get(db,p.sha);
+   if(!await valid(bytes,p)){
+    bytes=await download(p);
+    if(!await valid(bytes,p))throw Error('Контрольна сума частини не збігається');
+    await put(db,p.sha,bytes);
+   }
+   whole.set(new Uint8Array(bytes),offset);offset+=p.size;progress.value=offset/OTA_META.size;
+  }
+  if(offset!==OTA_META.size||await hash(whole)!==OTA_META.sha)throw Error('Контрольна сума гри не збігається');
+  const html=new TextDecoder('utf-8',{fatal:true}).decode(whole);
+  if(!/^<!doctype html/i.test(html))throw Error('Некоректний HTML гри');
+  db.close();db=null;
+  status.textContent='Запускаємо гру…';
+  // Native onPageFinished may already have run on the loading screen.
+  // Reset its guards; the signed bridge repairs the UI only if reinjection did not occur.
+  delete window.__fishShell;delete window.fishUpdateUI;
+  document.open();
+  document.write(html.replace(/<\/body\s*>/i,()=>'<script>'+OTA_BRIDGE+'</'+'script></body>'));
+  document.close();
+ }catch(e){
+  if(db)db.close();status.textContent='Не вдалося завантажити ресурси';
+  error.textContent=e&&e.message?e.message:String(e);retry.hidden=false;
+ }finally{running=false}
+}
+retry.onclick=run;
+rollback.hidden=!native;
+rollback.onclick=()=>{if(confirm('Повернути попередню встановлену версію?'))location.href=location.origin+'/native/update/rollback-confirm';};
+run();
+})();
+</script></body></html>
