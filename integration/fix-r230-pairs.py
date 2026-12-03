@@ -77,10 +77,11 @@ edit("function wildlifeDraw(weather,mode,time,a,b,dark){\n const w=wildlife;",
 # Ensure only one animal call plays at a time, including second members of a pair.
 # Existing per-entity delay is preserved. Check actual AudioContext voices rather
 # than guessing clip lengths. Nature beds and tackle remain independent.
+edit(" function observe(entity,pose,env){"," let r230VoiceWasActive=false;\n function observe(entity,pose,env){")
 edit("if((seen.get(entity)||0)>now)return false;",
-"if((seen.get(entity)||0)>now||now<nextAt||sound.natureVoiceActive())return false;")
+"if(sound.natureVoiceActive()){r230VoiceWasActive=true;return false;}if(r230VoiceWasActive){r230VoiceWasActive=false;nextAt=now+350+Math.random()*400;}if((seen.get(entity)||0)>now||now<nextAt)return false;")
 edit("seen.set(entity,now+9000+Math.random()*6000);played++;",
-"seen.set(entity,now+9000+Math.random()*6000);nextAt=now+350+Math.random()*400;played++;")
+"seen.set(entity,now+9000+Math.random()*6000);r230VoiceWasActive=true;played++;")
 edit("voices:voices.size,bufferCount:buffers.size","voices:voices.size,natureVoices:[...voices].filter(v=>v.group==='nature').length,bufferCount:buffers.size")
 edit("return {unlock,setVolume,ambient,emit,silence,silenceGroup,dispose,debug:", "return {unlock,setVolume,ambient,emit,silence,silenceGroup,dispose,natureVoiceActive:()=>{for(const v of voices)if(v.group==='nature')return true;return false;},debug:")
 # Clear choice when actual scene changes; old audio voice remains serialized
