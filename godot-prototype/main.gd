@@ -1,10 +1,14 @@
 extends Node2D
+const GameCatalog = preload("res://game_catalog.gd")
+var catalog = GameCatalog.new()
+var location_picker: OptionButton
 var photo: Texture2D
 var info: Dictionary
 var fps_label: Label
 var elapsed := 0.0
 var frames := 0
 func _ready():
+	assert(catalog.load_catalog(), "Catalog or locations missing")
 	var f = FileAccess.open("res://assets/scene.json", FileAccess.READ)
 	assert(f != null)
 	info = JSON.parse_string(f.get_as_text())
@@ -55,10 +59,18 @@ func setup_legacy_import():
 	panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	panel.offset_left = 12
 	panel.offset_right = -12
-	panel.offset_top = -190
+	panel.offset_top = -235
 	panel.offset_bottom = -12
 	var column := VBoxContainer.new()
 	panel.add_child(column)
+	location_picker = OptionButton.new()
+	location_picker.custom_minimum_size.y = 44
+	location_picker.tooltip_text = "Огляд локацій (не змінює прогрес і не списує гроші)"
+	for i in range(catalog.scenes.size()):
+		location_picker.add_item(catalog.location_name(i), i)
+	location_picker.item_selected.connect(show_location_preview)
+	column.add_child(location_picker)
+	location_picker.select(5)
 	var button := Button.new()
 	button.text = "Перенести прогрес зі старої гри"
 	button.custom_minimum_size.y = 48
@@ -110,7 +122,17 @@ func archive_legacy_import():
 	import_status.text = "Прогрес перенесено. Оригінальний файл не змінено."
 	refresh_progress_status()
 
+func show_location_preview(id: int):
+	var texture: Texture2D = catalog.location_texture(id)
+	if texture != null:
+		photo = texture
+		queue_redraw()
+
 func refresh_progress_status():
 	var state: Dictionary = migration.snapshot()
 	progress_status.text = "Активний прогрес: ще не перенесено." if state.is_empty() else "Активний прогрес: " + LegacySave.summary(state)
+	if not state.is_empty():
+		var id := int(state.loc)
+		location_picker.select(id)
+		show_location_preview(id)
 

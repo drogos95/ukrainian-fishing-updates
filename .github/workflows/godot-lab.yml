@@ -17,6 +17,12 @@ jobs:
           git show FETCH_HEAD:game-b5d7235bc8f5105328a31f135effe91bad9ea1bf290703676dc0f22a9ff4ec21.html > /tmp/r247.html
           echo 'b5d7235bc8f5105328a31f135effe91bad9ea1bf290703676dc0f22a9ff4ec21  /tmp/r247.html' | sha256sum -c -
           python3 godot-prototype/extract.py /tmp/r247.html
+      - name: Export exact source gameplay catalog
+        run: |
+          set -euo pipefail
+          npm install --prefix /tmp/godot-catalog playwright
+          cp godot-prototype/export_catalog.cjs /tmp/godot-catalog/export.cjs
+          node /tmp/godot-catalog/export.cjs
       - name: Install Godot 4.5.1
         run: |
           curl -fL --retry 3 -o /tmp/godot.zip https://github.com/godotengine/godot-builds/releases/download/4.5.1-stable/Godot_v4.5.1-stable_linux.x86_64.zip
@@ -27,6 +33,12 @@ jobs:
           /tmp/godot/Godot* --headless --path godot-prototype --editor --import
           /tmp/godot/Godot* --headless --path godot-prototype --quit-after 120 2>&1 | tee /tmp/godot.log
           ! grep -E 'SCRIPT ERROR|Parse Error|Assertion failed|ERROR:' /tmp/godot.log
+      - name: Verify all 20 locations and native catalog
+        run: |
+          set -euo pipefail
+          timeout 90 /tmp/godot/Godot* --headless --path godot-prototype --script res://test_catalog.gd 2>&1 | tee /tmp/catalog.log
+          grep -q NATIVE_CATALOG_PASS /tmp/catalog.log
+          ! grep -E 'SCRIPT ERROR|Parse Error|Assertion failed|ERROR:' /tmp/catalog.log
       - name: Verify archive validation and immutable snapshots
         run: |
           set -euo pipefail
@@ -58,4 +70,5 @@ jobs:
             godot-prototype/save_bridge.gd
             godot-prototype/legacy_save.gd
             godot-prototype/migration_state.gd
+            godot-prototype/game_catalog.gd
             godot-prototype/assets/
