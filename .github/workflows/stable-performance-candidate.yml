@@ -41,7 +41,9 @@ jobs:
           edit("let riverColumnsKey='',riverColumns=[];", "let riverColumnsWidth=-1,riverColumnsCount=-1,riverColumns=[];")
           edit("const key=W+':'+count;\n  if(riverColumnsKey!==key){\n    riverColumnsKey=key;", "if(riverColumnsWidth!==W||riverColumnsCount!==count){\n    riverColumnsWidth=W;riverColumnsCount=count;")
           # Equivalent location membership without creating a new array for every foliage frame.
-          edit("[0,5,6,7].includes(s.loc)&&graphicsMode()!=='high'", "(s.loc===0||s.loc===5||s.loc===6||s.loc===7)&&graphicsMode()!=='high'")
+          assert s.count("[0,5,6,7].includes(s.loc)&&graphicsMode()!=='high'")==2
+          s=s.replace("[0,5,6,7].includes(s.loc)&&graphicsMode()!=='high'", "(s.loc===0||s.loc===5||s.loc===6||s.loc===7)&&graphicsMode()!=='high'")
+          assert 'riverColumnsKey' not in s
           # Never alter or recompress art. Audit exact data URI equality and report duplicates.
           pat=re.compile(r'data:[^,\s"\x27]{1,120};base64,[A-Za-z0-9+/=]+')
           before=collections.Counter(pat.findall(raw.decode('utf-8')))
