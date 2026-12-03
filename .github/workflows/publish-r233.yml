@@ -1,0 +1,58 @@
+name: Publish audited BETA 0.51.9 r233 only
+on:
+  push:
+    branches: [lab-r233-lake]
+    paths: ['.github/workflows/publish-r233.yml']
+permissions:
+  contents: write
+jobs:
+  candidate:
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/lab-r233-lake'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7f1c03d4f6296e53a5304f8331b85f9adaf26c3e
+      - name: Build from exact published r232 without external audio downloads
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          git show 22f96d91ec79c97984795d71a0f487f47202b88d:game-583d5b9700e874c8cf7159708b76f3c782cd90b5fded7cf7416c520c07c50143.html > /tmp/game.html
+          python3 integration/fix-r233-lake.py /tmp/game.html
+          python3 - <<'PY'
+          import re,pathlib
+          s=pathlib.Path('/tmp/game.html').read_text()
+          pathlib.Path('/tmp/game-check.js').write_text('\n'.join(re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>',s,re.S|re.I)))
+          PY
+          node --check /tmp/game-check.js
+          sha256sum /tmp/game.html | tee /tmp/r233.sha256
+      - name: Verify exact audited candidate
+        run: |
+          set -euo pipefail
+          echo '58dd1514d713efdc0ce331bc1cd40715640dae396494927f99da0a550d407922  /tmp/game.html' | sha256sum -c -
+      - name: Publish only lab-beta
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/lab-beta
+          test "$(git rev-parse FETCH_HEAD)" = 22f96d91ec79c97984795d71a0f487f47202b88d
+          git checkout -B beta-publish FETCH_HEAD
+          hash=$(sha256sum /tmp/game.html | cut -d' ' -f1)
+          cp /tmp/game.html "game-$hash.html"
+          mkdir -p audio/r233
+          cp /tmp/r233-lake/lake.wav /tmp/r233-lake/report.json audio/r233/
+          python3 - <<'PY'
+          import hashlib,os,json,pathlib
+          p=pathlib.Path('manifest.json')
+          m=json.loads(p.read_text())
+          assert m['channel']=='beta' and m['revision']==232
+          assert m['sha256']=='583d5b9700e874c8cf7159708b76f3c782cd90b5fded7cf7416c520c07c50143'
+          h=hashlib.sha256(pathlib.Path('/tmp/game.html').read_bytes()).hexdigest()
+          m.update(version='0.51.9',sha256=h,revision=233,run_id=int(os.environ['GITHUB_RUN_ID']),source_commit='7f1c03d4f6296e53a5304f8331b85f9adaf26c3e',url='https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/lab-beta/game-'+h+'.html')
+          p.write_text(json.dumps(m,indent=2)+'\n')
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add manifest.json "game-$hash.html" audio/r233
+          git commit -m 'BETA 0.51.9 r233: calm Svitiaz ambience and title-only music'
+          git push origin HEAD:refs/heads/lab-beta
