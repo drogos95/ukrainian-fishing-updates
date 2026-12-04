@@ -244,6 +244,8 @@ var home_water_dialog: AcceptDialog
 var home_water_list: ItemList
 var home_water_notice: Label
 var home_save_dialog: AcceptDialog
+var home_journal_dialog: AcceptDialog
+var journal_routes: Dictionary = {}
 var home_buttons: Array[Button] = []
 var fishing_setup_dialog: AcceptDialog
 var fishing_setup_button: Button
@@ -391,7 +393,8 @@ func _ready():
 		assert(fishing_bottom.get_combined_minimum_size().x <= 365.0, "Bottom HUD must fit portrait viewport")
 		assert(hud_depth_minus.get_parent() == hud_depth_plus.get_parent(), "Original depth controls")
 		print("MOBILE_HUD_WIDTH_PASS")
-		assert(home_buttons.size() == 7 and home_open, "Original home menu structure")
+		assert(home_buttons.size() == 7 and home_open, "Home menu structure")
+		assert(is_instance_valid(home_journal_dialog) and journal_routes.size() == 4, "Journal navigation routes")
 		assert(home_buttons[0].text == "Продовжити риболовлю", "Original primary action")
 		print("ORIGINAL_HOME_MENU_PASS")
 		verify_interior_theme()
@@ -2259,7 +2262,7 @@ func can_keep_current_catch(entry: Dictionary) -> bool:
 func permit_clock_paused() -> bool:
 	if not is_instance_valid(shop_dialog):
 		return true
-	return (is_instance_valid(catch_dialog) and catch_dialog.visible) or shop_dialog.visible or tackle_dialog.visible or resale_dialog.visible or keepnet_dialog.visible or encyclopedia_dialog.visible or stats_dialog.visible or achievement_dialog.visible or order_dialog.visible or order_confirm.visible or artifact_shop.visible or artifact_journal.visible or research_dialog.visible or sonar_dialog.visible or settings_dialog.visible or fishing_setup_dialog.visible or home_save_dialog.visible or home_water_dialog.visible or import_picker.visible or import_confirm.visible or (is_instance_valid(lab_update_dialog) and lab_update_dialog.visible)
+	return (is_instance_valid(catch_dialog) and catch_dialog.visible) or shop_dialog.visible or tackle_dialog.visible or resale_dialog.visible or keepnet_dialog.visible or encyclopedia_dialog.visible or stats_dialog.visible or achievement_dialog.visible or order_dialog.visible or order_confirm.visible or artifact_shop.visible or artifact_journal.visible or research_dialog.visible or sonar_dialog.visible or settings_dialog.visible or fishing_setup_dialog.visible or home_save_dialog.visible or home_water_dialog.visible or (is_instance_valid(home_journal_dialog) and home_journal_dialog.visible) or import_picker.visible or import_confirm.visible or (is_instance_valid(lab_update_dialog) and lab_update_dialog.visible)
 
 func permit_status(index: int) -> String:
 	var name: String = PERMIT_NAMES[index]
@@ -2716,6 +2719,7 @@ func verify_achievement_model() -> void:
 func setup_achievements(column: VBoxContainer) -> void:
 	var open_button := Button.new()
 	open_button.text = "Досягнення"
+	journal_routes["Досягнення"] = open_button
 	column.add_child(open_button)
 	achievement_dialog = AcceptDialog.new()
 	achievement_dialog.title = "Досягнення"
@@ -2823,6 +2827,7 @@ func setup_encyclopedia(row: HBoxContainer) -> void:
 	column.add_child(encyclopedia_detail)
 	var stats_button := Button.new()
 	stats_button.text = "Статистика гравця"
+	journal_routes["Статистика"] = stats_button
 	column.add_child(stats_button)
 	stats_dialog = AcceptDialog.new()
 	stats_dialog.title = "Статистика"
@@ -4327,6 +4332,7 @@ func reset_artifact_search() -> void:
 func setup_artifact_journal(column: VBoxContainer) -> void:
 	var open_button := Button.new()
 	open_button.text = "Таємниці Карпат"
+	journal_routes["Артефакти"] = open_button
 	column.add_child(open_button)
 	artifact_journal = AcceptDialog.new()
 	artifact_journal.title = "Таємниці Карпат · пошук"
@@ -4609,6 +4615,7 @@ func convert_legacy_research(old: Dictionary, state: Dictionary) -> void:
 func setup_research_dialog(column: VBoxContainer) -> void:
 	var button := Button.new()
 	button.text = "Дослідницькі завдання"
+	journal_routes["Дослідницькі завдання"] = button
 	column.add_child(button)
 	research_dialog = AcceptDialog.new()
 	research_dialog.title = "Дослідницькі завдання"
@@ -5373,7 +5380,7 @@ func refresh_hud_height() -> void:
 	if is_instance_valid(fishing_bottom):
 		fishing_bottom.offset_top = fishing_bottom.offset_bottom - fishing_bottom.get_combined_minimum_size().y
 
-# Reconstructed from the original r247 393x852 mobile reference, not a new menu.
+# Mobile-first navigation using native gameplay panels.
 # Keep this navigation layer independent of the fishing scene renderer.
 func setup_original_home(overlay: CanvasLayer) -> void:
 	home_panel = Control.new()
@@ -5381,9 +5388,9 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	home_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	home_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	var home_theme: Theme = mobile_ui_theme.duplicate()
-	var serif := SystemFont.new()
-	serif.font_names = PackedStringArray(["Noto Serif", "Georgia", "serif"])
-	home_theme.default_font = serif
+	var sans := SystemFont.new()
+	sans.font_names = PackedStringArray(["Noto Sans", "Roboto", "sans-serif"])
+	home_theme.default_font = sans
 	home_theme.default_font_size = 16
 	home_theme.set_color("font_color", "Label", Color(0.96,0.95,0.89))
 	home_panel.theme = home_theme
@@ -5412,7 +5419,7 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	stack.add_child(heading)
 	var card := PanelContainer.new()
 	var gold := Color(0.78,0.72,0.49,0.76)
-	var card_style: StyleBoxFlat = mobile_style(Color(0.078,0.216,0.165,0.18), gold, 13)
+	var card_style: StyleBoxFlat = mobile_style(Color(0.035,0.14,0.105,0.82), gold, 13)
 	card_style.set_corner_radius_all(23)
 	card_style.content_margin_top = 15
 	card_style.content_margin_bottom = 12
@@ -5445,7 +5452,8 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 		shop_dialog.popup_centered()
 	)
 	add_home_tile(tiles, "Спорядження", "Налаштувати комплект", func(): tackle_button.pressed.emit())
-	add_home_tile(tiles, "Щоденник", "Профіль, замовлення, нагороди", func(): encyclopedia_button.pressed.emit())
+	add_home_tile(tiles, "Щоденник", "Риби, завдання, нагороди", func(): home_journal_dialog.popup_centered())
+	setup_home_journal()
 	add_home_tile(tiles, "Налаштування", "Звук та графіка", func(): settings_button.pressed.emit())
 	add_home_tile(tiles, "Збереження", "Зберегти та завантажити", func(): home_save_dialog.popup_centered())
 	var version := Label.new()
@@ -5495,6 +5503,41 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	)
 	stack.offset_top = stack.offset_bottom - stack.get_combined_minimum_size().y
 
+# Shared navigation for the main screen and the in-fishing menu.
+func setup_home_journal() -> void:
+	home_journal_dialog = AcceptDialog.new()
+	home_journal_dialog.title = "Щоденник рибалки"
+	home_journal_dialog.ok_button_text = "Назад"
+	add_child(home_journal_dialog)
+	var content := VBoxContainer.new()
+	home_journal_dialog.add_child(content)
+	content.add_theme_constant_override("separation", 8)
+	var intro := Label.new()
+	intro.text = "Твій улов, прогрес і завдання"
+	intro.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	content.add_child(intro)
+	add_journal_link(content, "Енциклопедія риб", func(): encyclopedia_button.pressed.emit())
+	for key in ["Статистика", "Досягнення", "Артефакти", "Дослідницькі завдання"]:
+		var route: Button = journal_routes[key]
+		add_journal_link(content, key, func(): route.pressed.emit())
+	add_journal_link(content, "Замовлення", func():
+		refresh_orders()
+		order_dialog.popup_centered()
+	)
+	add_journal_link(content, "Садок та улов", func(): keepnet_button.pressed.emit())
+
+func add_journal_link(content: VBoxContainer, caption: String, action: Callable) -> void:
+	var button := Button.new()
+	button.text = caption
+	button.custom_minimum_size = Vector2(260, 48)
+	content.add_child(button)
+	button.pressed.connect(func():
+		if cast_state != CastState.IDLE:
+			return
+		home_journal_dialog.hide()
+		action.call()
+	)
+
 func add_home_tile(grid: GridContainer, heading: String, subtitle: String, action: Callable) -> void:
 	var tile := Button.new()
 	tile.text = heading
@@ -5506,7 +5549,7 @@ func add_home_tile(grid: GridContainer, heading: String, subtitle: String, actio
 	tile.add_theme_color_override("font_hover_color", Color(1,1,1,0))
 	tile.add_theme_color_override("font_pressed_color", Color(1,1,1,0))
 	var edge := Color(0.847,0.78,0.54,0.45)
-	tile.add_theme_stylebox_override("normal", mobile_style(Color(0.078,0.216,0.165,0.18),edge))
+	tile.add_theme_stylebox_override("normal", mobile_style(Color(0.12,0.26,0.19,0.78),edge))
 	tile.add_theme_stylebox_override("hover", mobile_style(Color(0.15,0.34,0.22,0.65),edge))
 	tile.add_theme_stylebox_override("pressed", mobile_style(Color(0.20,0.40,0.25,0.8),edge))
 	grid.add_child(tile)
@@ -5820,7 +5863,7 @@ func layout_original_dialog(dialog: AcceptDialog,scroll: ScrollContainer) -> voi
 func verify_interior_theme() -> void:
 	var style: StyleBoxFlat = interior_ui_theme.get_stylebox("panel","AcceptDialog") as StyleBoxFlat
 	assert(style != null and style.bg_color.is_equal_approx(Color("#294c38")) and style.border_color.is_equal_approx(Color("#b9aa71")), "Original interior palette")
-	for dialog in [shop_dialog,tackle_dialog,keepnet_dialog,catch_dialog,encyclopedia_dialog,settings_dialog,home_save_dialog,home_water_dialog]:
+	for dialog in [shop_dialog,tackle_dialog,keepnet_dialog,catch_dialog,encyclopedia_dialog,settings_dialog,home_save_dialog,home_water_dialog,home_journal_dialog]:
 		assert(dialog.theme == interior_ui_theme and dialog.get_node_or_null("OriginalMenuScroll") is ScrollContainer, "Shared scrollable original-style menu")
 	assert(buy_button.get_theme_stylebox("normal") is StyleBoxFlat, "Original primary purchase action")
 	print("ORIGINAL_INTERIOR_THEME_PASS")
