@@ -209,7 +209,11 @@ const path=require('node:path');
       if(typeof showClipboardSaveExport==='function'){
         showPanel('saves');
         ok($('panel').textContent.includes('Копіювати збереження'),'Save export button');
-        const before=JSON.stringify(s);showClipboardSaveExport();
+        const before=JSON.stringify(s);
+        const button=$('panel').querySelector('[data-action="showClipboardSaveExport()"]');
+        ok(button&&!button.disabled,'Save export button enabled');
+        button.click();
+        ok(!!$('clipboardSaveText'),'Actual menu button opens export');
         ok($('clipboardSaveText').value===before,'Clipboard export contains complete current progress');
         $('clipboardSaveClose').click();ok(!$('clipboardSaveExport')&&JSON.stringify(s)===before,'Export does not mutate progress');closePanel();
       }
@@ -278,6 +282,13 @@ const path=require('node:path');
     await page.waitForTimeout(450);assert.ok(await page.evaluate(t=>WaterFX.debug().animationTime>t+.1,t0),'Home animation advances');
     assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('#homegrid [data-home]')].map(b=>b.dataset.home)),['loc','shop','gear','records','settings','saves']);
     assert.equal(await page.locator('#homeExit').count(),0);
+    if(await page.evaluate(()=>typeof showClipboardSaveExport==='function')){
+      await page.evaluate(()=>{if(modal)closePanel();showPanel('saves')});
+      await page.locator('#panel [data-action="showClipboardSaveExport()"]').tap();
+      await page.locator('#clipboardSaveText').waitFor({state:'visible'});
+      await page.locator('#clipboardSaveClose').tap();
+      await page.evaluate(()=>{closePanel();goHome()});
+    }
     await page.evaluate(()=>{window.testConfirm=openGameConfirm('Тест');});
     assert.equal(await page.locator('#gameConfirmCancel').isVisible(),true);await page.locator('#gameConfirmCancel').click();
     await page.evaluate(()=>{$('intro').style.display='none';showPanel('menu')});
