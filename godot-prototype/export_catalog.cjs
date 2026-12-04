@@ -181,6 +181,34 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('node:ass
   for(const [name,value] of Object.entries(economyAudit.tables))console.log('ECONOMY_TABLE',name,JSON.stringify(value));
   for(const [name,source] of Object.entries(economyAudit.rules))console.log('ECONOMY_RULE',name,JSON.stringify(source));
   console.log('ECONOMY_AUDIT_PASS',Object.keys(economyAudit.rules).length);
+  // Audit the disposable browser's clean save schema and conversion rules.
+  // No player files are used or modified. Preserve unknown fields in the archive.
+  const migrationNames=[...new Set([...html.matchAll(/\b(?:const|let|var|function)\s+([A-Za-z_$][\w$]*)/g)].map(m=>m[1]).filter(n=>/normalize|parseImportedSave|defaultState|initialState|newState|ownedWear|activeItem|activeWear|^A$|^spinning$|^feeder$|^bagCapacity$|^feedMix/i.test(n)))].slice(0,150);
+  const migrationAudit=await page.evaluate(names=>{
+   const rules={};
+   for(const name of names){
+    if(!/^[A-Za-z_$][\w$]*$/.test(name))continue;
+    try{const value=eval(name);if(typeof value==='function')rules[name]=String(value).slice(0,20000);}catch{}
+   }
+   const fields=Object.fromEntries(Object.entries(s).map(([key,value])=>[key,value===null?'null':Array.isArray(value)?'array':typeof value]));
+   const clean={};
+   for(const key of Object.keys(fields)){
+    if(/money|^xp$|^loc$|items|wear|owned|condition|bait|bag|keepnet|records|caught|^total$|earned|trophy|permit|orderState|achievement|spin|feeder|basket|feed|depth|selected|method|mode|released/i.test(key)){
+     const raw=JSON.stringify(s[key]);
+     if(raw&&raw.length<24000)clean[key]=s[key];
+    }
+   }
+   const counters=typeof A==='function'?JSON.parse(JSON.stringify(A())):null;
+   return {fields,clean,counters,rules};
+  },migrationNames);
+  for(const key of ['money','loc','items','wear','owned','bait','bag','records','permits','xp','achievementClaims','orderState'])assert.ok(key in migrationAudit.fields,'Missing source save field: '+key);
+  fs.writeFileSync('godot-prototype/assets/migration-source-audit.json',JSON.stringify(migrationAudit,null,2));
+  console.log('MIGRATION_FIELDS',JSON.stringify(migrationAudit.fields));
+  for(const [key,value] of Object.entries(migrationAudit.clean))console.log('MIGRATION_DEFAULT',key,JSON.stringify(value));
+  console.log('MIGRATION_COUNTERS',JSON.stringify(migrationAudit.counters));
+  for(const [name,source] of Object.entries(migrationAudit.rules))console.log('MIGRATION_RULE',name,JSON.stringify(source));
+  console.log('MIGRATION_SCHEMA_PASS',Object.keys(migrationAudit.fields).length);
+
 
 
 
