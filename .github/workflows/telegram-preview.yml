@@ -28,6 +28,10 @@ jobs:
         run: |
           node --check telegram/bridge.js
           node telegram/test-bridge.cjs
+      - name: Test Telegram player menus
+        run: |
+          node --check telegram/player-ui.js
+          node telegram/test-player-ui.cjs
       - name: Test Telegram server foundation (no deployment)
         run: |
           node --check telegram/server/api.mjs
