@@ -35,10 +35,10 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
     assert.ok(sample.frames>0&&Number.isFinite(sample.p95));
     out['location'+loc]=sample;
   }
-  if(verify){
-   // Exercise the heaviest approved weather on multiple contrasting maps.
+  {
+   // Exercise identical heavy weather scenarios on baseline and candidate.
    for(const loc of [0,8,11,19]){
-    await page.evaluate(i=>{travel(i);WaterFX.invalidate();window.__fishingLabIsolated=true;const original=weatherState;weatherState=()=>{const v=original();return {...v,w:{...v.w,clear:0,cloud:1,rain:1,fog:0}}};applyWeather()},loc);
+    await page.evaluate(i=>{travel(i);WaterFX.invalidate();window.__fishingLabIsolated=true;if(!window.__performanceOriginalWeather)window.__performanceOriginalWeather=weatherState;const original=window.__performanceOriginalWeather;weatherState=()=>{const v=original();return {...v,w:{...v.w,clear:0,cloud:1,rain:1,fog:0}}};applyWeather()},loc);
     await page.evaluate(()=>WaterFX.whenReady());
     await page.waitForTimeout(800);
     out['storm'+loc]=await page.evaluate(async()=>{

@@ -47,6 +47,10 @@ jobs:
           assert s.count("[0,5,6,7].includes(s.loc)&&graphicsMode()!=='high'")==2
           s=s.replace("[0,5,6,7].includes(s.loc)&&graphicsMode()!=='high'", "(s.loc===0||s.loc===5||s.loc===6||s.loc===7)&&graphicsMode()!=='high'")
           assert 'riverColumnsKey' not in s
+          import sys
+          sys.path.insert(0,'tools')
+          from stable_render_idle import patch
+          s=patch(s)
           # Never alter or recompress art. Audit exact data URI equality and report duplicates.
           pat=re.compile(r'data:[^,\s"\x27]{1,120};base64,[A-Za-z0-9+/=]+')
           before=collections.Counter(pat.findall(raw.decode('utf-8')))
@@ -112,6 +116,7 @@ jobs:
         run: |
           node tools/test_keepnet_performance.cjs
           node tools/test_frame_pacing.cjs
+          node tools/test_render_idle.cjs
       - if: matrix.suite == 'tackle'
         run: node tools/test_tackle_3d.cjs
       - if: matrix.suite == 'ios'
