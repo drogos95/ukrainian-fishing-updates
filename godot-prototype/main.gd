@@ -1,5 +1,58 @@
 extends Node2D
 
+class FreshUI extends RefCounted:
+	static func surface(fill: Color, edge: Color, radius: int = 9, pad: int = 7) -> StyleBoxFlat:
+		var box := StyleBoxFlat.new()
+		box.bg_color = fill
+		box.border_color = edge
+		box.set_border_width_all(1)
+		box.set_corner_radius_all(radius)
+		box.content_margin_left = pad
+		box.content_margin_right = pad
+		box.content_margin_top = pad
+		box.content_margin_bottom = pad
+		return box
+
+	static func label(caption: String, font_size: int, tint: Color = Color("#f5f3ed")) -> Label:
+		var item := Label.new()
+		item.text = caption
+		item.add_theme_font_size_override("font_size", font_size)
+		item.add_theme_color_override("font_color", tint)
+		item.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		item.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		return item
+
+	static func button(caption: String, green: bool = false, height: int = 40) -> Button:
+		var item := Button.new()
+		item.text = caption
+		item.clip_text = false
+		item.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		item.custom_minimum_size.y = height
+		item.add_theme_font_size_override("font_size", 13)
+		var base := Color("#265c28") if green else Color("#1c2021")
+		var edge := Color("#8caa57") if green else Color("#5a5c4e")
+		item.add_theme_stylebox_override("normal", surface(base, edge, 8, 6))
+		item.add_theme_stylebox_override("hover", surface(base.lightened(0.12), edge, 8, 6))
+		item.add_theme_stylebox_override("pressed", surface(Color("#396e32"), Color("#d4b85d"), 8, 6))
+		item.add_theme_stylebox_override("disabled", surface(Color("#191b1c"), Color("#41453d"), 8, 6))
+		return item
+
+	static func panel(edge: Color = Color("#595744")) -> PanelContainer:
+		var card := PanelContainer.new()
+		card.add_theme_stylebox_override("panel", surface(Color("#1a1d1e"), edge, 9, 7))
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		return card
+
+	static func picture(texture: Texture2D, width: int, height: int) -> TextureRect:
+		var image := TextureRect.new()
+		image.texture = texture
+		image.custom_minimum_size = Vector2(width, height)
+		image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		image.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		return image
+
+
 # Actual full-screen Control pages, independent of legacy modal windows.
 class MenuPage extends PanelContainer:
 	signal about_to_popup
@@ -290,7 +343,6 @@ var pricing_data: Dictionary = {}
 var settings_data: Dictionary = {}
 var game_settings: Dictionary = {}
 var settings_dialog: MenuPage
-var fps_picker: OptionButton
 var fps_toggle: CheckButton
 var settings_button: Button
 var sonar_owned: Array[int] = []
@@ -452,22 +504,15 @@ const BASKET_UNLOCK_LEVELS: Array[int] = [5, 5, 12, 25, 45]
 var tackle_pickers: Dictionary = {}
 var owned_tackle: Dictionary = {"rod": [0], "reel": [0], "line": [0], "hook": [0], "float": [0]}
 var shop_dialog: MenuPage
-var shop_list: MenuCards
 var shop_balance: Label
-var buy_button: Button
-var shop_category: OptionButton
-var shop_group_picker: OptionButton
+var fresh_shop_tabs: Array[Button] = []
+var fresh_shop_filter: int = 0
+var fresh_shop_rows: VBoxContainer
+var fresh_fps_buttons: Dictionary = {}
 var shop_sonar_link: Button
 var shop_search_link: Button
-var shop_detail: Label
-var shop_navigation: VBoxContainer
-var shop_products: VBoxContainer
-var shop_group_buttons: Array[Button] = []
-var shop_category_grid: HBoxContainer
-var shop_category_title: Label
 const SHOP_CATEGORY_KEYS: Array[String] = ["rod", "reel", "line", "hook", "float", "spinRod", "spinLure", "feederRod", "basket", "bait", "feed", "keepnet", "permit"]
 const SHOP_CATEGORY_LABELS: Array[String] = ["Вудилища", "Котушки", "Волосінь", "Гачки", "Поплавці", "Спінінги", "Приманки", "Фідерні вудилища", "Годівниці", "Наживки", "Прикормка", "Садки", "Ліцензії"]
-var shop_items: Array[Dictionary] = []
 var resale_dialog: MenuPage
 var resale_list: MenuCards
 var resale_balance: Label
@@ -2540,63 +2585,51 @@ func verify_bait_stock_model() -> void:
 func setup_shop() -> void:
 	shop_dialog = MenuPage.new()
 	shop_dialog.title = "Магазин"
-	shop_dialog.ok_button_text = "Назад"
 	add_child(shop_dialog)
 	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 6)
 	shop_dialog.add_child(column)
-	shop_balance = Label.new()
-	shop_balance.add_theme_color_override("font_color", Color("#e7c875"))
-	shop_balance.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	shop_balance = FreshUI.label("", 13, Color("#e7c875"))
 	column.add_child(shop_balance)
-	# Existing category IDs are the transaction model; only the tabs are visible.
-	shop_category = OptionButton.new()
-	column.add_child(shop_category)
-	shop_category.hide()
-	var tabs := ScrollContainer.new()
-	tabs.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	tabs.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	tabs.custom_minimum_size.y = 56
+	var tabs := HBoxContainer.new()
+	tabs.add_theme_constant_override("separation", 4)
 	column.add_child(tabs)
-	shop_category_grid = HBoxContainer.new()
-	tabs.add_child(shop_category_grid)
+	for i in range(5):
+		var tab := FreshUI.button(["Усі", "Вудки", "Котушки", "Снасті", "Наживки"][i], false, 37)
+		tab.toggle_mode = true
+		tab.custom_minimum_size.x = 48
+		tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tab.add_theme_font_size_override("font_size", 11)
+		tabs.add_child(tab)
+		fresh_shop_tabs.append(tab)
+		tab.pressed.connect(open_shop_category.bind(i))
 	var special := HBoxContainer.new()
 	column.add_child(special)
-	shop_sonar_link = shop_tile("Ехолоти")
-	style_illustrated_tile(shop_sonar_link, menu_icon("sonar-0"))
+	shop_sonar_link = FreshUI.button("Ехолоти", false, 54)
+	shop_sonar_link.icon = menu_icon("sonar-0")
+	shop_sonar_link.expand_icon = true
+	shop_sonar_link.add_theme_constant_override("icon_max_width", 42)
+	shop_sonar_link.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	special.add_child(shop_sonar_link)
 	shop_sonar_link.pressed.connect(func():
 		shop_dialog.hide()
 		refresh_sonar_shop()
 		sonar_dialog.popup_centered()
 	)
-	shop_search_link = shop_tile("Пошукове")
-	style_illustrated_tile(shop_search_link, menu_icon("search-0"))
+	shop_search_link = FreshUI.button("Пошукове\nспорядження", false, 54)
+	shop_search_link.icon = menu_icon("search-0")
+	shop_search_link.expand_icon = true
+	shop_search_link.add_theme_constant_override("icon_max_width", 38)
+	shop_search_link.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	special.add_child(shop_search_link)
 	shop_search_link.pressed.connect(func():
 		shop_dialog.hide()
 		refresh_artifact_shop()
 		artifact_shop.popup_centered()
 	)
-	shop_category_title = Label.new()
-	shop_category_title.add_theme_font_size_override("font_size", 18)
-	column.add_child(shop_category_title)
-	shop_list = MenuCards.new()
-	shop_list.wide_cards = true
-	configure_menu_icon_list(shop_list)
-	column.add_child(shop_list)
-	shop_detail = Label.new()
-	column.add_child(shop_detail)
-	shop_detail.hide()
-	buy_button = Button.new()
-	column.add_child(buy_button)
-	buy_button.hide()
-	shop_list.item_selected.connect(func(_index: int): refresh_buy_button())
-	shop_list.selection_cleared.connect(refresh_buy_button)
-	shop_list.action_requested.connect(func(_index: int):
-		if not buy_button.disabled:
-			buy_selected_tackle()
-	)
-	refresh_shop_categories()
+	fresh_shop_rows = VBoxContainer.new()
+	fresh_shop_rows.add_theme_constant_override("separation", 5)
+	column.add_child(fresh_shop_rows)
 	open_shop_category(0)
 
 func add_mobile_filter_tabs(parent: Container, picker: OptionButton, captions: Array) -> void:
@@ -2640,23 +2673,17 @@ func shop_tile(caption: String) -> Button:
 	return button
 
 func select_shop_group(index: int) -> void:
-	# Kept for compatibility with original group routing; no duplicate group UI.
-	var categories: Array[int] = shop_group_categories(index)
-	if not categories.is_empty():
-		open_shop_category(categories[0])
+	open_shop_category(1 if index < 3 else 3)
 
 func open_shop_category(index: int) -> void:
-	if index < 0 or index >= shop_category.item_count:
+	if index < 0 or index >= fresh_shop_tabs.size():
 		return
-	shop_category.select(index)
-	shop_category_title.text = shop_category.get_item_text(index)
-	for i in range(shop_category_grid.get_child_count()):
-		var button: Button = shop_category_grid.get_child(i) as Button
-		button.set_pressed_no_signal(i == index)
+	fresh_shop_filter = index
+	for i in range(fresh_shop_tabs.size()):
+		fresh_shop_tabs[i].set_pressed_no_signal(i == index)
 	refresh_shop()
 
-func show_shop_products(_active: bool) -> void:
-	pass
+
 
 static func shop_group_categories(group: int) -> Array[int]:
 	match group:
@@ -2666,92 +2693,92 @@ static func shop_group_categories(group: int) -> Array[int]:
 		3: return [11,12]
 	return []
 
-func refresh_shop_categories() -> void:
-	shop_category.clear()
-	for child in shop_category_grid.get_children():
-		shop_category_grid.remove_child(child)
-		child.queue_free()
-	for id in range(SHOP_CATEGORY_KEYS.size()):
-		shop_category.add_item(SHOP_CATEGORY_LABELS[id], id)
-		var button := shop_tile(SHOP_CATEGORY_LABELS[id])
-		button.clip_text = false
-		button.toggle_mode = true
-		button.custom_minimum_size.x = maxf(80, button.get_minimum_size().x + 10)
-		button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-		button.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
-		shop_category_grid.add_child(button)
-		button.pressed.connect(open_shop_category.bind(id))
-	shop_category.select(0)
+
 
 func refresh_shop() -> void:
-	shop_balance.text = "Баланс: %.2f грн · Рівень %d · Знижка %d%%" % [float(lab_money_cents) / 100.0, lab_level(lab_xp), discount_percent(lab_xp)]
-	shop_items.clear()
-	shop_list.clear()
+	if not is_instance_valid(fresh_shop_rows):
+		return
+	shop_balance.text = "Баланс: %.2f грн  ·  Знижка %d%%" % [float(lab_money_cents) / 100.0, discount_percent(lab_xp)]
+	for child in fresh_shop_rows.get_children():
+		fresh_shop_rows.remove_child(child)
+		child.queue_free()
 	var labels: Dictionary = {"rod": "Вудочка", "reel": "Котушка", "line": "Волосінь", "hook": "Гачок", "float": "Поплавець"}
 	for key in TACKLE_KEYS:
 		for i in range(catalog.data.gear[key].size()):
 			var entry: Array = catalog.data.gear[key][i]
 			var price: int = discounted_price(gear_price_cents(key, i))
 			var status: String = " · Є" if owned_tackle[key].has(i) else " · Рів. %d" % tackle_required_level(key, i)
-			shop_items.append({"key": key, "index": i})
-			shop_list.add_item("%s: %s · %.2f грн%s" % [labels[key], str(entry[0]), float(price) / 100.0, status], menu_icon("g"+key+"-"+str(i)))
+			add_fresh_shop_product(key, i, "%s: %s · %.2f грн%s" % [labels[key], str(entry[0]), float(price) / 100.0, status], menu_icon("g"+key+"-"+str(i)))
 	for i in range(catalog.data.baits.size()):
 		var bait_name: String = str(catalog.data.baits[i][0])
 		if bait_name == WORM_BAIT:
 			continue
-		shop_items.append({"key": "bait", "index": i})
-		shop_list.add_item("Наживка: %s · %.2f грн/10 шт. · Є %d" % [bait_name, float(bait_pack_price_cents(i)) / 100.0, int(bait_stock[bait_name])], menu_icon("b"+str(i)))
+		add_fresh_shop_product("bait", i, "Наживка: %s · %.2f грн/10 шт. · Є %d" % [bait_name, float(bait_pack_price_cents(i)) / 100.0, int(bait_stock[bait_name])], menu_icon("b"+str(i)))
 	for key in SPIN_KEYS:
 		for i in range(spin_items(key).size()):
 			var entry: Array = spin_items(key)[i]
 			var label: String = "Спінінг" if key == "spinRod" else "Приманка"
 			var status: String = " · Є" if spin_owned[key].has(i) else " · Рів. %d" % spin_required_level(key, i)
-			shop_items.append({"key": key, "index": i})
-			shop_list.add_item("%s: %s · %.2f грн%s" % [label, str(entry[0]), float(discounted_price(spin_price_cents(key, i))) / 100.0, status], menu_icon(key+"-"+str(i)))
+			add_fresh_shop_product(key, i, "%s: %s · %.2f грн%s" % [label, str(entry[0]), float(discounted_price(spin_price_cents(key, i))) / 100.0, status], menu_icon(key+"-"+str(i)))
 	for key in FEEDER_KEYS:
 		for i in range(feeder_items(key).size()):
 			var entry: Array = feeder_items(key)[i]
 			var label: String = "Фідер" if key == "feederRod" else "Годівниця"
 			var status: String = " · Є" if feeder_owned[key].has(i) else " · Рів. %d" % feeder_required_level(key, i)
-			shop_items.append({"key": key, "index": i})
-			shop_list.add_item("%s: %s · %.2f грн%s" % [label, str(entry[0]), float(discounted_price(feeder_price_cents(key, i))) / 100.0, status], menu_icon(key+"-"+str(i)))
+			add_fresh_shop_product(key, i, "%s: %s · %.2f грн%s" % [label, str(entry[0]), float(discounted_price(feeder_price_cents(key, i))) / 100.0, status], menu_icon(key+"-"+str(i)))
 	for i in range(catalog.data.feeds.size()):
-		shop_items.append({"key": "feed", "index": i})
-		shop_list.add_item("Прикормка: %s · %.2f грн/5 порц. · Є %d" % [str(catalog.data.feeds[i]["n"]), float(discounted_price(feed_price_cents(i))) / 100.0, feed_stock[i]], menu_icon("feed-"+str(i)))
+		add_fresh_shop_product("feed", i, "Прикормка: %s · %.2f грн/5 порц. · Є %d" % [str(catalog.data.feeds[i]["n"]), float(discounted_price(feed_price_cents(i))) / 100.0, feed_stock[i]], menu_icon("feed-"+str(i)))
 	for i in range(PERMIT_NAMES.size()):
-		shop_items.append({"key": "permit", "index": i})
-		shop_list.add_item("Дозвіл: %s · %.2f грн · %s" % [PERMIT_NAMES[i], float(PERMIT_PRICES[i]) / 100.0, permit_status(i)])
+		add_fresh_shop_product("permit", i, "Дозвіл: %s · %.2f грн · %s" % [PERMIT_NAMES[i], float(PERMIT_PRICES[i]) / 100.0, permit_status(i)])
 	# The starter keepnet is already equipped and never listed for purchase.
 	for i in range(keepnet_tier + 1, catalog.data.keepnets.size()):
 		var entry: Array = catalog.data.keepnets[i]
-		shop_items.append({"key": "keepnet", "index": i})
-		shop_list.add_item("Садок: %s · %d кг · %.2f грн · Рів. %d" % [str(entry[0]), int(entry[1]), float(discounted_price(keepnet_price_cents(i))) / 100.0, int(catalog.data.keepnetLevels[i])], menu_icon("k"+str(i)))
-	# Associate each visible row with its original item ID and full caption.
-	for i in range(shop_items.size() - 1, -1, -1):
-		if not shop_category_matches(shop_category.get_selected_id(), str(shop_items[i]["key"])):
-			shop_items.remove_at(i)
-			shop_list.remove_item(i)
-	for i in range(shop_items.size()):
-		shop_list.set_item_metadata(i, shop_items[i].duplicate(true))
-		shop_list.set_item_tooltip(i, shop_list.get_item_text(i))
-		shop_list.set_item_action(i, "Купити", can_buy_shop_row(shop_items[i]))
-	refresh_buy_button()
+		add_fresh_shop_product("keepnet", i, "Садок: %s · %d кг · %.2f грн · Рів. %d" % [str(entry[0]), int(entry[1]), float(discounted_price(keepnet_price_cents(i))) / 100.0, int(catalog.data.keepnetLevels[i])], menu_icon("k"+str(i)))
+	if fresh_shop_rows.get_child_count() == 0:
+		fresh_shop_rows.add_child(FreshUI.label("У цій категорії немає товарів", 14))
+
+func fresh_shop_matches(key: String) -> bool:
+	match fresh_shop_filter:
+		0: return true
+		1: return key in ["rod", "spinRod", "feederRod"]
+		2: return key == "reel"
+		3: return key in ["line", "hook", "float", "spinLure", "basket", "keepnet", "permit"]
+		4: return key in ["bait", "feed"]
+	return false
+
+func add_fresh_shop_product(key: String, index: int, caption: String, texture: Texture2D = null) -> void:
+	if not fresh_shop_matches(key):
+		return
+	var row_data := {"key": key, "index": index}
+	var card := FreshUI.panel()
+	fresh_shop_rows.add_child(card)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 7)
+	card.add_child(row)
+	row.add_child(FreshUI.picture(texture, 65, 64))
+	var description := VBoxContainer.new()
+	description.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	description.alignment = BoxContainer.ALIGNMENT_CENTER
+	description.add_theme_constant_override("separation", 2)
+	row.add_child(description)
+	var parts: PackedStringArray = caption.split(" · ")
+	description.add_child(FreshUI.label(parts[0], 13))
+	for i in range(1, parts.size()):
+		description.add_child(FreshUI.label(parts[i], 11, Color("#e8cb74") if parts[i].contains("грн") else Color("#bfc4c1")))
+	var buy := FreshUI.button("Купити", true, 40)
+	buy.custom_minimum_size.x = 73
+	buy.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	buy.disabled = not can_buy_shop_row(row_data)
+	row.add_child(buy)
+	buy.pressed.connect(buy_shop_product.bind(row_data))
+
 
 static func shop_category_matches(category: int, key: String) -> bool:
 	return category >= 0 and category < SHOP_CATEGORY_KEYS.size() and SHOP_CATEGORY_KEYS[category] == key
 
-func selected_shop_item() -> Dictionary:
-	var selected: PackedInt32Array = shop_list.get_selected_items()
-	if selected.is_empty() or selected[0] >= shop_list.item_count:
-		return {}
-	var row: Variant = shop_list.get_item_metadata(selected[0])
-	if not row is Dictionary or not shop_category_matches(shop_category.get_selected_id(), str(row.get("key", ""))):
-		return {}
-	return row
 
-func refresh_buy_button() -> void:
-	var row: Dictionary = selected_shop_item()
-	buy_button.disabled = row.is_empty() or not can_buy_shop_row(row)
+
+
 
 func can_buy_shop_row(row: Dictionary) -> bool:
 	if row.is_empty():
@@ -2775,11 +2802,8 @@ func can_buy_shop_row(row: Dictionary) -> bool:
 		return not (cast_state != CastState.IDLE or owned_tackle[key].has(index) or not tackle_unlocked(index, lab_xp, key) or lab_money_cents < discounted_price(gear_price_cents(key, index)))
 	return false
 
-func buy_selected_tackle() -> void:
-	if cast_state != CastState.IDLE:
-		return
-	var row: Dictionary = selected_shop_item()
-	if row.is_empty():
+func buy_shop_product(row: Dictionary) -> void:
+	if cast_state != CastState.IDLE or not can_buy_shop_row(row):
 		return
 	var key: String = str(row["key"])
 	var index: int = int(row["index"])
@@ -2821,11 +2845,6 @@ func buy_selected_tackle() -> void:
 	refresh_spin_inventory()
 	refresh_bait_picker()
 	refresh_shop()
-	for i in range(shop_list.item_count):
-		if shop_list.get_item_metadata(i) == row:
-			shop_list.select(i)
-			break
-	refresh_buy_button()
 	refresh_tackle_unlocks()
 	update_keepnet()
 
@@ -5849,8 +5868,9 @@ func apply_game_settings() -> void:
 	Engine.max_fps = int(game_settings["frameRate"])
 	if is_instance_valid(fps_label):
 		fps_label.visible = bool(game_settings["showFPS"])
-	if is_instance_valid(fps_picker):
-		fps_picker.select(fps_picker.get_item_index(int(game_settings["frameRate"])))
+	for rate in fresh_fps_buttons:
+		var button: Button = fresh_fps_buttons[rate]
+		button.set_pressed_no_signal(int(rate) == int(game_settings["frameRate"]))
 	if is_instance_valid(fps_toggle):
 		fps_toggle.set_pressed_no_signal(bool(game_settings["showFPS"]))
 
@@ -5861,75 +5881,90 @@ func setup_game_settings(row: HBoxContainer) -> void:
 	settings_button.tooltip_text = "Налаштування"
 	row.add_child(settings_button)
 	settings_dialog = MenuPage.new()
-	settings_dialog.title = "Налаштування"
-	settings_dialog.ok_button_text = "Закрити"
+	settings_dialog.title = "Налаштування та сервіс"
 	add_child(settings_dialog)
 	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 9)
 	settings_dialog.add_child(column)
 	settings_content = column
-	var saves := shop_tile("Збереження · імпорт та експорт")
-	saves.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	column.add_child(saves)
-	saves.pressed.connect(func():
-		settings_dialog.hide()
-		home_save_dialog.popup_centered()
-	)
-	var label := Label.new()
-	label.text = "Обмеження частоти кадрів"
-	column.add_child(label)
-	fps_picker = OptionButton.new()
-	fps_picker.custom_minimum_size.y = 44
-	# OptionButton requires nonnegative IDs, including 0 for unlimited.
+	var graphics := FreshUI.panel()
+	column.add_child(graphics)
+	var graphics_body := VBoxContainer.new()
+	graphics.add_child(graphics_body)
+	graphics_body.add_child(FreshUI.label("Графіка", 17))
+	graphics_body.add_child(FreshUI.label("Частота кадрів", 13, Color("#bfc4c1")))
+	var rates := GridContainer.new()
+	rates.columns = 4
+	graphics_body.add_child(rates)
 	for rate in [30, 60, 90, 120, 144, 165, 240, 0]:
-		fps_picker.add_item("Без обмеження" if rate == 0 else "%d FPS" % rate, rate)
-	column.add_child(fps_picker)
+		var option := FreshUI.button("Без ліміту" if rate == 0 else str(rate), false, 42)
+		option.toggle_mode = true
+		option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		rates.add_child(option)
+		fresh_fps_buttons[rate] = option
+		option.pressed.connect(set_fresh_fps.bind(rate))
 	fps_toggle = CheckButton.new()
 	fps_toggle.text = "Показувати FPS"
-	column.add_child(fps_toggle)
-	lab_update_status = Label.new()
-	lab_update_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	lab_update_status.text = "LAB · " + lab_updater.current_name
-	column.add_child(lab_update_status)
-	lab_update_check = Button.new()
-	lab_update_check.text = "Перевірити оновлення"
-	lab_update_check.custom_minimum_size.y = 44
-	column.add_child(lab_update_check)
-	lab_update_check.pressed.connect(lab_updater.check)
-	lab_update_download = Button.new()
-	lab_update_download.text = "Оновити гру"
-	lab_update_download.custom_minimum_size.y = 44
-	lab_update_download.hide()
-	column.add_child(lab_update_download)
-	lab_update_download.pressed.connect(open_lab_update)
-	var river_toggle := CheckButton.new()
-	river_toggle.text = "3D Рось · лабораторія"
-	river_toggle.button_pressed = river_3d_enabled
-	column.add_child(river_toggle)
-	river_toggle.toggled.connect(func(enabled: bool):
-		river_3d_enabled = enabled
-		queue_redraw()
-	)
-	var note := Label.new()
-	note.custom_minimum_size.x = 300
-	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	note.text = "Налаштування звуку, вібрації та підказок зі старої гри зберігаються. Їхні ігрові модулі ще не підключено."
-	column.add_child(note)
-	fps_picker.item_selected.connect(func(index: int):
-		game_settings["frameRate"] = fps_picker.get_item_id(index)
-		apply_game_settings()
-		save_native_progress()
-	)
+	fps_toggle.custom_minimum_size.y = 44
+	graphics_body.add_child(fps_toggle)
 	fps_toggle.toggled.connect(func(enabled: bool):
 		game_settings["showFPS"] = enabled
 		apply_game_settings()
 		save_native_progress()
 	)
+	var river_toggle := CheckButton.new()
+	river_toggle.text = "3D Рось · лабораторія"
+	river_toggle.button_pressed = river_3d_enabled
+	graphics_body.add_child(river_toggle)
+	river_toggle.toggled.connect(func(enabled: bool):
+		river_3d_enabled = enabled
+		queue_redraw()
+	)
+	var sound := FreshUI.panel()
+	column.add_child(sound)
+	var sound_body := VBoxContainer.new()
+	sound.add_child(sound_body)
+	sound_body.add_child(FreshUI.label("Звук і вібрація", 17))
+	sound_body.add_child(FreshUI.label("Налаштування збережено. Ігрові модулі ще не підключені.", 12, Color("#bfc4c1")))
+	var saves := FreshUI.panel()
+	column.add_child(saves)
+	var save_body := VBoxContainer.new()
+	saves.add_child(save_body)
+	save_body.add_child(FreshUI.label("Збереження", 17))
+	var save_now := FreshUI.button("Зберегти прогрес", true)
+	save_body.add_child(save_now)
+	save_now.pressed.connect(save_native_progress)
+	var imports := FreshUI.button("Перенесення та імпорт")
+	save_body.add_child(imports)
+	imports.pressed.connect(func():
+		settings_dialog.hide()
+		home_save_dialog.popup_centered()
+	)
+	var updates := FreshUI.panel(Color("#b49a56"))
+	column.add_child(updates)
+	var update_body := VBoxContainer.new()
+	updates.add_child(update_body)
+	update_body.add_child(FreshUI.label("Оновлення гри", 17, Color("#e8cb74")))
+	lab_update_status = FreshUI.label("Поточна версія: " + lab_updater.current_name, 13)
+	update_body.add_child(lab_update_status)
+	lab_update_check = FreshUI.button("Перевірити оновлення", true, 44)
+	update_body.add_child(lab_update_check)
+	lab_update_check.pressed.connect(lab_updater.check)
+	lab_update_download = FreshUI.button("Оновити гру", true, 44)
+	update_body.add_child(lab_update_download)
+	lab_update_download.hide()
+	lab_update_download.pressed.connect(open_lab_update)
 	settings_button.pressed.connect(func():
 		if cast_state == CastState.IDLE:
 			apply_game_settings()
 			settings_dialog.popup_centered()
 	)
 	apply_game_settings()
+
+func set_fresh_fps(rate: int) -> void:
+	game_settings["frameRate"] = rate
+	apply_game_settings()
+	save_native_progress()
 
 func verify_settings_model() -> void:
 	assert(valid_game_settings(game_settings), "Original settings defaults")
@@ -6286,10 +6321,10 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	root.add_child(scroll)
 	var stack := VBoxContainer.new()
 	stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	stack.add_theme_constant_override("separation", 8)
+	stack.add_theme_constant_override("separation", 5)
 	scroll.add_child(stack)
 	var hero := Control.new()
-	hero.custom_minimum_size.y = 144
+	hero.custom_minimum_size.y = 168
 	hero.clip_contents = true
 	stack.add_child(hero)
 	home_hero = TextureRect.new()
@@ -6333,6 +6368,7 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	setup_home_journal()
 	home_rank_tile = add_home_tile(tiles, "Рекорди та рейтинг", "Таблиці гравців · незабаром", func(): pass)
 	home_rank_tile.disabled = true
+	home_rank_tile.modulate = Color(0.65, 0.65, 0.65)
 	add_home_tile(tiles, "Налаштування", "Звук та графіка", func(): settings_button.pressed.emit())
 	var version := Label.new()
 	version.text = "PENGUIN GAMES · GODOT LAB · " + lab_updater.current_name
@@ -6345,6 +6381,14 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	lab_home_update.hide()
 	stack.add_child(lab_home_update)
 	lab_home_update.pressed.connect(open_lab_update)
+	var nav := HBoxContainer.new()
+	root.add_child(nav)
+	for i in range(4):
+		var item := FreshUI.button(["⌂\nГоловна", "◌\nЛовля", "☆\nЗавдання", "♙\nПрофіль"][i], i == 0, 46)
+		item.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		item.add_theme_font_size_override("font_size", 11)
+		nav.add_child(item)
+		item.pressed.connect(open_home_navigation.bind(i))
 	refresh_home_header()
 	home_water_dialog = MenuPage.new()
 	home_water_dialog.title = "Водойми"
@@ -6421,6 +6465,15 @@ func add_journal_link(content: Container, caption: String, action: Callable) -> 
 		action.call()
 	)
 
+func open_home_navigation(index: int) -> void:
+	match index:
+		0: home_open = true
+		1: home_open = false
+		2: home_journal_dialog.popup_centered()
+		3:
+			stats_dialog.dialog_text = player_stats_text()
+			stats_dialog.popup_centered()
+
 func open_home_shop() -> void:
 	refresh_shop()
 	shop_dialog.popup_centered()
@@ -6437,19 +6490,48 @@ func refresh_home_header() -> void:
 		home_hero.texture = photo
 
 func add_home_tile(grid: GridContainer, heading: String, subtitle: String, action: Callable, image: Texture2D = null) -> Button:
-	var tile := Button.new()
-	tile.text = heading + "\n" + subtitle
-	tile.custom_minimum_size.y = 61
+	var tile := FreshUI.button("", false, 57)
 	tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	tile.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	tile.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	tile.add_theme_font_size_override("font_size", 15)
-	if image != null:
-		tile.icon = image
-		tile.expand_icon = true
-		tile.add_theme_constant_override("icon_max_width", 56)
-		tile.add_theme_constant_override("h_separation", 10)
 	grid.add_child(tile)
+	var art := FreshUI.picture(photo, 0, 0)
+	art.modulate = Color(0.36, 0.40, 0.34, 0.85)
+	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	tile.clip_contents = true
+	tile.add_child(art)
+	art.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	art.offset_left = 155
+	art.offset_top = 2
+	art.offset_right = -2
+	art.offset_bottom = -2
+	var row := HBoxContainer.new()
+	tile.add_child(row)
+	row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	row.offset_left = 8
+	row.offset_right = -8
+	row.offset_top = 4
+	row.offset_bottom = -4
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var thumbnail := FreshUI.picture(image, 46, 40)
+	if image == null:
+		var marker := FreshUI.label("◇", 25, Color("#e8cb74"))
+		marker.custom_minimum_size.x = 46
+		marker.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		marker.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		row.add_child(marker)
+	else:
+		row.add_child(thumbnail)
+	var labels := VBoxContainer.new()
+	labels.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	labels.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	labels.alignment = BoxContainer.ALIGNMENT_CENTER
+	labels.add_theme_constant_override("separation", 1)
+	row.add_child(labels)
+	labels.add_child(FreshUI.label(heading, 15))
+	labels.add_child(FreshUI.label(subtitle, 11, Color("#c6cac6")))
+	var arrow := FreshUI.label("›", 22, Color("#e8cb74"))
+	arrow.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(arrow)
+	tile.tooltip_text = heading
 	tile.pressed.connect(action)
 	home_buttons.append(tile)
 	return tile
@@ -6798,7 +6880,7 @@ func verify_interior_theme() -> void:
 	for page in [shop_dialog,tackle_dialog,keepnet_dialog,encyclopedia_dialog,settings_dialog,home_save_dialog,home_water_dialog,home_journal_dialog,stats_dialog,research_dialog]:
 		assert(page is MenuPage and page.theme == interior_ui_theme and is_instance_valid(page.body_scroll), "Independent full screen menu pages")
 	assert(catch_dialog is AcceptDialog, "Catch remains a modal decision")
-	assert(buy_button.get_theme_stylebox("normal") is StyleBoxFlat, "Original primary purchase action")
+	assert(fresh_shop_tabs.size() == 5 and fresh_shop_rows.get_child_count() > 0, "New direct purchase cards")
 	print("ORIGINAL_INTERIOR_THEME_PASS")
 
 # Only source artwork, downscaled in CI; no replacement or guessed images.
@@ -6846,9 +6928,11 @@ func verify_menu_art() -> void:
 
 func refresh_lab_update_ui(message: String, available: bool) -> void:
 	if is_instance_valid(lab_update_status):
-		lab_update_status.text = "LAB · %s\n%s" % [lab_updater.current_name,message]
+		lab_update_status.text = "Поточна версія: %s\n%s" % [lab_updater.current_name,message]
 		lab_update_check.disabled = lab_updater.busy
 		lab_update_download.visible = available
+		if available:
+			lab_update_download.text = "Оновити до " + str(lab_updater.latest["version_name"])
 	if is_instance_valid(lab_home_update):
 		lab_home_update.visible = available
 		if available:
