@@ -5,7 +5,7 @@ extends Node2D
 # Keep economy, inventory, fish IDs and gameplay rules independent of scene geometry.
 const GameCatalog = preload("res://game_catalog.gd")
 const NativeSave = preload("res://native_save.gd")
-const NATIVE_FIELDS: Array[String] = ["lab_money_cents","lab_xp","active_location_id","selected_bait","selected_depth","bait_stock","feed_stock","feed_index","spin_mode","feeder_mode","spin_rod_index","spin_lure_index","feeder_rod_index","feeder_basket_index","owned_tackle","tackle_selection","tackle_condition","spin_owned","spin_condition","feeder_owned","feeder_condition","keepnet_tier","keepnet","catch_records","player_stats","permit_clock","permit_until","order_active","order_counts","achievement_unlocked","achievement_claimed","artifact_state"]
+const NATIVE_FIELDS: Array[String] = ["lab_money_cents","lab_xp","active_location_id","selected_bait","selected_depth","bait_stock","feed_stock","feed_index","spin_mode","feeder_mode","spin_rod_index","spin_lure_index","feeder_rod_index","feeder_basket_index","owned_tackle","tackle_selection","tackle_condition","spin_owned","spin_condition","feeder_owned","feeder_condition","keepnet_tier","keepnet","catch_records","player_stats","permit_clock","permit_until","order_active","order_counts","achievement_unlocked","achievement_claimed","artifact_state","research_days","prut_quest"]
 var native_save_enabled: bool = false
 var native_save_elapsed: float = 0.0
 var native_save_label: Label
@@ -14,6 +14,10 @@ var native_save_schema: Dictionary = {}
 var catalog = GameCatalog.new()
 # Original search catalog, independent of water rendering.
 var artifact_data: Dictionary = {}
+var research_data: Dictionary = {}
+var research_days: Dictionary = {}
+var prut_quest: Dictionary = {}
+var research_dialog: AcceptDialog
 var artifact_state: Dictionary = {"found": {}, "chapter": 0, "magnets": [], "equip": -1, "rope": false, "survey": false, "wear": 100, "collections": [], "misses": [0,0,0,0,0,0,0,0,0,0], "attempts": 0, "museumDay": 0, "museumRepeats": 0, "museumPaid": 0}
 var artifact_shop: AcceptDialog
 var artifact_shop_list: ItemList
@@ -176,6 +180,8 @@ func _ready():
 	assert(catalog.load_catalog(), "Catalog or locations missing")
 	artifact_data = JSON.parse_string(FileAccess.get_file_as_string("res://assets/artifact-source-audit.json"))
 	verify_artifact_search_model()
+	research_data = JSON.parse_string(FileAccess.get_file_as_string("res://assets/research-source-audit.json"))
+	verify_research_model()
 	var f = FileAccess.open("res://assets/scene.json", FileAccess.READ)
 	assert(f != null)
 	info = JSON.parse_string(f.get_as_text())
@@ -842,8 +848,9 @@ func advance_fight(delta: float) -> void:
 			stored = store_catch(hooked_fish, hooked_weight)
 		else:
 			update_keepnet()
+		var research_message: String = ""
 		if not stored and not is_trash:
-			track_release(hooked_fish, grams, active_location_id)
+			research_message = track_release(hooked_fish, grams, active_location_id, true)
 		unlock_ready_achievements()
 		set_cast_state(CastState.IDLE)
 		if stored:
@@ -854,6 +861,8 @@ func advance_fight(delta: float) -> void:
 			cast_button.text = "%s — %s / Випущено · +%d XP" % [caught_name, weight_text, earned_xp]
 		else:
 			cast_button.text = "%s — %s / Не вмістилась, випущено · +%d XP" % [caught_name, weight_text, earned_xp]
+		if not research_message.is_empty():
+			cast_button.text += " · " + research_message
 		if new_record:
 			cast_button.text += " · Рекорд!"
 		if leveled_up:
@@ -1778,16 +1787,8 @@ static func can_keep_fish(entry: Dictionary, until: Dictionary = {}, clock: floa
 	return requirement == null or requirement == "" or has_permit(until, str(requirement), clock)
 
 func is_release_water(location_id: int) -> bool:
-	# Prut is release-only in the original simulator. Identify the parent water
-	# by its catalog name, with the spot title as an additional safeguard.
-	var water_id: int = int(catalog.data.locations[location_id]["water"])
-	var names: Variant = catalog.data.waterNames
-	var water_name: String = ""
-	if names is Array and water_id >= 0 and water_id < names.size():
-		water_name = str(names[water_id])
-	elif names is Dictionary:
-		water_name = str(names.get(str(water_id), names.get(water_id, "")))
-	return (water_name + " " + catalog.location_name(location_id)).to_lower().contains("прут")
+	# Original questWater() uses the stable parent water ID 3.
+	return location_id >= 0 and location_id < catalog.data.locations.size() and int(catalog.data.locations[location_id]["water"]) == 3
 
 func can_keep_current_catch(entry: Dictionary) -> bool:
 	return can_keep_fish(entry, permit_until, permit_clock, is_release_water(active_location_id))
@@ -1795,7 +1796,7 @@ func can_keep_current_catch(entry: Dictionary) -> bool:
 func permit_clock_paused() -> bool:
 	if not is_instance_valid(shop_dialog):
 		return true
-	return shop_dialog.visible or tackle_dialog.visible or resale_dialog.visible or keepnet_dialog.visible or encyclopedia_dialog.visible or stats_dialog.visible or achievement_dialog.visible or order_dialog.visible or order_confirm.visible or artifact_shop.visible or artifact_journal.visible or import_picker.visible or import_confirm.visible
+	return shop_dialog.visible or tackle_dialog.visible or resale_dialog.visible or keepnet_dialog.visible or encyclopedia_dialog.visible or stats_dialog.visible or achievement_dialog.visible or order_dialog.visible or order_confirm.visible or artifact_shop.visible or artifact_journal.visible or research_dialog.visible or import_picker.visible or import_confirm.visible
 
 func permit_status(index: int) -> String:
 	var name: String = PERMIT_NAMES[index]
@@ -2050,7 +2051,7 @@ func verify_player_stats() -> void:
 	assert(int(totals["trophies"]) == 2 and int(totals["best_id"]) == 9 and int(totals["best_grams"]) == 3500, "Aggregate records")
 	print("PLAYER_STATS_PASS")
 
-func track_release(entry: Dictionary, grams: int, location: int) -> void:
+func track_release(entry: Dictionary, grams: int, location: int, fresh_catch: bool = false) -> String:
 	stat_add(player_stats, "released")
 	if grams >= roundi(float(entry["trophy"]) * 1000.0):
 		stat_add(player_stats, "released_trophies")
@@ -2058,6 +2059,9 @@ func track_release(entry: Dictionary, grams: int, location: int) -> void:
 		stat_add(player_stats, "protected_released")
 	if location >= 0 and location < catalog.data.locations.size() and is_release_water(location):
 		stat_add(player_stats, "prut_released")
+	# Only newly landed, automatically released fish earn research rewards.
+	# Releasing stored fish later cannot generate another reward.
+	return grant_research_release(entry, grams, location) if fresh_catch else ""
 
 # Negative progress means the original mechanic is not connected yet.
 func achievement_progress(id: int, totals: Dictionary) -> float:
@@ -2071,7 +2075,7 @@ func achievement_progress(id: int, totals: Dictionary) -> float:
 		8, 9, 75, 76:
 			return float(totals["grams"]) / 1000.0
 		10, 83:
-			return float(int(player_stats.get("legacy_income_cents", 0)) + int(player_stats.get("fish_income_cents", 0)) + int(player_stats.get("order_income_cents", 0)) + int(player_stats.get("artifact_income_cents", 0))) / 100.0
+			return float(int(player_stats.get("legacy_income_cents", 0)) + int(player_stats.get("fish_income_cents", 0)) + int(player_stats.get("order_income_cents", 0)) + int(player_stats.get("artifact_income_cents", 0)) + int(player_stats.get("research_income_cents", 0))) / 100.0
 		11, 12, 84:
 			return float(player_stats.get("orders_completed", 0))
 		85:
@@ -2279,6 +2283,7 @@ func setup_encyclopedia(row: HBoxContainer) -> void:
 	)
 	setup_achievements(column)
 	setup_artifact_journal(column)
+	setup_research_dialog(column)
 	encyclopedia_list.item_selected.connect(show_encyclopedia_entry)
 	encyclopedia_filter.item_selected.connect(func(_index: int): refresh_encyclopedia())
 	encyclopedia_button.pressed.connect(func():
@@ -2757,6 +2762,8 @@ func validate_native_inventory(owned: Dictionary, condition: Dictionary, selecti
 
 
 func validate_native_state(state: Dictionary) -> bool:
+	if not validate_research_state(state.get("research_days"), state.get("prut_quest")):
+		return false
 	if not validate_artifact_state(state.get("artifact_state")):
 		return false
 	for key in NATIVE_FIELDS:
@@ -2840,9 +2847,10 @@ func validate_native_state(state: Dictionary) -> bool:
 
 func apply_native_state(state: Dictionary) -> bool:
 	# Additive schema upgrade for existing native LAB saves.
-	if not state.has("artifact_state"):
-		state = state.duplicate(true)
-		state["artifact_state"] = native_save_schema["artifact_state"].duplicate(true)
+	state = state.duplicate(true)
+	for key in ["artifact_state", "research_days", "prut_quest"]:
+		if not state.has(key):
+			state[key] = native_save_schema[key].duplicate(true)
 	if not validate_native_state(state):
 		return false
 	for key in NATIVE_FIELDS:
@@ -3078,6 +3086,7 @@ func convert_legacy_progress(old: Dictionary) -> Dictionary:
 					if key == "achievementClaims":
 						state["achievement_claimed"][int(value)] = true
 	state["artifact_state"] = convert_legacy_artifacts(old.get("artifacts"), float(state["permit_clock"]))
+	convert_legacy_research(old, state)
 	return state
 
 # Reproduce the legacy normalization of the expedition, without paying any
@@ -3596,3 +3605,196 @@ func claim_artifact_collection() -> void:
 	artifact_state["collections"].append(sector)
 	grant_artifact_reward(int(artifact_data["collectionPay"][sector]), 200 + sector * 200)
 	refresh_artifact_journal()
+
+func research_day() -> int:
+	return floori(permit_clock / 1440.0)
+
+static func prut_today(state: Dictionary, day: int) -> Dictionary:
+	if state.get("day", -1) == day:
+		return state.duplicate(true)
+	return {"day": day, "count": 0, "species": [], "spots": [], "paidReleases": 0}
+
+static func research_progress(days: Dictionary, water: int, day: int, goal: int) -> int:
+	var item: Dictionary = days.get(water, {})
+	return clampi(int(item.get("count", 0)), 0, goal) if item.get("day", -1) == day else 0
+
+static func prut_task_value(state: Dictionary, key: String) -> int:
+	return int(state["count"]) if key == "count" else state[key].size()
+
+static func apply_prut_release(state: Dictionary, day: int, id: int, location: int, rarity: int, trophy: bool, tasks: Array) -> Dictionary:
+	var q: Dictionary = prut_today(state, day)
+	var before: Dictionary = q.duplicate(true)
+	var base: int = [20, 25, 30, 40, 50][clampi(rarity - 1, 0, 4)]
+	if trophy:
+		base += 10
+	var pay: int = floori(float(base) / 2.0) if int(q["paidReleases"]) >= 8 else base
+	q["paidReleases"] = mini(8, int(q["paidReleases"]) + 1)
+	q["count"] = mini(3, int(q["count"]) + 1)
+	if not q["species"].has(id):
+		q["species"].append(id)
+	if not q["spots"].has(location):
+		q["spots"].append(location)
+	var xp: int = 0
+	var completed: Array[String] = []
+	for task in tasks:
+		var key: String = str(task["key"])
+		var goal: int = int(task["goal"])
+		if prut_task_value(before, key) < goal and prut_task_value(q, key) >= goal:
+			pay += int(task["pay"])
+			xp += int(task["xp"])
+			completed.append(str(task["name"]))
+	return {"state": q, "pay": pay, "xp": xp, "completed": completed}
+
+func grant_research_release(entry: Dictionary, grams: int, location: int) -> String:
+	if location < 0 or location >= catalog.data.locations.size() or grams <= 0 or entry.get("permit") == "trash":
+		return ""
+	var water: int = int(catalog.data.locations[location]["water"])
+	if not entry["loc"].has(water):
+		return ""
+	var day: int = research_day()
+	var pay: int = 0
+	var xp: int = 0
+	var message: String = ""
+	if water == 3:
+		var result: Dictionary = apply_prut_release(prut_quest, day, int(entry["id"]), location, int(entry.get("rarity", 1)), grams >= roundi(float(entry["trophy"]) * 1000.0), research_data["tables"]["prutTasks"])
+		prut_quest = result["state"]
+		pay = int(result["pay"])
+		xp = int(result["xp"])
+		message = "Прут +%d грн" % pay
+		if not result["completed"].is_empty():
+			message += " · Завдання: " + ", ".join(PackedStringArray(result["completed"]))
+	else:
+		if entry.get("permit") != "release" or not research_data["plans"].has(str(water)):
+			return ""
+		var plan: Dictionary = research_data["plans"][str(water)]
+		var goal: int = int(plan["goal"])
+		var count: int = research_progress(research_days, water, day, goal)
+		if count >= goal:
+			return ""
+		count += 1
+		research_days[water] = {"day": day, "count": count}
+		if count == goal:
+			pay = int(plan["pay"])
+			message = "Звіт про відпускання +%d грн" % pay
+		else:
+			message = "Спостереження %d/%d" % [count, goal]
+	lab_money_cents += pay * 100
+	var gained: int = mini(xp, maxi(0, lab_xp_threshold(100) - lab_xp))
+	lab_xp += gained
+	if gained > 0:
+		message += " · +%d XP" % gained
+	stat_add(player_stats, "research_income_cents", pay * 100)
+	# The enclosing landing transaction saves after release and gear wear.
+	return message
+
+func validate_research_state(days: Variant, quest: Variant) -> bool:
+	if not days is Dictionary or not quest is Dictionary:
+		return false
+	for water in days:
+		if not water is int or not research_data["plans"].has(str(water)):
+			return false
+		var item: Variant = days[water]
+		if not item is Dictionary or not valid_native_int(item.get("day"), 0, 1000000000) or not valid_native_int(item.get("count"), 0, int(research_data["plans"][str(water)]["goal"])):
+			return false
+	if quest.is_empty():
+		return true
+	for key in ["day", "count", "paidReleases", "species", "spots"]:
+		if not quest.has(key):
+			return false
+	if not valid_native_int(quest["day"], 0, 1000000000) or not valid_native_int(quest["count"], 0, 3) or not valid_native_int(quest["paidReleases"], 0, 8):
+		return false
+	if not quest["species"] is Array or not quest["spots"] is Array:
+		return false
+	var seen: Dictionary = {}
+	for id in quest["species"]:
+		if not valid_native_int(id, 0, catalog.data.fish.size() - 1) or seen.has(id):
+			return false
+		var entry: Dictionary = catalog.data.fish[id]
+		if entry.get("permit") == "trash" or not entry["loc"].has(3):
+			return false
+		seen[id] = true
+	seen.clear()
+	for id in quest["spots"]:
+		if not valid_native_int(id, 0, catalog.data.locations.size() - 1) or seen.has(id) or not is_release_water(id):
+			return false
+		seen[id] = true
+	return true
+
+func convert_legacy_research(old: Dictionary, state: Dictionary) -> void:
+	var day: int = floori(float(state["permit_clock"]) / 1440.0)
+	var previous: Variant = old.get("researchDays", {})
+	if previous is Dictionary:
+		for key in research_data["plans"]:
+			var item: Variant = previous.get(key)
+			if item is Dictionary and item.get("day") == day:
+				state["research_days"][int(key)] = {"day": day, "count": legacy_count(item.get("count"), int(research_data["plans"][key]["goal"]))}
+	var quest: Variant = old.get("prutQuest")
+	if quest is Dictionary and quest.get("day") == day:
+		var q: Dictionary = prut_today({}, day)
+		q["count"] = legacy_count(quest.get("count"), 3)
+		q["paidReleases"] = legacy_count(quest.get("paidReleases"), 8)
+		var species: Variant = quest.get("species", [])
+		if species is Array:
+			for value in species:
+				if LegacySave.index_in(value, catalog.data.fish.size()):
+					var id: int = int(value)
+					if catalog.data.fish[id].get("permit") != "trash" and catalog.data.fish[id]["loc"].has(3) and not q["species"].has(id):
+						q["species"].append(id)
+		var spots: Variant = quest.get("spots", [])
+		if spots is Array:
+			for value in spots:
+				if LegacySave.index_in(value, catalog.data.locations.size()) and is_release_water(int(value)) and not q["spots"].has(int(value)):
+					q["spots"].append(int(value))
+		state["prut_quest"] = q
+	elif previous is Dictionary:
+		var old_prut: Variant = previous.get("3")
+		if old_prut is Dictionary and old_prut.get("day") == day:
+			var q: Dictionary = prut_today({}, day)
+			q["count"] = legacy_count(old_prut.get("count"), 3)
+			state["prut_quest"] = q
+
+func setup_research_dialog(column: VBoxContainer) -> void:
+	var button := Button.new()
+	button.text = "Дослідницькі завдання"
+	column.add_child(button)
+	research_dialog = AcceptDialog.new()
+	research_dialog.title = "Дослідницькі завдання"
+	research_dialog.ok_button_text = "Закрити"
+	add_child(research_dialog)
+	button.pressed.connect(func():
+		var lines: PackedStringArray = ["Ігрова доба %d · Винагороди автоматичні" % (research_day() + 1)]
+		for key in ["1", "2", "4"]:
+			var plan: Dictionary = research_data["plans"][key]
+			var count: int = research_progress(research_days, int(key), research_day(), int(plan["goal"]))
+			lines.append("%s: %d/%d · %s" % [{"1":"Світязь", "2":"Дніпро", "4":"Чорне море"}[key], count, int(plan["goal"]), "Отримано" if count >= int(plan["goal"]) else "%d грн" % int(plan["pay"])])
+		lines.append("\nПрут · усю рибу відпускаємо")
+		var q: Dictionary = prut_today(prut_quest, research_day())
+		for task in research_data["tables"]["prutTasks"]:
+			var n: int = prut_task_value(q, str(task["key"]))
+			lines.append("%s: %d/%d · %s" % [str(task["name"]), mini(n, int(task["goal"])), int(task["goal"]), "Отримано" if n >= int(task["goal"]) else "%d грн · %d XP" % [int(task["pay"]), int(task["xp"])]])
+		lines.append("Повних виплат за відпускання: %d/8" % int(q["paidReleases"]))
+		research_dialog.dialog_text = "\n".join(lines)
+		encyclopedia_dialog.hide()
+		research_dialog.popup_centered()
+	)
+
+func verify_research_model() -> void:
+	assert(research_data["plans"].size() == 3 and research_data["spots"].size() == 20, "Original research catalog")
+	for spot in research_data["spots"]:
+		assert(is_release_water(int(spot["id"])) == bool(spot["releaseOnly"]), "Original Prut restrictions")
+	var tasks: Array = research_data["tables"]["prutTasks"]
+	var a: Dictionary = apply_prut_release({}, 0, 1, 3, 1, false, tasks)
+	assert(a["pay"] == 20 and a["xp"] == 0, "First Prut release")
+	var b: Dictionary = apply_prut_release(a["state"], 0, 2, 14, 2, true, tasks)
+	assert(b["pay"] == 235 and b["xp"] == 100, "Two spots bonus")
+	var c: Dictionary = apply_prut_release(b["state"], 0, 3, 14, 3, false, tasks)
+	assert(c["pay"] == 630 and c["xp"] == 300, "Three fish and species bonuses")
+	var q: Dictionary = c["state"]
+	q["paidReleases"] = 8
+	var d: Dictionary = apply_prut_release(q, 0, 3, 14, 5, true, tasks)
+	assert(d["pay"] == 30 and d["xp"] == 0, "Reduced repeat reward")
+	var next: Dictionary = apply_prut_release(d["state"], 1, 3, 14, 5, true, tasks)
+	assert(next["pay"] == 60 and next["state"]["count"] == 1, "Daily reset")
+	assert(research_progress({1: {"day": 0, "count": 3}}, 1, 1, 3) == 0, "Research daily reset")
+	assert(validate_research_state({}, {}), "Empty research state")
+	print("RESEARCH_MODEL_PASS")
