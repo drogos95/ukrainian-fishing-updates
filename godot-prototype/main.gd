@@ -3277,12 +3277,15 @@ func verify_artifact_search_model() -> void:
 	assert(artifact_roll(items, {3: 1}, 0, 1, 0, 1.12, 7, 0.99, 0.0) == -1, "No guarantee after collection complete")
 	assert(artifact_roll(items, {5: 1, 0: 1, 1: 1, 2: 1}, 0, 0, 0, 1.0, 7, 0.99, 0.0) == 4, "Force missing rare artifact")
 	assert(validate_artifact_state(artifact_state), "Native artifact state")
-	assert(artifact_data["museum"]["first"].size() == 5 and artifact_data["museum"]["repeat"].size() == 5 and artifact_data["museum"]["reduced"].size() == 5, "Museum rewards")
+	assert(artifact_data["museum"]["first"].size() == 5 and artifact_data["museum"]["repeat"].size() == 2 and artifact_data["museum"]["reduced"].size() == 2, "Original museum reward tables")
 	var sample: Dictionary = artifact_state.duplicate(true)
 	assert(museum_award(sample, 0, true, 0, artifact_data["museum"]) == int(artifact_data["museum"]["first"][0]), "First find reward")
 	sample["museumRepeats"] = int(artifact_data["museum"]["limit"])
 	assert(museum_award(sample, 0, false, 0, artifact_data["museum"]) == int(artifact_data["museum"]["reduced"][0]), "Repeat limit")
 	assert(museum_award(sample, 0, false, 1, artifact_data["museum"]) == int(artifact_data["museum"]["repeat"][0]), "Daily reset")
+	assert(museum_award(sample, 1, false, 1, artifact_data["museum"]) == 65, "Uncommon repeat")
+	assert(museum_award(sample, 4, true, 1, artifact_data["museum"]) == 1100, "Legendary first find")
+	assert(museum_award(sample, 4, false, 1, artifact_data["museum"]) == 28, "Original repeat fallback")
 	assert(not artifact_chapter_ready(0, {0: 1, 1: 1, 2: 1}), "Story item required")
 	assert(artifact_chapter_ready(0, {0: 1, 1: 1, 5: 1}), "Chapter ready")
 	print("ARTIFACT_SEARCH_MODEL_PASS")
@@ -3312,7 +3315,7 @@ static func museum_award(state: Dictionary, rarity: int, first: bool, day: int, 
 		pay = int(prices["first"][rarity])
 	else:
 		var values: Array = prices["repeat"] if int(state["museumRepeats"]) < int(prices["limit"]) else prices["reduced"]
-		pay = int(values[rarity]) if int(values[rarity]) > 0 else int(prices["reduced"][0])
+		pay = int(values[rarity]) if rarity >= 0 and rarity < values.size() and int(values[rarity]) > 0 else int(prices["reduced"][0])
 		state["museumRepeats"] = int(state["museumRepeats"]) + 1
 	state["museumPaid"] = int(state["museumPaid"]) + pay
 	return pay
