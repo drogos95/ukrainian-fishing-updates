@@ -58,6 +58,12 @@ var sell_button: Button
 # Separate session economy: never writes to migrated progress.
 var lab_money_cents: int = 0
 var lab_xp: int = 0
+# Original simulator permits: three in-game days, 4h48m of active fishing time.
+const PERMIT_NAMES: Array[String] = ["Сом", "Білий амур"]
+const PERMIT_PRICES: Array[int] = [100000, 70000]
+const PERMIT_DURATION: float = 4320.0
+var permit_clock: float = 0.0
+var permit_until: Dictionary = {}
 # Temporary LAB progression; original XP curve and unlock rules not yet ported.
 const LAB_MAX_LEVEL: int = 100
 const TACKLE_UNLOCK_LEVELS: Array[int] = [1, 5, 10, 15, 25, 40]
@@ -120,6 +126,7 @@ func _ready():
 	verify_tackle_model()
 	verify_keepnet_model()
 	verify_economy_model()
+	verify_permit_model()
 	verify_level_model()
 	verify_shop_model()
 	verify_resale_model()
@@ -145,6 +152,8 @@ func _ready():
 	get_viewport().size_changed.connect(queue_redraw)
 	queue_redraw()
 func _process(delta: float):
+	if not permit_clock_paused():
+		permit_clock += maxf(delta, 0.0) * 0.25
 	advance_bite(delta)
 	advance_fight(delta)
 	elapsed += delta
@@ -720,7 +729,7 @@ func advance_fight(delta: float) -> void:
 		var old_level: int = lab_level(lab_xp)
 		lab_xp += earned_xp
 		var leveled_up: bool = lab_level(lab_xp) > old_level
-		var allowed: bool = can_keep_fish(hooked_fish)
+		var allowed: bool = can_keep_current_catch(hooked_fish)
 		var is_trash: bool = hooked_fish.get("permit") == "trash"
 		var stored: bool = false
 		if allowed:
@@ -1439,6 +1448,9 @@ func refresh_shop() -> void:
 	for i in range(catalog.data.feeds.size()):
 		shop_items.append({"key": "feed", "index": i})
 		shop_list.add_item("Прикормка: %s · %.2f грн/5 порц. · Є %d" % [str(catalog.data.feeds[i]["n"]), float(feed_price_cents(i)) / 100.0, feed_stock[i]])
+	for i in range(PERMIT_NAMES.size()):
+		shop_items.append({"key": "permit", "index": i})
+		shop_list.add_item("Дозвіл: %s · %.2f грн · %s" % [PERMIT_NAMES[i], float(PERMIT_PRICES[i]) / 100.0, permit_status(i)])
 	# The starter keepnet is already equipped and never listed for purchase.
 	for i in range(keepnet_tier + 1, catalog.data.keepnets.size()):
 		var entry: Array = catalog.data.keepnets[i]
@@ -1454,7 +1466,9 @@ func refresh_buy_button() -> void:
 	var row: Dictionary = shop_items[selected[0]]
 	var key: String = str(row["key"])
 	var index: int = int(row["index"])
-	if key == "feed":
+	if key == "permit":
+		buy_button.disabled = cast_state != CastState.IDLE or has_permit(permit_until, PERMIT_NAMES[index], permit_clock) or lab_money_cents < PERMIT_PRICES[index]
+	elif key == "feed":
 		buy_button.disabled = cast_state != CastState.IDLE or lab_money_cents < feed_price_cents(index) or feed_stock[index] > 9994
 	elif FEEDER_KEYS.has(key):
 		buy_button.disabled = cast_state != CastState.IDLE or feeder_owned[key].has(index) or lab_level(lab_xp) < feeder_required_level(key, index) or lab_money_cents < feeder_price_cents(key, index)
@@ -1478,7 +1492,9 @@ func buy_selected_tackle() -> void:
 	var key: String = str(row["key"])
 	var index: int = int(row["index"])
 	var remaining: int
-	if key == "feed":
+	if key == "permit":
+		remaining = purchase_permit(permit_until, index, permit_clock, lab_money_cents)
+	elif key == "feed":
 		remaining = buy_feed_pack(feed_stock, index, lab_money_cents, feed_price_cents(index))
 	elif FEEDER_KEYS.has(key):
 		remaining = purchase_special_tackle(feeder_owned, key, index, feeder_items(key).size(), lab_level(lab_xp), feeder_required_level(key, index), lab_money_cents, feeder_price_cents(key, index))
@@ -1586,10 +1602,75 @@ func verify_keepnet_model() -> void:
 	print("KEEPNET_MODEL_PASS")
 
 # Original catalog price is used as a per-kg rate in the LAB.
-# Permits are not migrated yet: fail closed for every restricted record.
-static func can_keep_fish(entry: Dictionary) -> bool:
-	var permit: Variant = entry.get("permit")
-	return (permit == null or permit == "") and float(entry.get("price", 0)) > 0.0
+# Simulator restrictions, not real fishing regulations.
+static func permit_remaining(until: Dictionary, name: String, clock: float) -> float:
+	return maxf(0.0, float(until.get(name, 0.0)) - clock)
+
+static func has_permit(until: Dictionary, name: String, clock: float) -> bool:
+	return PERMIT_NAMES.has(name) and permit_remaining(until, name, clock) > 0.0
+
+static func purchase_permit(until: Dictionary, index: int, clock: float, balance: int) -> int:
+	if index < 0 or index >= PERMIT_NAMES.size():
+		return -1
+	var name: String = PERMIT_NAMES[index]
+	var cost: int = PERMIT_PRICES[index]
+	if has_permit(until, name, clock) or balance < cost:
+		return -1
+	until[name] = clock + PERMIT_DURATION
+	return balance - cost
+
+static func can_keep_fish(entry: Dictionary, until: Dictionary = {}, clock: float = 0.0, release_water: bool = false) -> bool:
+	if release_water or float(entry.get("price", 0)) <= 0.0:
+		return false
+	var requirement: Variant = entry.get("permit")
+	return requirement == null or requirement == "" or has_permit(until, str(requirement), clock)
+
+func is_release_water(location_id: int) -> bool:
+	# Prut is release-only in the original simulator. Identify the parent water
+	# by its catalog name, with the spot title as an additional safeguard.
+	var water_id: int = int(catalog.data.locations[location_id]["water"])
+	var names: Variant = catalog.data.waterNames
+	var water_name: String = ""
+	if names is Array and water_id >= 0 and water_id < names.size():
+		water_name = str(names[water_id])
+	elif names is Dictionary:
+		water_name = str(names.get(str(water_id), names.get(water_id, "")))
+	return (water_name + " " + catalog.location_name(location_id)).to_lower().contains("прут")
+
+func can_keep_current_catch(entry: Dictionary) -> bool:
+	return can_keep_fish(entry, permit_until, permit_clock, is_release_water(active_location_id))
+
+func permit_clock_paused() -> bool:
+	if not is_instance_valid(shop_dialog):
+		return true
+	return shop_dialog.visible or tackle_dialog.visible or resale_dialog.visible or keepnet_dialog.visible or import_picker.visible or import_confirm.visible
+
+func permit_status(index: int) -> String:
+	var name: String = PERMIT_NAMES[index]
+	var minutes: int = ceili(permit_remaining(permit_until, name, permit_clock))
+	if minutes <= 0:
+		return "Поновити" if permit_until.has(name) else "Не придбано"
+	return "%d дн. %d год. %d хв." % [floori(float(minutes) / 1440.0), floori(float(minutes % 1440) / 60.0), minutes % 60]
+
+func verify_permit_model() -> void:
+	var until: Dictionary = {}
+	var catfish: Dictionary = {"permit": "Сом", "price": 180}
+	assert(not can_keep_fish(catfish, until), "Permit required")
+	assert(purchase_permit(until, 0, 0.0, 99999) == -1 and until.is_empty(), "Funds gate")
+	assert(purchase_permit(until, 0, 0.0, 100000) == 0, "Permit purchase")
+	assert(can_keep_fish(catfish, until, 4319.0), "Active permit")
+	assert(not can_keep_fish(catfish, until, 4320.0), "Expired permit")
+	assert(not can_keep_fish(catfish, until, 0.0, true), "Release-only water")
+	assert(purchase_permit(until, 0, 100.0, 100000) == -1, "No active renewal")
+	assert(purchase_permit(until, 0, 4320.0, 100000) == 0, "Renew expired")
+	assert(purchase_permit(until, 1, 0.0, 70000) == 0, "Amur permit")
+	assert(purchase_permit(until, 2, 0.0, 100000) == -1, "Invalid plan")
+	assert(not can_keep_fish({"permit": "release", "price": 100}, until), "Protected fish")
+	assert(sale_value_cents(catfish, 1000, true) == 18000, "Lawful catch sale after expiry")
+	assert(sale_value_cents(catfish, 1000) == 0, "Unverified catch sale")
+	assert(sale_value_cents({"permit": "release", "price": 100}, 1000, true) == 0, "Protected sale")
+	assert(catalog.data.fish[9]["permit"] == PERMIT_NAMES[0] and catalog.data.fish[10]["permit"] == PERMIT_NAMES[1], "Original permit species")
+	print("PERMIT_MODEL_PASS")
 
 static func catch_xp(entry: Dictionary, grams: int) -> int:
 	if grams <= 0 or entry.get("permit") == "trash":
@@ -1597,8 +1678,10 @@ static func catch_xp(entry: Dictionary, grams: int) -> int:
 	# Temporary XP rule, awarded once on landing, including releases.
 	return maxi(1, roundi(float(grams) / 100.0))
 
-static func sale_value_cents(entry: Dictionary, grams: int) -> int:
-	if grams <= 0 or not can_keep_fish(entry):
+static func sale_value_cents(entry: Dictionary, grams: int, lawful_at_capture: bool = false) -> int:
+	var requirement: Variant = entry.get("permit")
+	var eligible: bool = can_keep_fish(entry) or (lawful_at_capture and PERMIT_NAMES.has(str(requirement)))
+	if grams <= 0 or not eligible:
 		return 0
 	return maxi(0, roundi(float(entry["price"]) * float(grams) / 10.0))
 
@@ -1607,7 +1690,7 @@ func keepnet_sale_value() -> int:
 	for entry in keepnet:
 		var id: int = int(entry["id"])
 		if id >= 0 and id < catalog.data.fish.size():
-			total += sale_value_cents(catalog.data.fish[id], int(entry["grams"]))
+			total += sale_value_cents(catalog.data.fish[id], int(entry["grams"]), bool(entry.get("lawful_at_capture", false)))
 	return total
 
 func verify_economy_model() -> void:
@@ -1637,9 +1720,11 @@ func sell_all_fish() -> void:
 	cast_button.text = "Улов продано · +%.2f грн" % (float(value) / 100.0)
 
 func store_catch(fish_entry: Dictionary, weight: float) -> bool:
-	if not can_keep_fish(fish_entry):
+	if not can_keep_current_catch(fish_entry):
 		return false
 	var stored: bool = append_keepnet(keepnet, fish_entry, maxi(1, roundi(weight * 1000.0)), keepnet_capacity_g())
+	if stored:
+		keepnet.back()["lawful_at_capture"] = true
 	update_keepnet()
 	return stored
 
