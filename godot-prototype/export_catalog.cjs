@@ -8,7 +8,8 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('node:ass
   const catalog=await page.evaluate(()=>({
    locations:locs.map((loc,id)=>({...loc,id,spot:spotTitle(id),water:parentWater(id),meta:spotMeta[id]||null})),
    fish,gear,baits,spinRods,spinLures,feederRods,baskets,waterGroups,waterNames,
-   keepnets,keepnetLevels:keepnets.map((_,i)=>requiredLevel('keepnet',i))
+   keepnets,keepnetLevels:keepnets.map((_,i)=>requiredLevel('keepnet',i)),
+   feeds
   }));
   assert.equal(catalog.locations.length,20);
   assert.equal(catalog.fish.length,103);
@@ -45,5 +46,27 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('node:ass
   assert.ok(keepnet.functions.bagCapacity);
   fs.writeFileSync('godot-prototype/assets/keepnet-source-audit.json',JSON.stringify(keepnet,null,2));
   console.log('KEEPNET_SOURCE_AUDIT',JSON.stringify(keepnet).slice(0,16000));
+  // Preserve the original feed catalogue and identify consumption/attraction rules.
+  assert.ok(Array.isArray(catalog.feeds)&&catalog.feeds.length>0);
+  const feedNames=[...new Set([...html.matchAll(/\b(?:const|let|var|function)\s+([A-Za-z_$][\w$]*)/g)].map(m=>m[1]).filter(n=>/feed|groundbait|bite|attract|cast|catchPool/i.test(n)))].slice(0,200);
+  const feedAudit=await page.evaluate(names=>{
+   const functions={},tables={};
+   for(const name of [...new Set([...names,...Object.keys(window).filter(n=>/feed|groundbait|bite|attract|cast|catchPool/i.test(n))])]){
+    if(!/^[A-Za-z_$][\w$]*$/.test(name))continue;
+    try{
+     const value=eval(name);
+     if(typeof value==='function'){
+      const source=String(value);
+      if(/groundbait|feedMix|feeds\[|basketFits/i.test(source)||/feed|groundbait/i.test(name))functions[name]=source.slice(0,12000);
+     }else if(Array.isArray(value)&&/feed|groundbait/i.test(name)&&value.length<=100&&JSON.stringify(value).length<=12000)tables[name]=value;
+    }catch{}
+   }
+   return {feeds,functions,tables,stateKeys:Object.keys(s).filter(n=>/feed|groundbait|basket/i.test(n))};
+  },feedNames);
+  fs.writeFileSync('godot-prototype/assets/groundbait-source-audit.json',JSON.stringify(feedAudit,null,2));
+  console.log('GROUNDBAIT_CATALOG',JSON.stringify(feedAudit.feeds));
+  for(const [name,source] of Object.entries(feedAudit.functions)) console.log('GROUNDBAIT_RULE',name,JSON.stringify(source));
+  console.log('GROUNDBAIT_AUDIT_PASS',Object.keys(feedAudit.functions).length);
+
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exit(1)});
