@@ -119,6 +119,10 @@ var catch_pending_entry: Dictionary = {}
 var keepnet_dialog: AcceptDialog
 var keepnet_list: ItemList
 var keepnet_summary: Label
+var keepnet_fill_bar: ProgressBar
+var keepnet_filter: OptionButton
+var keepnet_visible_indices: Array[int] = []
+var keepnet_empty_label: Label
 var release_button: Button
 var sell_button: Button
 var trophy_sale_button: Button
@@ -2329,6 +2333,10 @@ func verify_keepnet_model() -> void:
 	entries.clear()
 	assert(not append_keepnet(entries, sample, 0, 2000), "Invalid weight")
 	assert(append_keepnet(entries, sample, 1500, 2000) and bool(entries[0]["trophy"]), "Trophy marker")
+	var mixed: Array[Dictionary] = [{"trophy":false}, {"trophy":true}, {"trophy":false}, {"trophy":true}]
+	assert(filtered_keepnet_indices(mixed, 0) == [0,1,2,3], "All keepnet indices")
+	assert(filtered_keepnet_indices(mixed, 1) == [0,2], "Ordinary keepnet indices")
+	assert(filtered_keepnet_indices(mixed, 2) == [1,3], "Trophy keepnet indices")
 	print("KEEPNET_MODEL_PASS")
 
 # Original r247 market and trophy prices, using integer cents for the wallet.
@@ -2500,10 +2508,10 @@ func sell_all_fish() -> void:
 func refresh_trophy_sale_button() -> void:
 	trophy_sale_button.disabled = true
 	trophy_sale_button.text = "Продати вибраний трофей"
-	var selected: PackedInt32Array = keepnet_list.get_selected_items()
-	if selected.is_empty() or selected[0] >= keepnet.size():
+	var index: int = selected_keepnet_index()
+	if index < 0:
 		return
-	var value: int = keepnet_item_trophy_value(keepnet[selected[0]])
+	var value: int = keepnet_item_trophy_value(keepnet[index])
 	if value > 0 and cast_state == CastState.IDLE:
 		trophy_sale_button.disabled = false
 		trophy_sale_button.text = "Оцінка трофея · %.0f грн" % (float(value) / 100.0)
@@ -2511,13 +2519,13 @@ func refresh_trophy_sale_button() -> void:
 func sell_selected_trophy() -> void:
 	if cast_state != CastState.IDLE:
 		return
-	var selected: PackedInt32Array = keepnet_list.get_selected_items()
-	if selected.is_empty() or selected[0] >= keepnet.size():
+	var index: int = selected_keepnet_index()
+	if index < 0:
 		return
-	var value: int = keepnet_item_trophy_value(keepnet[selected[0]])
+	var value: int = keepnet_item_trophy_value(keepnet[index])
 	if value <= 0:
 		return
-	keepnet.remove_at(selected[0])
+	keepnet.remove_at(index)
 	lab_money_cents += value
 	stat_add(player_stats, "sold")
 	stat_add(player_stats, "fish_income_cents", value)
@@ -3421,6 +3429,20 @@ func setup_keepnet(row: Container) -> void:
 	keepnet_dialog.add_child(column)
 	keepnet_summary = Label.new()
 	column.add_child(keepnet_summary)
+	keepnet_fill_bar = ProgressBar.new()
+	keepnet_fill_bar.custom_minimum_size.y = 22
+	keepnet_fill_bar.show_percentage = true
+	column.add_child(keepnet_fill_bar)
+	keepnet_filter = OptionButton.new()
+	keepnet_filter.custom_minimum_size.y = 48
+	for title in ["Весь улов", "Звичайна риба", "Трофеї"]:
+		keepnet_filter.add_item(title)
+	column.add_child(keepnet_filter)
+	keepnet_filter.item_selected.connect(func(_index: int): refresh_keepnet_list())
+	keepnet_empty_label = Label.new()
+	keepnet_empty_label.text = "У цій категорії поки немає риби"
+	keepnet_empty_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	column.add_child(keepnet_empty_label)
 	keepnet_list = ItemList.new()
 	configure_menu_icon_list(keepnet_list)
 	keepnet_list.custom_minimum_size = Vector2(280, 180)
@@ -3430,7 +3452,7 @@ func setup_keepnet(row: Container) -> void:
 	release_button.disabled = true
 	column.add_child(release_button)
 	keepnet_list.item_selected.connect(func(_index: int):
-		release_button.disabled = false
+		release_button.disabled = selected_keepnet_index() < 0 or cast_state != CastState.IDLE
 		refresh_trophy_sale_button()
 	)
 	release_button.pressed.connect(release_selected_fish)
@@ -3451,28 +3473,56 @@ func update_keepnet() -> void:
 	var kg: float = float(keepnet_mass(keepnet)) / 1000.0
 	var capacity_kg: float = float(keepnet_capacity_g()) / 1000.0
 	keepnet_button.text = "Садок %.1f/%.0f" % [kg, capacity_kg]
-	var level: int = lab_level(lab_xp)
-	var progress: String = "%d / %d XP" % [lab_xp, lab_xp_threshold(level + 1)] if level < LAB_MAX_LEVEL else "%d XP · MAX" % lab_xp
-	keepnet_summary.text = "%s · %d риб · %.3f / %.0f кг\nLAB: %.2f грн · Рів. %d · %s" % [str(catalog.data.keepnets[keepnet_tier][0]), keepnet.size(), kg, capacity_kg, float(lab_money_cents) / 100.0, level, progress]
 	var value: int = keepnet_sale_value()
+	var trophy_total: int = 0
+	var trophy_count: int = 0
+	for item in keepnet:
+		trophy_total += keepnet_item_trophy_value(item)
+		if bool(item.get("trophy", false)):
+			trophy_count += 1
+	keepnet_summary.text = "%s\nРиб: %d · Трофеїв: %d\n%.3f / %.0f кг · Улов: %.0f грн\nБаланс: %.2f грн" % [str(catalog.data.keepnets[keepnet_tier][0]), keepnet.size(), trophy_count, kg, capacity_kg, float(value + trophy_total) / 100.0, float(lab_money_cents) / 100.0]
+	keepnet_fill_bar.max_value = maxf(1.0, capacity_kg)
+	keepnet_fill_bar.value = kg
 	sell_button.text = "Продати звичайну рибу · %.0f грн" % (float(value) / 100.0)
-	sell_button.disabled = keepnet.is_empty() or value <= 0
-	keepnet_list.clear()
-	release_button.disabled = true
-	refresh_trophy_sale_button()
-	for entry in keepnet:
-		var trophy_text: String = " · Трофей" if bool(entry["trophy"]) else ""
-		keepnet_list.add_item("%s · %.3f кг%s" % [str(entry["name"]), float(entry["grams"]) / 1000.0, trophy_text], menu_icon("f"+str(int(entry["id"]))))
+	sell_button.disabled = keepnet.is_empty() or value <= 0 or cast_state != CastState.IDLE
+	refresh_keepnet_list()
 	if cast_state == CastState.IDLE:
 		save_native_progress()
+
+static func filtered_keepnet_indices(entries: Array[Dictionary], filter: int) -> Array[int]:
+	var result: Array[int] = []
+	for i in range(entries.size()):
+		var trophy: bool = bool(entries[i].get("trophy", false))
+		if filter == 0 or (filter == 1 and not trophy) or (filter == 2 and trophy):
+			result.append(i)
+	return result
+
+func selected_keepnet_index() -> int:
+	var selected: PackedInt32Array = keepnet_list.get_selected_items()
+	if selected.is_empty() or selected[0] >= keepnet_visible_indices.size():
+		return -1
+	var index: int = keepnet_visible_indices[selected[0]]
+	return index if index >= 0 and index < keepnet.size() else -1
+
+func refresh_keepnet_list() -> void:
+	keepnet_list.clear()
+	keepnet_visible_indices = filtered_keepnet_indices(keepnet, keepnet_filter.selected)
+	release_button.disabled = true
+	for index in keepnet_visible_indices:
+		var entry: Dictionary = keepnet[index]
+		var fish_id: int = int(entry["id"])
+		var trophy_text: String = " · Трофей" if bool(entry["trophy"]) else ""
+		var value: int = keepnet_item_trophy_value(entry)
+		if value <= 0 and fish_id >= 0 and fish_id < catalog.data.fish.size():
+			value = sale_value_cents(catalog.data.fish[fish_id], int(entry["grams"]), bool(entry.get("lawful_at_capture", false)))
+		keepnet_list.add_item("%s · %.3f кг%s · %.0f грн" % [str(entry["name"]), float(entry["grams"]) / 1000.0, trophy_text, float(value) / 100.0], menu_icon("f"+str(fish_id)))
+	keepnet_empty_label.visible = keepnet_visible_indices.is_empty()
+	refresh_trophy_sale_button()
 
 func release_selected_fish() -> void:
 	if cast_state != CastState.IDLE:
 		return
-	var selected: PackedInt32Array = keepnet_list.get_selected_items()
-	if selected.is_empty():
-		return
-	var index: int = selected[0]
+	var index: int = selected_keepnet_index()
 	if index >= 0 and index < keepnet.size():
 		var item: Dictionary = keepnet[index]
 		track_release(catalog.data.fish[int(item["id"])], int(item["grams"]), int(item.get("location", -1)))
