@@ -98,9 +98,12 @@ const PERMIT_PRICES: Array[int] = [100000, 70000]
 const PERMIT_DURATION: float = 4320.0
 var permit_clock: float = 0.0
 var permit_until: Dictionary = {}
-# Temporary LAB progression; original XP curve and unlock rules not yet ported.
+# Original r247 progression curve and equipment unlocks.
 const LAB_MAX_LEVEL: int = 100
-const TACKLE_UNLOCK_LEVELS: Array[int] = [1, 5, 10, 15, 25, 40]
+const TACKLE_UNLOCK_LEVELS: Array[int] = [1, 1, 8, 18, 35, 60]
+const SPIN_UNLOCK_LEVELS: Array[int] = [3, 8, 18, 30, 45, 60]
+const FEEDER_UNLOCK_LEVELS: Array[int] = [5, 12, 25, 45]
+const BASKET_UNLOCK_LEVELS: Array[int] = [5, 5, 12, 25, 45]
 var tackle_pickers: Dictionary = {}
 var owned_tackle: Dictionary = {"rod": [0], "reel": [0], "line": [0], "hook": [0]}
 var shop_dialog: AcceptDialog
@@ -384,7 +387,7 @@ func spin_price_cents(key: String, index: int) -> int:
 
 func spin_required_level(key: String, index: int) -> int:
 	# Temporary LAB unlock curve, not the original level requirements.
-	return TACKLE_UNLOCK_LEVELS[index] if key == "spinRod" else 1
+	return SPIN_UNLOCK_LEVELS[index] if key == "spinRod" else 1
 
 static func purchase_special_tackle(owned: Dictionary, key: String, index: int, count: int, level: int, required: int, balance: int, price: int) -> int:
 	if not (SPIN_KEYS.has(key) or FEEDER_KEYS.has(key)) or not owned.has(key) or index < 0 or index >= count:
@@ -458,7 +461,12 @@ func feeder_price_cents(key: String, index: int) -> int:
 
 func feeder_required_level(key: String, index: int) -> int:
 	# Temporary unlocks, until the original progression rules are ported.
-	return TACKLE_UNLOCK_LEVELS[index] if key == "feederRod" else 1
+	if key == "feederRod":
+		return FEEDER_UNLOCK_LEVELS[index]
+	for rod_index in feeder_owned["feederRod"]:
+		if feeder_compatible(catalog.data.feederRods[int(rod_index)], catalog.data.baskets[index]):
+			return 1
+	return BASKET_UNLOCK_LEVELS[index]
 
 func refresh_feeder_inventory() -> void:
 	for key in FEEDER_KEYS:
@@ -766,8 +774,10 @@ func advance_fight(delta: float) -> void:
 		var weight_text: String = "%d г" % maxi(1, roundi(hooked_weight * 1000.0)) if hooked_weight < 1.0 else "%.2f кг" % hooked_weight
 		var trophy_text: String = " • Трофей!" if hooked_weight >= float(hooked_fish.trophy) else ""
 		var grams: int = maxi(1, roundi(hooked_weight * 1000.0))
+		var previous: Dictionary = catch_records.get(int(hooked_fish["id"]), {})
+		var old_grams: int = int(previous.get("max_grams", 0))
+		var earned_xp: int = mini(catch_xp(hooked_fish, grams, old_grams), maxi(0, lab_xp_threshold(LAB_MAX_LEVEL) - lab_xp))
 		var new_record: bool = record_catch(catch_records, hooked_fish, grams)
-		var earned_xp: int = catch_xp(hooked_fish, grams)
 		var old_level: int = lab_level(lab_xp)
 		lab_xp += earned_xp
 		var leveled_up: bool = lab_level(lab_xp) > old_level
@@ -804,6 +814,9 @@ func advance_fight(delta: float) -> void:
 		if new_record:
 			cast_button.text += " · Рекорд!"
 		if leveled_up:
+			refresh_tackle_unlocks()
+			refresh_spin_inventory()
+			refresh_feeder_inventory()
 			cast_button.text += " · Рівень %d!" % lab_level(lab_xp)
 	else:
 		update_fight_display()
@@ -1273,7 +1286,7 @@ func verify_wear_model() -> void:
 
 static func lab_xp_threshold(level: int) -> int:
 	var bounded: int = clampi(level, 1, LAB_MAX_LEVEL)
-	return 20 * (bounded - 1) * bounded
+	return 50 * (bounded - 1) * bounded
 
 static func lab_level(xp: int) -> int:
 	var level: int = 1
@@ -1415,7 +1428,7 @@ func verify_shop_model() -> void:
 			assert(gear_price_cents(key, i) > 0, "Invalid catalog price")
 	var sample: Dictionary = {"rod": [0], "line": [0]}
 	var xp: int = lab_xp_threshold(5)
-	assert(purchase_tackle(sample, "rod", 1, 0, 50000, 45000) == -1, "Locked purchase")
+	assert(purchase_tackle(sample, "rod", 2, 0, 50000, 45000) == -1, "Locked purchase")
 	assert(purchase_tackle(sample, "rod", 1, xp, 44999, 45000) == -1, "Insufficient funds")
 	assert(sample["rod"].size() == 1, "Rejected purchase mutated inventory")
 	assert(purchase_tackle(sample, "rod", 1, xp, 45000, 45000) == 0, "Exact balance purchase")
@@ -1605,8 +1618,9 @@ func verify_level_model() -> void:
 		assert(lab_level(lab_xp_threshold(level) - 1) == level - 1, "Level boundary")
 		assert(lab_level(lab_xp_threshold(level)) == level, "Level threshold")
 	assert(lab_level(100000000) == LAB_MAX_LEVEL, "Level cap")
-	assert(tackle_unlocked(0, 0) and not tackle_unlocked(1, 0), "Starter unlock")
-	for i in range(1, TACKLE_UNLOCK_LEVELS.size()):
+	assert(tackle_unlocked(0, 0) and tackle_unlocked(1, 0) and not tackle_unlocked(2, 0), "Starter unlock")
+	assert(lab_xp_threshold(5) == 1000 and lab_xp_threshold(50) == 122500 and lab_xp_threshold(100) == 495000, "Original XP thresholds")
+	for i in range(2, TACKLE_UNLOCK_LEVELS.size()):
 		var threshold: int = lab_xp_threshold(TACKLE_UNLOCK_LEVELS[i])
 		assert(not tackle_unlocked(i, threshold - 1) and tackle_unlocked(i, threshold), "Unlock boundary")
 	assert(not tackle_unlocked(-1, 0) and not tackle_unlocked(6, 100000000), "Invalid gear")
@@ -1740,11 +1754,23 @@ func verify_permit_model() -> void:
 	assert(catalog.data.fish[9]["permit"] == PERMIT_NAMES[0] and catalog.data.fish[10]["permit"] == PERMIT_NAMES[1], "Original permit species")
 	print("PERMIT_MODEL_PASS")
 
-static func catch_xp(entry: Dictionary, grams: int) -> int:
-	if grams <= 0 or entry.get("permit") == "trash":
+static func catch_xp(entry: Dictionary, grams: int, previous_grams: int = 0) -> int:
+	if grams <= 0:
 		return 0
-	# Temporary XP rule, awarded once on landing, including releases.
-	return maxi(1, roundi(float(grams) / 100.0))
+	if entry.get("permit") == "trash":
+		return 1
+	var weight: float = float(grams) / 1000.0
+	var trophy: float = float(entry["trophy"])
+	var ratio: float = weight / maxf(0.05, trophy)
+	var rarity_bonus: int = 12 if float(entry["avg"]) >= 2.0 else 6 if float(entry["avg"]) >= 1.0 else 0
+	var earned: int = clampi(roundi(5.0 + 25.0 * ratio + float(entry["price"]) / 25.0 + 5.0 * (float(entry["pull"]) - 0.4) + rarity_bonus), 5, 100)
+	if previous_grams <= 0:
+		earned += 50
+	if grams > previous_grams:
+		earned += 25
+	if weight >= trophy:
+		earned += clampi(roundi(100.0 * ratio), 100, 500)
+	return earned
 
 static func sale_value_cents(entry: Dictionary, grams: int, lawful_at_capture: bool = false) -> int:
 	var requirement: Variant = entry.get("permit")
@@ -1768,8 +1794,12 @@ func verify_economy_model() -> void:
 	assert(sale_value_cents(sample, 0) == 0, "Invalid sale")
 	assert(sale_value_cents({"price": 100, "permit": "release"}, 1000) == 0, "Protected fish sale")
 	assert(sale_value_cents({"price": 100, "permit": "Сом"}, 1000) == 0, "Permit required")
-	assert(catch_xp({"permit": "trash"}, 1000) == 0, "Trash XP")
-	assert(catch_xp(sample, 1000) == 10, "Catch XP")
+	assert(catch_xp({"permit": "trash"}, 1000) == 1, "Trash XP")
+	var xp_sample: Dictionary = {"price": 35, "avg": 1.0, "trophy": 2.0, "pull": 0.4}
+	assert(catch_xp(xp_sample, 1000, 0) == 100, "New species and record XP")
+	assert(catch_xp(xp_sample, 1000, 1000) == 25, "Repeated catch XP")
+	assert(catch_xp(xp_sample, 2000, 1000) == 162, "Trophy and record XP")
+	assert(catch_xp(xp_sample, 0) == 0, "Invalid catch XP")
 	for entry in catalog.data.fish:
 		assert(float(entry["price"]) >= 0.0, "Negative catalog price")
 		if entry.get("permit") != null and entry.get("permit") != "":
@@ -2070,7 +2100,7 @@ func claim_selected_achievement() -> void:
 	var reward: Dictionary = claim_achievement_once(achievement_claimed, achievement_unlocked, id, catalog.data.achievements[id])
 	if reward.is_empty():
 		return
-	lab_xp += int(reward["xp"])
+	lab_xp = mini(lab_xp_threshold(LAB_MAX_LEVEL), lab_xp + int(reward["xp"]))
 	lab_money_cents += int(reward["cents"])
 	refresh_tackle_unlocks()
 	refresh_spin_inventory()
@@ -2374,7 +2404,7 @@ func deliver_order(id: int, confirmed: bool = false) -> void:
 			remaining.append(keepnet[i])
 	keepnet = remaining
 	lab_money_cents += pay
-	lab_xp += int(order["xp"])
+	lab_xp = mini(lab_xp_threshold(LAB_MAX_LEVEL), lab_xp + int(order["xp"]))
 	order_active.erase(id)
 	order_counts[id] = int(order_counts.get(id, 0)) + 1
 	stat_add(player_stats, "orders_completed")
