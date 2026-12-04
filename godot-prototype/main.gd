@@ -1,4 +1,175 @@
 extends Node2D
+
+# Shared touch-first card browser. Row indices and metadata deliberately use
+# the same contract as the former ItemList so gameplay transactions stay intact.
+class MenuCards extends VBoxContainer:
+	signal item_selected(index: int)
+	signal selection_cleared
+	const PAGE_SIZE: int = 4
+	var rows: Array[Dictionary] = []
+	var item_count: int:
+		get: return rows.size()
+	var selected_index: int = -1
+	var page: int = 0
+	var pending_render: bool = false
+	var grid: GridContainer
+	var page_bar: HBoxContainer
+	var page_label: Label
+	var prev_button: Button
+	var next_button: Button
+	var tiles: Dictionary = {}
+	var empty_label: Label
+
+	func _ready() -> void:
+		size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		add_theme_constant_override("separation", 6)
+		grid = GridContainer.new()
+		grid.columns = 2
+		grid.add_theme_constant_override("h_separation", 6)
+		grid.add_theme_constant_override("v_separation", 6)
+		add_child(grid)
+		empty_label = Label.new()
+		empty_label.text = "Поки немає записів"
+		empty_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		add_child(empty_label)
+		page_bar = HBoxContainer.new()
+		add_child(page_bar)
+		prev_button = Button.new()
+		prev_button.text = "‹"
+		prev_button.custom_minimum_size = Vector2(48, 44)
+		page_bar.add_child(prev_button)
+		prev_button.pressed.connect(change_page.bind(-1))
+		page_label = Label.new()
+		page_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		page_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		page_bar.add_child(page_label)
+		next_button = Button.new()
+		next_button.text = "›"
+		next_button.custom_minimum_size = Vector2(48, 44)
+		page_bar.add_child(next_button)
+		next_button.pressed.connect(change_page.bind(1))
+		request_render()
+
+	func clear() -> void:
+		rows.clear()
+		selected_index = -1
+		page = 0
+		request_render()
+
+	func add_item(caption: String, image: Texture2D = null, selectable: bool = true) -> int:
+		rows.append({"text": caption, "image": image, "disabled": not selectable, "metadata": null, "tooltip": caption})
+		request_render()
+		return rows.size() - 1
+
+	func remove_item(index: int) -> void:
+		if index < 0 or index >= rows.size():
+			return
+		rows.remove_at(index)
+		if selected_index == index:
+			selected_index = -1
+		elif selected_index > index:
+			selected_index -= 1
+		request_render()
+
+	func set_item_metadata(index: int, value: Variant) -> void:
+		rows[index]["metadata"] = value
+
+	func get_item_metadata(index: int) -> Variant:
+		return rows[index]["metadata"]
+
+	func get_item_text(index: int) -> String:
+		return str(rows[index]["text"])
+
+	func set_item_tooltip(index: int, caption: String) -> void:
+		rows[index]["tooltip"] = caption
+		request_render()
+
+	func set_item_disabled(index: int, disabled: bool) -> void:
+		rows[index]["disabled"] = disabled
+		if disabled and selected_index == index:
+			selected_index = -1
+		request_render()
+
+	func get_selected_items() -> PackedInt32Array:
+		return PackedInt32Array([selected_index]) if selected_index >= 0 else PackedInt32Array()
+
+	func select(index: int) -> void:
+		if index < 0 or index >= rows.size() or bool(rows[index]["disabled"]):
+			return
+		selected_index = index
+		page = floori(float(index) / PAGE_SIZE)
+		request_render()
+
+	func deselect_all() -> void:
+		selected_index = -1
+		sync_selection()
+
+	func sync_selection() -> void:
+		for index in tiles:
+			var tile: Button = tiles[index]
+			tile.set_pressed_no_signal(int(index) == selected_index)
+
+	func page_count() -> int:
+		return maxi(1, ceili(float(rows.size()) / PAGE_SIZE))
+
+	func change_page(delta: int) -> void:
+		var target: int = clampi(page + delta, 0, page_count() - 1)
+		if target == page:
+			return
+		selected_index = -1
+		page = target
+		selection_cleared.emit()
+		request_render()
+
+	func choose(index: int) -> void:
+		if index < 0 or index >= rows.size() or bool(rows[index]["disabled"]):
+			return
+		selected_index = index
+		sync_selection()
+		item_selected.emit(index)
+
+	func request_render() -> void:
+		if pending_render:
+			return
+		pending_render = true
+		rebuild.call_deferred()
+
+	func rebuild() -> void:
+		pending_render = false
+		if not is_instance_valid(grid):
+			return
+		for child in grid.get_children():
+			grid.remove_child(child)
+			child.queue_free()
+		tiles.clear()
+		page = clampi(page, 0, page_count() - 1)
+		for index in range(page * PAGE_SIZE, mini(rows.size(), (page + 1) * PAGE_SIZE)):
+			var row: Dictionary = rows[index]
+			var tile := Button.new()
+			tile.text = str(row["text"])
+			tile.tooltip_text = str(row["tooltip"])
+			tile.toggle_mode = true
+			tile.disabled = bool(row["disabled"])
+			tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			tile.custom_minimum_size.y = 132
+			tile.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			tile.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+			tile.add_theme_font_size_override("font_size", 13)
+			tile.add_theme_constant_override("icon_max_width", 54)
+			tile.icon = row["image"] as Texture2D
+			tile.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			tile.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+			tile.expand_icon = true
+			grid.add_child(tile)
+			tiles[index] = tile
+			tile.pressed.connect(choose.bind(index))
+		sync_selection()
+		empty_label.visible = rows.is_empty()
+		page_bar.visible = page_count() > 1
+		page_label.text = "%d / %d" % [page + 1, page_count()]
+		prev_button.disabled = page <= 0
+		next_button.disabled = page >= page_count() - 1
+
 # Roadmap: finish gameplay first. Photo rendering is temporary; do not animate
 # photo masks further. Prototype Ros in 3D with shared water, wind, vegetation,
 # weather and lighting; benchmark on Android before converting the other 19 spots.
@@ -35,13 +206,13 @@ var settings_button: Button
 var sonar_owned: Array[int] = []
 var sonar_active: int = -1
 var sonar_dialog: AcceptDialog
-var sonar_list: ItemList
+var sonar_list: MenuCards
 var sonar_action: Button
 var sonar_status: Label
 var fish_population: Dictionary = {}
 var artifact_state: Dictionary = {"found": {}, "chapter": 0, "magnets": [], "equip": -1, "rope": false, "survey": false, "wear": 100, "collections": [], "misses": [0,0,0,0,0,0,0,0,0,0], "attempts": 0, "museumDay": 0, "museumRepeats": 0, "museumPaid": 0}
 var artifact_shop: AcceptDialog
-var artifact_shop_list: ItemList
+var artifact_shop_list: MenuCards
 var artifact_shop_summary: Label
 var artifact_buy_button: Button
 var artifact_repair_button: Button
@@ -51,7 +222,7 @@ var artifact_tool_picker: OptionButton
 var artifact_search_status: Label
 var artifact_search_bar: ProgressBar
 var artifact_pull_button: Button
-var artifact_album: ItemList
+var artifact_album: MenuCards
 var artifact_chapter_button: Button
 var artifact_collection_button: Button
 var artifact_search_held: bool = false
@@ -124,7 +295,7 @@ var catch_sale_confirm: ConfirmationDialog
 var catch_pending_index: int = -1
 var catch_pending_entry: Dictionary = {}
 var keepnet_dialog: AcceptDialog
-var keepnet_list: ItemList
+var keepnet_list: MenuCards
 var keepnet_summary: Label
 var keepnet_fill_bar: ProgressBar
 var keepnet_filter: OptionButton
@@ -139,7 +310,7 @@ var order_active: Array[int] = []
 var order_counts: Dictionary = {}
 var order_dialog: AcceptDialog
 var order_confirm: ConfirmationDialog
-var order_list: ItemList
+var order_list: MenuCards
 var order_summary: Label
 var order_detail: Label
 var order_accept_button: Button
@@ -160,13 +331,13 @@ var stats_dialog: AcceptDialog
 var achievement_unlocked: Dictionary = {}
 var achievement_claimed: Dictionary = {}
 var achievement_dialog: AcceptDialog
-var achievement_list: ItemList
+var achievement_list: MenuCards
 var achievement_summary: Label
 var achievement_claim_button: Button
 var achievement_ids: Array[int] = []
 var encyclopedia_button: Button
 var encyclopedia_dialog: AcceptDialog
-var encyclopedia_list: ItemList
+var encyclopedia_list: MenuCards
 var encyclopedia_summary: Label
 var encyclopedia_detail: Label
 var encyclopedia_filter: OptionButton
@@ -189,7 +360,7 @@ const BASKET_UNLOCK_LEVELS: Array[int] = [5, 5, 12, 25, 45]
 var tackle_pickers: Dictionary = {}
 var owned_tackle: Dictionary = {"rod": [0], "reel": [0], "line": [0], "hook": [0], "float": [0]}
 var shop_dialog: AcceptDialog
-var shop_list: ItemList
+var shop_list: MenuCards
 var shop_balance: Label
 var buy_button: Button
 var shop_category: OptionButton
@@ -206,7 +377,7 @@ const SHOP_CATEGORY_KEYS: Array[String] = ["rod", "reel", "line", "hook", "float
 const SHOP_CATEGORY_LABELS: Array[String] = ["Вудилища", "Котушки", "Волосінь", "Гачки", "Поплавці", "Спінінги", "Приманки", "Фідерні вудилища", "Годівниці", "Наживки", "Прикормка", "Садки", "Ліцензії"]
 var shop_items: Array[Dictionary] = []
 var resale_dialog: AcceptDialog
-var resale_list: ItemList
+var resale_list: MenuCards
 var resale_balance: Label
 var resale_sell_button: Button
 var resale_items: Array[Dictionary] = []
@@ -271,7 +442,7 @@ var hud_refresh_elapsed: float = 0.0
 var home_open: bool = true
 var home_panel: Control
 var home_water_dialog: AcceptDialog
-var home_water_list: ItemList
+var home_water_list: MenuCards
 var home_water_notice: Label
 var home_save_dialog: AcceptDialog
 var home_journal_dialog: AcceptDialog
@@ -430,6 +601,7 @@ func _ready():
 		assert(home_buttons[0].text == "Продовжити риболовлю", "Original primary action")
 		print("ORIGINAL_HOME_MENU_PASS")
 		verify_interior_theme()
+		verify_menu_cards()
 		verify_menu_art()
 		assert(lab_updater.verify_model(), "LAB update manifest validation")
 		print("LAB_UPDATER_MODEL_PASS")
@@ -2045,7 +2217,7 @@ func setup_resale() -> void:
 	resale_dialog.add_child(column)
 	resale_balance = Label.new()
 	column.add_child(resale_balance)
-	resale_list = ItemList.new()
+	resale_list = MenuCards.new()
 	configure_menu_icon_list(resale_list)
 	resale_list.custom_minimum_size = Vector2(300, 200)
 	column.add_child(resale_list)
@@ -2054,6 +2226,7 @@ func setup_resale() -> void:
 	resale_sell_button.disabled = true
 	column.add_child(resale_sell_button)
 	resale_list.item_selected.connect(func(_index: int): refresh_resale_button())
+	resale_list.selection_cleared.connect(refresh_resale_button)
 	resale_sell_button.pressed.connect(sell_selected_tackle)
 
 func refresh_resale() -> void:
@@ -2274,7 +2447,7 @@ func setup_shop() -> void:
 	back.pressed.connect(func(): show_shop_products(false))
 	shop_category_title = Label.new()
 	shop_products.add_child(shop_category_title)
-	shop_list = ItemList.new()
+	shop_list = MenuCards.new()
 	configure_menu_icon_list(shop_list)
 	shop_list.custom_minimum_size = Vector2(280, 280)
 	shop_products.add_child(shop_list)
@@ -2288,6 +2461,7 @@ func setup_shop() -> void:
 	buy_button.disabled = true
 	shop_products.add_child(buy_button)
 	shop_list.item_selected.connect(func(_index: int): refresh_buy_button())
+	shop_list.selection_cleared.connect(refresh_buy_button)
 	buy_button.pressed.connect(buy_selected_tackle)
 	shop_dialog.about_to_popup.connect(func(): show_shop_products(false))
 	select_shop_group(0)
@@ -3098,7 +3272,7 @@ func setup_achievements(column: VBoxContainer) -> void:
 	achievement_dialog.add_child(content)
 	achievement_summary = Label.new()
 	content.add_child(achievement_summary)
-	achievement_list = ItemList.new()
+	achievement_list = MenuCards.new()
 	achievement_list.custom_minimum_size = Vector2(300, 220)
 	content.add_child(achievement_list)
 	achievement_claim_button = Button.new()
@@ -3106,6 +3280,7 @@ func setup_achievements(column: VBoxContainer) -> void:
 	achievement_claim_button.disabled = true
 	content.add_child(achievement_claim_button)
 	achievement_list.item_selected.connect(func(_index: int): refresh_achievement_claim_button())
+	achievement_list.selection_cleared.connect(refresh_achievement_claim_button)
 	achievement_claim_button.pressed.connect(claim_selected_achievement)
 	open_button.pressed.connect(func():
 		encyclopedia_dialog.hide()
@@ -3203,7 +3378,7 @@ func setup_encyclopedia(row: HBoxContainer) -> void:
 	encyclopedia_filter.add_item("Трофеї")
 	column.add_child(encyclopedia_filter)
 	add_mobile_filter_tabs(column, encyclopedia_filter, ["Усі риби", "Спіймані", "Трофеї"])
-	encyclopedia_list = ItemList.new()
+	encyclopedia_list = MenuCards.new()
 	configure_menu_icon_list(encyclopedia_list)
 	encyclopedia_list.custom_minimum_size = Vector2(280, 300)
 	column.add_child(encyclopedia_list)
@@ -3374,7 +3549,7 @@ func setup_orders(column: VBoxContainer) -> void:
 	order_dialog.add_child(content)
 	order_summary = Label.new()
 	content.add_child(order_summary)
-	order_list = ItemList.new()
+	order_list = MenuCards.new()
 	order_list.custom_minimum_size = Vector2(300, 170)
 	content.add_child(order_list)
 	order_detail = Label.new()
@@ -3404,6 +3579,7 @@ func setup_orders(column: VBoxContainer) -> void:
 		pending_selection.clear()
 	)
 	order_list.item_selected.connect(func(_index: int): refresh_order_detail())
+	order_list.selection_cleared.connect(refresh_order_detail)
 	order_accept_button.pressed.connect(func():
 		var id: int = selected_order_id()
 		if cast_state == CastState.IDLE and order_valid(id):
@@ -3732,7 +3908,7 @@ func setup_keepnet(row: Container) -> void:
 	keepnet_empty_label.text = "У цій категорії поки немає риби"
 	keepnet_empty_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	column.add_child(keepnet_empty_label)
-	keepnet_list = ItemList.new()
+	keepnet_list = MenuCards.new()
 	configure_menu_icon_list(keepnet_list)
 	keepnet_list.custom_minimum_size = Vector2(280, 220)
 	column.add_child(keepnet_list)
@@ -3746,6 +3922,11 @@ func setup_keepnet(row: Container) -> void:
 	keepnet_list.item_selected.connect(func(index: int):
 		release_button.disabled = selected_keepnet_index() < 0 or cast_state != CastState.IDLE
 		keepnet_selected_detail.text = keepnet_list.get_item_text(index)
+		refresh_trophy_sale_button()
+	)
+	keepnet_list.selection_cleared.connect(func():
+		release_button.disabled = true
+		keepnet_selected_detail.text = "Обери рибу для окремої дії"
 		refresh_trophy_sale_button()
 	)
 	release_button.pressed.connect(release_selected_fish)
@@ -4612,7 +4793,7 @@ func setup_artifact_shop() -> void:
 	artifact_shop.add_child(column)
 	artifact_shop_summary = Label.new()
 	column.add_child(artifact_shop_summary)
-	artifact_shop_list = ItemList.new()
+	artifact_shop_list = MenuCards.new()
 	configure_menu_icon_list(artifact_shop_list)
 	artifact_shop_list.custom_minimum_size = Vector2(320, 200)
 	column.add_child(artifact_shop_list)
@@ -4620,6 +4801,7 @@ func setup_artifact_shop() -> void:
 	column.add_child(artifact_buy_button)
 	artifact_buy_button.pressed.connect(artifact_shop_action)
 	artifact_shop_list.item_selected.connect(func(_i: int): refresh_artifact_action())
+	artifact_shop_list.selection_cleared.connect(refresh_artifact_action)
 	artifact_repair_button = Button.new()
 	column.add_child(artifact_repair_button)
 	artifact_repair_button.pressed.connect(func():
@@ -4819,7 +5001,7 @@ func setup_artifact_journal(column: VBoxContainer) -> void:
 	content.add_child(artifact_pull_button)
 	artifact_pull_button.button_down.connect(func(): artifact_search_held = true)
 	artifact_pull_button.button_up.connect(func(): artifact_search_held = false)
-	artifact_album = ItemList.new()
+	artifact_album = MenuCards.new()
 	configure_menu_icon_list(artifact_album)
 	artifact_album.custom_minimum_size = Vector2(300, 120)
 	content.add_child(artifact_album)
@@ -5132,13 +5314,14 @@ func setup_sonar_shop(column: VBoxContainer) -> void:
 	sonar_status.custom_minimum_size.x = 320
 	sonar_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	content.add_child(sonar_status)
-	sonar_list = ItemList.new()
+	sonar_list = MenuCards.new()
 	configure_menu_icon_list(sonar_list)
 	sonar_list.custom_minimum_size = Vector2(320, 130)
 	content.add_child(sonar_list)
 	sonar_action = Button.new()
 	content.add_child(sonar_action)
 	sonar_list.item_selected.connect(func(_i: int): refresh_sonar_action())
+	sonar_list.selection_cleared.connect(refresh_sonar_action)
 	sonar_action.pressed.connect(func():
 		if cast_state != CastState.IDLE:
 			return
@@ -5924,7 +6107,7 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	add_child(home_water_dialog)
 	var water_column := VBoxContainer.new()
 	home_water_dialog.add_child(water_column)
-	home_water_list = ItemList.new()
+	home_water_list = MenuCards.new()
 	home_water_list.custom_minimum_size = Vector2(280,300)
 	water_column.add_child(home_water_list)
 	home_water_notice = Label.new()
@@ -6320,6 +6503,26 @@ func layout_original_dialog(dialog: AcceptDialog,scroll: ScrollContainer) -> voi
 	dialog.size = Vector2i(maxi(dialog.size.x,roundi(available.x-24.0)),dialog.size.y)
 	dialog.position = Vector2i(roundi((available.x-float(dialog.size.x))/2.0),maxi(36,roundi(available.y-float(dialog.size.y)-10.0)))
 
+func verify_menu_cards() -> void:
+	var sample := MenuCards.new()
+	add_child(sample)
+	for i in range(9):
+		sample.add_item("Тест %d" % i)
+		sample.set_item_metadata(i, i + 100)
+	assert(sample.item_count == 9 and sample.page_count() == 3, "Card pagination")
+	sample.select(5)
+	assert(sample.page == 1 and sample.get_selected_items()[0] == 5 and sample.get_item_metadata(5) == 105, "Card identity")
+	sample.change_page(1)
+	assert(sample.get_selected_items().is_empty() and sample.page == 2, "No stale selection across pages")
+	sample.set_item_disabled(8, true)
+	sample.choose(8)
+	assert(sample.get_selected_items().is_empty(), "Disabled cards cannot be selected")
+	sample.remove_item(0)
+	assert(sample.get_item_metadata(0) == 101 and sample.item_count == 8, "Card removal preserves identity")
+	remove_child(sample)
+	sample.queue_free()
+	print("MENU_CARDS_PASS")
+
 func verify_interior_theme() -> void:
 	var style: StyleBoxFlat = interior_ui_theme.get_stylebox("panel","AcceptDialog") as StyleBoxFlat
 	assert(style != null and style.bg_color.is_equal_approx(Color("#15382b")) and style.border_color.is_equal_approx(Color("#b9aa71")), "Original interior palette")
@@ -6346,10 +6549,8 @@ func menu_icon(key: String) -> Texture2D:
 		menu_art_cache[key] = texture
 	return texture
 
-func configure_menu_icon_list(list: ItemList) -> void:
-	list.fixed_icon_size = Vector2i(54,42)
-	list.icon_mode = ItemList.ICON_MODE_LEFT
-	list.add_theme_constant_override("icon_margin",7)
+func configure_menu_icon_list(list: MenuCards) -> void:
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
 func verify_menu_art() -> void:
 	for i in range(103):
