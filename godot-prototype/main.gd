@@ -973,7 +973,9 @@ var home_xp_bar: ProgressBar
 var home_hero: TextureRect
 var menu_backdrops: Array[TextureRect] = []
 var shared_menu_fade: GradientTexture2D
-var home_rank_tile: Button
+var home_base_tile: Button
+var ranking_dialog: MenuPage
+var ranking_records_list: MenuCards
 var home_water_dialog: MenuPage
 var home_water_carousel: SwipeWaterPicker
 var home_water_stage: bool = false
@@ -1138,7 +1140,7 @@ func _ready():
 		assert(hud_depth_minus.get_parent() == hud_depth_plus.get_parent(), "Original depth controls")
 		print("MOBILE_HUD_WIDTH_PASS")
 		assert(home_buttons.size() == 8 and home_open, "Simplified home menu structure")
-		assert(is_instance_valid(home_rank_tile) and home_rank_tile.disabled, "Future records and leaderboard are locked")
+		assert(is_instance_valid(home_base_tile) and home_base_tile.disabled and home_base_tile.tooltip_text == "Рибальська база", "Future fishing base is locked")
 		assert(equipment_groups.size() == 9 and equipment_special_pickers.size() == 4, "Equipment navigation completeness")
 		assert(equipment_visible_for_mode("rod", 0) and not equipment_visible_for_mode("rod", 1) and equipment_visible_for_mode("spinLure", 1) and equipment_visible_for_mode("basket", 2) and not equipment_visible_for_mode("hook", 1), "Equipment mode routing")
 		assert(is_instance_valid(home_journal_dialog) and journal_routes.size() == 3 and journal_cards.size() == 4 and not journal_cards.has("Статистика"), "Four journal sections without duplicate profile")
@@ -4516,16 +4518,19 @@ func refresh_profile_content() -> void:
 		values[key] = "%d / %d" % [int(player_stats.get("caught_" + key,0)),int(player_stats.get("casts_" + key,0))]
 	for key in profile_stat_values:
 		profile_stat_values[key].text = str(values.get(key,"—"))
-	profile_records_list.clear()
+	populate_personal_records(profile_records_list)
+	if is_instance_valid(home_avatar_picture):
+		home_avatar_picture.texture = round_avatar_texture(player_avatar)
+
+func populate_personal_records(list: MenuCards) -> void:
+	list.clear()
 	var ids: Array = catch_records.keys()
 	ids.sort_custom(func(a: Variant,b: Variant): return int(catch_records[a]["max_grams"]) > int(catch_records[b]["max_grams"]))
 	for id in ids:
 		var entry: Dictionary = catalog.data.fish[int(id)]
 		var record: Dictionary = catch_records[id]
 		var title: String = "%s · %.3f кг · Спіймано: %d  |  Трофеїв: %d" % [str(entry["n"]),float(record["max_grams"])/1000.0,int(record["count"]),int(record["trophies"])]
-		profile_records_list.add_item(title, menu_icon("f" + str(id)))
-	if is_instance_valid(home_avatar_picture):
-		home_avatar_picture.texture = round_avatar_texture(player_avatar)
+		list.add_item(title, menu_icon("f" + str(id)))
 
 func refresh_profile_medals() -> void:
 	unlock_ready_achievements()
@@ -7420,7 +7425,7 @@ func back_from_menu(dialog: MenuPage) -> void:
 		show_encyclopedia_page(false)
 		return
 	dialog.hide()
-	if dialog == stats_dialog:
+	if dialog == stats_dialog or dialog == ranking_dialog:
 		home_open = true
 	elif dialog == medal_dialog or dialog == profile_avatar_dialog:
 		stats_dialog.popup_centered()
@@ -7593,10 +7598,10 @@ func prepare_menu_page(page: MenuPage, overlay: CanvasLayer) -> void:
 		nav_column.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		var icon := HomeGlyph.new()
 		icon.kind = ["home","fish","trophy","profile"][i]
-		icon.tint = Color("#91c955") if (i == 2 and page in [home_journal_dialog, achievement_dialog, order_dialog, artifact_journal, research_dialog]) or (i == 3 and page in [stats_dialog, profile_avatar_dialog, medal_dialog]) else Color("#d9bd77")
+		icon.tint = Color("#91c955") if (i == 2 and page == ranking_dialog) or (i == 3 and page in [stats_dialog, profile_avatar_dialog, medal_dialog]) else Color("#d9bd77")
 		icon.custom_minimum_size = Vector2(22,22)
 		nav_column.add_child(icon)
-		var caption := FreshUI.label(["Головна","Риболовля","Завдання","Профіль"][i], 11, icon.tint)
+		var caption := FreshUI.label(["Головна","Риболовля","Рейтинг","Профіль"][i], 11, icon.tint)
 		caption.autowrap_mode = TextServer.AUTOWRAP_OFF
 		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		nav_column.add_child(caption)
@@ -7607,7 +7612,7 @@ func open_page_navigation(page: MenuPage, index: int) -> void:
 	match index:
 		0: home_open = true
 		1: home_open = false
-		2: home_journal_dialog.popup_centered()
+		2: ranking_dialog.popup_centered()
 		3:
 			stats_dialog.dialog_text = player_stats_text()
 			stats_dialog.popup_centered()
@@ -7748,9 +7753,10 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	setup_home_journal()
 	add_home_tile(tiles, "Енциклопедія", "Види риб та інформація", func(): encyclopedia_button.pressed.emit(), menu_icon("f0"), "book")
 	add_home_tile(tiles, "Водойми", "Озера, річки та ставки", open_home_waters, null, "water")
-	home_rank_tile = add_home_tile(tiles, "Рекорди та рейтинг", "Таблиці гравців · незабаром", func(): pass, null, "lock")
-	home_rank_tile.disabled = true
-	home_rank_tile.modulate = Color(0.78, 0.78, 0.78)
+	setup_ranking_page()
+	home_base_tile = add_home_tile(tiles, "Рибальська база", "Незабаром", func(): pass, null, "base")
+	home_base_tile.disabled = true
+	home_base_tile.modulate = Color(0.78, 0.78, 0.78)
 	add_home_tile(tiles, "Налаштування", "Графіка, збереження, оновлення", func(): settings_button.pressed.emit(), null, "settings")
 	home_exit_confirm = ConfirmationDialog.new()
 	home_exit_confirm.title = "Вихід із гри"
@@ -7795,7 +7801,7 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 		icon.tint = Color("#91c955") if i == 0 else Color("#d9bd77")
 		icon.custom_minimum_size = Vector2(22, 22)
 		column.add_child(icon)
-		var caption := FreshUI.label(["Головна", "Риболовля", "Завдання", "Профіль"][i], 11, icon.tint)
+		var caption := FreshUI.label(["Головна", "Риболовля", "Рейтинг", "Профіль"][i], 11, icon.tint)
 		caption.autowrap_mode = TextServer.AUTOWRAP_OFF
 		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		column.add_child(caption)
@@ -7815,6 +7821,27 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	home_water_carousel.card_activated.connect(confirm_home_water_card)
 
 # Shared navigation for the main screen and the in-fishing menu.
+func setup_ranking_page() -> void:
+	ranking_dialog = MenuPage.new()
+	ranking_dialog.title = "Рекорди та рейтинг"
+	add_child(ranking_dialog)
+	var content := VBoxContainer.new()
+	content.add_theme_constant_override("separation", 8)
+	ranking_dialog.add_child(content)
+	var online := FreshUI.button("Рейтинг гравців · Незабаром", false, 48)
+	online.disabled = true
+	content.add_child(online)
+	content.add_child(menu_section_rule())
+	var heading := FreshUI.label("Особисті рекорди", 18, Color("#f4dfb1"))
+	heading.add_theme_font_override("font", home_bold_font())
+	content.add_child(heading)
+	ranking_records_list = MenuCards.new()
+	ranking_records_list.wide_cards = true
+	ranking_records_list.custom_card_height = 96
+	ranking_records_list.fit_card_content = true
+	content.add_child(ranking_records_list)
+	ranking_dialog.about_to_popup.connect(func(): populate_personal_records(ranking_records_list))
+
 func setup_home_journal() -> void:
 	home_journal_dialog = MenuPage.new()
 	home_journal_dialog.title = "Щоденник рибалки"
@@ -7905,7 +7932,7 @@ func open_home_navigation(index: int) -> void:
 	match index:
 		0: home_open = true
 		1: home_open = false
-		2: home_journal_dialog.popup_centered()
+		2: ranking_dialog.popup_centered()
 		3:
 			stats_dialog.dialog_text = player_stats_text()
 			stats_dialog.popup_centered()
@@ -7944,6 +7971,13 @@ func confirm_home_exit() -> void:
 const HOME_MENU_ATLAS = preload("res://assets/home-menu.webp")
 
 func home_banner_texture(key: String) -> Texture2D:
+	if key == "base":
+		# Reuse only the cabin artwork, never the existing shop lettering.
+		var cabin := AtlasTexture.new()
+		cabin.atlas = HOME_MENU_ATLAS
+		cabin.region = Rect2(430, 0, 290, 124)
+		cabin.filter_clip = true
+		return cabin
 	var index: int = ["shop", "gear", "journal", "book", "water", "lock", "settings", "exit"].find(key)
 	assert(index >= 0, "Known home menu artwork")
 	var slice := AtlasTexture.new()
@@ -7965,6 +7999,34 @@ func add_home_tile(grid: GridContainer, heading: String, subtitle: String, actio
 	art.stretch_mode = TextureRect.STRETCH_SCALE
 	tile.add_child(art)
 	art.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	if glyph == "base":
+		art.anchor_left = 0.49
+		art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		var fade := FreshUI.picture(home_fade(true), 0, 0)
+		fade.stretch_mode = TextureRect.STRETCH_SCALE
+		tile.add_child(fade)
+		fade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		var row := HBoxContainer.new()
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_theme_constant_override("separation", 9)
+		tile.add_child(row)
+		row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		row.offset_left = 12
+		row.offset_right = -8
+		var lock := HomeGlyph.new()
+		lock.kind = "lock"
+		lock.custom_minimum_size = Vector2(36, 36)
+		lock.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(lock)
+		var labels := VBoxContainer.new()
+		labels.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		labels.alignment = BoxContainer.ALIGNMENT_CENTER
+		row.add_child(labels)
+		var title := FreshUI.label(heading.to_upper(), 15, Color("#f4dfb1"))
+		title.add_theme_font_override("font", home_bold_font())
+		title.autowrap_mode = TextServer.AUTOWRAP_OFF
+		labels.add_child(title)
+		labels.add_child(FreshUI.label(subtitle, 11, Color("#e5d8b6")))
 	home_banners.append(art)
 	var rim := Panel.new()
 	var rim_style := FreshUI.surface(Color.TRANSPARENT, Color("#b49a56"), 10, 0)
@@ -8464,7 +8526,7 @@ func verify_menu_cards() -> void:
 func verify_interior_theme() -> void:
 	var style: StyleBoxFlat = interior_ui_theme.get_stylebox("panel","AcceptDialog") as StyleBoxFlat
 	assert(style != null and style.bg_color.is_equal_approx(Color("#142119ed")) and style.border_color.is_equal_approx(Color("#b49a56")), "Unified forest green and gold interior palette")
-	for page in [shop_dialog,tackle_dialog,keepnet_dialog,encyclopedia_dialog,settings_dialog,home_save_dialog,home_water_dialog,home_journal_dialog,stats_dialog,research_dialog]:
+	for page in [shop_dialog,tackle_dialog,keepnet_dialog,encyclopedia_dialog,settings_dialog,home_save_dialog,home_water_dialog,home_journal_dialog,stats_dialog,research_dialog,ranking_dialog]:
 		assert(page is MenuPage and page.theme == interior_ui_theme and is_instance_valid(page.body_scroll), "Independent full screen menu pages")
 		var page_style := page.get_theme_stylebox("panel") as StyleBoxFlat
 		assert(page_style != null and page_style.bg_color.is_equal_approx(Color("#101914")), "Shared forest green fallback background")
@@ -8491,8 +8553,10 @@ func verify_interior_theme() -> void:
 	for index in range(home_banners.size()):
 		var slice := home_banners[index].texture as AtlasTexture
 		assert(slice != null and slice.atlas == HOME_MENU_ATLAS, "Realistic menu atlas is required")
-		assert(slice.region == Rect2(0, index * 124, 720, 124), "Correct artwork for each menu button")
-	assert(home_rank_tile.disabled, "Online leaderboard remains unavailable")
+		var expected := Rect2(430, 0, 290, 124) if index == 5 else Rect2(0, index * 124, 720, 124)
+		assert(slice.region == expected, "Correct artwork for each menu button")
+	assert(home_base_tile.disabled, "Fishing base remains unavailable")
+	assert(is_instance_valid(ranking_dialog) and is_instance_valid(ranking_dialog.body_scroll), "Separate ranking navigation page")
 	assert(catalog.data.themedMedals.size() == 21, "Original medal series count")
 	for medal in catalog.data.themedMedals:
 		var test_claims: Dictionary = {}
