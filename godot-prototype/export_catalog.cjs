@@ -19,6 +19,13 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('node:ass
   assert.equal(catalog.locations.length,20);
   assert.equal(catalog.fish.length,103);
   assert.equal(catalog.themedMedals.length,21,'Original medal series count');
+  // The original School of Fishing medal uses a percent-encoded SVG URI.
+  // Normalize its transport encoding only, retaining the exact SVG and reward IDs.
+  catalog.themedMedals=catalog.themedMedals.map(([name,ids,art])=>{
+   const prefix='data:image/svg+xml;charset=utf-8,';
+   if(art.startsWith(prefix))art='data:image/svg+xml;base64,'+Buffer.from(decodeURIComponent(art.slice(prefix.length)),'utf8').toString('base64');
+   return [name,ids,art];
+  });
   for(const [name,ids,art] of catalog.themedMedals){
    assert.ok(typeof name==='string'&&name.length>0,'Missing medal name');
    assert.ok(Array.isArray(ids)&&ids.length>0,'Missing medal requirements: '+name);
