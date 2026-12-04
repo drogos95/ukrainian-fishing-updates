@@ -7442,7 +7442,15 @@ func back_from_menu(dialog: MenuPage) -> void:
 func prepare_mobile_dialog(dialog: AcceptDialog) -> void:
 	dialog.theme = interior_ui_theme
 	style_primary_action(dialog.get_ok_button())
+	# Nested confirmations (for example catch sales) need the same mobile styling.
+	for nested in dialog.get_children():
+		if nested is AcceptDialog and not nested is FileDialog:
+			prepare_mobile_dialog(nested)
 	if dialog is ConfirmationDialog:
+		var cancel := dialog.get_cancel_button()
+		cancel.custom_minimum_size.y = 44
+		cancel.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		dialog.dialog_autowrap = true
 		return
 	for child in dialog.get_children():
 		if child is VBoxContainer:
@@ -8538,6 +8546,9 @@ func verify_interior_theme() -> void:
 	assert(is_equal_approx(FreshUI.surface(Color("#17251c"), Color("#b49a56")).bg_color.a, 0.60), "Light translucent menu cards")
 	assert((interior_ui_theme.get_stylebox("normal", "Button") as StyleBoxFlat).bg_color.a < 1.0, "Translucent inherited buttons")
 	assert(catch_dialog is AcceptDialog, "Catch remains a modal decision")
+	assert(catch_sale_confirm.theme == interior_ui_theme, "Nested catch confirmation uses shared theme")
+	assert(catch_sale_confirm.get_ok_button().custom_minimum_size.y >= 44, "Nested confirmation has touch-sized primary action")
+	assert(catch_sale_confirm.get_cancel_button().custom_minimum_size.y >= 44 and catch_sale_confirm.dialog_autowrap, "Confirmation cancellation and text fit mobile layout")
 	assert(fresh_shop_tabs.size() == 4 and fresh_shop_rows.get_child_count() > 0, "New direct purchase cards")
 	for group in range(4):
 		select_shop_group(group)
