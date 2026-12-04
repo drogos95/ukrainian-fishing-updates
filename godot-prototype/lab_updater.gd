@@ -1,5 +1,6 @@
 extends Node
 signal checked(message: String, available: bool)
+signal download_status(message: String)
 const ROOT: String = "https://github.com/drogos95/ukrainian-fishing-updates/releases/download/godot-lab-channel/"
 const CERT: String = "93d236d993ac1cbc074b21d4fd48220bf2030615611182692c7506631a98d856"
 const PACKAGE: String = "ua.penguingames.fishing.godotlab"
@@ -8,6 +9,12 @@ var current_name: String = "dev"
 var latest: Dictionary = {}
 var busy: bool = false
 var request: HTTPRequest
+var apk_request: HTTPRequest
+var downloading: bool = false
+var target: Dictionary = {}
+var verified_code: int = 0
+const PART: String = "user://lab-update.apk.part"
+const APK: String = "user://lab-update.apk"
 
 func initialize() -> void:
 	if FileAccess.file_exists("res://assets/lab-build.json"):
@@ -21,6 +28,14 @@ func initialize() -> void:
 	request.max_redirects = 5
 	add_child(request)
 	request.request_completed.connect(on_response)
+	apk_request = HTTPRequest.new()
+	apk_request.timeout = 900.0
+	apk_request.max_redirects = 5
+	apk_request.use_threads = true
+	add_child(apk_request)
+	apk_request.request_completed.connect(on_apk_response)
+	remove_file(PART)
+	remove_file(APK)
 
 static func hex_string(value: Variant, length: int) -> bool:
 	if not value is String or value.length() != length:
@@ -47,7 +62,7 @@ static func valid_manifest(d: Variant) -> bool:
 	return hex_string(d.get("sha256"),64) and hex_string(d.get("commit"),40)
 
 func check() -> void:
-	if busy:
+	if busy or downloading:
 		return
 	if current_code <= 0:
 		checked.emit("Режим розробника: перевірку вимкнено.",false)
@@ -78,14 +93,85 @@ func on_response(result: int, response_code: int, _headers: PackedStringArray, b
 	latest = data
 	checked.emit("Доступна %s · %.1f МБ" % [str(data["version_name"]),float(data["size_bytes"])/1000000.0],true)
 
-func open_download() -> void:
-	if not valid_manifest(latest) or int(latest["version_code"]) <= current_code:
+static func remove_file(path: String) -> void:
+	if FileAccess.file_exists(path):
+		DirAccess.remove_absolute(path)
+
+func has_verified_apk() -> bool:
+	return verified_code > current_code and not latest.is_empty() and verified_code == int(latest["version_code"]) and FileAccess.file_exists(APK)
+
+func download_percent() -> float:
+	if not downloading or target.is_empty():
+		return 0.0
+	return clampf(100.0*float(apk_request.get_downloaded_bytes())/float(target["size_bytes"]),0.0,100.0)
+
+func start_download() -> void:
+	if busy or downloading or not valid_manifest(latest) or int(latest["version_code"]) <= current_code:
 		return
-	# Browser downloads the versioned APK. Android verifies signing identity
-	# during installation over the existing package. This is NOT a local hash check.
-	var error: Error = OS.shell_open(str(latest["apk_url"]))
+	target = latest.duplicate(true)
+	verified_code = 0
+	remove_file(PART)
+	remove_file(APK)
+	apk_request.download_file = PART
+	apk_request.body_size_limit = int(target["size_bytes"])
+	downloading = true
+	var error: Error = apk_request.request(str(target["apk_url"]),PackedStringArray(["Accept: application/octet-stream","Accept-Encoding: identity"]))
 	if error != OK:
-		checked.emit("Не вдалося відкрити браузер.",true)
+		downloading = false
+		remove_file(PART)
+		download_status.emit("Не вдалося почати завантаження.")
+	else:
+		download_status.emit("Завантаження оновлення…")
+
+func cancel_download() -> void:
+	if not downloading:
+		return
+	apk_request.cancel_request()
+	downloading = false
+	remove_file(PART)
+	download_status.emit("Завантаження скасовано. Гра не змінена.")
+
+static func verify_file(path: String, expected: Dictionary) -> bool:
+	if not FileAccess.file_exists(path):
+		return false
+	var file := FileAccess.open(path,FileAccess.READ)
+	if file == null:
+		return false
+	var size: int = file.get_length()
+	file.close()
+	return size == int(expected["size_bytes"]) and FileAccess.get_sha256(path) == str(expected["sha256"])
+
+func on_apk_response(result: int, response_code: int, _headers: PackedStringArray, _body: PackedByteArray) -> void:
+	if not downloading:
+		return
+	downloading = false
+	if result != HTTPRequest.RESULT_SUCCESS or response_code != 200 or not verify_file(PART,target):
+		remove_file(PART)
+		download_status.emit("Файл неповний або не пройшов SHA-256. Спробуй ще раз.")
+		return
+	if DirAccess.rename_absolute(PART,APK) != OK:
+		remove_file(PART)
+		download_status.emit("Не вдалося зберегти оновлення.")
+		return
+	verified_code = int(target["version_code"])
+	download_status.emit("Завантажено й перевірено. Натисни «Встановити оновлення».")
+
+func install_verified() -> void:
+	if not has_verified_apk() or not verify_file(APK,target):
+		verified_code = 0
+		remove_file(APK)
+		download_status.emit("Файл не відповідає контрольній сумі.")
+		return
+	if not OS.has_feature("android"):
+		download_status.emit("Встановлення доступне на Android.")
+		return
+	# Godot 4.5.1 GodotIO.openURI shares local files via FileProvider.
+	# Android checks package identity and signing certificate at installation.
+	var error: Error = OS.shell_open(ProjectSettings.globalize_path(APK))
+	if error != OK:
+		download_status.emit("Не вдалося відкрити встановлення. Перевір дозволи Android.")
+	else:
+		download_status.emit("Підтвердь встановлення в Android.")
 
 func verify_model() -> bool:
 	var sample: Dictionary = {"schema":1,"channel":"godot-lab","package":PACKAGE,"certificate_sha256":CERT,"version_code":92,"version_name":"0.1.92-lab","apk_url":ROOT+"fishing-godot-lab-92.apk","size_bytes":55000000,"sha256":"a".repeat(64),"commit":"b".repeat(40)}
@@ -96,4 +182,18 @@ func verify_model() -> bool:
 		bad[pair[0]] = pair[1]
 		if valid_manifest(bad):
 			return false
-	return true
+	var path: String = "user://lab-update-test.bin"
+	var file := FileAccess.open(path,FileAccess.WRITE)
+	if file == null:
+		return false
+	file.store_string("test")
+	file.close()
+	var good: Dictionary = {"size_bytes":4,"sha256":"test".sha256_text()}
+	var ok: bool = verify_file(path,good)
+	good["size_bytes"] = 5
+	ok = ok and not verify_file(path,good)
+	good["size_bytes"] = 4
+	good["sha256"] = "0".repeat(64)
+	ok = ok and not verify_file(path,good)
+	remove_file(path)
+	return ok

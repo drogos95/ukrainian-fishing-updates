@@ -188,6 +188,12 @@ var lab_update_status: Label
 var lab_update_check: Button
 var lab_update_download: Button
 var lab_home_update: Button
+var lab_update_dialog: AcceptDialog
+var lab_update_message: Label
+var lab_update_progress: ProgressBar
+var lab_update_action: Button
+var lab_update_cancel: Button
+var lab_update_offered_code: int = 0
 var rig_textures: Dictionary = {}
 var rig_visible_last: bool = false
 var reel_visual_angle: float = 0.0
@@ -413,6 +419,11 @@ func _process(delta: float):
 			bend = 5.0 + 2.0*sin(bite_time_left*16.0)
 		if native_rig.update_view(mode, rod_index, int(tackle_selection["reel"]), reel_visual_angle, get_viewport_rect().size, rig_visible, bend):
 			queue_redraw()
+	if is_instance_valid(lab_update_dialog):
+		if lab_update_dialog.visible and lab_updater.downloading:
+			lab_update_progress.value = lab_updater.download_percent()
+		elif home_open and not menu_open and not lab_updater.latest.is_empty() and not lab_updater.busy and not lab_updater.downloading and int(lab_updater.latest["version_code"]) > lab_update_offered_code and OS.has_feature("android"):
+			open_lab_update()
 	if is_instance_valid(home_panel):
 		home_panel.visible = home_open and not menu_open
 	if is_instance_valid(controls_panel):
@@ -1469,6 +1480,7 @@ func setup_legacy_import():
 	add_child(import_confirm)
 	import_confirm.confirmed.connect(archive_legacy_import)
 	setup_original_home(overlay)
+	setup_lab_update_dialog()
 	compact_mobile_controls(hud)
 	compact_mobile_controls(bottom)
 	refresh_original_fishing_hud()
@@ -2164,7 +2176,7 @@ func can_keep_current_catch(entry: Dictionary) -> bool:
 func permit_clock_paused() -> bool:
 	if not is_instance_valid(shop_dialog):
 		return true
-	return shop_dialog.visible or tackle_dialog.visible or resale_dialog.visible or keepnet_dialog.visible or encyclopedia_dialog.visible or stats_dialog.visible or achievement_dialog.visible or order_dialog.visible or order_confirm.visible or artifact_shop.visible or artifact_journal.visible or research_dialog.visible or sonar_dialog.visible or settings_dialog.visible or fishing_setup_dialog.visible or home_save_dialog.visible or home_water_dialog.visible or import_picker.visible or import_confirm.visible
+	return shop_dialog.visible or tackle_dialog.visible or resale_dialog.visible or keepnet_dialog.visible or encyclopedia_dialog.visible or stats_dialog.visible or achievement_dialog.visible or order_dialog.visible or order_confirm.visible or artifact_shop.visible or artifact_journal.visible or research_dialog.visible or sonar_dialog.visible or settings_dialog.visible or fishing_setup_dialog.visible or home_save_dialog.visible or home_water_dialog.visible or import_picker.visible or import_confirm.visible or (is_instance_valid(lab_update_dialog) and lab_update_dialog.visible)
 
 func permit_status(index: int) -> String:
 	var name: String = PERMIT_NAMES[index]
@@ -4792,7 +4804,7 @@ func setup_game_settings(row: HBoxContainer) -> void:
 	column.add_child(lab_update_check)
 	lab_update_check.pressed.connect(lab_updater.check)
 	lab_update_download = Button.new()
-	lab_update_download.text = "Завантажити APK"
+	lab_update_download.text = "Оновити гру"
 	lab_update_download.custom_minimum_size.y = 44
 	lab_update_download.hide()
 	column.add_child(lab_update_download)
@@ -5553,7 +5565,64 @@ func refresh_lab_update_ui(message: String, available: bool) -> void:
 			lab_home_update.text = "Оновлення · " + str(lab_updater.latest["version_name"])
 
 func open_lab_update() -> void:
-	if cast_state != CastState.IDLE:
+	if cast_state != CastState.IDLE or lab_updater.latest.is_empty():
 		return
-	save_native_progress()
-	lab_updater.open_download()
+	lab_update_offered_code = int(lab_updater.latest["version_code"])
+	refresh_lab_download_dialog()
+	lab_update_dialog.popup_centered()
+
+func setup_lab_update_dialog() -> void:
+	lab_update_dialog = AcceptDialog.new()
+	lab_update_dialog.title = "Оновлення гри"
+	lab_update_dialog.ok_button_text = "Пізніше"
+	add_child(lab_update_dialog)
+	var content := VBoxContainer.new()
+	lab_update_dialog.add_child(content)
+	lab_update_message = Label.new()
+	lab_update_message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lab_update_message.custom_minimum_size.x = 260
+	content.add_child(lab_update_message)
+	lab_update_progress = ProgressBar.new()
+	lab_update_progress.max_value = 100.0
+	lab_update_progress.custom_minimum_size.y = 24
+	content.add_child(lab_update_progress)
+	lab_update_action = Button.new()
+	content.add_child(lab_update_action)
+	style_primary_action(lab_update_action)
+	lab_update_action.pressed.connect(func():
+		if cast_state != CastState.IDLE:
+			return
+		save_native_progress()
+		if lab_updater.has_verified_apk():
+			lab_updater.install_verified()
+		else:
+			lab_updater.start_download()
+	)
+	lab_update_cancel = Button.new()
+	lab_update_cancel.text = "Скасувати завантаження"
+	content.add_child(lab_update_cancel)
+	lab_update_cancel.pressed.connect(lab_updater.cancel_download)
+	lab_updater.download_status.connect(func(message: String):
+		refresh_lab_download_dialog()
+		lab_update_message.text = message
+	)
+	refresh_lab_download_dialog()
+
+func refresh_lab_download_dialog() -> void:
+	if not is_instance_valid(lab_update_dialog):
+		return
+	var available: bool = not lab_updater.latest.is_empty()
+	var ready: bool = lab_updater.has_verified_apk()
+	var downloading: bool = lab_updater.downloading
+	lab_update_action.text = "Встановити оновлення" if ready else "Оновити"
+	lab_update_action.disabled = downloading or not available
+	lab_update_cancel.visible = downloading
+	lab_update_progress.visible = downloading or ready
+	lab_update_progress.value = 100.0 if ready else lab_updater.download_percent()
+	if ready:
+		lab_update_message.text = "Оновлення перевірене. Підтвердь встановлення в Android."
+	elif available:
+		lab_update_message.text = "Доступна %s · %.1f МБ\nПрогрес зберігається." % [str(lab_updater.latest["version_name"]),float(lab_updater.latest["size_bytes"])/1000000.0]
+	else:
+		lab_update_message.text = "Немає нового оновлення."
+
