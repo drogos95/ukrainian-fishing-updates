@@ -475,6 +475,9 @@ var equipment_tiles: Dictionary = {}
 var equipment_titles: Dictionary = {}
 var equipment_slot_labels: Dictionary = {}
 var equipment_slot_images: Dictionary = {}
+var equipment_slot_condition: Dictionary = {}
+var fresh_equipment_actions: HBoxContainer
+var fresh_equipment_summary: PanelContainer
 var equipment_groups: Dictionary = {}
 var equipment_special_pickers: Dictionary = {}
 var tackle_summary: Label
@@ -863,6 +866,21 @@ func capture_home_preview(path: String) -> void:
 		get_tree().quit(1)
 		return
 	print("SHOP_VISUAL_CAPTURE_PASS ", shop_shot.get_size())
+	shop_dialog.hide()
+	tackle_button.pressed.emit()
+	await get_tree().create_timer(0.5).timeout
+	await RenderingServer.frame_post_draw
+	assert(tackle_dialog.visible and equipment_main_page.visible, "Equipment page visible")
+	for key in equipment_tiles:
+		var action: Button = equipment_tiles[key]
+		if action.is_visible_in_tree():
+			assert(action.size.x >= 76 and action.get_global_rect().end.x <= view_size.x, "Readable equipment action")
+	var equipment_shot: Image = get_viewport().get_texture().get_image()
+	if equipment_shot.save_png(path.get_base_dir().path_join("equipment.png")) != OK:
+		push_error("Equipment preview capture failed")
+		get_tree().quit(1)
+		return
+	print("EQUIPMENT_VISUAL_CAPTURE_PASS ", equipment_shot.get_size())
 	get_tree().quit()
 
 func _process(delta: float):
@@ -2029,13 +2047,8 @@ func setup_tackle_picker(column: Control) -> void:
 	equipment_main_page = choices_column
 	equipment_item_page = VBoxContainer.new()
 	equipment_root.add_child(equipment_item_page)
-	var back := Button.new()
-	back.text = "← Назад до спорядження"
-	back.custom_minimum_size.y = 44
-	equipment_item_page.add_child(back)
-	back.pressed.connect(func(): show_equipment_items(false))
-	back.hide()
-	equipment_item_title = Label.new()
+	equipment_item_title = FreshUI.label("", 18)
+	equipment_item_title.add_theme_font_override("font", home_bold_font())
 	equipment_item_page.add_child(equipment_item_title)
 	equipment_item_list = VBoxContainer.new()
 	equipment_item_page.add_child(equipment_item_list)
@@ -2047,10 +2060,20 @@ func setup_tackle_picker(column: Control) -> void:
 	choices_column.add_child(equipment_mode_picker)
 	equipment_mode_picker.hide()
 	var modes := HBoxContainer.new()
+	modes.add_theme_constant_override("separation", 5)
 	choices_column.add_child(modes)
+	var mode_art := ["gfloat-0", "spinRod-0", "basket-0"]
 	for i in range(equipment_mode_picker.item_count):
-		var button := shop_tile(equipment_mode_picker.get_item_text(i))
+		var button := FreshUI.button(equipment_mode_picker.get_item_text(i), false, 59)
 		button.toggle_mode = true
+		button.autowrap_mode = TextServer.AUTOWRAP_OFF
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.add_theme_font_size_override("font_size", 12)
+		button.icon = menu_icon(mode_art[i])
+		button.expand_icon = true
+		button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		button.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+		button.add_theme_constant_override("icon_max_width", 28)
 		modes.add_child(button)
 		equipment_mode_buttons.append(button)
 		button.pressed.connect(choose_equipment_mode.bind(i))
@@ -2069,9 +2092,6 @@ func setup_tackle_picker(column: Control) -> void:
 		var group := VBoxContainer.new()
 		choices_column.add_child(group)
 		equipment_groups[key] = group
-		var caption := Label.new()
-		caption.text = str(labels[key])
-		group.add_child(caption)
 		var picker := OptionButton.new()
 		picker.custom_minimum_size.y = 44
 		for i in range(catalog.data.gear[key].size()):
@@ -2080,48 +2100,31 @@ func setup_tackle_picker(column: Control) -> void:
 		tackle_pickers[key] = picker
 		picker.select(int(tackle_selection[key]))
 		picker.item_selected.connect(select_tackle.bind(key))
-		var gear_row := HBoxContainer.new()
-		group.add_child(gear_row)
-		caption.hide()
-		var thumb := TextureRect.new()
-		thumb.custom_minimum_size = Vector2(52,44)
-		thumb.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		thumb.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		thumb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		gear_row.add_child(thumb)
-		equipment_thumbnails[key] = thumb
-		thumb.hide()
-		picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		gear_row.add_child(picker)
+		group.add_child(picker)
 		picker.hide()
-		add_equipment_tile(gear_row, key, str(labels[key]))
-	tackle_summary = Label.new()
-	choices_column.add_child(tackle_summary)
-	repair_button = Button.new()
-	repair_button.custom_minimum_size.y = 44
-	choices_column.add_child(repair_button)
+		add_equipment_tile(group, key, str(labels[key]))
+		equipment_thumbnails[key] = equipment_slot_images[key]
+	fresh_equipment_summary = FreshUI.panel(Color("#6e6240"))
+	choices_column.add_child(fresh_equipment_summary)
+	var status := VBoxContainer.new()
+	status.add_theme_constant_override("separation", 4)
+	fresh_equipment_summary.add_child(status)
+	tackle_summary = FreshUI.label("", 13, Color("#e8cb74"))
+	status.add_child(tackle_summary)
+	repair_button = FreshUI.button("Ремонт", false, 43)
+	status.add_child(repair_button)
 	repair_button.pressed.connect(repair_equipped)
-	var open_shop := Button.new()
-	open_shop.text = "Магазин спорядження"
-	choices_column.add_child(open_shop)
-	open_shop.hide()
+	fresh_equipment_actions = HBoxContainer.new()
+	choices_column.add_child(fresh_equipment_actions)
+	var open_shop := FreshUI.button("Магазин", true, 44)
+	open_shop.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fresh_equipment_actions.add_child(open_shop)
 	setup_shop()
 	setup_artifact_shop()
 	setup_sonar_shop(choices_column)
-	var open_search_shop := Button.new()
-	open_search_shop.text = "Пошукове спорядження"
-	choices_column.add_child(open_search_shop)
-	open_search_shop.hide()
-	open_search_shop.pressed.connect(func():
-		if cast_state != CastState.IDLE:
-			return
-		tackle_dialog.hide()
-		refresh_artifact_shop()
-		artifact_shop.popup_centered()
-	)
-	var open_resale := Button.new()
-	open_resale.text = "Продати спорядження"
-	choices_column.add_child(open_resale)
+	var open_resale := FreshUI.button("Продати спорядження", true, 44)
+	open_resale.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fresh_equipment_actions.add_child(open_resale)
 	setup_resale()
 	open_resale.pressed.connect(func():
 		if cast_state != CastState.IDLE:
@@ -2153,10 +2156,6 @@ func add_equipment_special(column: VBoxContainer, key: String, title: String, so
 	var group := VBoxContainer.new()
 	column.add_child(group)
 	equipment_groups[key] = group
-	var label := Label.new()
-	label.text = title
-	group.add_child(label)
-	label.hide()
 	var picker := OptionButton.new()
 	picker.custom_minimum_size.y = 48
 	picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -2203,41 +2202,33 @@ func choose_equipment_mode(index: int) -> void:
 	equipment_mode_picker.item_selected.emit(index)
 
 func add_equipment_tile(parent: Container, key: String, title: String) -> void:
-	var card := PanelContainer.new()
-	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var style := mobile_style(Color("#1b1e20"), Color("#6c6246"), 8)
-	style.set_corner_radius_all(12)
-	card.add_theme_stylebox_override("panel", style)
+	var card := FreshUI.panel(Color("#66624c"))
+	card.add_theme_stylebox_override("panel", FreshUI.surface(Color("#191e1e"), Color("#66624c"), 9, 6))
 	parent.add_child(card)
 	var row := HBoxContainer.new()
-	row.custom_minimum_size.y = 58
+	row.custom_minimum_size.y = 61
+	row.add_theme_constant_override("separation", 7)
 	card.add_child(row)
-	var picture := TextureRect.new()
-	picture.custom_minimum_size = Vector2(56, 48)
-	picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	var picture := FreshUI.picture(null, 62, 54)
 	row.add_child(picture)
 	equipment_slot_images[key] = picture
 	var info := VBoxContainer.new()
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	info.alignment = BoxContainer.ALIGNMENT_CENTER
+	info.add_theme_constant_override("separation", 1)
 	row.add_child(info)
-	var heading := Label.new()
-	heading.text = title
-	heading.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var heading := FreshUI.label(title, 13)
+	heading.add_theme_font_override("font", home_bold_font())
 	info.add_child(heading)
-	var current := Label.new()
-	current.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	current.add_theme_font_size_override("font_size", 12)
-	current.add_theme_color_override("font_color", Color("#bfc5c3"))
+	var current := FreshUI.label("", 12, Color("#d0d4cd"))
 	info.add_child(current)
 	equipment_slot_labels[key] = current
-	var button := Button.new()
-	button.text = "Обрати"
-	style_primary_action(button)
-	button.custom_minimum_size.x = 82
-	button.clip_text = false
-	button.add_theme_font_size_override("font_size", 13)
+	var state := FreshUI.label("", 10, Color("#a9c78e"))
+	info.add_child(state)
+	equipment_slot_condition[key] = state
+	var button := FreshUI.button("Обрати", true, 36)
+	button.custom_minimum_size.x = 76
+	button.autowrap_mode = TextServer.AUTOWRAP_OFF
 	button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(button)
 	equipment_tiles[key] = button
@@ -2253,11 +2244,21 @@ func refresh_equipment_tiles() -> void:
 	for key in equipment_tiles:
 		var picker := equipment_item_picker(str(key))
 		var current: Label = equipment_slot_labels[key]
+		var state: Label = equipment_slot_condition[key]
 		var picture: TextureRect = equipment_slot_images[key]
-		current.text = picker.get_item_text(picker.selected) if picker.selected >= 0 else "Не обрано"
-		if picker.selected >= 0:
-			var art_key: String = ("g" + str(key) + "-" if TACKLE_KEYS.has(key) else str(key) + "-") + str(picker.selected)
-			picture.texture = menu_icon(art_key)
+		if picker.selected < 0:
+			current.text = "Не обрано"
+			state.text = ""
+			picture.texture = null
+			continue
+		var parts: PackedStringArray = picker.get_item_text(picker.selected).split(" · ")
+		current.text = parts[0]
+		var details := PackedStringArray()
+		for i in range(1, parts.size()):
+			details.append(parts[i])
+		state.text = " · ".join(details)
+		var art_key: String = ("g" + str(key) + "-" if TACKLE_KEYS.has(key) else str(key) + "-") + str(picker.selected)
+		picture.texture = menu_icon(art_key)
 
 func show_equipment_items(active: bool) -> void:
 	equipment_main_page.visible = not active
@@ -2274,14 +2275,22 @@ func open_equipment_items(key: String) -> void:
 		equipment_item_list.remove_child(child)
 		child.queue_free()
 	for i in range(picker.item_count):
-		var button := shop_tile(("✓ " if i == picker.selected else "") + picker.get_item_text(i))
-		button.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
-		button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		button.disabled = picker.is_item_disabled(i)
-		button.custom_minimum_size.y = 56
+		var card := FreshUI.panel(Color("#91a95b") if i == picker.selected else Color("#66624c"))
+		equipment_item_list.add_child(card)
+		var row := HBoxContainer.new()
+		card.add_child(row)
 		var art_key: String = ("g" + key + "-" if TACKLE_KEYS.has(key) else key + "-") + str(i)
-		style_illustrated_tile(button, menu_icon(art_key))
-		equipment_item_list.add_child(button)
+		row.add_child(FreshUI.picture(menu_icon(art_key), 60, 55))
+		var info := FreshUI.label(picker.get_item_text(i).replace(" · ", "\n"), 12)
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		info.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		row.add_child(info)
+		var button := FreshUI.button("Обрано" if i == picker.selected else "Обрати", true, 36)
+		button.custom_minimum_size.x = 76
+		button.autowrap_mode = TextServer.AUTOWRAP_OFF
+		button.disabled = picker.is_item_disabled(i) or i == picker.selected
+		button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(button)
 		button.pressed.connect(apply_equipment_item.bind(key, i))
 	show_equipment_items(true)
 
