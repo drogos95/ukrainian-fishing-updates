@@ -5,7 +5,7 @@ extends Node2D
 # Keep economy, inventory, fish IDs and gameplay rules independent of scene geometry.
 const GameCatalog = preload("res://game_catalog.gd")
 const NativeSave = preload("res://native_save.gd")
-const NATIVE_FIELDS: Array[String] = ["lab_money_cents","lab_xp","active_location_id","selected_bait","selected_depth","bait_stock","feed_stock","feed_index","spin_mode","feeder_mode","spin_rod_index","spin_lure_index","feeder_rod_index","feeder_basket_index","owned_tackle","tackle_selection","tackle_condition","spin_owned","spin_condition","feeder_owned","feeder_condition","keepnet_tier","keepnet","catch_records","player_stats","permit_clock","permit_until","order_active","order_counts","achievement_unlocked","achievement_claimed","artifact_state","research_days","prut_quest"]
+const NATIVE_FIELDS: Array[String] = ["lab_money_cents","lab_xp","active_location_id","selected_bait","selected_depth","bait_stock","feed_stock","feed_index","spin_mode","feeder_mode","spin_rod_index","spin_lure_index","feeder_rod_index","feeder_basket_index","owned_tackle","tackle_selection","tackle_condition","spin_owned","spin_condition","feeder_owned","feeder_condition","keepnet_tier","keepnet","catch_records","player_stats","permit_clock","permit_until","order_active","order_counts","achievement_unlocked","achievement_claimed","artifact_state","research_days","prut_quest","sonar_owned","sonar_active","fish_population"]
 var native_save_enabled: bool = false
 var native_save_elapsed: float = 0.0
 var native_save_label: Label
@@ -18,6 +18,14 @@ var research_data: Dictionary = {}
 var research_days: Dictionary = {}
 var prut_quest: Dictionary = {}
 var research_dialog: AcceptDialog
+var sonar_data: Dictionary = {}
+var sonar_owned: Array[int] = []
+var sonar_active: int = -1
+var sonar_dialog: AcceptDialog
+var sonar_list: ItemList
+var sonar_action: Button
+var sonar_status: Label
+var fish_population: Dictionary = {}
 var artifact_state: Dictionary = {"found": {}, "chapter": 0, "magnets": [], "equip": -1, "rope": false, "survey": false, "wear": 100, "collections": [], "misses": [0,0,0,0,0,0,0,0,0,0], "attempts": 0, "museumDay": 0, "museumRepeats": 0, "museumPaid": 0}
 var artifact_shop: AcceptDialog
 var artifact_shop_list: ItemList
@@ -182,6 +190,8 @@ func _ready():
 	verify_artifact_search_model()
 	research_data = JSON.parse_string(FileAccess.get_file_as_string("res://assets/research-source-audit.json"))
 	verify_research_model()
+	sonar_data = JSON.parse_string(FileAccess.get_file_as_string("res://assets/sonar-population-source-audit.json"))
+	verify_sonar_population()
 	var f = FileAccess.open("res://assets/scene.json", FileAccess.READ)
 	assert(f != null)
 	info = JSON.parse_string(f.get_as_text())
@@ -705,12 +715,17 @@ func verify_depth_model() -> void:
 	print("DEPTH_MODEL_PASS")
 
 func choose_catch(pool: Array[Dictionary], depth: float) -> Dictionary:
+	var schools: Array = population_schools(active_location_id)
 	var total: float = 0.0
+	var weights: Array[float] = []
 	for entry in pool:
-		total += rarity_weight(entry) * depth_weight(entry, depth) * active_feed_effect(entry)
+		var weight: float = rarity_weight(entry) * depth_weight(entry, depth) * active_feed_effect(entry) * school_factor(entry, schools, cast_uv, population_aspect())
+		weights.append(weight)
+		total += weight
 	var roll: float = randf() * total
-	for entry in pool:
-		roll -= rarity_weight(entry) * depth_weight(entry, depth) * active_feed_effect(entry)
+	for i in range(pool.size()):
+		var entry: Dictionary = pool[i]
+		roll -= weights[i]
 		if roll <= 0.0:
 			return entry
 	return pool.back()
@@ -827,6 +842,7 @@ func advance_fight(delta: float) -> void:
 		var old_grams: int = int(previous.get("max_grams", 0))
 		var earned_xp: int = mini(catch_xp(hooked_fish, grams, old_grams), maxi(0, lab_xp_threshold(LAB_MAX_LEVEL) - lab_xp))
 		var new_record: bool = record_catch(catch_records, hooked_fish, grams)
+		deplete_school(hooked_fish, cast_uv)
 		var old_level: int = lab_level(lab_xp)
 		lab_xp += earned_xp
 		var leveled_up: bool = lab_level(lab_xp) > old_level
@@ -1197,6 +1213,7 @@ func setup_tackle_picker(column: Control) -> void:
 	choices_column.add_child(open_shop)
 	setup_shop()
 	setup_artifact_shop()
+	setup_sonar_shop(choices_column)
 	var open_search_shop := Button.new()
 	open_search_shop.text = "Пошукове спорядження"
 	choices_column.add_child(open_search_shop)
@@ -1796,7 +1813,7 @@ func can_keep_current_catch(entry: Dictionary) -> bool:
 func permit_clock_paused() -> bool:
 	if not is_instance_valid(shop_dialog):
 		return true
-	return shop_dialog.visible or tackle_dialog.visible or resale_dialog.visible or keepnet_dialog.visible or encyclopedia_dialog.visible or stats_dialog.visible or achievement_dialog.visible or order_dialog.visible or order_confirm.visible or artifact_shop.visible or artifact_journal.visible or research_dialog.visible or import_picker.visible or import_confirm.visible
+	return shop_dialog.visible or tackle_dialog.visible or resale_dialog.visible or keepnet_dialog.visible or encyclopedia_dialog.visible or stats_dialog.visible or achievement_dialog.visible or order_dialog.visible or order_confirm.visible or artifact_shop.visible or artifact_journal.visible or research_dialog.visible or sonar_dialog.visible or import_picker.visible or import_confirm.visible
 
 func permit_status(index: int) -> String:
 	var name: String = PERMIT_NAMES[index]
@@ -2762,6 +2779,8 @@ func validate_native_inventory(owned: Dictionary, condition: Dictionary, selecti
 
 
 func validate_native_state(state: Dictionary) -> bool:
+	if not validate_sonar_population(state.get("sonar_owned"), state.get("sonar_active"), state.get("fish_population")):
+		return false
 	if not validate_research_state(state.get("research_days"), state.get("prut_quest")):
 		return false
 	if not validate_artifact_state(state.get("artifact_state")):
@@ -2848,9 +2867,10 @@ func validate_native_state(state: Dictionary) -> bool:
 func apply_native_state(state: Dictionary) -> bool:
 	# Additive schema upgrade for existing native LAB saves.
 	state = state.duplicate(true)
-	for key in ["artifact_state", "research_days", "prut_quest"]:
+	for key in ["artifact_state", "research_days", "prut_quest", "sonar_owned", "sonar_active", "fish_population"]:
 		if not state.has(key):
-			state[key] = native_save_schema[key].duplicate(true)
+			var default_value: Variant = native_save_schema[key]
+			state[key] = default_value.duplicate(true) if default_value is Dictionary or default_value is Array else default_value
 	if not validate_native_state(state):
 		return false
 	for key in NATIVE_FIELDS:
@@ -3087,6 +3107,7 @@ func convert_legacy_progress(old: Dictionary) -> Dictionary:
 						state["achievement_claimed"][int(value)] = true
 	state["artifact_state"] = convert_legacy_artifacts(old.get("artifacts"), float(state["permit_clock"]))
 	convert_legacy_research(old, state)
+	convert_legacy_sonar_population(old, state)
 	return state
 
 # Reproduce the legacy normalization of the expedition, without paying any
@@ -3798,3 +3819,260 @@ func verify_research_model() -> void:
 	assert(research_progress({1: {"day": 0, "count": 3}}, 1, 1, 3) == 0, "Research daily reset")
 	assert(validate_research_state({}, {}), "Empty research state")
 	print("RESEARCH_MODEL_PASS")
+
+# Sonar inventory is persistent. Its actual scan will use this same population
+# and the water scene's bottom/habitat adapter, never fabricated fish markers.
+func sonar_price(id: int) -> int:
+	return int(sonar_data["sonars"][id]["cost"]) * 100
+
+static func can_buy_sonar(owned: Array, id: int, level: int, balance: int, levels: Array, price: int) -> bool:
+	return id >= 0 and id < levels.size() and not owned.has(id) and level >= int(levels[id]) and price >= 0 and balance >= price
+
+func setup_sonar_shop(column: VBoxContainer) -> void:
+	var button := Button.new()
+	button.text = "Ехолоти"
+	column.add_child(button)
+	sonar_dialog = AcceptDialog.new()
+	sonar_dialog.title = "Ехолоти · спорядження"
+	sonar_dialog.ok_button_text = "Закрити"
+	add_child(sonar_dialog)
+	var content := VBoxContainer.new()
+	sonar_dialog.add_child(content)
+	sonar_status = Label.new()
+	sonar_status.custom_minimum_size.x = 320
+	sonar_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	content.add_child(sonar_status)
+	sonar_list = ItemList.new()
+	sonar_list.custom_minimum_size = Vector2(320, 130)
+	content.add_child(sonar_list)
+	sonar_action = Button.new()
+	content.add_child(sonar_action)
+	sonar_list.item_selected.connect(func(_i: int): refresh_sonar_action())
+	sonar_action.pressed.connect(func():
+		if cast_state != CastState.IDLE:
+			return
+		var selected: PackedInt32Array = sonar_list.get_selected_items()
+		if selected.is_empty():
+			return
+		var id: int = selected[0]
+		if sonar_owned.has(id):
+			sonar_active = id
+		elif can_buy_sonar(sonar_owned, id, lab_level(lab_xp), lab_money_cents, sonar_data["levels"], sonar_price(id)):
+			lab_money_cents -= sonar_price(id)
+			sonar_owned.append(id)
+			sonar_active = id
+		else:
+			return
+		unlock_ready_achievements()
+		update_keepnet()
+		refresh_sonar_shop(id)
+		save_native_progress()
+	)
+	button.pressed.connect(func():
+		if cast_state != CastState.IDLE:
+			return
+		tackle_dialog.hide()
+		refresh_sonar_shop()
+		sonar_dialog.popup_centered()
+	)
+
+func refresh_sonar_shop(selected: int = -1) -> void:
+	sonar_list.clear()
+	for id in range(3):
+		var model: Dictionary = sonar_data["sonars"][id]
+		var status: String = "Активний" if sonar_active == id else "Є" if sonar_owned.has(id) else "%d грн" % int(model["cost"])
+		sonar_list.add_item("%s · р. %d · %s" % [str(model["name"]), int(sonar_data["levels"][id]), status])
+	if selected >= 0 and selected < 3:
+		sonar_list.select(selected)
+	refresh_sonar_action()
+
+func refresh_sonar_action() -> void:
+	sonar_status.text = "Баланс %.0f грн · Рівень %d" % [float(lab_money_cents) / 100.0, lab_level(lab_xp)]
+	sonar_action.disabled = true
+	sonar_action.text = "Придбати / обрати"
+	var selected: PackedInt32Array = sonar_list.get_selected_items()
+	if selected.is_empty():
+		return
+	var id: int = selected[0]
+	sonar_status.text += "\n" + str(sonar_data["sonars"][id]["info"])
+	if sonar_owned.has(id):
+		sonar_action.text = "Обрати"
+		sonar_action.disabled = sonar_active == id
+	else:
+		sonar_action.text = "Придбати · %d грн" % int(sonar_data["sonars"][id]["cost"])
+		sonar_action.disabled = not can_buy_sonar(sonar_owned, id, lab_level(lab_xp), lab_money_cents, sonar_data["levels"], sonar_price(id))
+
+func population_aspect() -> float:
+	return maxf(0.01, float(photo.get_width()) / float(photo.get_height())) if photo != null else 1.0
+
+static func school_distance(a: Vector2, b: Vector2, aspect: float) -> float:
+	var ratio: float = sqrt(maxf(0.01, aspect))
+	return Vector2((a.x - b.x) * ratio, (a.y - b.y) / ratio).length()
+
+static func school_factor(entry: Dictionary, schools: Array, point: Vector2, aspect: float, spot_density: float = 1.0) -> float:
+	if entry.get("permit") == "trash":
+		return 1.0
+	var rare: bool = int(entry.get("rarity", 1)) >= 4
+	var density: float = 0.14 if rare else 0.10
+	var radius: float = 0.105 if rare else 0.075
+	for q in schools:
+		if int(q["id"]) != int(entry["id"]):
+			continue
+		var d: float = school_distance(Vector2(float(q["x"]), float(q["y"])), point, aspect)
+		density += 1.35 * float(q["stock"]) * exp(-0.5 * pow(d / radius, 2.0))
+	return clampf(density * spot_density, 0.05, 3.5)
+
+static func school_point(poly: PackedVector2Array) -> Vector2:
+	var bounds := Rect2(poly[0], Vector2.ZERO)
+	for p in poly:
+		bounds = bounds.expand(p)
+	for i in range(100):
+		var p := bounds.position + Vector2(randf(), randf()) * bounds.size
+		if Geometry2D.is_point_in_polygon(p, poly):
+			return p
+	return poly[0]
+
+func population_schools(location: int) -> Array:
+	var poly: PackedVector2Array = read_water_outline(catalog.scenes[location])
+	if poly.size() < 3:
+		return []
+	var state: Dictionary = fish_population.get(location, {"at": permit_clock, "schools": []})
+	var schools: Array = state["schools"]
+	var seen: Dictionary = {}
+	for q in schools:
+		seen[int(q["id"])] = true
+		var p := Vector2(float(q["x"]), float(q["y"]))
+		if not Geometry2D.is_point_in_polygon(p, poly):
+			p = school_point(poly)
+			q["x"] = p.x
+			q["y"] = p.y
+	for entry in fish_pool(location):
+		var id: int = int(entry["id"])
+		if entry.get("permit") == "trash" or seen.has(id):
+			continue
+		# Neutral spot density until the original habitat/spot adapter is ported.
+		var count: int = 2 if int(entry.get("rarity", 1)) <= 2 else 1
+		for i in range(count):
+			if schools.size() >= 256:
+				break
+			var p: Vector2 = school_point(poly)
+			schools.append({"id": id, "x": p.x, "y": p.y, "stock": randf_range(0.72, 1.0), "angle": randf() * TAU})
+	var elapsed_minutes: float = maxf(0.0, permit_clock - float(state["at"]))
+	if elapsed_minutes >= 3.0:
+		var dt: float = minf(120.0, elapsed_minutes)
+		var movement: float = minf(0.16, dt * 0.0038)
+		var ratio: float = sqrt(population_aspect())
+		for q in schools:
+			q["stock"] = minf(1.0, float(q["stock"]) + elapsed_minutes * 0.0025)
+			var angle: float = float(q["angle"]) + randf_range(-0.5, 0.5) * 0.85 * sqrt(dt / 3.0)
+			var start := Vector2(float(q["x"]), float(q["y"]))
+			var step := Vector2(cos(angle) / ratio, sin(angle) * ratio) * movement
+			var next: Vector2 = start + step
+			if not Geometry2D.is_point_in_polygon(next, poly):
+				angle += PI * 0.85
+				next = start - step * 0.6
+			if Geometry2D.is_point_in_polygon(next, poly):
+				q["x"] = next.x
+				q["y"] = next.y
+			q["angle"] = fposmod(angle, TAU)
+		state["at"] = permit_clock
+	state["schools"] = schools
+	fish_population[location] = state
+	return schools
+
+func deplete_school(entry: Dictionary, point: Vector2) -> void:
+	if entry.get("permit") == "trash":
+		return
+	var schools: Array = population_schools(active_location_id)
+	var chosen: Dictionary = {}
+	var best: float = 0.0
+	for q in schools:
+		if int(q["id"]) != int(entry["id"]):
+			continue
+		var d: float = school_distance(Vector2(float(q["x"]), float(q["y"])), point, population_aspect())
+		var value: float = float(q["stock"]) * exp(-0.5 * pow(d / 0.075, 2.0))
+		if value > best:
+			best = value
+			chosen = q
+	if not chosen.is_empty() and best > 0.045:
+		chosen["stock"] = maxf(0.12, float(chosen["stock"]) - 0.30)
+		var p := Vector2(float(chosen["x"]), float(chosen["y"]))
+		var angle: float = (p - point).angle() + randf_range(-0.35, 0.35)
+		var next: Vector2 = p + Vector2(cos(angle) * 0.025, sin(angle) * 0.015)
+		if Geometry2D.is_point_in_polygon(next, water_outline):
+			chosen["x"] = next.x
+			chosen["y"] = next.y
+
+func validate_sonar_population(owned: Variant, active: Variant, population: Variant) -> bool:
+	if not owned is Array or not valid_native_int(active, -1, 2) or not population is Dictionary or owned.size() > 3:
+		return false
+	var seen: Dictionary = {}
+	for id in owned:
+		if not valid_native_int(id, 0, 2) or seen.has(id):
+			return false
+		seen[id] = true
+	if (active == -1 and not owned.is_empty()) or (active >= 0 and not owned.has(active)):
+		return false
+	for location in population:
+		if not valid_native_int(location, 0, catalog.data.locations.size() - 1):
+			return false
+		var state: Variant = population[location]
+		if not state is Dictionary or not valid_native_number(state.get("at"), 0.0, 1.0e12) or not state.get("schools") is Array or state["schools"].size() > 256:
+			return false
+		for q in state["schools"]:
+			if not q is Dictionary or not valid_native_int(q.get("id"), 0, catalog.data.fish.size() - 1):
+				return false
+			var entry: Dictionary = catalog.data.fish[q["id"]]
+			if entry.get("permit") == "trash" or not entry["loc"].has(int(catalog.data.locations[location]["water"])):
+				return false
+			if not valid_native_number(q.get("x"), 0.0, 1.0) or not valid_native_number(q.get("y"), 0.0, 1.0) or not valid_native_number(q.get("stock"), 0.12, 1.0) or not valid_native_number(q.get("angle"), -TAU, TAU):
+				return false
+	return true
+
+func convert_legacy_sonar_population(old: Dictionary, state: Dictionary) -> void:
+	var owned: Variant = old.get("sonarOwned", [])
+	if owned is Array:
+		for value in owned:
+			if LegacySave.index_in(value, 3) and not state["sonar_owned"].has(int(value)):
+				state["sonar_owned"].append(int(value))
+	var active: Variant = old.get("sonarActive", -1)
+	if LegacySave.index_in(active, 3) and state["sonar_owned"].has(int(active)):
+		state["sonar_active"] = int(active)
+	elif not state["sonar_owned"].is_empty():
+		state["sonar_active"] = int(state["sonar_owned"].max())
+	var source: Variant = old.get("population", {})
+	if not source is Dictionary:
+		return
+	for location in range(catalog.data.locations.size()):
+		var p: Variant = source.get(str(location))
+		if not p is Dictionary or not LegacySave.number(p.get("at")) or not p.get("schools") is Array:
+			continue
+		var schools: Array = []
+		for q in p["schools"]:
+			if schools.size() >= 256:
+				break
+			if not q is Dictionary or not LegacySave.index_in(q.get("id"), catalog.data.fish.size()):
+				continue
+			var id: int = int(q["id"])
+			var entry: Dictionary = catalog.data.fish[id]
+			if entry.get("permit") == "trash" or not entry["loc"].has(int(catalog.data.locations[location]["water"])):
+				continue
+			if not valid_native_number(q.get("x"), 0.0, 1.0) or not valid_native_number(q.get("y"), 0.0, 1.0) or not LegacySave.number(q.get("stock")) or not LegacySave.number(q.get("angle")):
+				continue
+			schools.append({"id": id, "x": float(q["x"]), "y": float(q["y"]), "stock": clampf(float(q["stock"]), 0.12, 1.0), "angle": fposmod(float(q["angle"]), TAU)})
+		if not schools.is_empty():
+			state["fish_population"][location] = {"at": clampf(float(p["at"]), 0.0, float(state["permit_clock"])), "schools": schools}
+
+func verify_sonar_population() -> void:
+	assert(sonar_data["sonars"].size() == 3 and sonar_data["levels"] == [15,35,55], "Original sonar models")
+	assert(not can_buy_sonar([], 0, 14, 800000, sonar_data["levels"], 800000), "Sonar level lock")
+	assert(can_buy_sonar([], 0, 15, 800000, sonar_data["levels"], 800000), "Sonar purchase")
+	assert(not can_buy_sonar([0], 0, 100, 800000, sonar_data["levels"], 800000), "Duplicate sonar")
+	var entry: Dictionary = catalog.data.fish[0]
+	var schools: Array = [{"id": 0, "x": 0.5, "y": 0.5, "stock": 1.0, "angle": 0.0}]
+	var near: float = school_factor(entry, schools, Vector2(0.5, 0.5), 1.0)
+	var far: float = school_factor(entry, schools, Vector2(0.0, 0.0), 1.0)
+	schools[0]["stock"] = 0.12
+	assert(near > far and school_factor(entry, schools, Vector2(0.5, 0.5), 1.0) < near, "Population affects catch weights")
+	assert(validate_sonar_population([], -1, {}) and not validate_sonar_population([0], 2, {}), "Sonar state validation")
+	print("SONAR_POPULATION_MODEL_PASS")
