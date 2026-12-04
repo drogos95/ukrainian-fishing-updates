@@ -24,8 +24,23 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('node:ass
    assert.ok(Array.isArray(ids)&&ids.length>0,'Missing medal requirements: '+name);
    assert.ok(ids.every(id=>Number.isInteger(Number(id))&&Number(id)>=0&&Number(id)<catalog.achievements.length),'Invalid medal reward ID: '+name);
    assert.equal(new Set(ids.map(Number)).size,ids.length,'Duplicate reward within medal: '+name);
-   assert.ok(typeof art==='string'&&art.startsWith('data:image/svg+xml;base64,'),'Missing original medal art: '+name);
+   assert.equal(ids.length,5,'Original five achievements per medal: '+name);
+   assert.ok(typeof art==='string'&&art.startsWith('data:image/svg+xml'),'Missing original medal art: '+name);
   }
+  // Keep the exact SVG bytes from r247. Its school medal is URI-encoded,
+  // while the other twenty are already base64-encoded.
+  catalog.themedMedals=catalog.themedMedals.map(([name,ids,art])=>{
+   const base64Prefix='data:image/svg+xml;base64,';
+   const uriPrefix='data:image/svg+xml;charset=utf-8,';
+   if(art.startsWith(base64Prefix)){
+    assert.ok(Buffer.from(art.slice(base64Prefix.length),'base64').toString('utf8').includes('<svg'),'Invalid original SVG: '+name);
+    return [name,ids,art];
+   }
+   assert.ok(art.startsWith(uriPrefix),'Unknown original medal SVG encoding: '+name);
+   const svg=decodeURIComponent(art.slice(uriPrefix.length));
+   assert.ok(svg.includes('<svg'),'Invalid original SVG: '+name);
+   return [name,ids,base64Prefix+Buffer.from(svg,'utf8').toString('base64')];
+  });
   console.log('ORIGINAL_MEDALS_PASS',JSON.stringify(catalog.themedMedals.map(([name,ids])=>({name,ids}))));
   assert.deepEqual(catalog.keepnets.map(x=>x[1]),[30,60,120,250,500]);
   assert.deepEqual(catalog.keepnets.map(x=>x[2]),[0,1200,4500,15000,45000]);
