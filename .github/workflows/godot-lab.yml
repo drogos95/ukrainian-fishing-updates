@@ -130,6 +130,22 @@ jobs:
               }));
               await load(true);
               await snapshot('02-fishing');
+              const entryMenus = [['waters','Водойми'],['shop','Магазин'],['equipment','Спорядження'],['journal','Щоденник'],['settings','Налаштування'],['save','Збереження']];
+              for(const [name,title] of entryMenus){
+                try{
+                  await load(false);
+                  await page.locator('button').filter({hasText:title}).first().click({timeout:5000});
+                  await snapshot('home-'+name);
+                }catch(e){report.errors.push({name:'home-'+name,error:String(e).slice(0,240)});}
+              }
+              for(const [name,selector] of [['menu','#menuBtn'],['keepnet','#quickKeepnet'],['feed','#feedBtn']]){
+                try{
+                  await load(true);
+                  await page.locator(selector).click({timeout:5000});
+                  await snapshot('fishing-'+name);
+                }catch(e){report.errors.push({name:'fishing-'+name,error:String(e).slice(0,240)});}
+              }
+              await load(true);
               report.actions = await page.evaluate(()=>typeof actions==='object'?Object.keys(actions):[]);
               const menuNames=/^(shop|gear|equipment|keepnet|fish|fishes|encyclopedia|settings|map|menu|stats|statistics|achievements|orders|permits|licenses|tasks|quests|research|artifacts|journal|sonar|inventory|location|locations|water|waters|save|help|about|home|profile|tackle)(Menu|Panel|Dialog)?$/i;
               for(const name of report.actions.filter(n=>menuNames.test(n)&&!/^(save|home)$/i.test(n))){
@@ -145,6 +161,8 @@ jobs:
               fs.writeFileSync(path.join(out,'menu-reference.json'),JSON.stringify(report,null,2));
               if(!report.screens['01-launch']||!report.screens['02-fishing'])throw Error('Missing required stable UI references');
               console.log('STABLE_UI_REFERENCE_PASS',JSON.stringify({actions:report.actions,screens:Object.keys(report.screens),errors:report.errors}));
+              const missing = entryMenus.map(([n])=>'home-'+n).concat(['fishing-menu','fishing-keepnet']).filter(n=>!report.screens[n]);
+              if(missing.length)throw Error('Missing actual menu screenshots: '+missing.join(', '));
             } finally { await browser.close(); }
           })().catch(e=>{console.error(e);process.exit(1)});
           JS
