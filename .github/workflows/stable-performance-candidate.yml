@@ -114,9 +114,9 @@ jobs:
         run: node tools/test_water_animation.cjs
       - if: matrix.suite == 'performance'
         run: |
+          node tools/test_render_idle.cjs
           node tools/test_keepnet_performance.cjs
           node tools/test_frame_pacing.cjs
-          node tools/test_render_idle.cjs
       - if: matrix.suite == 'tackle'
         run: node tools/test_tackle_3d.cjs
       - if: matrix.suite == 'ios'

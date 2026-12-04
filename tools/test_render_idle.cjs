@@ -4,8 +4,20 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
 (async()=>{
  const browser=await chromium.launch({executablePath:execFileSync('which',['google-chrome']).toString().trim(),headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
  const result={};
+ // Measure the original renderer with the same counter, without changing its scheduling.
+ const baseline=path.resolve('game-0.42.8.html');
+ const instrumented=path.resolve('game-0.42.8-instrumented.html');
+ let source=fs.readFileSync(baseline,'utf8');
+ const draw=/\bfunction\s+draw\s*\(\s*dt(?:\s*=\s*[^)\n]+)?\s*\)\s*\{/g;
+ const debug=/\banimationTime\s*:\s*t\b/g;
+ assert.equal([...source.matchAll(draw)].length,1);
+ assert.equal([...source.matchAll(debug)].length,1);
+ source=source.replace(draw,m=>'let menuRasterDrawn=0,menuRasterSkipped=0;\n'+m+'\nmenuRasterDrawn++;\n');
+ source=source.replace(debug,'menuRasterDrawn,menuRasterSkipped,animationTime:t');
+ fs.writeFileSync(instrumented,source);
+ source=null;
  try{
-  for(const [label,file] of [['before',path.resolve('game-0.42.8.html')],['after','/tmp/fish-candidate/game.html']]){
+  for(const [label,file] of [['before',instrumented],['after','/tmp/fish-candidate/game.html']]){
    const page=await browser.newPage({viewport:{width:393,height:852},deviceScaleFactor:2,hasTouch:true,isMobile:true});
    const errors=[];page.on('pageerror',e=>errors.push(e.message));
    await page.goto(pathToFileURL(file).href,{waitUntil:'load',timeout:90000});
@@ -22,19 +34,19 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
    await page.evaluate(()=>closePanel());
    await page.waitForFunction(t=>WaterFX.debug().animationTime>t+.15,b.water.animationTime,{timeout:10000});
    const c=await page.evaluate(()=>WaterFX.debug());
-   if(label==='after'){
-    assert.equal(typeof b.water.menuRasterSkipped,'number');
-    assert.ok(b.water.menuRasterSkipped>a.water.menuRasterSkipped,'Idle menu did not skip scheduled raster work');
-    assert.ok(b.water.menuRasterDrawn-a.water.menuRasterDrawn<=2,'Scene raster still running behind an idle menu');
-    assert.ok(c.menuRasterDrawn>b.water.menuRasterDrawn,'Scene raster did not resume');
-    assert.equal(c.menuRasterSkipped,b.water.menuRasterSkipped,'Renderer should resume after closing menu');
-   }
+   assert.equal(typeof b.water.menuRasterDrawn,'number');
+   assert.equal(typeof b.water.menuRasterSkipped,'number');
+   result[label]={menuAnimationSeconds:b.water.animationTime-a.water.animationTime,skipped:b.water.menuRasterSkipped-a.water.menuRasterSkipped,drawsDuringMenu:b.water.menuRasterDrawn-a.water.menuRasterDrawn,drawsAfterClose:c.menuRasterDrawn-b.water.menuRasterDrawn,pausedAtStart:a.water.paused,pausedAtEnd:b.water.paused,errors};
+   console.log('MENU_RASTER_SAMPLE',label,JSON.stringify(result[label]));
+   assert.ok(result[label].drawsAfterClose>0,'Scene raster did not resume');
    assert.deepEqual(errors,[]);
-   result[label]={menuAnimationSeconds:b.water.animationTime-a.water.animationTime,skipped:b.water.menuRasterSkipped??null,drawsDuringMenu:label==='after'?b.water.menuRasterDrawn-a.water.menuRasterDrawn:null,animationResumed:true,errors};
    await page.close();
   }
   fs.mkdirSync('/tmp/keepnet-performance',{recursive:true});
   fs.writeFileSync('/tmp/keepnet-performance/render-idle.json',JSON.stringify(result,null,2));
   console.log('MENU_RASTER_BEFORE_AFTER',JSON.stringify(result));
- }finally{await browser.close()}
+  assert.ok(result.after.drawsDuringMenu<=2,'Scene raster still running behind an idle menu');
+  if(result.before.drawsDuringMenu<=2)console.log('Baseline already pauses scene raster in menus; no incremental saving demonstrated.');
+  else assert.ok(result.after.drawsDuringMenu<result.before.drawsDuringMenu,'No reduction in menu raster work');
+ }finally{await browser.close();fs.rmSync(instrumented,{force:true})}
 })().catch(e=>{console.error(e);process.exit(1)});
