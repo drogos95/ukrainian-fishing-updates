@@ -7767,7 +7767,7 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	setup_ranking_page()
 	home_base_tile = add_home_tile(tiles, "Рибальська база", "Незабаром", func(): pass, null, "base")
 	home_base_tile.disabled = true
-	home_base_tile.modulate = Color(0.78, 0.78, 0.78)
+	home_base_tile.modulate = Color(0.90, 0.90, 0.90)
 	add_home_tile(tiles, "Налаштування", "Графіка, збереження, оновлення", func(): settings_button.pressed.emit(), null, "settings")
 	home_exit_confirm = ConfirmationDialog.new()
 	home_exit_confirm.title = "Вихід із гри"
@@ -7975,15 +7975,11 @@ func confirm_home_exit() -> void:
 	get_tree().quit()
 
 const HOME_MENU_ATLAS = preload("res://assets/home-menu.webp")
+const HOME_BASE_ART = preload("res://assets/fishing-base.webp")
 
 func home_banner_texture(key: String) -> Texture2D:
 	if key == "base":
-		# Reuse only the cabin artwork, never the existing shop lettering.
-		var cabin := AtlasTexture.new()
-		cabin.atlas = HOME_MENU_ATLAS
-		cabin.region = Rect2(430, 0, 290, 124)
-		cabin.filter_clip = true
-		return cabin
+		return HOME_BASE_ART
 	var index: int = ["shop", "gear", "journal", "book", "water", "lock", "settings", "exit"].find(key)
 	assert(index >= 0, "Known home menu artwork")
 	var slice := AtlasTexture.new()
@@ -8006,7 +8002,6 @@ func add_home_tile(grid: GridContainer, heading: String, subtitle: String, actio
 	tile.add_child(art)
 	art.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	if glyph == "base":
-		art.anchor_left = 0.49
 		art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 		var fade := FreshUI.picture(home_fade(true), 0, 0)
 		fade.stretch_mode = TextureRect.STRETCH_SCALE
@@ -8556,11 +8551,14 @@ func verify_interior_theme() -> void:
 	select_shop_group(0)
 	assert(home_banners.size() == 8, "Eight independent home banners")
 	assert(HOME_MENU_ATLAS.get_size() == Vector2(720, 992), "Approved menu atlas dimensions")
+	assert(HOME_BASE_ART.get_size() == Vector2(900, 210), "Dedicated fishing base artwork dimensions")
 	for index in range(home_banners.size()):
+		if index == 5:
+			assert(home_banners[index].texture == HOME_BASE_ART, "Dedicated fishing base artwork is required")
+			continue
 		var slice := home_banners[index].texture as AtlasTexture
 		assert(slice != null and slice.atlas == HOME_MENU_ATLAS, "Realistic menu atlas is required")
-		var expected := Rect2(430, 0, 290, 124) if index == 5 else Rect2(0, index * 124, 720, 124)
-		assert(slice.region == expected, "Correct artwork for each menu button")
+		assert(slice.region == Rect2(0, index * 124, 720, 124), "Correct artwork for each menu button")
 	assert(home_base_tile.disabled, "Fishing base remains unavailable")
 	assert(is_instance_valid(ranking_dialog) and is_instance_valid(ranking_dialog.body_scroll), "Separate ranking navigation page")
 	assert(catalog.data.themedMedals.size() == 21, "Original medal series count")
