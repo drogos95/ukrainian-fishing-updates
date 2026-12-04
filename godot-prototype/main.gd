@@ -566,7 +566,16 @@ var owned_tackle: Dictionary = {"rod": [0], "reel": [0], "line": [0], "hook": [0
 var shop_dialog: MenuPage
 var shop_balance: Label
 var fresh_shop_tabs: Array[Button] = []
-var fresh_shop_filter: int = 0
+var fresh_shop_filter: int = -1
+var fresh_shop_group: int = 0
+var fresh_shop_subtabs: GridContainer
+var fresh_shop_subtab_buttons: Dictionary = {}
+var equipment_consumable_groups: Dictionary = {}
+var equipment_consumable_labels: Dictionary = {}
+var equipment_consumable_images: Dictionary = {}
+var settings_update_panel: PanelContainer
+var settings_preferences: Dictionary = {}
+var settings_volume: Dictionary = {}
 var fresh_shop_rows: GridContainer
 var fresh_shop_tab_bar: HBoxContainer
 var fresh_shop_special_bar: HBoxContainer
@@ -881,6 +890,17 @@ func capture_home_preview(path: String) -> void:
 		get_tree().quit(1)
 		return
 	print("EQUIPMENT_VISUAL_CAPTURE_PASS ", equipment_shot.get_size())
+	tackle_dialog.hide()
+	settings_button.pressed.emit()
+	await get_tree().create_timer(0.5).timeout
+	await RenderingServer.frame_post_draw
+	assert(settings_dialog.visible and lab_update_check.is_visible_in_tree() and lab_update_download.is_visible_in_tree(), "Updater accessible in settings")
+	var settings_shot: Image = get_viewport().get_texture().get_image()
+	if settings_shot.save_png(path.get_base_dir().path_join("settings.png")) != OK:
+		push_error("Settings preview capture failed")
+		get_tree().quit(1)
+		return
+	print("SETTINGS_VISUAL_CAPTURE_PASS ", settings_shot.get_size())
 	get_tree().quit()
 
 func _process(delta: float):
@@ -2104,6 +2124,8 @@ func setup_tackle_picker(column: Control) -> void:
 		picker.hide()
 		add_equipment_tile(group, key, str(labels[key]))
 		equipment_thumbnails[key] = equipment_slot_images[key]
+	add_equipment_consumable(choices_column, "bait", "Наживка")
+	add_equipment_consumable(choices_column, "feed", "Прикормка")
 	fresh_equipment_summary = FreshUI.panel(Color("#6e6240"))
 	choices_column.add_child(fresh_equipment_summary)
 	var status := VBoxContainer.new()
@@ -2135,7 +2157,7 @@ func setup_tackle_picker(column: Control) -> void:
 	)
 	open_shop.pressed.connect(func():
 		tackle_dialog.hide()
-		refresh_shop()
+		select_shop_group(1 if spin_mode else 2 if feeder_mode else 0)
 		shop_dialog.popup_centered()
 	)
 	update_tackle_summary()
@@ -2187,6 +2209,13 @@ func refresh_equipment_mode() -> void:
 	for key in equipment_groups:
 		var group: Control = equipment_groups[key]
 		group.visible = equipment_visible_for_mode(str(key), mode)
+	var sequence: Array[String] = ["rod","reel","line","hook","float"] if mode == 0 else (["spinRod","reel","line","spinLure"] if mode == 1 else ["feederRod","reel","line","hook","basket"])
+	for key in equipment_consumable_groups:
+		var group: Control = equipment_consumable_groups[key]
+		group.visible = mode != 1 and (key == "bait" or mode == 2)
+	for i in range(sequence.size()):
+		var group: Control = equipment_groups[sequence[i]]
+		group.get_parent().move_child(group, 2 + i)
 	for key in equipment_special_pickers:
 		var picker: OptionButton = equipment_special_pickers[key]["picker"]
 		var source: OptionButton = equipment_special_pickers[key]["source"]
@@ -2236,6 +2265,10 @@ func add_equipment_tile(parent: Container, key: String, title: String) -> void:
 	button.pressed.connect(open_equipment_items.bind(key))
 
 func equipment_item_picker(key: String) -> OptionButton:
+	if key == "bait":
+		return bait_picker
+	if key == "feed":
+		return feed_picker
 	if tackle_pickers.has(key):
 		return tackle_pickers[key] as OptionButton
 	return equipment_special_pickers[key]["picker"] as OptionButton
@@ -2259,6 +2292,44 @@ func refresh_equipment_tiles() -> void:
 		state.text = " · ".join(details)
 		var art_key: String = ("g" + str(key) + "-" if TACKLE_KEYS.has(key) else str(key) + "-") + str(picker.selected)
 		picture.texture = menu_icon(art_key)
+	for key in equipment_consumable_groups:
+		var picker := equipment_item_picker(str(key))
+		var label: Label = equipment_consumable_labels[key]
+		var image: TextureRect = equipment_consumable_images[key]
+		label.text = picker.get_item_text(picker.selected) if picker.selected >= 0 else "Не обрано"
+		image.texture = menu_icon(equipment_art_key(str(key), picker.selected)) if picker.selected >= 0 else null
+
+func equipment_art_key(key: String, index: int) -> String:
+	if key == "bait":
+		return "b" + str(index)
+	if key == "feed":
+		return "feed-" + str(index)
+	return ("g" + key + "-" if TACKLE_KEYS.has(key) else key + "-") + str(index)
+
+func add_equipment_consumable(parent: VBoxContainer, key: String, title: String) -> void:
+	var card := FreshUI.panel(Color("#66624c"))
+	parent.add_child(card)
+	equipment_consumable_groups[key] = card
+	equipment_titles[key] = title
+	var row := HBoxContainer.new()
+	card.add_child(row)
+	var image := FreshUI.picture(null, 62, 54)
+	row.add_child(image)
+	equipment_consumable_images[key] = image
+	var info := VBoxContainer.new()
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_child(info)
+	info.add_child(FreshUI.label(title, 13))
+	var label := FreshUI.label("", 12, Color("#d0d4cd"))
+	info.add_child(label)
+	equipment_consumable_labels[key] = label
+	var action := FreshUI.button("Обрати", true, 36)
+	action.custom_minimum_size.x = 76
+	action.autowrap_mode = TextServer.AUTOWRAP_OFF
+	action.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(action)
+	action.pressed.connect(open_equipment_items.bind(key))
 
 func show_equipment_items(active: bool) -> void:
 	equipment_main_page.visible = not active
@@ -2279,7 +2350,7 @@ func open_equipment_items(key: String) -> void:
 		equipment_item_list.add_child(card)
 		var row := HBoxContainer.new()
 		card.add_child(row)
-		var art_key: String = ("g" + key + "-" if TACKLE_KEYS.has(key) else key + "-") + str(i)
+		var art_key: String = equipment_art_key(key, i)
 		row.add_child(FreshUI.picture(menu_icon(art_key), 60, 55))
 		var info := FreshUI.label(picker.get_item_text(i).replace(" · ", "\n"), 12)
 		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -2707,8 +2778,8 @@ func setup_shop() -> void:
 	fresh_shop_tab_bar = HBoxContainer.new()
 	fresh_shop_tab_bar.add_theme_constant_override("separation", 4)
 	column.add_child(fresh_shop_tab_bar)
-	for i in range(5):
-		var tab := FreshUI.button(["Усі", "Вудки", "Котушки", "Снасті", "Наживки"][i], false, 36)
+	for i in range(4):
+		var tab := FreshUI.button(["Поплавець", "Спінінг", "Фідер", "Загальне"][i], false, 44)
 		tab.toggle_mode = true
 		tab.custom_minimum_size.x = 48
 		tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -2716,7 +2787,12 @@ func setup_shop() -> void:
 		tab.add_theme_font_size_override("font_size", 11)
 		fresh_shop_tab_bar.add_child(tab)
 		fresh_shop_tabs.append(tab)
-		tab.pressed.connect(open_shop_category.bind(i))
+		tab.pressed.connect(select_shop_group.bind(i))
+	fresh_shop_subtabs = GridContainer.new()
+	fresh_shop_subtabs.columns = 3
+	fresh_shop_subtabs.add_theme_constant_override("h_separation", 4)
+	fresh_shop_subtabs.add_theme_constant_override("v_separation", 4)
+	column.add_child(fresh_shop_subtabs)
 	fresh_shop_discount = FreshUI.label("", 11, Color("#c0c9ad"))
 	column.add_child(fresh_shop_discount)
 	fresh_shop_rows = GridContainer.new()
@@ -2741,7 +2817,7 @@ func setup_shop() -> void:
 		refresh_artifact_shop()
 		artifact_shop.popup_centered()
 	)
-	open_shop_category(0)
+	select_shop_group(0)
 
 func fresh_shop_special(title: String, subtitle: String, art: Texture2D) -> Button:
 	var tile := FreshUI.button("", false, 67)
@@ -2811,17 +2887,41 @@ func shop_tile(caption: String) -> Button:
 	return button
 
 func select_shop_group(index: int) -> void:
-	open_shop_category(1 if index < 3 else 3)
-
-func open_shop_category(index: int) -> void:
 	if index < 0 or index >= fresh_shop_tabs.size():
 		return
-	fresh_shop_filter = index
+	fresh_shop_group = index
 	for i in range(fresh_shop_tabs.size()):
 		fresh_shop_tabs[i].set_pressed_no_signal(i == index)
+	for child in fresh_shop_subtabs.get_children():
+		fresh_shop_subtabs.remove_child(child)
+		child.queue_free()
+	fresh_shop_subtab_buttons.clear()
+	var categories: Array[int] = shop_group_categories(index)
+	categories.push_front(-1)
+	for id in categories:
+		var caption: String = "Усі" if id == -1 else SHOP_CATEGORY_LABELS[id]
+		if id == 7:
+			caption = "Фідери"
+		var tab := FreshUI.button(caption, false, 34)
+		tab.toggle_mode = true
+		tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tab.add_theme_font_size_override("font_size", 11)
+		fresh_shop_subtabs.add_child(tab)
+		fresh_shop_subtab_buttons[id] = tab
+		tab.pressed.connect(open_shop_category.bind(id))
+	fresh_shop_special_bar.visible = index == 3
+	open_shop_category(-1)
+
+func open_shop_category(index: int) -> void:
+	if index != -1 and not shop_group_categories(fresh_shop_group).has(index):
+		return
+	fresh_shop_filter = index
+	for id in fresh_shop_subtab_buttons:
+		var tab: Button = fresh_shop_subtab_buttons[id]
+		tab.set_pressed_no_signal(id == index)
 	refresh_shop()
-
-
+	if is_instance_valid(shop_dialog.body_scroll):
+		shop_dialog.body_scroll.set_deferred("scroll_vertical", 0)
 
 static func shop_group_categories(group: int) -> Array[int]:
 	match group:
@@ -2877,7 +2977,7 @@ func refresh_shop() -> void:
 		add_fresh_shop_product("keepnet", i, "Садок: %s · %d кг · %.2f грн · Рів. %d" % [str(entry[0]), int(entry[1]), float(discounted_price(keepnet_price_cents(i))) / 100.0, int(catalog.data.keepnetLevels[i])], menu_icon("k"+str(i)))
 	# All products show a cross-category selection first, then higher-tier items.
 	# No invented inventory or prices; the catalog IDs are unchanged.
-	if fresh_shop_filter == 0:
+	if fresh_shop_filter == -1:
 		fresh_shop_products.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 			if int(a["index"]) != int(b["index"]):
 				return int(a["index"]) < int(b["index"])
@@ -2889,13 +2989,8 @@ func refresh_shop() -> void:
 		fresh_shop_rows.add_child(FreshUI.label("У цій категорії немає товарів", 14))
 
 func fresh_shop_matches(key: String) -> bool:
-	match fresh_shop_filter:
-		0: return true
-		1: return key in ["rod", "spinRod", "feederRod"]
-		2: return key == "reel"
-		3: return key in ["line", "hook", "float", "spinLure", "basket", "keepnet", "permit"]
-		4: return key in ["bait", "feed"]
-	return false
+	var id: int = SHOP_CATEGORY_KEYS.find(key)
+	return id >= 0 and shop_group_categories(fresh_shop_group).has(id) and (fresh_shop_filter == -1 or id == fresh_shop_filter)
 
 func add_fresh_shop_product(key: String, index: int, caption: String, texture: Texture2D = null) -> void:
 	if fresh_shop_matches(key):
@@ -6054,6 +6149,12 @@ func apply_game_settings() -> void:
 		button.set_pressed_no_signal(int(rate) == int(game_settings["frameRate"]))
 	if is_instance_valid(fps_toggle):
 		fps_toggle.set_pressed_no_signal(bool(game_settings["showFPS"]))
+	for key in settings_volume:
+		var slider: HSlider = settings_volume[key]
+		slider.set_value_no_signal(float(game_settings[key]))
+	for key in settings_preferences:
+		var toggle: CheckButton = settings_preferences[key]
+		toggle.set_pressed_no_signal(bool(game_settings[key]))
 
 func setup_game_settings(row: HBoxContainer) -> void:
 	settings_button = Button.new()
@@ -6072,7 +6173,9 @@ func setup_game_settings(row: HBoxContainer) -> void:
 	column.add_child(graphics)
 	var graphics_body := VBoxContainer.new()
 	graphics.add_child(graphics_body)
-	graphics_body.add_child(FreshUI.label("Графіка", 17))
+	var graphics_title := FreshUI.label("Графіка", 17)
+	graphics_title.add_theme_font_override("font", home_bold_font())
+	graphics_body.add_child(graphics_title)
 	graphics_body.add_child(FreshUI.label("Частота кадрів", 13, Color("#bfc4c1")))
 	var rates := GridContainer.new()
 	rates.columns = 4
@@ -6105,8 +6208,28 @@ func setup_game_settings(row: HBoxContainer) -> void:
 	column.add_child(sound)
 	var sound_body := VBoxContainer.new()
 	sound.add_child(sound_body)
-	sound_body.add_child(FreshUI.label("Звук і вібрація", 17))
-	sound_body.add_child(FreshUI.label("Налаштування збережено. Ігрові модулі ще не підключені.", 12, Color("#bfc4c1")))
+	sound_body.add_child(FreshUI.label("Звук і керування", 17))
+	for key in ["musicVolume","ambientVolume","effectsVolume"]:
+		var caption: String = {"musicVolume":"Музика","ambientVolume":"Звуки природи","effectsVolume":"Ефекти"}[key]
+		var line := HBoxContainer.new()
+		sound_body.add_child(line)
+		var label := FreshUI.label(caption, 12)
+		label.custom_minimum_size.x = 110
+		line.add_child(label)
+		var slider := HSlider.new()
+		slider.max_value = 100
+		slider.step = 1
+		slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		line.add_child(slider)
+		settings_volume[key] = slider
+		slider.value_changed.connect(set_saved_volume.bind(key))
+	for key in ["vibrate","controlHints"]:
+		var toggle := CheckButton.new()
+		toggle.text = "Вібрація" if key == "vibrate" else "Підказки"
+		sound_body.add_child(toggle)
+		settings_preferences[key] = toggle
+		toggle.toggled.connect(set_saved_preference.bind(key))
+	sound_body.add_child(FreshUI.label("Параметри зберігаються; звук, вібрація та підказки запрацюють після перенесення відповідних модулів.", 11, Color("#bfc4c1")))
 	var saves := FreshUI.panel()
 	column.add_child(saves)
 	var save_body := VBoxContainer.new()
@@ -6122,6 +6245,7 @@ func setup_game_settings(row: HBoxContainer) -> void:
 		home_save_dialog.popup_centered()
 	)
 	var updates := FreshUI.panel(Color("#b49a56"))
+	settings_update_panel = updates
 	column.add_child(updates)
 	var update_body := VBoxContainer.new()
 	updates.add_child(update_body)
@@ -6133,14 +6257,23 @@ func setup_game_settings(row: HBoxContainer) -> void:
 	lab_update_check.pressed.connect(lab_updater.check)
 	lab_update_download = FreshUI.button("Оновити гру", true, 44)
 	update_body.add_child(lab_update_download)
-	lab_update_download.hide()
+	lab_update_download.disabled = true
 	lab_update_download.pressed.connect(open_lab_update)
 	settings_button.pressed.connect(func():
 		if cast_state == CastState.IDLE:
 			apply_game_settings()
+			lab_update_download.disabled = lab_updater.latest.is_empty() or lab_updater.busy or lab_updater.downloading
 			settings_dialog.popup_centered()
 	)
 	apply_game_settings()
+
+func set_saved_volume(value: float, key: String) -> void:
+	game_settings[key] = value
+	save_native_progress()
+
+func set_saved_preference(value: bool, key: String) -> void:
+	game_settings[key] = value
+	save_native_progress()
 
 func set_fresh_fps(rate: int) -> void:
 	game_settings["frameRate"] = rate
@@ -6435,6 +6568,7 @@ func prepare_menu_page(page: MenuPage, overlay: CanvasLayer) -> void:
 		shop_balance.reparent(wallet, false)
 		shop_balance.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		fresh_shop_tab_bar.reparent(root, false)
+		fresh_shop_subtabs.reparent(root, false)
 		fresh_shop_discount.reparent(root, false)
 	page.body_scroll = ScrollContainer.new()
 	page.body_scroll.name = "PageScroll"
@@ -6740,7 +6874,7 @@ func open_home_navigation(index: int) -> void:
 			stats_dialog.popup_centered()
 
 func open_home_shop() -> void:
-	refresh_shop()
+	select_shop_group(1 if spin_mode else 2 if feeder_mode else 0)
 	shop_dialog.popup_centered()
 
 func refresh_home_header() -> void:
@@ -7190,7 +7324,16 @@ func verify_interior_theme() -> void:
 	for page in [shop_dialog,tackle_dialog,keepnet_dialog,encyclopedia_dialog,settings_dialog,home_save_dialog,home_water_dialog,home_journal_dialog,stats_dialog,research_dialog]:
 		assert(page is MenuPage and page.theme == interior_ui_theme and is_instance_valid(page.body_scroll), "Independent full screen menu pages")
 	assert(catch_dialog is AcceptDialog, "Catch remains a modal decision")
-	assert(fresh_shop_tabs.size() == 5 and fresh_shop_rows.get_child_count() > 0, "New direct purchase cards")
+	assert(fresh_shop_tabs.size() == 4 and fresh_shop_rows.get_child_count() > 0, "New direct purchase cards")
+	for group in range(4):
+		select_shop_group(group)
+		for product in fresh_shop_products:
+			assert(shop_group_categories(group).has(SHOP_CATEGORY_KEYS.find(str(product["key"]))), "No cross-method shop products")
+		for category in shop_group_categories(group):
+			open_shop_category(category)
+			for product in fresh_shop_products:
+				assert(shop_category_matches(category, str(product["key"])), "Exact product subcategory")
+	select_shop_group(0)
 	print("ORIGINAL_INTERIOR_THEME_PASS")
 
 # Only source artwork, downscaled in CI; no replacement or guessed images.
@@ -7240,9 +7383,8 @@ func refresh_lab_update_ui(message: String, available: bool) -> void:
 	if is_instance_valid(lab_update_status):
 		lab_update_status.text = "Поточна версія: %s\n%s" % [lab_updater.current_name,message]
 		lab_update_check.disabled = lab_updater.busy
-		lab_update_download.visible = available
-		if available:
-			lab_update_download.text = "Оновити до " + str(lab_updater.latest["version_name"])
+		lab_update_download.disabled = not available or lab_updater.busy or lab_updater.downloading
+		lab_update_download.text = "Оновити до " + str(lab_updater.latest["version_name"]) if available else "Оновити гру"
 	if is_instance_valid(lab_home_update):
 		lab_home_update.visible = available
 		if available:
