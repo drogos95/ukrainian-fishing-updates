@@ -138,10 +138,10 @@ class SwipeWaterPicker extends PanelContainer:
 		hinted = true
 		motion = create_tween()
 		motion.tween_interval(0.35)
-		motion.tween_method(set_offset, 0.0, -14.0, 0.20)
-		motion.tween_method(set_offset, -14.0, 0.0, 0.30)
+		motion.tween_method(set_carousel_drag_offset, 0.0, -14.0, 0.20)
+		motion.tween_method(set_carousel_drag_offset, -14.0, 0.0, 0.30)
 
-	func set_offset(value: float) -> void:
+	func set_carousel_drag_offset(value: float) -> void:
 		drag_offset = value
 		queue_redraw()
 
@@ -193,15 +193,15 @@ class SwipeWaterPicker extends PanelContainer:
 
 	func begin_swipe(point: Vector2) -> void:
 		stop_motion()
-		set_offset(0.0)
+		set_carousel_drag_offset(0.0)
 		start_position = point
 
 	func track_swipe(point: Vector2) -> void:
 		var delta: Vector2 = point - start_position
 		if absf(delta.x) > absf(delta.y) * 1.4:
-			set_offset(clampf(delta.x, -size.x * 0.72, size.x * 0.72))
+			set_carousel_drag_offset(clampf(delta.x, -size.x * 0.72, size.x * 0.72))
 		else:
-			set_offset(0.0)
+			set_carousel_drag_offset(0.0)
 
 	func finish_swipe(point: Vector2) -> void:
 		var delta: Vector2 = point - start_position
@@ -209,9 +209,9 @@ class SwipeWaterPicker extends PanelContainer:
 		if absf(delta.x) >= 38.0 and absf(delta.x) > absf(delta.y) * 1.4:
 			var direction: int = 1 if delta.x < 0.0 else -1
 			select(selected + direction)
-			set_offset(drag_offset + float(direction) * (size.x * 0.72 + 8.0))
+			set_carousel_drag_offset(drag_offset + float(direction) * (size.x * 0.72 + 8.0))
 		motion = create_tween()
-		motion.tween_method(set_offset, drag_offset, 0.0, 0.22).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		motion.tween_method(set_carousel_drag_offset, drag_offset, 0.0, 0.22).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 
 	func _input(event: InputEvent) -> void:
 		if not is_visible_in_tree():
