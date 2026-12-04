@@ -117,7 +117,7 @@ var lab_xp: int = 0
 # Session catch records, keyed by original species ID, never by display name.
 var catch_records: Dictionary = {}
 # Session-only counters; catches/weight/trophies derived from catch_records.
-var player_stats: Dictionary = {}
+var player_stats: Dictionary = {"visited_0": 1}
 var stats_dialog: AcceptDialog
 # Original achievement IDs retained; unsupported milestones remain pending.
 var achievement_unlocked: Dictionary = {}
@@ -838,6 +838,7 @@ func advance_fight(delta: float) -> void:
 	fight_tension = result.y
 	if fight_tension >= 1.0:
 		stat_add(player_stats, "breaks")
+		track_lost_fish(player_stats)
 		unlock_ready_achievements()
 		set_cast_state(CastState.IDLE)
 		cast_button.text = "Волосінь обірвалася / Закинути знову"
@@ -856,6 +857,7 @@ func advance_fight(delta: float) -> void:
 		var leveled_up: bool = lab_level(lab_xp) > old_level
 		var allowed: bool = can_keep_current_catch(hooked_fish)
 		var is_trash: bool = hooked_fish.get("permit") == "trash"
+		track_catch_milestones(is_trash, hooked_weight)
 		if not is_trash:
 			stat_add(player_stats, "caught_" + current_method_key())
 			if grams < 20:
@@ -942,6 +944,9 @@ func toggle_cast() -> void:
 	elif cast_state == CastState.BITE:
 		set_cast_state(CastState.HOOKED)
 	else:
+		if cast_state == CastState.HOOKED:
+			track_lost_fish(player_stats)
+			unlock_ready_achievements()
 		set_cast_state(CastState.IDLE)
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -1694,10 +1699,14 @@ func buy_selected_tackle() -> void:
 		remaining = purchase_special_tackle(feeder_owned, key, index, feeder_items(key).size(), lab_level(lab_xp), feeder_required_level(key, index), lab_money_cents, discounted_price(feeder_price_cents(key, index)))
 		if remaining >= 0:
 			feeder_condition[key][index] = 100
+			if key == "feederRod":
+				player_stats["feeder_purchased"] = 1
 	elif SPIN_KEYS.has(key):
 		remaining = purchase_special_tackle(spin_owned, key, index, spin_items(key).size(), lab_level(lab_xp), spin_required_level(key, index), lab_money_cents, discounted_price(spin_price_cents(key, index)))
 		if remaining >= 0:
 			spin_condition[key][index] = 100
+			if key == "spinRod":
+				player_stats["spin_purchased"] = 1
 	elif key == "keepnet":
 		if not can_upgrade_keepnet(index):
 			return
@@ -2101,6 +2110,63 @@ func track_release(entry: Dictionary, grams: int, location: int, fresh_catch: bo
 # Negative progress means the original mechanic is not connected yet.
 func achievement_progress(id: int, totals: Dictionary) -> float:
 	match id:
+		13:
+			# Free LAB starter pairs are still present; actual purchase is tracked separately.
+			return float(int(player_stats.get("spin_purchased", 0) > 0) + int(player_stats.get("feeder_purchased", 0) > 0))
+		18, 19, 20, 21, 22:
+			var n: int = 0
+			for fish_id in catalog.data.achievementFishIds:
+				var entry: Dictionary = catalog.data.fish[int(fish_id)]
+				if catch_records.has(int(fish_id)) and entry["loc"].has(id - 18):
+					n += 1
+			return float(n)
+		23, 35:
+			return float(player_stats.get("precision", 0))
+		24:
+			return float(player_stats.get("low_line", 0))
+		25, 36:
+			return float(player_stats.get("best_streak", 0))
+		38:
+			return float(unique_stat_count(player_stats, "bait_", catalog.data.baits.size()))
+		42:
+			return float(unique_stat_count(player_stats, "visited_", 20))
+		53:
+			return float(unique_stat_count(player_stats, "water_", 5))
+		54:
+			return float(unique_stat_count(player_stats, "spot_", 20))
+		60:
+			return float(player_stats.get("best_trash_streak", 0))
+		66:
+			return float(bait_stock.get("Хробак", 0))
+		69:
+			return float(player_stats.get("lost", 0))
+		70, 71, 73, 74:
+			var names: Dictionary = {70: "Сом", 71: "Щука", 73: "Короп", 74: "Товстолобик"}
+			var best: int = 0
+			for entry in catalog.data.fish:
+				if str(entry["n"]) == names[id]:
+					best = maxi(best, int(catch_records.get(int(entry["id"]), {}).get("max_grams", 0)))
+			return float(best) / 1000.0
+		87:
+			return float(sonar_owned.size())
+		88, 89, 90:
+			return float(artifact_state["found"].size())
+		91, 92:
+			return float(artifact_state["collections"].size())
+		93, 94:
+			var n: int = 0
+			for item in artifact_data["artifacts"]:
+				if bool(item["metal"]) == (id == 93) and artifact_state["found"].has(int(item["id"])):
+					n += 1
+			return float(n)
+		95:
+			return float(artifact_state["chapter"])
+		96:
+			return float(int(lab_level(lab_xp) == 100) + int(achievement_progress(17, totals) >= float(catalog.data.achievements[17][2])) + int(artifact_state["found"].size() == 30))
+		98:
+			return float(player_stats.get("trash_22", 0))
+		99:
+			return float(int(unique_stat_count(player_stats, "water_", 5) == 5) + int(int(player_stats.get("worms", 0)) >= 100) + int(int(player_stats.get("released", 0)) >= 10))
 		0, 1, 2, 3, 77, 78:
 			return float(totals["count"])
 		4, 5, 16:
@@ -2134,7 +2200,7 @@ func achievement_progress(id: int, totals: Dictionary) -> float:
 		32, 33:
 			return float(player_stats.get("caught_feeder", 0))
 		34:
-			return float(int(player_stats.get("trophy_float", 0)) + int(player_stats.get("trophy_spin", 0)) + int(player_stats.get("trophy_feeder", 0)))
+			return float(int(int(player_stats.get("trophy_float", 0)) > 0) + int(int(player_stats.get("trophy_spin", 0)) > 0) + int(int(player_stats.get("trophy_feeder", 0)) > 0))
 		44, 45:
 			return float(player_stats.get("released", 0))
 		46:
@@ -2195,6 +2261,17 @@ func verify_achievement_model() -> void:
 	assert(claim_achievement_once(claimed, unlocked, 0, first).is_empty(), "Duplicate claim")
 	assert(achievement_progress(56, catch_totals({})) < 0, "Unported mechanics disabled")
 	assert(achievement_progress(0, catch_totals({})) == 0, "Empty progress")
+	var counters: Dictionary = {}
+	track_streak(counters, false)
+	track_streak(counters, false)
+	track_lost_fish(counters)
+	assert(counters["streak"] == 0 and counters["best_streak"] == 2 and counters["lost"] == 1, "Fishing streak reset")
+	track_streak(counters, true)
+	track_streak(counters, true)
+	track_streak(counters, false)
+	assert(counters["trash_streak"] == 0 and counters["best_trash_streak"] == 2, "Trash streak reset")
+	assert(unique_stat_count({"water_0":1, "water_1":1, "water_2":0}, "water_", 5) == 2, "Unique counters")
+	assert(achievement_progress(87, catch_totals({})) == 0 and achievement_progress(95, catch_totals({})) == 0, "Empty expedition milestones")
 	print("ACHIEVEMENT_MODEL_PASS")
 
 func setup_achievements(column: VBoxContainer) -> void:
@@ -3116,6 +3193,12 @@ func convert_legacy_progress(old: Dictionary) -> Dictionary:
 	stats["legacy_grams_offset"] = maxi(0, legacy_amount(old.get("total"), 1000.0) - int(totals["grams"]))
 	stats["legacy_trophy_offset"] = maxi(0, legacy_count(old.get("trophyCount")) - int(totals["trophies"]))
 	stats["legacy_income_cents"] = legacy_amount(old.get("earned"), 100.0)
+	stats.erase("visited_0")
+	stats["visited_" + str(int(old["loc"]))] = 1
+	for pair in [["spinOwned", "spin_purchased"], ["feederOwned", "feeder_purchased"]]:
+		var owned: Variant = old.get(pair[0], [])
+		if owned is Array and not owned.is_empty():
+			stats[pair[1]] = 1
 	if LegacySave.number(old.get("xp")):
 		state["lab_xp"] = legacy_count(old["xp"], lab_xp_threshold(100))
 	else:
@@ -3123,8 +3206,17 @@ func convert_legacy_progress(old: Dictionary) -> Dictionary:
 	var counters: Variant = old.get("achievementStats", {})
 	if counters is Dictionary:
 		var mapping: Dictionary = {"released": "released", "releaseTrophy": "released_trophies", "prutReleased": "prut_released", "protectedReleased": "protected_released", "lineBreaks": "breaks", "trash": "trash", "cans": "trash_21", "anchors": "trash_23", "repairs": "paid_repairs", "feed": "feed", "tiny": "tiny", "starterTrophy": "starter_trophy"}
+		mapping.merge({"precision":"precision", "lowLine":"low_line", "streak":"streak", "bestStreak":"best_streak", "trashStreak":"trash_streak", "bestTrashStreak":"best_trash_streak", "lost":"lost", "boots":"trash_22", "worms":"worms", "night":"night", "rain":"rain", "fogDawnTrophy":"fog_dawn_trophy", "dawn":"dawn", "dusk":"dusk", "clear":"clear", "fog":"fog", "cloud":"cloud", "midnightTrophy":"midnight_trophy"})
 		for key in mapping:
 			stats[mapping[key]] = legacy_count(counters.get(key))
+		for spec in [["visited", "visited_", 20], ["spots", "spot_", 20], ["waters", "water_", 5], ["baits", "bait_", catalog.data.baits.size()], ["dawnWaters", "dawn_water_", 5]]:
+			var values: Variant = counters.get(spec[0], [])
+			if values is Array:
+				for value in values:
+					if LegacySave.index_in(value, int(spec[2])):
+						stats[str(spec[1]) + str(int(value))] = 1
+		stats["best_streak"] = maxi(int(stats["best_streak"]), int(stats["streak"]))
+		stats["best_trash_streak"] = maxi(int(stats["best_trash_streak"]), int(stats["trash_streak"]))
 		for i in range(3):
 			var method: String = ["float", "spin", "feeder"][i]
 			for key in ["modes", "trophyModes"]:
@@ -4165,7 +4257,9 @@ func select_fishing_location(id: int) -> void:
 	var same_water: bool = int(catalog.data.locations[id]["water"]) == int(catalog.data.locations[active_location_id]["water"])
 	lab_money_cents -= cost
 	permit_clock += 15.0 if same_water else 90.0
+	player_stats["visited_" + str(id)] = 1
 	show_location_preview(id)
+	unlock_ready_achievements()
 	refresh_location_unlocks()
 	update_keepnet()
 	save_native_progress()
@@ -4209,3 +4303,40 @@ func verify_pricing_model() -> void:
 			assert(travel_price(from, to) >= 0 and (not same or travel_price(from, to) == 0), "Original travel tariff")
 	assert(travel_price(0, 1) == 35000 and travel_price(0, 4) == 120000 and travel_price(4, 0) == 0, "Original destinations")
 	print("PRICING_MODEL_PASS")
+
+static func unique_stat_count(stats: Dictionary, prefix: String, size: int) -> int:
+	var n: int = 0
+	for i in range(size):
+		if int(stats.get(prefix + str(i), 0)) > 0:
+			n += 1
+	return n
+
+static func track_lost_fish(stats: Dictionary) -> void:
+	stat_add(stats, "lost")
+	stats["streak"] = 0
+
+static func track_streak(stats: Dictionary, trash: bool) -> void:
+	if trash:
+		stat_add(stats, "trash_streak")
+		stats["best_trash_streak"] = maxi(int(stats.get("best_trash_streak", 0)), int(stats["trash_streak"]))
+	else:
+		stats["trash_streak"] = 0
+		stat_add(stats, "streak")
+		stats["best_streak"] = maxi(int(stats.get("best_streak", 0)), int(stats["streak"]))
+
+func track_catch_milestones(trash: bool, weight: float) -> void:
+	track_streak(player_stats, trash)
+	if trash:
+		return
+	var strength: float = effective_tackle_strength()
+	if strength > 0.0 and weight >= strength * 0.9:
+		stat_add(player_stats, "precision")
+	if int(tackle_condition["line"].get(int(tackle_selection["line"]), 100)) <= 10:
+		stat_add(player_stats, "low_line")
+	player_stats["spot_" + str(active_location_id)] = 1
+	player_stats["water_" + str(int(catalog.data.locations[active_location_id]["water"]))] = 1
+	if not spin_mode:
+		for i in range(catalog.data.baits.size()):
+			if str(catalog.data.baits[i][0]) == selected_bait:
+				player_stats["bait_" + str(i)] = 1
+				break
