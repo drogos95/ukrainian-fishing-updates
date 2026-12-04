@@ -200,6 +200,7 @@ func _ready():
 	setup_legacy_import()
 	native_save_schema = native_snapshot()
 	verify_native_gameplay_save()
+	verify_legacy_conversion()
 	restore_native_progress()
 	get_viewport().size_changed.connect(queue_redraw)
 	queue_redraw()
@@ -1080,7 +1081,7 @@ func setup_legacy_import():
 	fight_panel.add_child(reel_button)
 	var button := Button.new()
 	import_button = button
-	button.text = "Архівувати прогрес старої гри"
+	button.text = "Перенести прогрес старої гри"
 	button.custom_minimum_size.y = 48
 	column.add_child(button)
 	import_status = Label.new()
@@ -1977,7 +1978,7 @@ static func catch_totals(records: Dictionary) -> Dictionary:
 	return total
 
 func player_stats_text() -> String:
-	var totals: Dictionary = catch_totals(catch_records)
+	var totals: Dictionary = lifetime_catch_totals()
 	var best: String = "—"
 	var best_id: int = int(totals["best_id"])
 	if best_id >= 0 and best_id < catalog.data.fish.size():
@@ -2036,7 +2037,7 @@ func achievement_progress(id: int, totals: Dictionary) -> float:
 		8, 9, 75, 76:
 			return float(totals["grams"]) / 1000.0
 		10, 83:
-			return float(int(player_stats.get("fish_income_cents", 0)) + int(player_stats.get("order_income_cents", 0))) / 100.0
+			return float(int(player_stats.get("legacy_income_cents", 0)) + int(player_stats.get("fish_income_cents", 0)) + int(player_stats.get("order_income_cents", 0))) / 100.0
 		11, 12, 84:
 			return float(player_stats.get("orders_completed", 0))
 		85:
@@ -2098,7 +2099,7 @@ func achievement_progress(id: int, totals: Dictionary) -> float:
 	return -1.0
 
 func unlock_ready_achievements() -> void:
-	var totals: Dictionary = catch_totals(catch_records)
+	var totals: Dictionary = lifetime_catch_totals()
 	for id in range(catalog.data.achievements.size()):
 		if not achievement_unlocked.has(id) and achievement_progress(id, totals) >= float(catalog.data.achievements[id][2]):
 			achievement_unlocked[id] = true
@@ -2152,7 +2153,7 @@ func setup_achievements(column: VBoxContainer) -> void:
 
 func refresh_achievements() -> void:
 	unlock_ready_achievements()
-	var totals: Dictionary = catch_totals(catch_records)
+	var totals: Dictionary = lifetime_catch_totals()
 	achievement_list.clear()
 	achievement_ids.clear()
 	var ready: int = 0
@@ -2623,7 +2624,7 @@ func preview_legacy_import(path: String):
 		return
 	selected_save_path = path
 	selected_save_hash = result.sha256
-	import_confirm.dialog_text = LegacySave.summary(result.data) + "\n\nБуде створено окремий архів старого прогресу. Поточний ігровий прогрес Godot поки не замінюється. Стара гра та її файл залишаться без змін."
+	import_confirm.dialog_text = LegacySave.summary(result.data) + "\n\nБуде створено незмінний архів старого прогресу та резервну копію поточного прогресу Godot. Підтримувані дані замінять тестовий прогрес. Решта залишиться в архіві. Стара гра не зміниться."
 	import_confirm.popup_centered()
 
 func archive_legacy_import():
@@ -2635,8 +2636,41 @@ func archive_legacy_import():
 	if not result.ok:
 		import_status.text = result.error
 		return
-	import_status.text = "Архів старого прогресу збережено. Ігрові дані Godot не замінено."
 	refresh_progress_status()
+	if not native_save_enabled:
+		import_status.text = "Архів збережено. Автозапис Godot заблокований; імпорт не застосовано."
+		return
+	var candidate: Dictionary = convert_legacy_progress(result["data"])
+	if candidate.is_empty() or not validate_native_state(candidate):
+		import_status.text = "Архів збережено. Несумісні дані; поточний прогрес не змінено."
+		return
+	var previous: Dictionary = native_snapshot()
+	var backup_raw: String = NativeSave.encode(previous)
+	var root: String = "user://native_before_import"
+	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(root)) != OK:
+		import_status.text = "Не вдалося створити резервну копію. Імпорт скасовано."
+		return
+	var backup_path: String = root.path_join(backup_raw.sha256_text() + ".json")
+	if FileAccess.file_exists(backup_path):
+		if NativeSave.read_raw(backup_path) != backup_raw:
+			import_status.text = "Резервна копія пошкоджена. Імпорт скасовано."
+			return
+	elif not NativeSave.write_verified(backup_path, backup_raw):
+		import_status.text = "Не вдалося перевірити резервну копію. Імпорт скасовано."
+		return
+	if not NativeSave.save(candidate):
+		import_status.text = "Не вдалося записати новий прогрес. Архів збережено."
+		return
+	native_save_enabled = false
+	if not apply_native_state(candidate):
+		NativeSave.save(previous)
+		apply_native_state(previous)
+		native_save_enabled = true
+		import_status.text = "Конвертація не застосована."
+		return
+	native_save_enabled = true
+	save_native_progress()
+	import_status.text = "Підтримуваний прогрес перенесено. Решта даних збережена в архіві."
 
 func show_location_preview(id: int):
 	var texture: Texture2D = catalog.location_texture(id)
@@ -2852,3 +2886,169 @@ func verify_native_gameplay_save() -> void:
 	assert(not apply_native_state(broken) and lab_money_cents == 12345, "Rejected state is non-mutating")
 	assert(apply_native_state(initial), "Restore clean test state")
 	print("NATIVE_GAMEPLAY_SAVE_PASS")
+
+# Legacy saves contain maximum weights, not per-species lifetime counts.
+# Aggregate offsets retain known totals without inventing detailed catch history.
+func lifetime_catch_totals() -> Dictionary:
+	var totals: Dictionary = catch_totals(catch_records)
+	totals["count"] += int(player_stats.get("legacy_count_offset", 0))
+	totals["grams"] += int(player_stats.get("legacy_grams_offset", 0))
+	totals["trophies"] += int(player_stats.get("legacy_trophy_offset", 0))
+	return totals
+
+static func legacy_count(value: Variant, ceiling: int = 1000000000) -> int:
+	if not LegacySave.number(value) or float(value) < 0.0:
+		return 0
+	return int(minf(floor(float(value)), float(ceiling)))
+
+static func legacy_amount(value: Variant, scale: float) -> int:
+	if not LegacySave.number(value) or float(value) < 0.0:
+		return 0
+	return roundi(minf(float(value) * scale, 1000000000000000.0))
+
+func convert_legacy_progress(old: Dictionary) -> Dictionary:
+	var state: Dictionary = native_save_schema.duplicate(true)
+	state["lab_money_cents"] = legacy_amount(old.get("money"), 100.0)
+	state["active_location_id"] = int(old["loc"])
+	state["selected_depth"] = clampf(float(old.get("depth", 1.5)), 0.3, 6.0) if LegacySave.number(old.get("depth")) else 1.5
+	state["keepnet_tier"] = int(old.get("keepnet", 0)) if LegacySave.index_in(old.get("keepnet", 0), catalog.data.keepnets.size()) else 0
+	if state["bait_stock"].has(old.get("selected", "")):
+		state["selected_bait"] = old["selected"]
+	for bait in state["bait_stock"]:
+		var stock: int = legacy_count(old["bait"].get(bait, 0), 100000)
+		if stock > 9999:
+			return {}
+		state["bait_stock"][bait] = stock
+	for i in range(catalog.data.feeds.size()):
+		var feeds: Variant = old.get("groundbait", [])
+		var amount: int = legacy_count(feeds[i], 100000) if feeds is Array and i < feeds.size() else 0
+		if amount > 9999:
+			return {}
+		state["feed_stock"][i] = amount
+	state["feed_index"] = int(old["feedMix"]) if LegacySave.index_in(old.get("feedMix"), catalog.data.feeds.size()) else 0
+	var conditions: Variant = old.get("condition", {})
+	for key in TACKLE_KEYS:
+		var items: Array[int] = []
+		var wear: Dictionary = {}
+		var selected: int = int(old["items"][key])
+		for value in old["owned"][key]:
+			var id: int = int(value)
+			if not items.has(id):
+				items.append(id)
+		if not items.has(selected):
+			items.append(selected)
+		for id in items:
+			var value: Variant = 100
+			if conditions is Dictionary and conditions.get(key) is Dictionary:
+				value = conditions[key].get(str(id), 100)
+			if id == selected:
+				value = old["wear"][key]
+			wear[id] = clampi(roundi(float(value)), 0, 100) if LegacySave.number(value) else 100
+		state["owned_tackle"][key] = items
+		state["tackle_selection"][key] = selected
+		state["tackle_condition"][key] = wear
+	# The LAB grants starter spin/feeder pairs. Preserve owned rods and baskets
+	# where representable; old lure quantities and separate kits remain archived.
+	for spec in [["spinOwned", "spinWear", "spinRod", "spin_owned", "spin_condition", "spin_rod_index", catalog.data.spinRods.size()], ["feederOwned", "feederWear", "feederRod", "feeder_owned", "feeder_condition", "feeder_rod_index", catalog.data.feederRods.size()], ["basketOwned", "", "basket", "feeder_owned", "feeder_condition", "feeder_basket_index", catalog.data.baskets.size()]]:
+		var source: Variant = old.get(spec[0], [])
+		if not source is Array or source.is_empty():
+			continue
+		var ids: Array[int] = []
+		var wear: Dictionary = {}
+		for value in source:
+			if not LegacySave.index_in(value, int(spec[6])):
+				return {}
+			var id: int = int(value)
+			if ids.has(id):
+				continue
+			ids.append(id)
+			var values: Variant = old.get(spec[1], [])
+			wear[id] = clampi(roundi(float(values[id])), 0, 100) if values is Array and id < values.size() and LegacySave.number(values[id]) else 100
+		state[spec[3]][spec[2]] = ids
+		state[spec[4]][spec[2]] = wear
+		var chosen: Variant = old.get(spec[2], ids[0])
+		state[spec[5]] = int(chosen) if LegacySave.index_in(chosen, int(spec[6])) and ids.has(int(chosen)) else ids[0]
+	state["permit_clock"] = maxf(0.0, float(old.get("permitClock", 0))) if LegacySave.number(old.get("permitClock")) else 0.0
+	var until: Variant = old.get("permitUntil")
+	for name in PERMIT_NAMES:
+		if until is Dictionary:
+			if LegacySave.number(until.get(name)) and float(until[name]) >= 0:
+				state["permit_until"][name] = float(until[name])
+		elif old["permits"].has(name):
+			state["permit_until"][name] = state["permit_clock"] + PERMIT_DURATION
+	for id in range(catalog.data.fish.size()):
+		var entry: Dictionary = catalog.data.fish[id]
+		var weight: Variant = old["records"].get(str(id))
+		if entry.get("permit") != "trash" and LegacySave.number(weight) and float(weight) > 0:
+			record_catch(state["catch_records"], entry, maxi(1, legacy_amount(weight, 1000.0)))
+	for item in old["bag"]:
+		if not LegacySave.index_in(item["id"], catalog.data.fish.size()):
+			return {}
+		var entry: Dictionary = catalog.data.fish[int(item["id"])]
+		var grams: int = maxi(1, legacy_amount(item["w"], 1000.0))
+		if sale_value_cents(entry, grams, true) <= 0:
+			return {}
+		if not append_keepnet(state["keepnet"], entry, grams, roundi(float(catalog.data.keepnets[state["keepnet_tier"]][1]) * 1000.0)):
+			return {}
+		state["keepnet"].back()["lawful_at_capture"] = true
+		state["keepnet"].back()["location"] = int(item["loc"]) if LegacySave.index_in(item.get("loc"), catalog.data.locations.size()) else -1
+	var totals: Dictionary = catch_totals(state["catch_records"])
+	var stats: Dictionary = state["player_stats"]
+	stats["legacy_count_offset"] = maxi(0, legacy_count(old.get("caught")) - int(totals["count"]))
+	stats["legacy_grams_offset"] = maxi(0, legacy_amount(old.get("total"), 1000.0) - int(totals["grams"]))
+	stats["legacy_trophy_offset"] = maxi(0, legacy_count(old.get("trophyCount")) - int(totals["trophies"]))
+	stats["legacy_income_cents"] = legacy_amount(old.get("earned"), 100.0)
+	if LegacySave.number(old.get("xp")):
+		state["lab_xp"] = legacy_count(old["xp"], lab_xp_threshold(100))
+	else:
+		state["lab_xp"] = mini(lab_xp_threshold(100), roundi(5.0 * legacy_count(old.get("caught")) + 2.0 * legacy_amount(old.get("total"), 1000.0) / 1000.0 + 75.0 * state["catch_records"].size() + 100.0 * int(totals["trophies"])))
+	var counters: Variant = old.get("achievementStats", {})
+	if counters is Dictionary:
+		var mapping: Dictionary = {"released": "released", "releaseTrophy": "released_trophies", "prutReleased": "prut_released", "protectedReleased": "protected_released", "lineBreaks": "breaks", "trash": "trash", "cans": "trash_21", "anchors": "trash_23", "repairs": "paid_repairs", "feed": "feed", "tiny": "tiny", "starterTrophy": "starter_trophy"}
+		for key in mapping:
+			stats[mapping[key]] = legacy_count(counters.get(key))
+		for i in range(3):
+			var method: String = ["float", "spin", "feeder"][i]
+			for key in ["modes", "trophyModes"]:
+				var values: Variant = counters.get(key)
+				if values is Array and i < values.size():
+					stats[("caught_" if key == "modes" else "trophy_") + method] = legacy_count(values[i])
+	var orders: Variant = old.get("orderState", {})
+	if orders is Dictionary:
+		stats["orders_completed"] = legacy_count(orders.get("completed"))
+		var active: Variant = orders.get("active", [])
+		if active is Array:
+			for value in active:
+				if LegacySave.index_in(value, catalog.data.orders.size()) and order_valid(int(value)) and not state["order_active"].has(int(value)) and state["order_active"].size() < 3 and (int(value) != 19 or orders.get("catalogVersion") == 2):
+					state["order_active"].append(int(value))
+		var counts: Variant = orders.get("counts", {})
+		if counts is Dictionary:
+			for id in range(catalog.data.orders.size()):
+				var n: int = legacy_count(counts.get(str(id)))
+				if n > 0:
+					state["order_counts"][id] = n
+	for key in ["achievementUnlocked", "achievementClaims"]:
+		var ids: Variant = old.get(key, [])
+		if ids is Array:
+			for value in ids:
+				if LegacySave.index_in(value, catalog.data.achievements.size()):
+					state["achievement_unlocked"][int(value)] = true
+					if key == "achievementClaims":
+						state["achievement_claimed"][int(value)] = true
+	return state
+
+func verify_legacy_conversion() -> void:
+	var old: Dictionary = {"money": 123456.0, "xp": 1200.0, "loc": 5.0, "items": {}, "wear": {}, "owned": {}, "bait": {"Хробак": 17.0}, "records": {"0": 1.25}, "bag": [{"id": 0.0, "w": 1.25, "loc": 0.0}], "permits": [], "caught": 20.0, "total": 15.0, "achievementClaims": [0.0], "achievementUnlocked": [0.0], "orderState": {"catalogVersion": 2, "active": [0.0], "completed": 3.0, "counts": {"0": 3.0}}}
+	for key in TACKLE_KEYS:
+		old["items"][key] = 0.0
+		old["wear"][key] = 75.0
+		old["owned"][key] = [0.0]
+	var state: Dictionary = convert_legacy_progress(old)
+	assert(validate_native_state(state), "Converted state validation")
+	assert(state["lab_money_cents"] == 12345600 and state["lab_xp"] == 1200, "Preserve money and XP")
+	assert(state["tackle_condition"]["rod"][0] == 75, "Preserve wear")
+	assert(state["keepnet"][0]["grams"] == 1250 and state["catch_records"][0]["max_grams"] == 1250, "Preserve bag and record")
+	assert(state["player_stats"]["legacy_count_offset"] == 19 and state["player_stats"]["legacy_grams_offset"] == 13750, "Preserve lifetime totals")
+	assert(state["achievement_claimed"].has(0) and state["order_counts"][0] == 3, "Preserve claims and orders")
+	assert(validate_native_state(NativeSave.decode(NativeSave.encode(state))), "Converted disk round trip")
+	print("LEGACY_CONVERSION_PASS")
