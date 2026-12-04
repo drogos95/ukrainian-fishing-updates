@@ -1,0 +1,121 @@
+name: Restore stable 0.42.11 via emergency channel
+on:
+  push:
+    branches: [rescue-beta-050]
+    paths: ['.github/workflows/rescue-return-04211.yml']
+permissions:
+  contents: read
+concurrency:
+  group: rescue-return-only
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/rescue-beta-050'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /tools/release_universal.py
+            /tools/update-public-key.b64
+            /update.json
+      - name: Verify original signed stable game and emergency baseline
+        run: |
+          set -eu
+          mkdir -p /tmp/return
+          BASE=https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/36cc01bdf8736a442b95c12c36836b47e95b9ef0
+          curl -fsSL --retry 3 "$BASE/update.json" -o /tmp/return/stable.json
+          curl -fsSL --retry 3 "$BASE/game-0.42.11.html" -o /tmp/return/game.html
+          python - <<'PY'
+          import base64,hashlib,json,sys
+          from pathlib import Path
+          sys.path.insert(0,'tools')
+          from release_universal import public_key,verify_signature
+          def signed(path):
+              e=json.loads(Path(path).read_bytes())
+              p=base64.b64decode(e['payload'],validate=True)
+              verify_signature(public_key(),p,base64.b64decode(e['signature'],validate=True))
+              return json.loads(p)
+          stable=signed('/tmp/return/stable.json')
+          rescue=signed('update.json')
+          assert rescue['version']=='0.50.2' and rescue['sha256']=='30a98e4543233816f2350e655c8a217defe0a00053b62d3290d84c9f7e411b76'
+          assert stable['version']=='0.42.11'
+          assert stable['url']=='https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/main/game-0.42.11.html'
+          data=Path('/tmp/return/game.html').read_bytes()
+          assert hashlib.sha256(data).hexdigest()==stable['sha256']=='11303310d840496cae04da7d6ef44ad9424d7f0768289bb007be46dfbfb3386c'
+          assert len(data)<50*1024*1024
+          assert b'<!doctype html' in data[:512].lower()
+          data.decode('utf-8')
+          assert b'uaFish036Main' in data
+          Path('/tmp/return/baseline.json').write_bytes(Path('update.json').read_bytes())
+          print('Exact stable HTML verified; bytes:',len(data))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-exact-stable-04211
+          path: /tmp/return/
+          retention-days: 2
+          if-no-files-found: error
+  publish:
+    needs: prepare
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/rescue-beta-050'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /tools/release_universal.py
+            /tools/update-public-key.b64
+            /update.json
+            /return-0.42.11-ota-0.50.3.zip
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-exact-stable-04211
+          path: /tmp/return
+      - name: Check baseline and sign exact game as transport 0.50.3
+        env:
+          FISH_SIGNING_KEY: ${{ secrets.FISH_SIGNING_KEY }}
+        run: |
+          set -eu
+          git fetch origin rescue-beta-050
+          test "$(git rev-parse HEAD)" = "$(git rev-parse origin/rescue-beta-050)"
+          cmp update.json /tmp/return/baseline.json
+          python - <<'PY'
+          import base64,hashlib,json,os,sys,zipfile
+          from pathlib import Path
+          sys.path.insert(0,'tools')
+          from release_universal import sign_payload,verify_signature,public_key
+          html=Path('/tmp/return/game.html').read_bytes()
+          sha=hashlib.sha256(html).hexdigest()
+          assert sha=='11303310d840496cae04da7d6ef44ad9424d7f0768289bb007be46dfbfb3386c'
+          payload=json.dumps(dict(version='0.50.3',url='https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/36cc01bdf8736a442b95c12c36836b47e95b9ef0/game-0.42.11.html',sha256=sha,notes='Стабільна гра 0.42.11 без змін. 0.50.3 — лише номер пакета для аварійного каналу. Спочатку перевірте зовнішню копію прогресу. APK не видаляйте.',minShell=1),ensure_ascii=False,separators=(',',':')).encode()
+          key=os.environ.pop('FISH_SIGNING_KEY','').strip()
+          assert key,'Signing key unavailable'
+          sig=sign_payload(payload,key)
+          verify_signature(public_key(),payload,sig)
+          envelope=(json.dumps(dict(payload=base64.b64encode(payload).decode(),signature=base64.b64encode(sig).decode()),indent=2)+'\n').encode()
+          Path('update.json').write_bytes(envelope)
+          p=Path('return-0.42.11-ota-0.50.3.zip')
+          with zipfile.ZipFile(p,'w',compression=zipfile.ZIP_DEFLATED) as z:
+              z.writestr('update.json',envelope)
+              z.writestr('game.html',html)
+          with zipfile.ZipFile(p) as z:
+              assert z.namelist()==['update.json','game.html']
+              assert z.read('game.html')==html and z.read('update.json')==envelope
+          assert p.stat().st_size<100*1024*1024
+          print('Signed exact stable package:',p.stat().st_size,'bytes')
+          PY
+      - name: Publish only to emergency channel
+        run: |
+          set -eu
+          test "$GITHUB_REF" = refs/heads/rescue-beta-050
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- update.json return-0.42.11-ota-0.50.3.zip
+          git commit -m 'Deliver unchanged stable 0.42.11 as emergency OTA 0.50.3'
+          git push origin HEAD:refs/heads/rescue-beta-050
