@@ -208,6 +208,37 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('node:ass
   console.log('MIGRATION_COUNTERS',JSON.stringify(migrationAudit.counters));
   for(const [name,source] of Object.entries(migrationAudit.rules))console.log('MIGRATION_RULE',name,JSON.stringify(source));
   console.log('MIGRATION_SCHEMA_PASS',Object.keys(migrationAudit.fields).length);
+  // Preserve original artifact IDs, equipment, collections, story and reward rules.
+  // Audit only definitions and functions from the exact legacy release.
+  const artifactNames=[...new Set([...html.matchAll(/\b(?:const|let|var|function)\s+([A-Za-z_$][\w$]*)/g)].map(m=>m[1]).filter(n=>/artifact|magnet|museum|carpath|chapter|collection|survey|treasure|searchGear/i.test(n)))].slice(0,220);
+  const artifactAudit=await page.evaluate(names=>{
+   const tables={},rules={};
+   for(const name of [...new Set([...names,...Object.keys(window).filter(n=>/artifact|magnet|museum|carpath|chapter|collection|survey|treasure|searchGear/i.test(n))])]){
+    if(!/^[A-Za-z_$][\w$]*$/.test(name))continue;
+    try{
+     const value=eval(name);
+     if(typeof value==='function')rules[name]=String(value).slice(0,16000);
+     else if(value!==null&&typeof value==='object'&&/catalog|magnets|chapters|collections|plans|rewards|prices|^museum|^artifactRar/i.test(name)){
+      const raw=JSON.stringify(value);
+      if(raw&&raw.length<=40000)tables[name]=value;
+     }else if(typeof value==='number'&&Number.isFinite(value)&&/price|cost|level|limit|chance|duration/i.test(name))tables[name]=value;
+    }catch{}
+   }
+   return {tables,rules,artifacts:artifactCatalog,magnets:artifactMagnets,chapters:carpathianChapters,initialState:JSON.parse(JSON.stringify(s.artifacts))};
+  },artifactNames);
+  assert.equal(artifactAudit.artifacts.length,30,'Original artifact count');
+  assert.equal(artifactAudit.chapters.length,5,'Original story chapters');
+  assert.ok(artifactAudit.magnets.length>=4,'Missing search equipment');
+  assert.equal(new Set(artifactAudit.artifacts.map(a=>a.id)).size,30,'Artifact IDs must be unique');
+  fs.writeFileSync('godot-prototype/assets/artifact-source-audit.json',JSON.stringify(artifactAudit,null,2));
+  console.log('ARTIFACT_CATALOG',JSON.stringify(artifactAudit.artifacts));
+  console.log('ARTIFACT_MAGNETS',JSON.stringify(artifactAudit.magnets));
+  console.log('ARTIFACT_CHAPTERS',JSON.stringify(artifactAudit.chapters));
+  console.log('ARTIFACT_INITIAL_STATE',JSON.stringify(artifactAudit.initialState));
+  for(const [name,value] of Object.entries(artifactAudit.tables))if(!['artifactCatalog','artifactMagnets','carpathianChapters'].includes(name))console.log('ARTIFACT_TABLE',name,JSON.stringify(value));
+  for(const [name,source] of Object.entries(artifactAudit.rules))console.log('ARTIFACT_RULE',name,JSON.stringify(source));
+  console.log('ARTIFACT_AUDIT_PASS',Object.keys(artifactAudit.rules).length);
+
 
 
 
