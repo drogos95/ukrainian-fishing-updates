@@ -5,6 +5,7 @@ extends Node2D
 class MenuCards extends VBoxContainer:
 	signal item_selected(index: int)
 	signal selection_cleared
+	signal action_requested(index: int)
 	const PAGE_SIZE: int = 4
 	var rows: Array[Dictionary] = []
 	var wide_cards: bool = true
@@ -72,6 +73,11 @@ class MenuCards extends VBoxContainer:
 			selected_index -= 1
 		request_render()
 
+	func set_item_action(index: int, caption: String, enabled: bool) -> void:
+		rows[index]["action"] = caption
+		rows[index]["action_enabled"] = enabled
+		request_render()
+
 	func set_item_image_path(index: int, path: String) -> void:
 		rows[index]["image_path"] = path
 		request_render()
@@ -133,6 +139,11 @@ class MenuCards extends VBoxContainer:
 		sync_selection()
 		item_selected.emit(index)
 
+	func request_item_action(index: int) -> void:
+		if index >= 0 and index < rows.size() and bool(rows[index].get("action_enabled", false)):
+			choose(index)
+			action_requested.emit(index)
+
 	func request_render() -> void:
 		if pending_render:
 			return
@@ -179,8 +190,14 @@ class MenuCards extends VBoxContainer:
 				picture.custom_minimum_size = Vector2(90, 0) if wide_cards else Vector2(0, 66)
 				picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
 				content.add_child(picture)
+			var details := VBoxContainer.new()
+			details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			details.alignment = BoxContainer.ALIGNMENT_CENTER
+			details.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			content.add_child(details)
+			var parts: PackedStringArray = str(row["text"]).split(" · ")
 			var caption := Label.new()
-			caption.text = str(row["text"]).replace(" · ", "\n")
+			caption.text = parts[0]
 			caption.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			caption.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 			caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -189,7 +206,30 @@ class MenuCards extends VBoxContainer:
 			if tile.disabled:
 				caption.modulate.a = 0.55
 			caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			content.add_child(caption)
+			details.add_child(caption)
+			for part_index in range(1, parts.size()):
+				var detail := Label.new()
+				detail.text = parts[part_index]
+				detail.add_theme_font_size_override("font_size", 12)
+				detail.add_theme_color_override("font_color", Color("#e7c875") if parts[part_index].contains("грн") else Color("#c3c6c6"))
+				detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				detail.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				details.add_child(detail)
+			if row.has("action"):
+				var action := Button.new()
+				action.text = str(row["action"])
+				action.disabled = not bool(row["action_enabled"])
+				action.custom_minimum_size = Vector2(76, 44)
+				action.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+				action.add_theme_font_size_override("font_size", 13)
+				var active_style := StyleBoxFlat.new()
+				active_style.bg_color = Color("#386b3b")
+				active_style.border_color = Color("#b49a56")
+				active_style.set_border_width_all(1)
+				active_style.set_corner_radius_all(9)
+				action.add_theme_stylebox_override("normal", active_style)
+				content.add_child(action)
+				action.pressed.connect(request_item_action.bind(index))
 			tiles[index] = tile
 			tile.pressed.connect(choose.bind(index))
 		sync_selection()
@@ -303,6 +343,8 @@ var equipment_item_title: Label
 var equipment_item_list: VBoxContainer
 var equipment_tiles: Dictionary = {}
 var equipment_titles: Dictionary = {}
+var equipment_slot_labels: Dictionary = {}
+var equipment_slot_images: Dictionary = {}
 var equipment_groups: Dictionary = {}
 var equipment_special_pickers: Dictionary = {}
 var tackle_summary: Label
@@ -400,7 +442,7 @@ var shop_detail: Label
 var shop_navigation: VBoxContainer
 var shop_products: VBoxContainer
 var shop_group_buttons: Array[Button] = []
-var shop_category_grid: GridContainer
+var shop_category_grid: HBoxContainer
 var shop_category_title: Label
 const SHOP_CATEGORY_KEYS: Array[String] = ["rod", "reel", "line", "hook", "float", "spinRod", "spinLure", "feederRod", "basket", "bait", "feed", "keepnet", "permit"]
 const SHOP_CATEGORY_LABELS: Array[String] = ["Вудилища", "Котушки", "Волосінь", "Гачки", "Поплавці", "Спінінги", "Приманки", "Фідерні вудилища", "Годівниці", "Наживки", "Прикормка", "Садки", "Ліцензії"]
@@ -1873,6 +1915,7 @@ func setup_tackle_picker(column: Control) -> void:
 		picker.item_selected.connect(select_tackle.bind(key))
 		var gear_row := HBoxContainer.new()
 		group.add_child(gear_row)
+		caption.hide()
 		var thumb := TextureRect.new()
 		thumb.custom_minimum_size = Vector2(52,44)
 		thumb.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -1880,6 +1923,7 @@ func setup_tackle_picker(column: Control) -> void:
 		thumb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		gear_row.add_child(thumb)
 		equipment_thumbnails[key] = thumb
+		thumb.hide()
 		picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		gear_row.add_child(picker)
 		picker.hide()
@@ -1945,6 +1989,7 @@ func add_equipment_special(column: VBoxContainer, key: String, title: String, so
 	var label := Label.new()
 	label.text = title
 	group.add_child(label)
+	label.hide()
 	var picker := OptionButton.new()
 	picker.custom_minimum_size.y = 48
 	picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1991,8 +2036,41 @@ func choose_equipment_mode(index: int) -> void:
 	equipment_mode_picker.item_selected.emit(index)
 
 func add_equipment_tile(parent: Container, key: String, title: String) -> void:
-	var button := shop_tile("Обрати")
-	parent.add_child(button)
+	var card := PanelContainer.new()
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var style := mobile_style(Color("#25292c"), Color("#766640"), 9)
+	style.set_corner_radius_all(12)
+	card.add_theme_stylebox_override("panel", style)
+	parent.add_child(card)
+	var row := HBoxContainer.new()
+	row.custom_minimum_size.y = 72
+	card.add_child(row)
+	var picture := TextureRect.new()
+	picture.custom_minimum_size = Vector2(60, 60)
+	picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	row.add_child(picture)
+	equipment_slot_images[key] = picture
+	var info := VBoxContainer.new()
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_child(info)
+	var heading := Label.new()
+	heading.text = title
+	heading.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	info.add_child(heading)
+	var current := Label.new()
+	current.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	current.add_theme_font_size_override("font_size", 12)
+	current.add_theme_color_override("font_color", Color("#bfc5c3"))
+	info.add_child(current)
+	equipment_slot_labels[key] = current
+	var button := Button.new()
+	button.text = "Обрати"
+	style_primary_action(button)
+	button.add_theme_font_size_override("font_size", 13)
+	button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(button)
 	equipment_tiles[key] = button
 	equipment_titles[key] = title
 	button.pressed.connect(open_equipment_items.bind(key))
@@ -2005,9 +2083,12 @@ func equipment_item_picker(key: String) -> OptionButton:
 func refresh_equipment_tiles() -> void:
 	for key in equipment_tiles:
 		var picker := equipment_item_picker(str(key))
-		var button: Button = equipment_tiles[key]
-		button.text = picker.get_item_text(picker.selected) if picker.selected >= 0 else "Обрати"
-		button.tooltip_text = button.text
+		var current: Label = equipment_slot_labels[key]
+		var picture: TextureRect = equipment_slot_images[key]
+		current.text = picker.get_item_text(picker.selected).replace(" · ", "\n") if picker.selected >= 0 else "Не обрано"
+		if picker.selected >= 0:
+			var art_key: String = ("g" + str(key) + "-" if TACKLE_KEYS.has(key) else str(key) + "-") + str(picker.selected)
+			picture.texture = menu_icon(art_key)
 
 func show_equipment_items(active: bool) -> void:
 	equipment_main_page.visible = not active
@@ -2439,92 +2520,65 @@ func verify_bait_stock_model() -> void:
 func setup_shop() -> void:
 	shop_dialog = AcceptDialog.new()
 	shop_dialog.title = "Магазин"
-	shop_dialog.ok_button_text = "Закрити"
+	shop_dialog.ok_button_text = "Назад"
 	add_child(shop_dialog)
 	var column := VBoxContainer.new()
 	shop_dialog.add_child(column)
 	shop_balance = Label.new()
+	shop_balance.add_theme_color_override("font_color", Color("#e7c875"))
+	shop_balance.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	column.add_child(shop_balance)
-	# Keep the original category IDs as the model, not as visible dropdowns.
-	shop_group_picker = OptionButton.new()
+	# Existing category IDs are the transaction model; only the tabs are visible.
 	shop_category = OptionButton.new()
-	column.add_child(shop_group_picker)
 	column.add_child(shop_category)
-	shop_group_picker.hide()
 	shop_category.hide()
-	shop_navigation = VBoxContainer.new()
-	column.add_child(shop_navigation)
-	var groups := GridContainer.new()
-	groups.columns = 2
-	groups.add_theme_constant_override("h_separation", 6)
-	groups.add_theme_constant_override("v_separation", 6)
-	shop_navigation.add_child(groups)
-	var group_labels := ["Вудочка", "Спінінг", "Фідер", "Загальне"]
-	var group_art := ["grod-0", "spinRod-0", "feederRod-0", "k0"]
-	for i in range(group_labels.size()):
-		shop_group_picker.add_item(group_labels[i])
-		var button := shop_tile(group_labels[i])
-		style_illustrated_tile(button, menu_icon(group_art[i]))
-		button.toggle_mode = true
-		groups.add_child(button)
-		shop_group_buttons.append(button)
-		button.pressed.connect(select_shop_group.bind(i))
-	var hint := Label.new()
-	hint.text = "Оберіть категорію товарів"
-	shop_navigation.add_child(hint)
-	shop_category_grid = GridContainer.new()
-	shop_category_grid.columns = 2
-	shop_category_grid.add_theme_constant_override("h_separation", 6)
-	shop_category_grid.add_theme_constant_override("v_separation", 6)
-	shop_navigation.add_child(shop_category_grid)
+	var tabs := ScrollContainer.new()
+	tabs.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	tabs.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	tabs.custom_minimum_size.y = 56
+	column.add_child(tabs)
+	shop_category_grid = HBoxContainer.new()
+	tabs.add_child(shop_category_grid)
+	var special := HBoxContainer.new()
+	column.add_child(special)
 	shop_sonar_link = shop_tile("Ехолоти")
 	style_illustrated_tile(shop_sonar_link, menu_icon("sonar-0"))
-	shop_category_grid.add_child(shop_sonar_link)
+	special.add_child(shop_sonar_link)
 	shop_sonar_link.pressed.connect(func():
 		shop_dialog.hide()
 		refresh_sonar_shop()
 		sonar_dialog.popup_centered()
 	)
-	shop_search_link = shop_tile("Пошукове спорядження")
+	shop_search_link = shop_tile("Пошукове")
 	style_illustrated_tile(shop_search_link, menu_icon("search-0"))
-	shop_category_grid.add_child(shop_search_link)
+	special.add_child(shop_search_link)
 	shop_search_link.pressed.connect(func():
 		shop_dialog.hide()
 		refresh_artifact_shop()
 		artifact_shop.popup_centered()
 	)
-	shop_products = VBoxContainer.new()
-	column.add_child(shop_products)
-	var back := Button.new()
-	back.text = "← Назад до категорій"
-	back.custom_minimum_size.y = 44
-	shop_products.add_child(back)
-	back.pressed.connect(func(): show_shop_products(false))
-	back.hide()
 	shop_category_title = Label.new()
-	shop_products.add_child(shop_category_title)
+	shop_category_title.add_theme_font_size_override("font_size", 18)
+	column.add_child(shop_category_title)
 	shop_list = MenuCards.new()
-	shop_list.wide_cards = false
+	shop_list.wide_cards = true
 	configure_menu_icon_list(shop_list)
-	shop_list.custom_minimum_size = Vector2(280, 280)
-	shop_products.add_child(shop_list)
+	column.add_child(shop_list)
 	shop_detail = Label.new()
-	shop_detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	shop_detail.text = "Обери товар"
-	shop_products.add_child(shop_detail)
+	column.add_child(shop_detail)
+	shop_detail.hide()
 	buy_button = Button.new()
-	buy_button.text = "Придбати"
-	style_primary_action(buy_button)
-	buy_button.disabled = true
-	shop_products.add_child(buy_button)
+	column.add_child(buy_button)
+	buy_button.hide()
 	shop_list.item_selected.connect(func(_index: int): refresh_buy_button())
 	shop_list.selection_cleared.connect(refresh_buy_button)
-	buy_button.pressed.connect(buy_selected_tackle)
-	shop_dialog.about_to_popup.connect(func(): show_shop_products(false))
-	select_shop_group(0)
-	show_shop_products(false)
+	shop_list.action_requested.connect(func(_index: int):
+		if not buy_button.disabled:
+			buy_selected_tackle()
+	)
+	refresh_shop_categories()
+	open_shop_category(0)
 
-# Visible touch tabs keep the existing OptionButton model and signal routes.
 func add_mobile_filter_tabs(parent: Container, picker: OptionButton, captions: Array) -> void:
 	picker.hide()
 	var row := HBoxContainer.new()
@@ -2566,31 +2620,24 @@ func shop_tile(caption: String) -> Button:
 	return button
 
 func select_shop_group(index: int) -> void:
-	shop_group_picker.select(index)
-	for i in range(shop_group_buttons.size()):
-		shop_group_buttons[i].set_pressed_no_signal(i == index)
-	refresh_shop_categories()
-	refresh_shop()
-	show_shop_products(false)
+	# Kept for compatibility with original group routing; no duplicate group UI.
+	var categories: Array[int] = shop_group_categories(index)
+	if not categories.is_empty():
+		open_shop_category(categories[0])
 
 func open_shop_category(index: int) -> void:
+	if index < 0 or index >= shop_category.item_count:
+		return
 	shop_category.select(index)
-	shop_category_title.text = shop_group_picker.get_item_text(shop_group_picker.selected) + " / " + shop_category.get_item_text(index)
+	shop_category_title.text = shop_category.get_item_text(index)
+	for i in range(shop_category_grid.get_child_count()):
+		var button: Button = shop_category_grid.get_child(i) as Button
+		button.set_pressed_no_signal(i == index)
 	refresh_shop()
-	show_shop_products(true)
 
-func show_shop_products(active: bool) -> void:
-	shop_navigation.visible = not active
-	shop_products.visible = active
-	if not active:
-		shop_list.deselect_all()
-		refresh_buy_button()
-	var scroll := shop_dialog.get_node_or_null("OriginalMenuScroll") as ScrollContainer
-	if scroll != null:
-		scroll.set_deferred("scroll_vertical", 0)
-		layout_original_dialog.call_deferred(shop_dialog, scroll)
+func show_shop_products(_active: bool) -> void:
+	pass
 
-# Product groups from stable 0.42.7 shopGroups; special shops use their own panels.
 static func shop_group_categories(group: int) -> Array[int]:
 	match group:
 		0: return [0,1,2,3,4,9,10]
@@ -2602,25 +2649,17 @@ static func shop_group_categories(group: int) -> Array[int]:
 func refresh_shop_categories() -> void:
 	shop_category.clear()
 	for child in shop_category_grid.get_children():
-		if child != shop_sonar_link and child != shop_search_link:
-			shop_category_grid.remove_child(child)
-			child.queue_free()
-	for id in shop_group_categories(shop_group_picker.selected):
-		var index: int = shop_category.item_count
+		shop_category_grid.remove_child(child)
+		child.queue_free()
+	for id in range(SHOP_CATEGORY_KEYS.size()):
 		shop_category.add_item(SHOP_CATEGORY_LABELS[id], id)
-		var caption: String = SHOP_CATEGORY_LABELS[id]
-		if id == 7:
-			caption = "Фідерні вудки"
-		var button := shop_tile(caption)
-		var keys := ["grod-0","greel-0","gline-0","ghook-0","gfloat-0","spinRod-0","spinLure-0","feederRod-0","basket-0","b0","feed-0","k0",""]
-		if not str(keys[id]).is_empty():
-			style_illustrated_tile(button, menu_icon(str(keys[id])))
+		var button := shop_tile(SHOP_CATEGORY_LABELS[id])
+		button.clip_text = false
+		button.toggle_mode = true
+		button.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 		shop_category_grid.add_child(button)
-		shop_category_grid.move_child(button, index)
-		button.pressed.connect(open_shop_category.bind(index))
+		button.pressed.connect(open_shop_category.bind(id))
 	shop_category.select(0)
-	shop_sonar_link.visible = shop_group_picker.selected == 3
-	shop_search_link.visible = shop_group_picker.selected == 3
 
 func refresh_shop() -> void:
 	shop_balance.text = "Баланс: %.2f грн · Рівень %d · Знижка %d%%" % [float(lab_money_cents) / 100.0, lab_level(lab_xp), discount_percent(lab_xp)]
@@ -2673,6 +2712,7 @@ func refresh_shop() -> void:
 	for i in range(shop_items.size()):
 		shop_list.set_item_metadata(i, shop_items[i].duplicate(true))
 		shop_list.set_item_tooltip(i, shop_list.get_item_text(i))
+		shop_list.set_item_action(i, "Купити", can_buy_shop_row(shop_items[i]))
 	refresh_buy_button()
 
 static func shop_category_matches(category: int, key: String) -> bool:
@@ -2688,29 +2728,30 @@ func selected_shop_item() -> Dictionary:
 	return row
 
 func refresh_buy_button() -> void:
-	buy_button.disabled = true
-	shop_detail.text = "Обери товар" if shop_list.item_count > 0 else "У цій категорії немає доступних товарів"
 	var row: Dictionary = selected_shop_item()
+	buy_button.disabled = row.is_empty() or not can_buy_shop_row(row)
+
+func can_buy_shop_row(row: Dictionary) -> bool:
 	if row.is_empty():
-		return
-	shop_detail.text = shop_list.get_item_text(shop_list.get_selected_items()[0])
+		return false
 	var key: String = str(row["key"])
 	var index: int = int(row["index"])
 	if key == "permit":
-		buy_button.disabled = cast_state != CastState.IDLE or has_permit(permit_until, PERMIT_NAMES[index], permit_clock) or lab_money_cents < PERMIT_PRICES[index]
+		return not (cast_state != CastState.IDLE or has_permit(permit_until, PERMIT_NAMES[index], permit_clock) or lab_money_cents < PERMIT_PRICES[index])
 	elif key == "feed":
-		buy_button.disabled = cast_state != CastState.IDLE or lab_money_cents < discounted_price(feed_price_cents(index)) or feed_stock[index] > 9994
+		return not (cast_state != CastState.IDLE or lab_money_cents < discounted_price(feed_price_cents(index)) or feed_stock[index] > 9994)
 	elif FEEDER_KEYS.has(key):
-		buy_button.disabled = cast_state != CastState.IDLE or feeder_owned[key].has(index) or lab_level(lab_xp) < feeder_required_level(key, index) or lab_money_cents < discounted_price(feeder_price_cents(key, index))
+		return not (cast_state != CastState.IDLE or feeder_owned[key].has(index) or lab_level(lab_xp) < feeder_required_level(key, index) or lab_money_cents < discounted_price(feeder_price_cents(key, index)))
 	elif SPIN_KEYS.has(key):
-		buy_button.disabled = cast_state != CastState.IDLE or spin_owned[key].has(index) or lab_level(lab_xp) < spin_required_level(key, index) or lab_money_cents < discounted_price(spin_price_cents(key, index))
+		return not (cast_state != CastState.IDLE or spin_owned[key].has(index) or lab_level(lab_xp) < spin_required_level(key, index) or lab_money_cents < discounted_price(spin_price_cents(key, index)))
 	elif key == "keepnet":
-		buy_button.disabled = cast_state != CastState.IDLE or not can_upgrade_keepnet(index)
+		return not (cast_state != CastState.IDLE or not can_upgrade_keepnet(index))
 	elif key == "bait":
 		var bait_name: String = str(catalog.data.baits[index][0])
-		buy_button.disabled = cast_state != CastState.IDLE or bait_name == WORM_BAIT or int(bait_stock[bait_name]) > 9999 - BAIT_PACK_SIZE or lab_money_cents < bait_pack_price_cents(index)
+		return not (cast_state != CastState.IDLE or bait_name == WORM_BAIT or int(bait_stock[bait_name]) > 9999 - BAIT_PACK_SIZE or lab_money_cents < bait_pack_price_cents(index))
 	else:
-		buy_button.disabled = cast_state != CastState.IDLE or owned_tackle[key].has(index) or not tackle_unlocked(index, lab_xp, key) or lab_money_cents < discounted_price(gear_price_cents(key, index))
+		return not (cast_state != CastState.IDLE or owned_tackle[key].has(index) or not tackle_unlocked(index, lab_xp, key) or lab_money_cents < discounted_price(gear_price_cents(key, index)))
+	return false
 
 func buy_selected_tackle() -> void:
 	if cast_state != CastState.IDLE:
@@ -6072,9 +6113,6 @@ func compact_mobile_controls(node: Node) -> void:
 		compact_mobile_controls(child)
 
 func back_from_menu(dialog: AcceptDialog) -> void:
-	if dialog == shop_dialog and shop_products.visible:
-		show_shop_products(false)
-		return
 	if dialog == tackle_dialog and equipment_item_page.visible:
 		show_equipment_items(false)
 		return
@@ -6287,8 +6325,7 @@ func setup_home_journal() -> void:
 	intro.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	content.add_child(intro)
 	var tiles := GridContainer.new()
-	tiles.columns = 2
-	tiles.add_theme_constant_override("h_separation", 6)
+	tiles.columns = 1
 	tiles.add_theme_constant_override("v_separation", 6)
 	content.add_child(tiles)
 	add_journal_link(tiles, "Енциклопедія риб", func(): encyclopedia_button.pressed.emit())
@@ -6301,9 +6338,14 @@ func setup_home_journal() -> void:
 	)
 
 func add_journal_link(content: Container, caption: String, action: Callable) -> void:
-	var button := shop_tile(caption)
-	button.custom_minimum_size.y = 64
+	var button := shop_tile(caption + "  ›")
+	button.custom_minimum_size.y = 72
+	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var art: Dictionary = {"Енциклопедія риб":"f0","Артефакти":"artifact-0","Замовлення":"f1","Дослідження":"f2"}
+	if art.has(caption):
+		style_illustrated_tile(button, menu_icon(str(art[caption])))
+		button.custom_minimum_size.y = 72
 	content.add_child(button)
 	button.pressed.connect(func():
 		if cast_state != CastState.IDLE:
