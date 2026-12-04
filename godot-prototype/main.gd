@@ -925,7 +925,7 @@ func capture_home_preview(path: String) -> void:
 	achievement_dialog.popup_centered()
 	await get_tree().create_timer(0.4).timeout
 	await RenderingServer.frame_post_draw
-	assert(achievement_list.item_count == 20 and medal_art.size() == 20, "Original 20 medal artworks loaded")
+	assert(achievement_list.item_count == 21 and medal_art.size() == 21, "Original 21 medal artworks loaded")
 	get_viewport().get_texture().get_image().save_png(path.get_base_dir().path_join("medals.png"))
 	achievement_dialog.hide()
 	refresh_orders()
@@ -3779,13 +3779,14 @@ func refresh_achievements() -> void:
 	achievement_summary.text = "Отримано %d/%d · Готові %d" % [achievement_claimed.size(), catalog.data.achievements.size(), ready]
 	achievement_claim_button.visible = achievement_filter.selected == 0
 	if achievement_filter.selected == 3:
-		achievement_summary.text = "Тематичні медалі %d/%d · 5 нагород за серію" % [earned_medal_count(), catalog.data.themedMedals.size()]
+		achievement_summary.text = "Тематичні медалі %d/%d · Збери всі нагороди серії" % [earned_medal_count(), catalog.data.themedMedals.size()]
 		for id in range(catalog.data.themedMedals.size()):
 			var medal: Array = catalog.data.themedMedals[id]
 			var n: int = themed_medal_progress(medal, achievement_claimed)
-			var row: int = achievement_list.add_item("%s · %d/5 · %s" % [str(medal[0]),n,"Медаль отримано" if n == 5 else "Збери 5 нагород"], themed_medal_texture(id))
-			achievement_list.set_item_progress(row,n,5)
-			achievement_list.set_item_dimmed(row,n < 5)
+			var goal: int = medal[1].size()
+			var row: int = achievement_list.add_item("%s · %d/%d · %s" % [str(medal[0]),n,goal,"Медаль отримано" if n == goal else "Збери всі нагороди"], themed_medal_texture(id))
+			achievement_list.set_item_progress(row,n,goal)
+			achievement_list.set_item_dimmed(row,n < goal)
 		achievement_claim_button.disabled = true
 		return
 	for id in range(catalog.data.achievements.size()):
@@ -3819,7 +3820,7 @@ static func themed_medal_progress(medal: Array, claimed: Dictionary) -> int:
 func earned_medal_count() -> int:
 	var count: int = 0
 	for medal in catalog.data.themedMedals:
-		if themed_medal_progress(medal,achievement_claimed) == 5:
+		if themed_medal_progress(medal,achievement_claimed) == medal[1].size():
 			count += 1
 	return count
 
@@ -3838,7 +3839,7 @@ func open_medal_detail(index: int) -> void:
 	if index < 0 or index >= catalog.data.themedMedals.size():
 		return
 	var medal: Array = catalog.data.themedMedals[index]
-	var lines := PackedStringArray([str(medal[0]),"Отримано %d/5 нагород" % themed_medal_progress(medal,achievement_claimed),""])
+	var lines := PackedStringArray([str(medal[0]),"Отримано %d/%d нагород" % [themed_medal_progress(medal,achievement_claimed),medal[1].size()],""])
 	for id_value in medal[1]:
 		var id: int = int(id_value)
 		var entry: Array = catalog.data.achievements[id]
@@ -7580,12 +7581,14 @@ func verify_interior_theme() -> void:
 				assert(shop_category_matches(category, str(product["key"])), "Exact product subcategory")
 			assert(fresh_shop_actions.size() == fresh_shop_products.size(), "No products hidden by pagination")
 	select_shop_group(0)
-	assert(catalog.data.themedMedals.size() == 20, "Original medal series count")
-	var test_claims: Dictionary = {}
-	var first_medal: Array = catalog.data.themedMedals[0]
-	for id in first_medal[1]:
-		test_claims[int(id)] = true
-	assert(themed_medal_progress(first_medal,test_claims) == 5 and themed_medal_progress(first_medal,{}) == 0, "Medals derive from claimed rewards")
+	assert(catalog.data.themedMedals.size() == 21, "Original medal series count")
+	for medal in catalog.data.themedMedals:
+		var test_claims: Dictionary = {}
+		for id in medal[1]:
+			test_claims[int(id)] = true
+		assert(themed_medal_progress(medal,test_claims) == medal[1].size() and themed_medal_progress(medal,{}) == 0, "Medals derive from claimed rewards")
+		test_claims.erase(int(medal[1][0]))
+		assert(themed_medal_progress(medal,test_claims) == medal[1].size() - 1, "Incomplete medal series is not earned")
 	print("ORIGINAL_INTERIOR_THEME_PASS")
 
 # Only source artwork, downscaled in CI; no replacement or guessed images.

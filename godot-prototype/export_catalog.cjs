@@ -18,9 +18,15 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('node:ass
   }));
   assert.equal(catalog.locations.length,20);
   assert.equal(catalog.fish.length,103);
-  assert.equal(catalog.themedMedals.length,20);
-  assert.ok(catalog.themedMedals.every(m=>m[1].length===5&&m[2].startsWith('data:image/svg+xml;base64,')));
-  assert.equal(new Set(catalog.themedMedals.flatMap(m=>m[1])).size,100);
+  assert.equal(catalog.themedMedals.length,21,'Original medal series count');
+  for(const [name,ids,art] of catalog.themedMedals){
+   assert.ok(typeof name==='string'&&name.length>0,'Missing medal name');
+   assert.ok(Array.isArray(ids)&&ids.length>0,'Missing medal requirements: '+name);
+   assert.ok(ids.every(id=>Number.isInteger(Number(id))&&Number(id)>=0&&Number(id)<catalog.achievements.length),'Invalid medal reward ID: '+name);
+   assert.equal(new Set(ids.map(Number)).size,ids.length,'Duplicate reward within medal: '+name);
+   assert.ok(typeof art==='string'&&art.startsWith('data:image/svg+xml;base64,'),'Missing original medal art: '+name);
+  }
+  console.log('ORIGINAL_MEDALS_PASS',JSON.stringify(catalog.themedMedals.map(([name,ids])=>({name,ids}))));
   assert.deepEqual(catalog.keepnets.map(x=>x[1]),[30,60,120,250,500]);
   assert.deepEqual(catalog.keepnets.map(x=>x[2]),[0,1200,4500,15000,45000]);
   assert.ok(catalog.keepnetLevels.every(x=>Number.isInteger(x)&&x>=0));
