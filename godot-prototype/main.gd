@@ -1176,6 +1176,7 @@ func capture_home_preview(path: String) -> void:
 	var avatar_image: Image = home_avatar_picture.texture.get_image()
 	assert(avatar_image.get_pixel(0, 0).a == 0.0 and avatar_image.get_pixel(72, 72).a > 0.99, "Circular home avatar mask")
 	assert(avatar_texture(player_avatar).get_image().get_pixel(0, 0).a > 0.99, "Full profile portrait stays square")
+	assert(home_hero.get_parent().is_ancestor_of(home_profile) and home_hero.get_parent().is_ancestor_of(home_balance), "Profile, balance and title share the hero panel")
 	assert(home_buttons[0].get_global_rect().position.y < 320, "Profile header remains compact")
 	assert(last_card.get_global_rect().end.y <= nav_top, "All eight home sections fit above navigation")
 	var screenshot: Image = get_viewport().get_texture().get_image()
@@ -7589,10 +7590,47 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	root.offset_right = -10
 	root.offset_top = 8
 	root.offset_bottom = -8
+	var hero := Panel.new()
+	hero.custom_minimum_size.y = 254
+	hero.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hero.add_theme_stylebox_override("panel", FreshUI.surface(Color("#101b16"), Color("#b49a56"), 15, 0))
+	hero.clip_children = CanvasItem.CLIP_CHILDREN_AND_DRAW
+	root.add_child(hero)
+	home_hero = FreshUI.picture(photo, 0, 0)
+	hero.add_child(home_hero)
+	home_hero.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	home_hero.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	var shade := TextureRect.new()
+	shade.texture = home_header_fade()
+	shade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hero.add_child(shade)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var brand := VBoxContainer.new()
+	brand.add_theme_constant_override("separation", 0)
+	brand.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hero.add_child(brand)
+	brand.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	brand.offset_top = -70
+	brand.offset_bottom = -12
+	var title := FreshUI.label("Українська риболовля", 25)
+	title.add_theme_font_override("font", home_bold_font())
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_color_override("font_shadow_color", Color.BLACK)
+	title.add_theme_constant_override("shadow_offset_y", 2)
+	brand.add_child(title)
+	var sub := FreshUI.label("— Симулятор —", 14, Color("#f1ce68"))
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	brand.add_child(sub)
 	var header := HBoxContainer.new()
 	header.custom_minimum_size.y = 62
 	header.add_theme_constant_override("separation", 8)
-	root.add_child(header)
+	hero.add_child(header)
+	header.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	header.offset_left = 9
+	header.offset_right = -9
+	header.offset_top = 8
+	header.offset_bottom = 70
 	var avatar := FreshUI.panel(Color("#b49a56"))
 	avatar.add_theme_stylebox_override("panel", FreshUI.surface(Color("#302c20"), Color("#d6ba63"), 27, 5))
 	header.add_child(avatar)
@@ -7620,7 +7658,7 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	home_xp_text.autowrap_mode = TextServer.AUTOWRAP_OFF
 	player.add_child(home_xp_text)
 	var balance_box := FreshUI.panel(Color("#6e6240"))
-	balance_box.add_theme_stylebox_override("panel", FreshUI.surface(Color("#1c211d"), Color("#655f46"), 14, 6))
+	balance_box.add_theme_stylebox_override("panel", FreshUI.surface(Color("#18251b"), Color("#aa9250"), 12, 6))
 	balance_box.custom_minimum_size = Vector2(120,48)
 	balance_box.size_flags_horizontal = Control.SIZE_SHRINK_END
 	balance_box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -7645,6 +7683,13 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	home_balance.add_theme_font_override("font", home_bold_font())
 	home_balance.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	wallet.add_child(home_balance)
+	var rim := Panel.new()
+	var rim_style := FreshUI.surface(Color.TRANSPARENT, Color("#b49a56"), 15, 0)
+	rim_style.draw_center = false
+	rim.add_theme_stylebox_override("panel", rim_style)
+	rim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hero.add_child(rim)
+	rim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -7653,36 +7698,6 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	stack.add_theme_constant_override("separation", 5)
 	scroll.add_child(stack)
-	var hero := Control.new()
-	hero.custom_minimum_size.y = 198
-	hero.clip_contents = true
-	stack.add_child(hero)
-	home_hero = FreshUI.picture(photo, 0, 0)
-	hero.add_child(home_hero)
-	home_hero.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	home_hero.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	var shade := TextureRect.new()
-	shade.texture = home_fade(false)
-	shade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hero.add_child(shade)
-	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var brand := VBoxContainer.new()
-	brand.add_theme_constant_override("separation", 0)
-	brand.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hero.add_child(brand)
-	brand.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	brand.offset_top = -78
-	brand.offset_bottom = -10
-	var title := FreshUI.label("Українська риболовля", 25)
-	title.add_theme_font_override("font", home_bold_font())
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_color_override("font_shadow_color", Color.BLACK)
-	title.add_theme_constant_override("shadow_offset_y", 2)
-	brand.add_child(title)
-	var sub := FreshUI.label("— Симулятор —", 14, Color("#f1ce68"))
-	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	brand.add_child(sub)
 	var tiles := GridContainer.new()
 	tiles.columns = 1
 	tiles.add_theme_constant_override("v_separation", 4)
@@ -7714,7 +7729,7 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	version.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	stack.add_child(version)
 	var nav_frame := FreshUI.panel(Color("#404a3c"))
-	nav_frame.add_theme_stylebox_override("panel", FreshUI.surface(Color("#111716"), Color("#3c453b"), 13, 3))
+	nav_frame.add_theme_stylebox_override("panel", FreshUI.surface(Color("#101b16"), Color("#887747"), 13, 3))
 	root.add_child(nav_frame)
 	home_nav = HBoxContainer.new()
 	home_nav.add_theme_constant_override("separation", 0)
@@ -7722,7 +7737,10 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	for i in range(4):
 		var item := FreshUI.button("", false, 48)
 		item.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		item.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
+		if i == 0:
+			item.add_theme_stylebox_override("normal", FreshUI.surface(Color("#253a20"), Color("#67843c"), 9, 1))
+		else:
+			item.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
 		item.add_theme_stylebox_override("hover", FreshUI.surface(Color("#1c2820"), Color.TRANSPARENT, 8, 1))
 		item.add_theme_stylebox_override("pressed", FreshUI.surface(Color("#253523"), Color.TRANSPARENT, 8, 1))
 		home_nav.add_child(item)
@@ -7915,6 +7933,18 @@ func home_bold_font() -> SystemFont:
 	font.font_names = PackedStringArray(["Noto Sans", "Roboto", "sans-serif"])
 	font.font_weight = 700
 	return font
+
+func home_header_fade() -> GradientTexture2D:
+	var ramp := Gradient.new()
+	ramp.offsets = PackedFloat32Array([0.0, 0.29, 0.51, 1.0])
+	ramp.colors = PackedColorArray([Color(0.025, 0.06, 0.04, 0.96), Color(0.025, 0.05, 0.04, 0.74), Color(0.01, 0.02, 0.02, 0.03), Color(0.01, 0.02, 0.02, 0.80)])
+	var texture := GradientTexture2D.new()
+	texture.gradient = ramp
+	texture.width = 64
+	texture.height = 256
+	texture.fill_from = Vector2.ZERO
+	texture.fill_to = Vector2(0, 1)
+	return texture
 
 func home_fade(horizontal: bool) -> GradientTexture2D:
 	var ramp := Gradient.new()
