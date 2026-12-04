@@ -19,6 +19,7 @@ var research_days: Dictionary = {}
 var prut_quest: Dictionary = {}
 var research_dialog: AcceptDialog
 var sonar_data: Dictionary = {}
+var pricing_data: Dictionary = {}
 var sonar_owned: Array[int] = []
 var sonar_active: int = -1
 var sonar_dialog: AcceptDialog
@@ -195,6 +196,8 @@ func _ready():
 	verify_research_model()
 	sonar_data = JSON.parse_string(FileAccess.get_file_as_string("res://assets/sonar-population-source-audit.json"))
 	verify_sonar_population()
+	pricing_data = JSON.parse_string(FileAccess.get_file_as_string("res://assets/pricing-source-audit.json"))
+	verify_pricing_model()
 	var f = FileAccess.open("res://assets/scene.json", FileAccess.READ)
 	assert(f != null)
 	info = JSON.parse_string(f.get_as_text())
@@ -1607,38 +1610,38 @@ func setup_shop() -> void:
 	buy_button.pressed.connect(buy_selected_tackle)
 
 func refresh_shop() -> void:
-	shop_balance.text = "Баланс: %.2f грн · Рівень %d" % [float(lab_money_cents) / 100.0, lab_level(lab_xp)]
+	shop_balance.text = "Баланс: %.2f грн · Рівень %d · Знижка %d%%" % [float(lab_money_cents) / 100.0, lab_level(lab_xp), discount_percent(lab_xp)]
 	shop_items.clear()
 	shop_list.clear()
 	var labels: Dictionary = {"rod": "Вудочка", "reel": "Котушка", "line": "Волосінь", "hook": "Гачок", "float": "Поплавець"}
 	for key in TACKLE_KEYS:
 		for i in range(catalog.data.gear[key].size()):
 			var entry: Array = catalog.data.gear[key][i]
-			var price: int = gear_price_cents(key, i)
+			var price: int = discounted_price(gear_price_cents(key, i))
 			var status: String = " · Є" if owned_tackle[key].has(i) else " · Рів. %d" % tackle_required_level(key, i)
 			shop_items.append({"key": key, "index": i})
 			shop_list.add_item("%s: %s · %.2f грн%s" % [labels[key], str(entry[0]), float(price) / 100.0, status])
 	for i in range(catalog.data.baits.size()):
 		var bait_name: String = str(catalog.data.baits[i][0])
 		shop_items.append({"key": "bait", "index": i})
-		shop_list.add_item("Наживка: %s · %.2f грн/шт. · Є %d" % [bait_name, float(bait_price_cents(i)) / 100.0, int(bait_stock[bait_name])])
+		shop_list.add_item("Наживка: %s · %.2f грн/шт. · Є %d" % [bait_name, float(discounted_price(bait_price_cents(i))) / 100.0, int(bait_stock[bait_name])])
 	for key in SPIN_KEYS:
 		for i in range(spin_items(key).size()):
 			var entry: Array = spin_items(key)[i]
 			var label: String = "Спінінг" if key == "spinRod" else "Приманка"
 			var status: String = " · Є" if spin_owned[key].has(i) else " · Рів. %d" % spin_required_level(key, i)
 			shop_items.append({"key": key, "index": i})
-			shop_list.add_item("%s: %s · %.2f грн%s" % [label, str(entry[0]), float(spin_price_cents(key, i)) / 100.0, status])
+			shop_list.add_item("%s: %s · %.2f грн%s" % [label, str(entry[0]), float(discounted_price(spin_price_cents(key, i))) / 100.0, status])
 	for key in FEEDER_KEYS:
 		for i in range(feeder_items(key).size()):
 			var entry: Array = feeder_items(key)[i]
 			var label: String = "Фідер" if key == "feederRod" else "Годівниця"
 			var status: String = " · Є" if feeder_owned[key].has(i) else " · Рів. %d" % feeder_required_level(key, i)
 			shop_items.append({"key": key, "index": i})
-			shop_list.add_item("%s: %s · %.2f грн%s" % [label, str(entry[0]), float(feeder_price_cents(key, i)) / 100.0, status])
+			shop_list.add_item("%s: %s · %.2f грн%s" % [label, str(entry[0]), float(discounted_price(feeder_price_cents(key, i))) / 100.0, status])
 	for i in range(catalog.data.feeds.size()):
 		shop_items.append({"key": "feed", "index": i})
-		shop_list.add_item("Прикормка: %s · %.2f грн/5 порц. · Є %d" % [str(catalog.data.feeds[i]["n"]), float(feed_price_cents(i)) / 100.0, feed_stock[i]])
+		shop_list.add_item("Прикормка: %s · %.2f грн/5 порц. · Є %d" % [str(catalog.data.feeds[i]["n"]), float(discounted_price(feed_price_cents(i))) / 100.0, feed_stock[i]])
 	for i in range(PERMIT_NAMES.size()):
 		shop_items.append({"key": "permit", "index": i})
 		shop_list.add_item("Дозвіл: %s · %.2f грн · %s" % [PERMIT_NAMES[i], float(PERMIT_PRICES[i]) / 100.0, permit_status(i)])
@@ -1646,7 +1649,7 @@ func refresh_shop() -> void:
 	for i in range(keepnet_tier + 1, catalog.data.keepnets.size()):
 		var entry: Array = catalog.data.keepnets[i]
 		shop_items.append({"key": "keepnet", "index": i})
-		shop_list.add_item("Садок: %s · %d кг · %.2f грн · Рів. %d" % [str(entry[0]), int(entry[1]), float(keepnet_price_cents(i)) / 100.0, int(catalog.data.keepnetLevels[i])])
+		shop_list.add_item("Садок: %s · %d кг · %.2f грн · Рів. %d" % [str(entry[0]), int(entry[1]), float(discounted_price(keepnet_price_cents(i))) / 100.0, int(catalog.data.keepnetLevels[i])])
 	refresh_buy_button()
 
 func refresh_buy_button() -> void:
@@ -1660,18 +1663,18 @@ func refresh_buy_button() -> void:
 	if key == "permit":
 		buy_button.disabled = cast_state != CastState.IDLE or has_permit(permit_until, PERMIT_NAMES[index], permit_clock) or lab_money_cents < PERMIT_PRICES[index]
 	elif key == "feed":
-		buy_button.disabled = cast_state != CastState.IDLE or lab_money_cents < feed_price_cents(index) or feed_stock[index] > 9994
+		buy_button.disabled = cast_state != CastState.IDLE or lab_money_cents < discounted_price(feed_price_cents(index)) or feed_stock[index] > 9994
 	elif FEEDER_KEYS.has(key):
-		buy_button.disabled = cast_state != CastState.IDLE or feeder_owned[key].has(index) or lab_level(lab_xp) < feeder_required_level(key, index) or lab_money_cents < feeder_price_cents(key, index)
+		buy_button.disabled = cast_state != CastState.IDLE or feeder_owned[key].has(index) or lab_level(lab_xp) < feeder_required_level(key, index) or lab_money_cents < discounted_price(feeder_price_cents(key, index))
 	elif SPIN_KEYS.has(key):
-		buy_button.disabled = cast_state != CastState.IDLE or spin_owned[key].has(index) or lab_level(lab_xp) < spin_required_level(key, index) or lab_money_cents < spin_price_cents(key, index)
+		buy_button.disabled = cast_state != CastState.IDLE or spin_owned[key].has(index) or lab_level(lab_xp) < spin_required_level(key, index) or lab_money_cents < discounted_price(spin_price_cents(key, index))
 	elif key == "keepnet":
 		buy_button.disabled = cast_state != CastState.IDLE or not can_upgrade_keepnet(index)
 	elif key == "bait":
 		var bait_name: String = str(catalog.data.baits[index][0])
-		buy_button.disabled = cast_state != CastState.IDLE or int(bait_stock[bait_name]) >= 9999 or lab_money_cents < bait_price_cents(index)
+		buy_button.disabled = cast_state != CastState.IDLE or int(bait_stock[bait_name]) >= 9999 or lab_money_cents < discounted_price(bait_price_cents(index))
 	else:
-		buy_button.disabled = cast_state != CastState.IDLE or owned_tackle[key].has(index) or not tackle_unlocked(index, lab_xp, key) or lab_money_cents < gear_price_cents(key, index)
+		buy_button.disabled = cast_state != CastState.IDLE or owned_tackle[key].has(index) or not tackle_unlocked(index, lab_xp, key) or lab_money_cents < discounted_price(gear_price_cents(key, index))
 
 func buy_selected_tackle() -> void:
 	if cast_state != CastState.IDLE:
@@ -1686,25 +1689,25 @@ func buy_selected_tackle() -> void:
 	if key == "permit":
 		remaining = purchase_permit(permit_until, index, permit_clock, lab_money_cents)
 	elif key == "feed":
-		remaining = buy_feed_pack(feed_stock, index, lab_money_cents, feed_price_cents(index))
+		remaining = buy_feed_pack(feed_stock, index, lab_money_cents, discounted_price(feed_price_cents(index)))
 	elif FEEDER_KEYS.has(key):
-		remaining = purchase_special_tackle(feeder_owned, key, index, feeder_items(key).size(), lab_level(lab_xp), feeder_required_level(key, index), lab_money_cents, feeder_price_cents(key, index))
+		remaining = purchase_special_tackle(feeder_owned, key, index, feeder_items(key).size(), lab_level(lab_xp), feeder_required_level(key, index), lab_money_cents, discounted_price(feeder_price_cents(key, index)))
 		if remaining >= 0:
 			feeder_condition[key][index] = 100
 	elif SPIN_KEYS.has(key):
-		remaining = purchase_special_tackle(spin_owned, key, index, spin_items(key).size(), lab_level(lab_xp), spin_required_level(key, index), lab_money_cents, spin_price_cents(key, index))
+		remaining = purchase_special_tackle(spin_owned, key, index, spin_items(key).size(), lab_level(lab_xp), spin_required_level(key, index), lab_money_cents, discounted_price(spin_price_cents(key, index)))
 		if remaining >= 0:
 			spin_condition[key][index] = 100
 	elif key == "keepnet":
 		if not can_upgrade_keepnet(index):
 			return
-		remaining = lab_money_cents - keepnet_price_cents(index)
+		remaining = lab_money_cents - discounted_price(keepnet_price_cents(index))
 		keepnet_tier = index
 	elif key == "bait":
 		var bait_name: String = str(catalog.data.baits[index][0])
-		remaining = purchase_bait(bait_stock, bait_name, lab_money_cents, bait_price_cents(index))
+		remaining = purchase_bait(bait_stock, bait_name, lab_money_cents, discounted_price(bait_price_cents(index)))
 	else:
-		remaining = purchase_tackle(owned_tackle, key, index, lab_xp, lab_money_cents, gear_price_cents(key, index))
+		remaining = purchase_tackle(owned_tackle, key, index, lab_xp, lab_money_cents, discounted_price(gear_price_cents(key, index)))
 	if remaining < 0:
 		return
 	if TACKLE_KEYS.has(key):
@@ -1762,7 +1765,7 @@ static func valid_keepnet_upgrade(current: int, target: int, level: int, require
 func can_upgrade_keepnet(index: int) -> bool:
 	if index <= keepnet_tier or index >= catalog.data.keepnets.size():
 		return false
-	return valid_keepnet_upgrade(keepnet_tier, index, lab_level(lab_xp), int(catalog.data.keepnetLevels[index]), lab_money_cents, keepnet_price_cents(index))
+	return valid_keepnet_upgrade(keepnet_tier, index, lab_level(lab_xp), int(catalog.data.keepnetLevels[index]), lab_money_cents, discounted_price(keepnet_price_cents(index)))
 
 func verify_keepnet_upgrades() -> void:
 	var capacities: Array[int] = [30, 60, 120, 250, 500]
@@ -3330,13 +3333,13 @@ func artifact_purchase_price(id: int) -> int:
 	if lab_level(lab_xp) < 50:
 		return -1
 	if id == 5:
-		return -1 if artifact_state["rope"] else 15000
+		return -1 if artifact_state["rope"] else discounted_price(15000)
 	if id == 6:
-		return -1 if artifact_state["survey"] else 52000
+		return -1 if artifact_state["survey"] else discounted_price(52000)
 	if id < 0 or id >= 4 or artifact_state["magnets"].has(id):
 		return -1
 	var entry: Dictionary = artifact_data["magnets"][id]
-	return int(entry["price"]) * 100 if lab_level(lab_xp) >= int(entry["level"]) else -1
+	return discounted_price(int(entry["price"]) * 100) if lab_level(lab_xp) >= int(entry["level"]) else -1
 
 func artifact_shop_action() -> void:
 	if cast_state != CastState.IDLE or lab_level(lab_xp) < 50:
@@ -3404,10 +3407,10 @@ func refresh_artifact_shop(selected: int = -1) -> void:
 	artifact_shop_list.clear()
 	for i in range(5):
 		var entry: Dictionary = artifact_data["magnets"][i]
-		var status: String = "Активний" if int(artifact_state["equip"]) == i else "Є" if artifact_state["magnets"].has(i) else "За сюжетом" if i == 4 else "%d грн" % int(entry["price"])
+		var status: String = "Активний" if int(artifact_state["equip"]) == i else "Є" if artifact_state["magnets"].has(i) else "За сюжетом" if i == 4 else "%.0f грн" % (float(discounted_price(int(entry["price"]) * 100)) / 100.0)
 		artifact_shop_list.add_item("%s · р. %d · %s" % [str(entry["n"]), int(entry["level"]), status])
-	artifact_shop_list.add_item("Пошуковий трос · " + ("Є" if artifact_state["rope"] else "150 грн"))
-	artifact_shop_list.add_item("Пошуковий гак · " + ("Є" if artifact_state["survey"] else "520 грн"))
+	artifact_shop_list.add_item("Пошуковий трос · " + ("Є" if artifact_state["rope"] else "%.0f грн" % (float(discounted_price(15000)) / 100.0)))
+	artifact_shop_list.add_item("Пошуковий гак · " + ("Є" if artifact_state["survey"] else "%.0f грн" % (float(discounted_price(52000)) / 100.0)))
 	if selected >= 0 and selected < artifact_shop_list.item_count:
 		artifact_shop_list.select(selected)
 	artifact_repair_button.text = "Відновити комплект · %.0f грн" % (float(artifact_repair_cost()) / 100.0)
@@ -3874,7 +3877,7 @@ func verify_research_model() -> void:
 # Sonar inventory is persistent. Its actual scan will use this same population
 # and the water scene's bottom/habitat adapter, never fabricated fish markers.
 func sonar_price(id: int) -> int:
-	return int(sonar_data["sonars"][id]["cost"]) * 100
+	return discounted_price(int(sonar_data["sonars"][id]["cost"]) * 100)
 
 static func can_buy_sonar(owned: Array, id: int, level: int, balance: int, levels: Array, price: int) -> bool:
 	return id >= 0 and id < levels.size() and not owned.has(id) and level >= int(levels[id]) and price >= 0 and balance >= price
@@ -3931,7 +3934,7 @@ func refresh_sonar_shop(selected: int = -1) -> void:
 	sonar_list.clear()
 	for id in range(3):
 		var model: Dictionary = sonar_data["sonars"][id]
-		var status: String = "Активний" if sonar_active == id else "Є" if sonar_owned.has(id) else "%d грн" % int(model["cost"])
+		var status: String = "Активний" if sonar_active == id else "Є" if sonar_owned.has(id) else "%.0f грн" % (float(sonar_price(id)) / 100.0)
 		sonar_list.add_item("%s · р. %d · %s" % [str(model["name"]), int(sonar_data["levels"][id]), status])
 	if selected >= 0 and selected < 3:
 		sonar_list.select(selected)
@@ -3950,7 +3953,7 @@ func refresh_sonar_action() -> void:
 		sonar_action.text = "Обрати"
 		sonar_action.disabled = sonar_active == id
 	else:
-		sonar_action.text = "Придбати · %d грн" % int(sonar_data["sonars"][id]["cost"])
+		sonar_action.text = "Придбати · %.0f грн" % (float(sonar_price(id)) / 100.0)
 		sonar_action.disabled = not can_buy_sonar(sonar_owned, id, lab_level(lab_xp), lab_money_cents, sonar_data["levels"], sonar_price(id))
 
 func population_aspect() -> float:
@@ -4139,7 +4142,9 @@ func refresh_location_unlocks() -> void:
 		return
 	for id in range(location_picker.item_count):
 		var allowed: bool = location_allowed(id, lab_xp, active_location_id, level_location_pass)
-		location_picker.set_item_text(id, "%s · рів. %d%s" % [catalog.location_name(id), LOCATION_LEVELS[id], "" if allowed else " · Закрито"])
+		var cost: int = travel_price(active_location_id, id)
+		var suffix: String = " · Закрито" if not allowed else " · Тут" if id == active_location_id else " · %.0f грн" % (float(cost) / 100.0)
+		location_picker.set_item_text(id, "%s · рів. %d%s" % [catalog.location_name(id), LOCATION_LEVELS[id], suffix])
 		location_picker.set_item_disabled(id, not allowed)
 	location_picker.select(active_location_id)
 
@@ -4147,8 +4152,23 @@ func select_fishing_location(id: int) -> void:
 	if cast_state != CastState.IDLE or not location_allowed(id, lab_xp, active_location_id, level_location_pass):
 		location_picker.select(active_location_id)
 		return
+	if id == active_location_id:
+		return
+	var cost: int = travel_price(active_location_id, id)
+	if cost < 0 or lab_money_cents < cost:
+		location_picker.select(active_location_id)
+		cast_button.text = "Недостатньо грошей на поїздку"
+		return
+	if catalog.location_texture(id) == null:
+		location_picker.select(active_location_id)
+		return
+	var same_water: bool = int(catalog.data.locations[id]["water"]) == int(catalog.data.locations[active_location_id]["water"])
+	lab_money_cents -= cost
+	permit_clock += 15.0 if same_water else 90.0
 	show_location_preview(id)
 	refresh_location_unlocks()
+	update_keepnet()
+	save_native_progress()
 
 func verify_location_levels() -> void:
 	assert(LOCATION_LEVELS.size() == catalog.data.locations.size(), "Original location count")
@@ -4160,3 +4180,32 @@ func verify_location_levels() -> void:
 		assert(location_allowed(id, 0, -1, [id]), "Legacy location pass")
 	assert(not location_allowed(-1, 495000, -1, []) and not location_allowed(20, 495000, 20, [20]), "Invalid location rejection")
 	print("LOCATION_LEVEL_MODEL_PASS")
+
+static func discount_percent(xp: int) -> int:
+	return mini(10, floori(float(lab_level(xp)) / 10.0))
+
+static func shop_price_at_level(base_cents: int, xp: int) -> int:
+	return maxi(0, ceili(float(base_cents) * float(100 - discount_percent(xp)) / 10000.0) * 100)
+
+func discounted_price(base_cents: int) -> int:
+	return shop_price_at_level(base_cents, lab_xp)
+
+func travel_price(from: int, to: int) -> int:
+	if from < 0 or to < 0 or from >= LOCATION_LEVELS.size() or to >= LOCATION_LEVELS.size():
+		return -1
+	return int(pricing_data["tariffs"][from][to]) * 100
+
+func verify_pricing_model() -> void:
+	assert(pricing_data["tariffs"].size() == 20 and pricing_data["discounts"].size() == 100, "Original pricing catalog")
+	var samples: Array[int] = [200, 1800, 6500, 70000, 800000]
+	for row in pricing_data["discounts"]:
+		var xp: int = lab_xp_threshold(int(row["level"]))
+		assert(discount_percent(xp) == int(row["percent"]), "Original discount")
+		for i in range(samples.size()):
+			assert(shop_price_at_level(samples[i], xp) == int(row["prices"][i]) * 100, "Original rounded price")
+	for from in range(20):
+		for to in range(20):
+			var same: bool = int(catalog.data.locations[from]["water"]) == int(catalog.data.locations[to]["water"])
+			assert(travel_price(from, to) >= 0 and (not same or travel_price(from, to) == 0), "Original travel tariff")
+	assert(travel_price(0, 1) == 35000 and travel_price(0, 4) == 120000 and travel_price(4, 0) == 0, "Original destinations")
+	print("PRICING_MODEL_PASS")
