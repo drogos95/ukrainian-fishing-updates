@@ -153,6 +153,8 @@ jobs:
           "$sdk/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$RUNNER_TEMP/lab-apk/fishing-godot-lab.apk" | tee "$RUNNER_TEMP/lab-apk/signature.txt"
           grep -Fx "Signer #1 certificate SHA-256 digest: 93d236d993ac1cbc074b21d4fd48220bf2030615611182692c7506631a98d856" "$RUNNER_TEMP/lab-apk/signature.txt"
           "$sdk/build-tools/35.0.0/aapt" dump badging "$RUNNER_TEMP/lab-apk/fishing-godot-lab.apk" > "$RUNNER_TEMP/lab-apk/manifest.txt"
+          "$sdk/build-tools/35.0.0/aapt" dump permissions "$RUNNER_TEMP/lab-apk/fishing-godot-lab.apk" | tee "$RUNNER_TEMP/lab-apk/permissions.txt"
+          grep -F "android.permission.REQUEST_INSTALL_PACKAGES" "$RUNNER_TEMP/lab-apk/permissions.txt"
           grep -F "package: name='ua.penguingames.fishing.godotlab'" "$RUNNER_TEMP/lab-apk/manifest.txt"
           grep -F "native-code: 'arm64-v8a'" "$RUNNER_TEMP/lab-apk/manifest.txt"
           cd "$RUNNER_TEMP/lab-apk"
