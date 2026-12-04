@@ -359,6 +359,39 @@ class SwipeWaterPicker extends PanelContainer:
 			track_swipe(event.position)
 
 
+class ProfileSwipeArea extends VBoxContainer:
+	signal swiped(direction: int)
+	var start := Vector2.ZERO
+	var touch: int = -1
+	var mouse_down: bool = false
+
+	func _input(event: InputEvent) -> void:
+		if not is_visible_in_tree():
+			touch = -1
+			mouse_down = false
+			return
+		if event is InputEventScreenTouch:
+			if event.pressed and touch < 0 and get_global_rect().has_point(event.position):
+				touch = event.index
+				start = event.position
+			elif not event.pressed and event.index == touch:
+				touch = -1
+				finish(event.position)
+		elif event is InputEventMouseButton and event.device != -1 and event.button_index == MOUSE_BUTTON_LEFT:
+			if event.pressed:
+				mouse_down = touch < 0 and get_global_rect().has_point(event.position)
+				if mouse_down:
+					start = event.position
+			elif mouse_down:
+				mouse_down = false
+				finish(event.position)
+
+	func finish(point: Vector2) -> void:
+		var delta: Vector2 = point - start
+		if absf(delta.x) > 45.0 and absf(delta.x) > absf(delta.y) * 1.5:
+			swiped.emit(1 if delta.x < 0.0 else -1)
+
+
 # Actual full-screen Control pages, independent of legacy modal windows.
 class MenuPage extends PanelContainer:
 	signal about_to_popup
@@ -606,7 +639,9 @@ class MenuCards extends VBoxContainer:
 # Keep economy, inventory, fish IDs and gameplay rules independent of scene geometry.
 const GameCatalog = preload("res://game_catalog.gd")
 const NativeSave = preload("res://native_save.gd")
-const NATIVE_FIELDS: Array[String] = ["lab_money_cents","lab_xp","active_location_id","selected_bait","selected_depth","bait_stock","feed_stock","feed_index","spin_mode","feeder_mode","spin_rod_index","spin_lure_index","feeder_rod_index","feeder_basket_index","owned_tackle","tackle_selection","tackle_condition","spin_owned","spin_condition","feeder_owned","feeder_condition","keepnet_tier","keepnet","catch_records","player_stats","permit_clock","permit_until","order_active","order_counts","achievement_unlocked","achievement_claimed","artifact_state","research_days","prut_quest","sonar_owned","sonar_active","fish_population","level_location_pass","game_settings"]
+const NATIVE_FIELDS: Array[String] = ["lab_money_cents","lab_xp","active_location_id","selected_bait","selected_depth","bait_stock","feed_stock","feed_index","spin_mode","feeder_mode","spin_rod_index","spin_lure_index","feeder_rod_index","feeder_basket_index","owned_tackle","tackle_selection","tackle_condition","spin_owned","spin_condition","feeder_owned","feeder_condition","keepnet_tier","keepnet","catch_records","player_stats","permit_clock","permit_until","order_active","order_counts","achievement_unlocked","achievement_claimed","artifact_state","research_days","prut_quest","sonar_owned","sonar_active","fish_population","level_location_pass","game_settings","player_name","player_avatar"]
+var player_name: String = "Рибалка"
+var player_avatar: int = 0
 var native_save_enabled: bool = false
 var native_save_elapsed: float = 0.0
 var native_save_label: Label
@@ -775,6 +810,25 @@ var medal_art: Dictionary = {}
 var profile_medal_list: MenuCards
 var profile_medal_heading: Label
 var profile_medal_ids: Array[int] = []
+var profile_name_label: Label
+var profile_level_label: Label
+var profile_xp_label: Label
+var profile_xp_bar: ProgressBar
+var profile_balance: Label
+var profile_avatar_button: Button
+var profile_banner: TextureRect
+var home_avatar_picture: TextureRect
+var profile_stats_page: VBoxContainer
+var profile_records_page: VBoxContainer
+var profile_tabs: Array[Button] = []
+var profile_stat_values: Dictionary = {}
+var profile_records_list: MenuCards
+var profile_tab_index: int = 0
+var profile_avatar_dialog: MenuPage
+var profile_name_dialog: ConfirmationDialog
+var profile_name_input: LineEdit
+var profile_avatar_choices: Array[Button] = []
+var avatar_textures: Dictionary = {}
 var encyclopedia_search: LineEdit
 var encyclopedia_water: SwipeWaterPicker
 var encyclopedia_progress: ProgressBar
@@ -1267,6 +1321,24 @@ func capture_home_preview(path: String) -> void:
 	achievement_unlocked.clear()
 	refresh_profile_medals()
 	assert(profile_medal_ids.is_empty() and not profile_medal_list.visible, "Locked medals are hidden")
+	stats_dialog.popup_centered()
+	await get_tree().create_timer(0.3).timeout
+	await RenderingServer.frame_post_draw
+	assert(profile_tabs.size() == 2 and profile_balance.size.y <= 42, "Profile tabs and compact balance")
+	get_viewport().get_texture().get_image().save_png(path.get_base_dir().path_join("profile.png"))
+	select_profile_tab(1)
+	await get_tree().create_timer(0.2).timeout
+	await RenderingServer.frame_post_draw
+	assert(profile_records_page.visible and not profile_stats_page.visible, "Profile records tab")
+	get_viewport().get_texture().get_image().save_png(path.get_base_dir().path_join("profile-records.png"))
+	select_profile_tab(0)
+	open_profile_avatars()
+	await get_tree().create_timer(0.2).timeout
+	await RenderingServer.frame_post_draw
+	assert(profile_avatar_dialog.visible and profile_avatar_choices.size() == 6, "Tap to choose avatar")
+	get_viewport().get_texture().get_image().save_png(path.get_base_dir().path_join("profile-avatars.png"))
+	back_from_menu(profile_avatar_dialog)
+	stats_dialog.hide()
 	for medal in catalog.data.themedMedals:
 		for id in medal[1]:
 			achievement_unlocked[int(id)] = true
@@ -3620,7 +3692,7 @@ func can_keep_current_catch(entry: Dictionary) -> bool:
 func permit_clock_paused() -> bool:
 	if not is_instance_valid(shop_dialog):
 		return true
-	return (is_instance_valid(catch_dialog) and catch_dialog.visible) or shop_dialog.visible or tackle_dialog.visible or resale_dialog.visible or keepnet_dialog.visible or encyclopedia_dialog.visible or stats_dialog.visible or achievement_dialog.visible or (is_instance_valid(medal_dialog) and medal_dialog.visible) or order_dialog.visible or order_confirm.visible or artifact_shop.visible or artifact_journal.visible or research_dialog.visible or sonar_dialog.visible or settings_dialog.visible or fishing_setup_dialog.visible or home_save_dialog.visible or home_water_dialog.visible or (is_instance_valid(home_journal_dialog) and home_journal_dialog.visible) or import_picker.visible or import_confirm.visible or (is_instance_valid(lab_update_dialog) and lab_update_dialog.visible)
+	return (is_instance_valid(catch_dialog) and catch_dialog.visible) or shop_dialog.visible or tackle_dialog.visible or resale_dialog.visible or keepnet_dialog.visible or encyclopedia_dialog.visible or stats_dialog.visible or (is_instance_valid(profile_avatar_dialog) and profile_avatar_dialog.visible) or (is_instance_valid(profile_name_dialog) and profile_name_dialog.visible) or achievement_dialog.visible or (is_instance_valid(medal_dialog) and medal_dialog.visible) or order_dialog.visible or order_confirm.visible or artifact_shop.visible or artifact_journal.visible or research_dialog.visible or sonar_dialog.visible or settings_dialog.visible or fishing_setup_dialog.visible or home_save_dialog.visible or home_water_dialog.visible or (is_instance_valid(home_journal_dialog) and home_journal_dialog.visible) or import_picker.visible or import_confirm.visible or (is_instance_valid(lab_update_dialog) and lab_update_dialog.visible)
 
 func permit_status(index: int) -> String:
 	var name: String = PERMIT_NAMES[index]
@@ -4146,9 +4218,237 @@ static func themed_medal_progress(medal: Array, claimed: Dictionary) -> int:
 			count += 1
 	return count
 
+func avatar_texture(index: int) -> Texture2D:
+	if avatar_textures.has(index):
+		return avatar_textures[index] as Texture2D
+	var skies: Array[String] = ["#b89158","#748c8c","#a37a63","#68806a","#65788e","#c2a36d"]
+	var shores: Array[String] = ["#314a39","#29464b","#483d35","#304c36","#263c52","#455237"]
+	var hats: Array[String] = ["#222c22","#38444c","#574433","#576044","#334052","#63543a"]
+	var ix: int = clampi(index, 0, skies.size() - 1)
+	var svg: String = '<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144"><rect width="144" height="144" fill="%s"/><circle cx="111" cy="30" r="17" fill="#ecd59c" opacity=".8"/><path d="M0 55 Q30 29 57 58 T144 48 V144 H0Z" fill="%s"/><path d="M0 81 Q53 71 144 79 V144 H0Z" fill="#405b58"/><path d="M0 102 H144 M10 115 H100 M58 91 H139" stroke="#c3c4a1" opacity=".35" stroke-width="2"/><path d="M22 144 Q21 105 48 91 L51 73 L67 73 L74 92 Q100 99 104 144Z" fill="#1b2823"/><path d="M44 63 Q43 44 60 44 Q79 45 78 67 L72 83 Q63 91 54 81Z" fill="#b18b65"/><path d="M40 59 Q37 39 58 37 Q78 36 81 56 L95 61 Q91 66 43 65Z" fill="%s"/><path d="M67 122 Q93 100 113 98" stroke="#1b2823" stroke-width="13" fill="none" stroke-linecap="round"/><path d="M83 135 Q119 48 138 11" stroke="#c8ab6b" stroke-width="2.5" fill="none"/><path d="M138 11 Q142 51 141 78" stroke="#e6d7a7" stroke-width=".8" fill="none"/></svg>' % [skies[ix], shores[ix], hats[ix]]
+	var image := Image.new()
+	if image.load_svg_from_string(svg) != OK:
+		return null
+	var texture := ImageTexture.create_from_image(image)
+	avatar_textures[index] = texture
+	return texture
+
+func setup_player_profile() -> void:
+	stats_dialog = MenuPage.new()
+	stats_dialog.title = "Профіль"
+	add_child(stats_dialog)
+	var body := VBoxContainer.new()
+	body.add_theme_constant_override("separation", 8)
+	stats_dialog.add_child(body)
+	var hero := PanelContainer.new()
+	hero.custom_minimum_size.y = 114
+	hero.clip_contents = true
+	hero.add_theme_stylebox_override("panel", FreshUI.surface(Color("#19211e"), Color("#777153"), 12, 8))
+	body.add_child(hero)
+	profile_banner = FreshUI.picture(photo, 0, 0)
+	profile_banner.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	profile_banner.modulate = Color(0.38,0.42,0.39)
+	hero.add_child(profile_banner)
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 9)
+	hero.add_child(head)
+	profile_avatar_button = FreshUI.button("", false, 92)
+	profile_avatar_button.custom_minimum_size.x = 92
+	profile_avatar_button.expand_icon = true
+	profile_avatar_button.icon = avatar_texture(player_avatar)
+	head.add_child(profile_avatar_button)
+	profile_avatar_button.pressed.connect(open_profile_avatars)
+	var info := VBoxContainer.new()
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info.alignment = BoxContainer.ALIGNMENT_CENTER
+	head.add_child(info)
+	var name_row := HBoxContainer.new()
+	info.add_child(name_row)
+	profile_name_label = FreshUI.label(player_name, 18)
+	profile_name_label.add_theme_font_override("font", home_bold_font())
+	profile_name_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	profile_name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	profile_name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_row.add_child(profile_name_label)
+	var edit := FreshUI.button("✎", false, 30)
+	edit.custom_minimum_size.x = 32
+	name_row.add_child(edit)
+	edit.pressed.connect(open_profile_name)
+	profile_level_label = FreshUI.label("", 16, Color("#e8cb74"))
+	info.add_child(profile_level_label)
+	profile_xp_bar = ProgressBar.new()
+	profile_xp_bar.show_percentage = false
+	profile_xp_bar.custom_minimum_size.y = 8
+	profile_xp_bar.add_theme_stylebox_override("background", FreshUI.surface(Color("#353e34"), Color("#353e34"), 4, 0))
+	profile_xp_bar.add_theme_stylebox_override("fill", FreshUI.surface(Color("#9cbd69"), Color("#a4c66e"), 4, 0))
+	info.add_child(profile_xp_bar)
+	profile_xp_label = FreshUI.label("", 11, Color("#d0d2ca"))
+	info.add_child(profile_xp_label)
+	profile_balance = FreshUI.label("", 13, Color("#e8cb74"))
+	profile_balance.autowrap_mode = TextServer.AUTOWRAP_OFF
+	body.add_child(profile_balance)
+	var tabs := HBoxContainer.new()
+	body.add_child(tabs)
+	for index in range(2):
+		var tab := FreshUI.button(["Статистика", "Рекорди"][index], false, 42)
+		tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tab.toggle_mode = true
+		tab.pressed.connect(select_profile_tab.bind(index))
+		profile_tabs.append(tab)
+		tabs.add_child(tab)
+	var swipe := ProfileSwipeArea.new()
+	swipe.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	swipe.swiped.connect(func(direction: int): select_profile_tab(clampi(profile_tab_index + direction, 0, 1)))
+	body.add_child(swipe)
+	profile_stats_page = VBoxContainer.new()
+	swipe.add_child(profile_stats_page)
+	var stats_panel := FreshUI.panel(Color("#777153"))
+	profile_stats_page.add_child(stats_panel)
+	var stats := VBoxContainer.new()
+	stats.add_theme_constant_override("separation", 6)
+	stats_panel.add_child(stats)
+	stats.add_child(FreshUI.label("Загальна статистика", 18, Color("#e8cb74")))
+	for entry in [["count","Усього спіймано риб","fish"],["weight","Загальна вага улову","fish"],["income","Виручка за рибу","coin"],["waters","Відвідано водойм","water"],["species","Відкрито видів риб","fish"],["trophies","Трофеїв","trophy"],["tasks","Виконано досягнень","trophy"],["casts","Закидань","fish"],["released","Відпущено","fish"],["sold","Продано","coin"],["breaks","Обривів","fish"],["trash","Сміття","fish"],["float","Вудочка","fish"],["spin","Спінінг","fish"],["feeder","Фідер","fish"]]:
+		var row := HBoxContainer.new()
+		stats.add_child(row)
+		var glyph := HomeGlyph.new()
+		glyph.kind = str(entry[2])
+		glyph.custom_minimum_size = Vector2(19,20)
+		row.add_child(glyph)
+		var title := FreshUI.label(str(entry[1]), 13)
+		title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(title)
+		var value := FreshUI.label("—", 13)
+		value.autowrap_mode = TextServer.AUTOWRAP_OFF
+		value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		row.add_child(value)
+		profile_stat_values[entry[0]] = value
+	profile_records_page = VBoxContainer.new()
+	swipe.add_child(profile_records_page)
+	profile_records_page.add_child(FreshUI.label("Найбільші улови за видами", 18, Color("#e8cb74")))
+	profile_records_list = MenuCards.new()
+	profile_records_list.wide_cards = true
+	profile_records_list.custom_card_height = 80
+	profile_records_page.add_child(profile_records_list)
+	profile_medal_heading = FreshUI.label("Мої медалі", 18, Color("#e8cb74"))
+	body.add_child(profile_medal_heading)
+	profile_medal_list = MenuCards.new()
+	profile_medal_list.wide_cards = false
+	profile_medal_list.custom_card_height = 142
+	body.add_child(profile_medal_list)
+	profile_medal_list.item_selected.connect(func(index: int):
+		if index >= 0 and index < profile_medal_ids.size():
+			open_medal_detail(profile_medal_ids[index])
+	)
+	stats_dialog.about_to_popup.connect(refresh_profile_medals)
+	profile_avatar_dialog = MenuPage.new()
+	profile_avatar_dialog.title = "Обрати аватар"
+	add_child(profile_avatar_dialog)
+	var avatars := VBoxContainer.new()
+	profile_avatar_dialog.add_child(avatars)
+	var grid := GridContainer.new()
+	grid.columns = 3
+	avatars.add_child(grid)
+	for index in range(6):
+		var button := FreshUI.button("", false, 100)
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.expand_icon = true
+		button.icon = avatar_texture(index)
+		button.pressed.connect(choose_profile_avatar.bind(index))
+		profile_avatar_choices.append(button)
+		grid.add_child(button)
+	profile_name_dialog = ConfirmationDialog.new()
+	profile_name_dialog.title = "Ім’я гравця"
+	profile_name_dialog.ok_button_text = "Зберегти"
+	profile_name_dialog.cancel_button_text = "Скасувати"
+	add_child(profile_name_dialog)
+	profile_name_input = LineEdit.new()
+	profile_name_input.max_length = 24
+	profile_name_input.custom_minimum_size = Vector2(250,44)
+	profile_name_dialog.add_child(profile_name_input)
+	profile_name_dialog.confirmed.connect(commit_profile_name)
+	select_profile_tab(0)
+
+func select_profile_tab(index: int) -> void:
+	profile_tab_index = clampi(index,0,1)
+	for i in range(profile_tabs.size()):
+		profile_tabs[i].set_pressed_no_signal(i == profile_tab_index)
+		var active: bool = i == profile_tab_index
+		profile_tabs[i].add_theme_stylebox_override("normal", FreshUI.surface(Color("#265c28") if active else Color("#1c2021"), Color("#9db16b") if active else Color("#555d4c"), 8))
+	profile_stats_page.visible = profile_tab_index == 0
+	profile_records_page.visible = profile_tab_index == 1
+
+func open_profile_avatars() -> void:
+	for i in range(profile_avatar_choices.size()):
+		profile_avatar_choices[i].add_theme_stylebox_override("normal", FreshUI.surface(Color("#202721"), Color("#d6ba63") if i == player_avatar else Color("#555d4c"), 12, 4))
+	stats_dialog.hide()
+	profile_avatar_dialog.popup_centered()
+
+func choose_profile_avatar(index: int) -> void:
+	if index < 0 or index >= 6:
+		return
+	player_avatar = index
+	save_native_progress()
+	profile_avatar_dialog.hide()
+	stats_dialog.popup_centered()
+
+func open_profile_name() -> void:
+	profile_name_input.text = player_name
+	profile_name_dialog.popup_centered(Vector2i(290,150))
+	profile_name_input.grab_focus()
+	profile_name_input.select_all()
+
+func commit_profile_name() -> void:
+	var name_value: String = profile_name_input.text.strip_edges()
+	if name_value.is_empty():
+		return
+	player_name = name_value.left(24)
+	save_native_progress()
+	refresh_profile_content()
+
+func refresh_profile_content() -> void:
+	var level: int = lab_level(lab_xp)
+	var base: int = lab_xp_threshold(level)
+	var goal: int = lab_xp_threshold(mini(level + 1, LAB_MAX_LEVEL))
+	profile_name_label.text = player_name
+	profile_avatar_button.icon = avatar_texture(player_avatar)
+	profile_banner.texture = photo
+	profile_level_label.text = "Рівень %d" % level
+	profile_xp_bar.max_value = maxi(1, goal - base)
+	profile_xp_bar.value = goal - base if level >= LAB_MAX_LEVEL else lab_xp - base
+	profile_xp_label.text = "%d / %d XP" % [lab_xp, goal]
+	profile_balance.text = "%.2f грн" % (float(lab_money_cents) / 100.0)
+	var totals: Dictionary = lifetime_catch_totals()
+	var species: int = 0
+	for entry in catalog.data.fish:
+		if entry.get("permit") != "trash":
+			species += 1
+	var visited_waters: Dictionary = {}
+	for id in range(catalog.data.locations.size()):
+		if int(player_stats.get("visited_" + str(id),0)) > 0:
+			visited_waters[int(catalog.data.locations[id]["water"])] = true
+	visited_waters[int(catalog.data.locations[active_location_id]["water"])] = true
+	var values: Dictionary = {"count": str(totals["count"]), "weight": "%.3f кг" % (float(totals["grams"])/1000.0), "income": "%.2f грн" % (float(player_stats.get("fish_income_cents",0))/100.0), "waters": "%d/%d" % [visited_waters.size(),catalog.data.waterNames.size()], "species": "%d/%d" % [catch_records.size(),species], "trophies": str(totals["trophies"]), "tasks": "%d/%d" % [achievement_unlocked.size(), catalog.data.achievements.size()]}
+	for key in ["casts","released","sold","breaks","trash"]:
+		values[key] = str(player_stats.get(key,0))
+	for key in ["float","spin","feeder"]:
+		values[key] = "%d / %d" % [int(player_stats.get("caught_" + key,0)),int(player_stats.get("casts_" + key,0))]
+	for key in profile_stat_values:
+		profile_stat_values[key].text = str(values.get(key,"—"))
+	profile_records_list.clear()
+	var ids: Array = catch_records.keys()
+	ids.sort_custom(func(a: Variant,b: Variant): return int(catch_records[a]["max_grams"]) > int(catch_records[b]["max_grams"]))
+	for id in ids:
+		var entry: Dictionary = catalog.data.fish[int(id)]
+		var record: Dictionary = catch_records[id]
+		var title: String = "%s · %.3f кг\nСпіймано: %d · Трофеїв: %d" % [str(entry["n"]),float(record["max_grams"])/1000.0,int(record["count"]),int(record["trophies"])]
+		profile_records_list.add_item(title, menu_icon("f" + str(id)))
+	if is_instance_valid(home_avatar_picture):
+		home_avatar_picture.texture = avatar_texture(player_avatar)
+
 func refresh_profile_medals() -> void:
 	unlock_ready_achievements()
-	stats_dialog.dialog_text = player_stats_text()
+	refresh_profile_content()
 	profile_medal_list.clear()
 	profile_medal_ids.clear()
 	for id in range(catalog.data.themedMedals.size()):
@@ -4284,25 +4584,7 @@ func setup_encyclopedia(row: HBoxContainer) -> void:
 	encyclopedia_detail = encyclopedia_section("Характеристики")
 	encyclopedia_conditions = encyclopedia_section("Де і на що ловити")
 	encyclopedia_records = encyclopedia_section("Мої рекорди")
-	stats_dialog = MenuPage.new()
-	stats_dialog.title = "Профіль"
-	stats_dialog.ok_button_text = "Закрити"
-	add_child(stats_dialog)
-	var profile_body := VBoxContainer.new()
-	stats_dialog.add_child(profile_body)
-	stats_dialog.message_label = FreshUI.label("", 14)
-	profile_body.add_child(stats_dialog.message_label)
-	profile_medal_heading = FreshUI.label("Медалі", 17, Color("#e8cb74"))
-	profile_body.add_child(profile_medal_heading)
-	profile_medal_list = MenuCards.new()
-	profile_medal_list.wide_cards = false
-	profile_medal_list.custom_card_height = 142
-	profile_body.add_child(profile_medal_list)
-	profile_medal_list.item_selected.connect(func(index: int):
-		if index >= 0 and index < profile_medal_ids.size():
-			open_medal_detail(profile_medal_ids[index])
-	)
-	stats_dialog.about_to_popup.connect(refresh_profile_medals)
+	setup_player_profile()
 	setup_achievements(column)
 	setup_artifact_journal(column)
 	setup_research_dialog(column)
@@ -5111,6 +5393,8 @@ func validate_native_inventory(owned: Dictionary, condition: Dictionary, selecti
 
 
 func validate_native_state(state: Dictionary) -> bool:
+	if not state.get("player_name") is String or str(state["player_name"]).strip_edges().is_empty() or str(state["player_name"]).length() > 24 or not valid_native_int(state.get("player_avatar"), 0, 5):
+		return false
 	if not valid_game_settings(state.get("game_settings")):
 		return false
 	if not validate_sonar_population(state.get("sonar_owned"), state.get("sonar_active"), state.get("fish_population")):
@@ -5210,6 +5494,10 @@ func validate_native_state(state: Dictionary) -> bool:
 func apply_native_state(state: Dictionary) -> bool:
 	# Additive schema upgrade for existing native LAB saves.
 	state = state.duplicate(true)
+	if not state.has("player_name"):
+		state["player_name"] = "Рибалка"
+	if not state.has("player_avatar"):
+		state["player_avatar"] = 0
 	for key in ["artifact_state", "research_days", "prut_quest", "sonar_owned", "sonar_active", "fish_population"]:
 		if not state.has(key):
 			var default_value: Variant = native_save_schema[key]
@@ -5297,6 +5585,8 @@ func verify_native_gameplay_save() -> void:
 	assert(validate_native_state(initial), "Initial native state")
 	var sample: Dictionary = initial.duplicate(true)
 	sample["lab_money_cents"] = 12345
+	sample["player_name"] = "Тестовий рибалка"
+	sample["player_avatar"] = 4
 	sample["lab_xp"] = 1000
 	sample["bait_stock"][selected_bait] = 17
 	sample["feed_stock"][0] = 8
@@ -7048,7 +7338,7 @@ func back_from_menu(dialog: MenuPage) -> void:
 	dialog.hide()
 	if dialog == stats_dialog:
 		home_open = true
-	elif dialog == medal_dialog:
+	elif dialog == medal_dialog or dialog == profile_avatar_dialog:
 		stats_dialog.popup_centered()
 	elif dialog in [achievement_dialog, artifact_journal, order_dialog, research_dialog]:
 		home_journal_dialog.popup_centered()
@@ -7139,6 +7429,16 @@ func prepare_menu_page(page: MenuPage, overlay: CanvasLayer) -> void:
 		shop_balance.reparent(wallet, false)
 		shop_balance.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		# Categories remain part of the swipeable body.
+	elif page == stats_dialog:
+		var wallet := HBoxContainer.new()
+		header.add_child(wallet)
+		var coin := HomeGlyph.new()
+		coin.kind = "coin"
+		coin.custom_minimum_size = Vector2(18,18)
+		wallet.add_child(coin)
+		profile_balance.reparent(wallet, false)
+		profile_balance.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		title.autowrap_mode = TextServer.AUTOWRAP_OFF
 	elif page == home_water_dialog:
 		var wallet := HBoxContainer.new()
 		wallet.alignment = BoxContainer.ALIGNMENT_END
@@ -7248,7 +7548,8 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	avatar.custom_minimum_size = Vector2(54,54)
 	avatar.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	avatar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	avatar.add_child(FreshUI.picture(menu_icon("f0"), 42, 42))
+	home_avatar_picture = FreshUI.picture(avatar_texture(player_avatar), 42, 42)
+	avatar.add_child(home_avatar_picture)
 	var player := VBoxContainer.new()
 	player.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	player.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -7508,7 +7809,9 @@ func refresh_home_header() -> void:
 	var level: int = lab_level(lab_xp)
 	var base: int = lab_xp_threshold(level)
 	var goal: int = lab_xp_threshold(mini(level + 1, LAB_MAX_LEVEL))
-	home_profile.text = "Рівень %d" % level
+	home_profile.text = "%s · Рів. %d" % [player_name, level]
+	home_profile.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	home_avatar_picture.texture = avatar_texture(player_avatar)
 	home_xp_text.text = "%d / %d XP" % [lab_xp, goal]
 	home_xp_bar.max_value = maxi(1, goal - base)
 	home_xp_bar.value = goal - base if level >= LAB_MAX_LEVEL else lab_xp - base
