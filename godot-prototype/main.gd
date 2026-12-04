@@ -2129,7 +2129,7 @@ func achievement_progress(id: int, totals: Dictionary) -> float:
 			var n: int = 0
 			for fish_id in catalog.data.achievementFishIds:
 				var entry: Dictionary = catalog.data.fish[int(fish_id)]
-				if catch_records.has(int(fish_id)) and entry["loc"].has(id - 18):
+				if catch_records.has(int(fish_id)) and fish_matches_water(entry, id - 18):
 					n += 1
 			return float(n)
 		23, 35:
@@ -3394,6 +3394,7 @@ func verify_legacy_conversion() -> void:
 	assert(full["level_location_pass"].has(19) and full["level_location_pass"].has(5), "Preserve legacy location access")
 	assert(full["game_settings"]["frameRate"] == 30 and not full["game_settings"]["vibrate"] and is_equal_approx(float(full["game_settings"]["musicVolume"]), 0.25), "Preserve settings")
 	assert(full["permit_until"]["Сом"] == 5000.0, "Preserve exact permit expiry")
+	assert(full["fish_population"].has(0), "Imported population location exists")
 	assert(full["fish_population"][0]["schools"].size() == 1 and is_equal_approx(float(full["fish_population"][0]["schools"][0]["stock"]), 0.45), "Preserve population stock")
 	assert(full["player_stats"]["best_streak"] == 9 and full["player_stats"]["lost"] == 3 and unique_stat_count(full["player_stats"], "visited_", 20) == 3, "Preserve achievement statistics")
 	assert(full["lab_money_cents"] == 12345600 and full["lab_xp"] == 1200, "No rewards on migration")
@@ -3867,7 +3868,7 @@ func grant_research_release(entry: Dictionary, grams: int, location: int) -> Str
 	if location < 0 or location >= catalog.data.locations.size() or grams <= 0 or entry.get("permit") == "trash":
 		return ""
 	var water: int = int(catalog.data.locations[location]["water"])
-	if not entry["loc"].has(water):
+	if not fish_matches_water(entry, water):
 		return ""
 	var day: int = research_day()
 	var pay: int = 0
@@ -3928,7 +3929,7 @@ func validate_research_state(days: Variant, quest: Variant) -> bool:
 		if not valid_native_int(id, 0, catalog.data.fish.size() - 1) or seen.has(id):
 			return false
 		var entry: Dictionary = catalog.data.fish[id]
-		if entry.get("permit") == "trash" or not entry["loc"].has(3):
+		if entry.get("permit") == "trash" or not fish_matches_water(entry, 3):
 			return false
 		seen[id] = true
 	seen.clear()
@@ -3956,7 +3957,7 @@ func convert_legacy_research(old: Dictionary, state: Dictionary) -> void:
 			for value in species:
 				if LegacySave.index_in(value, catalog.data.fish.size()):
 					var id: int = int(value)
-					if catalog.data.fish[id].get("permit") != "trash" and catalog.data.fish[id]["loc"].has(3) and not q["species"].has(id):
+					if catalog.data.fish[id].get("permit") != "trash" and fish_matches_water(catalog.data.fish[id], 3) and not q["species"].has(id):
 						q["species"].append(id)
 		var spots: Variant = quest.get("spots", [])
 		if spots is Array:
@@ -4220,7 +4221,7 @@ func validate_sonar_population(owned: Variant, active: Variant, population: Vari
 			if not q is Dictionary or not valid_native_int(q.get("id"), 0, catalog.data.fish.size() - 1):
 				return false
 			var entry: Dictionary = catalog.data.fish[q["id"]]
-			if entry.get("permit") == "trash" or not entry["loc"].has(int(catalog.data.locations[location]["water"])):
+			if entry.get("permit") == "trash" or not fish_matches_water(entry, int(catalog.data.locations[location]["water"])):
 				return false
 			if not valid_native_number(q.get("x"), 0.0, 1.0) or not valid_native_number(q.get("y"), 0.0, 1.0) or not valid_native_number(q.get("stock"), 0.12, 1.0) or not valid_native_number(q.get("angle"), -TAU, TAU):
 				return false
@@ -4252,7 +4253,7 @@ func convert_legacy_sonar_population(old: Dictionary, state: Dictionary) -> void
 				continue
 			var id: int = int(q["id"])
 			var entry: Dictionary = catalog.data.fish[id]
-			if entry.get("permit") == "trash" or not entry["loc"].has(int(catalog.data.locations[location]["water"])):
+			if entry.get("permit") == "trash" or not fish_matches_water(entry, int(catalog.data.locations[location]["water"])):
 				continue
 			if not valid_native_number(q.get("x"), 0.0, 1.0) or not valid_native_number(q.get("y"), 0.0, 1.0) or not LegacySave.number(q.get("stock")) or not LegacySave.number(q.get("angle")):
 				continue
@@ -4261,6 +4262,7 @@ func convert_legacy_sonar_population(old: Dictionary, state: Dictionary) -> void
 			state["fish_population"][location] = {"at": clampf(float(p["at"]), 0.0, float(state["permit_clock"])), "schools": schools}
 
 func verify_sonar_population() -> void:
+	assert(fish_matches_water({"loc":[0.0, 3.0]}, 0) and not fish_matches_water({"loc":[0.0, 3.0]}, 2), "Numeric JSON habitat IDs")
 	assert(sonar_data["sonars"].size() == 3 and sonar_data["levels"].size() == 3, "Original sonar model count")
 	var expected_levels: Array[int] = [15, 35, 55]
 	for i in range(expected_levels.size()):
@@ -4557,3 +4559,14 @@ func verify_extended_save_compatibility() -> void:
 	assert(validate_native_state(native_snapshot()), "Upgraded state validates")
 	assert(apply_native_state(initial) and native_snapshot() == initial, "Restore clean startup after test")
 	print("EXTENDED_SAVE_COMPATIBILITY_PASS")
+
+# JSON catalog IDs decode as floats while native state uses integer IDs.
+# Array.has is type-sensitive; compare normalized numeric habitat IDs.
+static func fish_matches_water(entry: Dictionary, water: int) -> bool:
+	var habitats: Variant = entry.get("loc", [])
+	if not habitats is Array:
+		return false
+	for id in habitats:
+		if (id is int or id is float) and float(id) == float(water):
+			return true
+	return false
