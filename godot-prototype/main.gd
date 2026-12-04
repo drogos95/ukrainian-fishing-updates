@@ -178,6 +178,10 @@ var equipment_thumbnails: Dictionary = {}
 const NativeRig = preload("res://native_rig_3d.gd")
 var native_rig: NativeRig
 var native_rig_ready: bool = false
+const RiverScene = preload("res://river_scene.gd")
+var river_scene: RiverScene
+var river_scene_ready: bool = false
+var river_3d_enabled: bool = true
 var rig_textures: Dictionary = {}
 var rig_visible_last: bool = false
 var reel_visual_angle: float = 0.0
@@ -342,6 +346,13 @@ func _ready():
 	native_rig = NativeRig.new()
 	add_child(native_rig)
 	native_rig_ready = native_rig.initialize()
+	river_scene = RiverScene.new()
+	add_child(river_scene)
+	var ros_photo: Dictionary = catalog.scenes[0]
+	river_scene_ready = river_scene.initialize(read_water_outline(ros_photo),Vector2(float(ros_photo["width"]),float(ros_photo["height"])))
+	if run_model_tests:
+		assert(river_scene_ready and river_scene.verify_geometry(), "Ros geometry and original cast-coordinate projection")
+		print("ROS_NATIVE_GEOMETRY_PASS")
 	if run_model_tests:
 		assert(native_rig_ready and native_rig.verify_models(), "All original GLB tackle models import")
 		print("NATIVE_RIG_IMPORT_PASS 22")
@@ -376,6 +387,8 @@ func _process(delta: float):
 		queue_redraw()
 	if rig_visible and reeling and (cast_state == CastState.HOOKED or (spin_mode and cast_state == CastState.IN_WATER)):
 		reel_visual_angle = fposmod(reel_visual_angle + deg_to_rad(520.0 + 65.0 * int(tackle_selection["reel"])) * delta, TAU * 5.0)
+		queue_redraw()
+	if river_scene_ready and river_scene.update_view(active_location_id == 0 and river_3d_enabled and rig_visible):
 		queue_redraw()
 	if native_rig_ready:
 		var mode: String = "spin" if spin_mode else "feeder" if feeder_mode else "float"
@@ -422,7 +435,10 @@ func _draw():
 		return
 	var size: Vector2 = get_viewport_rect().size
 	var photo_rect: Rect2 = get_photo_rect(size)
-	draw_texture_rect(photo, photo_rect, false)
+	if river_scene_ready and river_scene.active and active_location_id == 0 and river_3d_enabled:
+		draw_texture_rect(river_scene.texture(),photo_rect,false)
+	else:
+		draw_texture_rect(photo, photo_rect, false)
 	if not rig_visible_last:
 		return
 	var tip: Vector2
@@ -4752,6 +4768,14 @@ func setup_game_settings(row: HBoxContainer) -> void:
 	fps_toggle = CheckButton.new()
 	fps_toggle.text = "Показувати FPS"
 	column.add_child(fps_toggle)
+	var river_toggle := CheckButton.new()
+	river_toggle.text = "3D Рось · лабораторія"
+	river_toggle.button_pressed = river_3d_enabled
+	column.add_child(river_toggle)
+	river_toggle.toggled.connect(func(enabled: bool):
+		river_3d_enabled = enabled
+		queue_redraw()
+	)
 	var note := Label.new()
 	note.custom_minimum_size.x = 300
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
