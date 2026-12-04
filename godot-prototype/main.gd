@@ -195,6 +195,19 @@ var fight_tension: float = 0.0
 var fight_elapsed: float = 0.0
 var reeling: bool = false
 var controls_panel: PanelContainer
+var fishing_bottom: PanelContainer
+var water_title: Label
+var water_balance: Label
+var water_level: Label
+var water_mode: Label
+var hud_menu_button: Button
+var hud_depth_row: HBoxContainer
+var hud_depth_value: Label
+var hud_depth_minus: Button
+var hud_depth_plus: Button
+var hud_bait: OptionButton
+var hud_feed: Button
+var hud_refresh_elapsed: float = 0.0
 var home_open: bool = true
 var home_panel: Control
 var home_water_dialog: AcceptDialog
@@ -328,6 +341,8 @@ func _ready():
 		print("NATIVE_RIG_FLEX_PASS")
 	if run_model_tests:
 		assert(controls_panel.get_combined_minimum_size().x <= 369.0, "Mobile HUD must fit 393px portrait viewport")
+		assert(fishing_bottom.get_combined_minimum_size().x <= 365.0, "Bottom HUD must fit portrait viewport")
+		assert(hud_depth_minus.get_parent() == hud_depth_plus.get_parent(), "Original depth controls")
 		print("MOBILE_HUD_WIDTH_PASS")
 		assert(home_buttons.size() == 7 and home_open, "Original home menu structure")
 		assert(home_buttons[0].text == "Продовжити риболовлю", "Original primary action")
@@ -365,12 +380,19 @@ func _process(delta: float):
 		home_panel.visible = home_open and not menu_open
 	if is_instance_valid(controls_panel):
 		controls_panel.visible = not home_open and not menu_open
+		fishing_bottom.visible = controls_panel.visible
+		if controls_panel.visible:
+			hud_refresh_elapsed += delta
+			if hud_refresh_elapsed >= 0.15:
+				hud_refresh_elapsed = 0.0
+				refresh_original_fishing_hud()
 	if not home_open and not menu_open:
 		permit_clock += maxf(delta, 0.0) * 0.25
 	if is_instance_valid(fishing_status) and cast_button.text != last_fishing_status:
 		last_fishing_status = cast_button.text
 		fishing_status.text = last_fishing_status
-		fishing_status.visible = last_fishing_status.length() > 28
+		fishing_status.visible = last_fishing_status != cast_prompt()
+		refresh_hud_height.call_deferred()
 	advance_bite(delta)
 	advance_fight(delta)
 	advance_artifact_search(delta)
@@ -1085,7 +1107,7 @@ func toggle_cast() -> void:
 		set_cast_state(CastState.IDLE)
 
 func _unhandled_input(event: InputEvent) -> void:
-	if cast_state != CastState.AIMING:
+	if home_open or permit_clock_paused() or cast_state not in [CastState.IDLE, CastState.AIMING, CastState.BITE]:
 		return
 	var point: Vector2
 	if event is InputEventScreenTouch and event.pressed:
@@ -1100,9 +1122,18 @@ func _unhandled_input(event: InputEvent) -> void:
 	var photo_rect: Rect2 = get_photo_rect(size)
 	var uv: Vector2 = (point - photo_rect.position) / photo_rect.size
 	if water_outline.size() < 3 or not Geometry2D.is_point_in_polygon(uv, water_outline):
-		cast_button.text = "Потрібно закинути у воду / Скасувати"
+		cast_button.text = "Потрібно закинути у воду" if cast_state == CastState.IDLE else "Потрібно закинути у воду / Скасувати"
 		get_viewport().set_input_as_handled()
 		return
+	if cast_state == CastState.BITE:
+		toggle_cast()
+		get_viewport().set_input_as_handled()
+		return
+	if cast_state == CastState.IDLE:
+		toggle_cast()
+		if cast_state != CastState.AIMING:
+			get_viewport().set_input_as_handled()
+			return
 	# Check both stocks before mutating either.
 	if feeder_mode and feed_stock[feed_index] < feed_portions():
 		set_cast_state(CastState.IDLE)
@@ -1152,12 +1183,27 @@ func setup_legacy_import():
 	panel.offset_left = 12
 	panel.offset_right = -12
 	panel.offset_top = 12
-	panel.offset_bottom = 242
+	panel.offset_bottom = 136
 	panel.grow_vertical = Control.GROW_DIRECTION_END
 	mobile_ui_theme = build_mobile_theme()
-	panel.theme = mobile_ui_theme
+	panel.theme = build_fishing_hud_theme()
+	panel.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
 	var hud := VBoxContainer.new()
+	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	panel.add_child(hud)
+	var bottom := VBoxContainer.new()
+	fishing_bottom = PanelContainer.new()
+	overlay.add_child(fishing_bottom)
+	fishing_bottom.theme = panel.theme
+	fishing_bottom.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+	fishing_bottom.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	fishing_bottom.offset_left = 14
+	fishing_bottom.offset_right = -14
+	fishing_bottom.offset_bottom = -14
+	fishing_bottom.offset_top = -62
+	fishing_bottom.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	fishing_bottom.add_child(bottom)
+	bottom.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	fishing_setup_dialog = AcceptDialog.new()
 	fishing_setup_dialog.title = "Налаштування ловлі"
 	fishing_setup_dialog.ok_button_text = "Готово"
@@ -1173,8 +1219,8 @@ func setup_legacy_import():
 	var location_row := HBoxContainer.new()
 	column.add_child(location_row)
 	location_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	# The location selector gets its own full-width row.
-	hud.add_child(location_picker)
+	# Location changes remain accessible from the original menu.
+	column.add_child(location_picker)
 	method_picker = OptionButton.new()
 	method_picker.add_item("Поплавець")
 	method_picker.add_item("Спінінг")
@@ -1262,8 +1308,31 @@ func setup_legacy_import():
 	feed_picker.hide()
 	refresh_feed_picker()
 	feeder_row.hide()
+	var top_row := HBoxContainer.new()
+	hud.add_child(top_row)
+	var info_card := PanelContainer.new()
+	info_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top_row.add_child(info_card)
+	var info_column := VBoxContainer.new()
+	info_card.add_child(info_column)
+	water_title = Label.new()
+	water_title.add_theme_font_size_override("font_size",17)
+	water_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	info_column.add_child(water_title)
+	water_mode = Label.new()
+	water_mode.add_theme_font_size_override("font_size",12)
+	info_column.add_child(water_mode)
+	water_balance = Label.new()
+	water_balance.add_theme_font_size_override("font_size",18)
+	info_column.add_child(water_balance)
+	water_level = Label.new()
+	water_level.add_theme_font_size_override("font_size",12)
+	info_column.add_child(water_level)
+	var quick := VBoxContainer.new()
+	quick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top_row.add_child(quick)
 	var equipment_row := HBoxContainer.new()
-	hud.add_child(equipment_row)
+	quick.add_child(equipment_row)
 	fishing_setup_button = Button.new()
 	fishing_setup_button.text = "Ловля"
 	fishing_setup_button.custom_minimum_size.y = 42
@@ -1273,17 +1342,19 @@ func setup_legacy_import():
 		if cast_state == CastState.IDLE:
 			fishing_setup_dialog.popup_centered()
 	)
-	setup_tackle_picker(equipment_row)
+	# Existing navigation actions are reused by the home menu.
 	var nav := HBoxContainer.new()
 	hud.add_child(nav)
-	setup_keepnet(nav)
+	setup_tackle_picker(nav)
 	setup_encyclopedia(nav)
 	setup_game_settings(nav)
-	var menu_button := Button.new()
-	menu_button.text = "☰"
-	menu_button.custom_minimum_size = Vector2(38,44)
-	nav.add_child(menu_button)
-	menu_button.pressed.connect(func():
+	nav.hide()
+	setup_keepnet(quick)
+	hud_menu_button = Button.new()
+	hud_menu_button.text = "☰"
+	hud_menu_button.custom_minimum_size = Vector2(42,44)
+	equipment_row.add_child(hud_menu_button)
+	hud_menu_button.pressed.connect(func():
 		if cast_state == CastState.IDLE:
 			home_open = true
 			save_native_progress()
@@ -1292,15 +1363,16 @@ func setup_legacy_import():
 	cast_button.text = "Закинути вудочку"
 	cast_button.custom_minimum_size.y = 48
 	cast_button.pressed.connect(toggle_cast)
-	hud.add_child(cast_button)
+	bottom.add_child(cast_button)
+	cast_button.hide()
 	fishing_status = Label.new()
 	fishing_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	fishing_status.add_theme_font_size_override("font_size", 12)
 	fishing_status.hide()
-	hud.add_child(fishing_status)
+	bottom.add_child(fishing_status)
 	fight_panel = VBoxContainer.new()
 	fight_panel.hide()
-	hud.add_child(fight_panel)
+	bottom.add_child(fight_panel)
 	fight_label = Label.new()
 	fight_panel.add_child(fight_label)
 	tension_bar = ProgressBar.new()
@@ -1313,6 +1385,7 @@ func setup_legacy_import():
 	reel_button.button_down.connect(func(): reeling = true)
 	reel_button.button_up.connect(func(): reeling = false)
 	fight_panel.add_child(reel_button)
+	setup_original_bottom_controls(bottom)
 	var button := Button.new()
 	import_button = button
 	button.text = "Перенести прогрес старої гри"
@@ -1356,10 +1429,13 @@ func setup_legacy_import():
 	import_confirm.confirmed.connect(archive_legacy_import)
 	setup_original_home(overlay)
 	compact_mobile_controls(hud)
+	compact_mobile_controls(bottom)
+	refresh_original_fishing_hud()
 	for child in get_children():
 		if child is AcceptDialog and not child is FileDialog and not child is ConfirmationDialog:
 			prepare_mobile_dialog(child)
 	panel.minimum_size_changed.connect(func(): refresh_hud_height.call_deferred())
+	fishing_bottom.minimum_size_changed.connect(func(): refresh_hud_height.call_deferred())
 	refresh_hud_height.call_deferred()
 
 func select_method(index: int) -> void:
@@ -4884,6 +4960,8 @@ func prepare_mobile_dialog(dialog: AcceptDialog) -> void:
 func refresh_hud_height() -> void:
 	if is_instance_valid(controls_panel):
 		controls_panel.offset_bottom = controls_panel.offset_top + controls_panel.get_combined_minimum_size().y
+	if is_instance_valid(fishing_bottom):
+		fishing_bottom.offset_top = fishing_bottom.offset_bottom - fishing_bottom.get_combined_minimum_size().y
 
 # Reconstructed from the original r247 393x852 mobile reference, not a new menu.
 # Keep this navigation layer independent of the fishing scene renderer.
@@ -5110,3 +5188,108 @@ func draw_original_rig(size: Vector2) -> Vector2:
 	draw_texture_rect(rig_textures[entry["handle"]], Rect2(-pivot,Vector2(362,362)), false)
 	draw_set_transform(Vector2.ZERO)
 	return tip
+
+# Original r247 screen arrangement: two translucent upper cards and a narrow
+# bottom row. Unported worm digging/weather/manual feed are not simulated here.
+func build_fishing_hud_theme() -> Theme:
+	var result: Theme = mobile_ui_theme.duplicate()
+	var serif := SystemFont.new()
+	serif.font_names = PackedStringArray(["Noto Serif","Georgia","serif"])
+	result.default_font = serif
+	result.default_font_size = 14
+	var border := Color(0.76,0.82,0.78,0.27)
+	var panel_style: StyleBoxFlat = mobile_style(Color(0.12,0.23,0.22,0.43),border,9)
+	panel_style.set_corner_radius_all(13)
+	result.set_stylebox("panel","PanelContainer",panel_style)
+	for kind in ["Button","OptionButton"]:
+		result.set_stylebox("normal",kind,panel_style.duplicate())
+		result.set_stylebox("hover",kind,mobile_style(Color(0.15,0.30,0.23,0.65),border))
+		result.set_stylebox("pressed",kind,mobile_style(Color(0.21,0.38,0.28,0.82),border))
+	result.set_color("font_color","Label",Color(0.98,0.98,0.93))
+	result.set_color("font_shadow_color","Label",Color(0.02,0.05,0.03,0.95))
+	result.set_constant("shadow_offset_x","Label",1)
+	result.set_constant("shadow_offset_y","Label",1)
+	return result
+
+func setup_original_bottom_controls(bottom: VBoxContainer) -> void:
+	var row := HBoxContainer.new()
+	bottom.add_child(row)
+	var depth_card := PanelContainer.new()
+	depth_card.custom_minimum_size.x = 108
+	row.add_child(depth_card)
+	hud_depth_row = HBoxContainer.new()
+	depth_card.add_child(hud_depth_row)
+	hud_depth_row.add_theme_constant_override("separation",2)
+	hud_depth_minus = Button.new()
+	hud_depth_minus.text = "−"
+	hud_depth_minus.custom_minimum_size = Vector2(25,36)
+	hud_depth_row.add_child(hud_depth_minus)
+	hud_depth_value = Label.new()
+	hud_depth_value.custom_minimum_size.x = 40
+	hud_depth_value.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hud_depth_value.add_theme_font_size_override("font_size",12)
+	hud_depth_row.add_child(hud_depth_value)
+	hud_depth_plus = Button.new()
+	hud_depth_plus.text = "+"
+	hud_depth_plus.custom_minimum_size = Vector2(25,36)
+	hud_depth_row.add_child(hud_depth_plus)
+	hud_depth_minus.pressed.connect(func(): nudge_depth(-0.1))
+	hud_depth_plus.pressed.connect(func(): nudge_depth(0.1))
+	hud_bait = OptionButton.new()
+	hud_bait.custom_minimum_size.y = 42
+	hud_bait.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for entry in catalog.data.baits:
+		hud_bait.add_item(str(entry[0]))
+	row.add_child(hud_bait)
+	hud_bait.item_selected.connect(func(index: int):
+		if cast_state == CastState.IDLE and not spin_mode:
+			bait_picker.select(index)
+			bait_picker.item_selected.emit(index)
+			refresh_original_fishing_hud()
+	)
+	hud_feed = Button.new()
+	hud_feed.text = "Прикормка"
+	hud_feed.custom_minimum_size = Vector2(74,42)
+	row.add_child(hud_feed)
+	hud_feed.pressed.connect(func():
+		if cast_state == CastState.IDLE:
+			fishing_setup_dialog.popup_centered()
+	)
+
+func nudge_depth(change: float) -> void:
+	if cast_state == CastState.IDLE and not spin_mode and not feeder_mode:
+		depth_picker.value = clampf(selected_depth+change,depth_picker.min_value,depth_picker.max_value)
+		refresh_original_fishing_hud()
+
+func set_hud_label(label: Label, value: String) -> void:
+	if label.text != value:
+		label.text = value
+
+func refresh_original_fishing_hud() -> void:
+	if not is_instance_valid(hud_bait):
+		return
+	var location: Dictionary = catalog.data.locations[active_location_id]
+	set_hud_label(water_title, "%s · %s" % [str(catalog.data.waterNames[int(location["water"])]),str(location.get("spot",location["n"]))])
+	set_hud_label(water_mode, "Спінінг" if spin_mode else "Фідер" if feeder_mode else "Поплавець")
+	set_hud_label(water_balance, "%.0f ₴" % (float(lab_money_cents)/100.0))
+	set_hud_label(water_level, "Рівень %d" % lab_level(lab_xp))
+	var idle: bool = cast_state == CastState.IDLE
+	hud_menu_button.disabled = not idle
+	hud_depth_row.get_parent().visible = not spin_mode and not feeder_mode
+	hud_depth_minus.disabled = not idle
+	hud_depth_plus.disabled = not idle
+	set_hud_label(hud_depth_value,"Глибина\n%.1f м" % selected_depth)
+	hud_bait.visible = not spin_mode
+	hud_bait.disabled = not idle
+	for i in range(hud_bait.item_count):
+		var name: String = str(catalog.data.baits[i][0])
+		var caption: String = "%s ×%d" % [name,int(bait_stock.get(name,0))]
+		if hud_bait.get_item_text(i) != caption:
+			hud_bait.set_item_text(i,caption)
+		if selected_bait == name and hud_bait.selected != i:
+			hud_bait.select(i)
+	hud_feed.visible = feeder_mode
+	hud_feed.disabled = not idle
+	if feeder_mode:
+		hud_feed.text = "Прикормка\n%d порц." % feed_stock[feed_index]
+	cast_button.visible = not idle
