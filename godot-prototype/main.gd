@@ -2962,7 +2962,7 @@ func verify_order_model() -> void:
 	assert(not bool(order_selection(sample, {"mix": [[0, 2], [1, 2]]})["ready"]), "Missing species count")
 	print("ORDER_MODEL_PASS")
 
-func setup_keepnet(row: HBoxContainer) -> void:
+func setup_keepnet(row: Container) -> void:
 	keepnet_button = Button.new()
 	keepnet_button.custom_minimum_size.y = 44
 	keepnet_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
