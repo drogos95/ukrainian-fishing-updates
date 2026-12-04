@@ -12,6 +12,12 @@ var native_save_label: Label
 var native_save_schema: Dictionary = {}
 
 var catalog = GameCatalog.new()
+# Immutable catalog indexes: shared across spots on the same parent water.
+var water_pool_cache: Dictionary = {}
+var bait_pool_cache: Dictionary = {}
+var spin_pool_cache: Dictionary = {}
+var fight_ui_elapsed: float = 0.0
+const FIGHT_UI_INTERVAL: float = 0.05
 # Original search catalog, independent of water rendering.
 var artifact_data: Dictionary = {}
 var research_data: Dictionary = {}
@@ -196,17 +202,24 @@ var cast_button: Button
 var import_button: Button
 func _ready():
 	assert(catalog.load_catalog(), "Catalog or locations missing")
+	var run_model_tests: bool = DisplayServer.get_name() == "headless" or OS.has_feature("editor")
+	build_fish_pool_index()
 	artifact_data = JSON.parse_string(FileAccess.get_file_as_string("res://assets/artifact-source-audit.json"))
-	verify_artifact_search_model()
+	if run_model_tests:
+		verify_artifact_search_model()
 	research_data = JSON.parse_string(FileAccess.get_file_as_string("res://assets/research-source-audit.json"))
-	verify_research_model()
+	if run_model_tests:
+		verify_research_model()
 	sonar_data = JSON.parse_string(FileAccess.get_file_as_string("res://assets/sonar-population-source-audit.json"))
-	verify_sonar_population()
+	if run_model_tests:
+		verify_sonar_population()
 	pricing_data = JSON.parse_string(FileAccess.get_file_as_string("res://assets/pricing-source-audit.json"))
-	verify_pricing_model()
+	if run_model_tests:
+		verify_pricing_model()
 	settings_data = JSON.parse_string(FileAccess.get_file_as_string("res://assets/settings-source-audit.json"))
 	game_settings = default_game_settings()
-	verify_settings_model()
+	if run_model_tests:
+		verify_settings_model()
 	var f = FileAccess.open("res://assets/scene.json", FileAccess.READ)
 	assert(f != null)
 	info = JSON.parse_string(f.get_as_text())
@@ -216,31 +229,57 @@ func _ready():
 	for i in range(catalog.scenes.size()):
 		var outline: PackedVector2Array = read_water_outline(catalog.scenes[i])
 		assert(outline.size() >= 3, "Missing or unsupported original water outline for location %d" % i)
-	verify_fight_model()
-	verify_fish_pools()
-	verify_catch_parameters()
-	verify_bait_pools()
-	verify_depth_model()
-	verify_tackle_model()
-	verify_keepnet_model()
-	verify_economy_model()
-	verify_permit_model()
-	verify_catch_records()
-	verify_player_stats()
-	verify_achievement_model()
-	verify_order_model()
-	verify_level_model()
-	verify_location_levels()
-	verify_shop_model()
-	verify_resale_model()
-	verify_wear_model()
-	verify_spin_model()
-	verify_spin_inventory()
-	verify_feeder_model()
-	verify_feeder_inventory()
-	verify_groundbait_model()
-	verify_bait_stock_model()
-	verify_keepnet_upgrades()
+	if run_model_tests:
+		verify_fight_model()
+	if run_model_tests:
+		verify_fish_pools()
+		verify_pool_index()
+	if run_model_tests:
+		verify_catch_parameters()
+	if run_model_tests:
+		verify_bait_pools()
+	if run_model_tests:
+		verify_depth_model()
+	if run_model_tests:
+		verify_tackle_model()
+	if run_model_tests:
+		verify_keepnet_model()
+	if run_model_tests:
+		verify_economy_model()
+	if run_model_tests:
+		verify_permit_model()
+	if run_model_tests:
+		verify_catch_records()
+	if run_model_tests:
+		verify_player_stats()
+	if run_model_tests:
+		verify_achievement_model()
+	if run_model_tests:
+		verify_order_model()
+	if run_model_tests:
+		verify_level_model()
+	if run_model_tests:
+		verify_location_levels()
+	if run_model_tests:
+		verify_shop_model()
+	if run_model_tests:
+		verify_resale_model()
+	if run_model_tests:
+		verify_wear_model()
+	if run_model_tests:
+		verify_spin_model()
+	if run_model_tests:
+		verify_spin_inventory()
+	if run_model_tests:
+		verify_feeder_model()
+	if run_model_tests:
+		verify_feeder_inventory()
+	if run_model_tests:
+		verify_groundbait_model()
+	if run_model_tests:
+		verify_bait_stock_model()
+	if run_model_tests:
+		verify_keepnet_upgrades()
 	for entry in catalog.data.baits:
 		bait_stock[str(entry[0])] = 0
 	bait_stock[str(catalog.data.baits[0][0])] = 20
@@ -253,13 +292,17 @@ func _ready():
 	apply_game_settings()
 	setup_legacy_import()
 	native_save_schema = native_snapshot()
-	verify_native_gameplay_save()
-	verify_legacy_conversion()
-	verify_extended_save_compatibility()
+	if run_model_tests:
+		verify_native_gameplay_save()
+	if run_model_tests:
+		verify_legacy_conversion()
+	if run_model_tests:
+		verify_extended_save_compatibility()
 	restore_native_progress()
 	get_viewport().size_changed.connect(queue_redraw)
 	queue_redraw()
 func _process(delta: float):
+	fight_ui_elapsed += maxf(delta, 0.0)
 	if not permit_clock_paused():
 		permit_clock += maxf(delta, 0.0) * 0.25
 	advance_bite(delta)
@@ -272,7 +315,8 @@ func _process(delta: float):
 	elapsed += delta
 	frames += 1
 	if elapsed >= 1.0:
-		fps_label.text = "Godot LAB | %d FPS | %.1f ms" % [roundi(frames/elapsed), 1000.0*elapsed/frames]
+		if fps_label.visible:
+			fps_label.text = "Godot LAB | %d FPS | %.1f ms" % [roundi(frames/elapsed), 1000.0*elapsed/frames]
 		elapsed = 0
 		frames = 0
 func _draw():
@@ -331,6 +375,7 @@ func set_cast_state(next_state: CastState) -> void:
 		refresh_spin_inventory()
 		refresh_feeder_inventory()
 	cast_state = next_state
+	fight_ui_elapsed = 0.0
 	refresh_repair_button()
 	bite_time_left = 0.0
 	reeling = false
@@ -396,23 +441,16 @@ func fish_pool(location_id: int) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	if location_id < 0 or location_id >= catalog.data.locations.size():
 		return result
-	var water_id: int = int(catalog.data.locations[location_id].water)
-	for entry in catalog.data.fish:
-		if not entry is Dictionary or not entry.get("loc") is Array:
-			continue
-		for habitat in entry.loc:
-			if int(habitat) == water_id:
-				result.append(entry)
-				break
+	result.assign(water_pool_cache.get(int(catalog.data.locations[location_id].water), []))
 	return result
 
 # Laboratory strict filtering from original fish.baits; no stock consumption yet.
 func bait_pool(location_id: int, bait: String) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
-	for entry in fish_pool(location_id):
-		var allowed: Variant = entry.get("baits")
-		if allowed is Array and allowed.has(bait):
-			result.append(entry)
+	if location_id < 0 or location_id >= catalog.data.locations.size():
+		return result
+	var water: int = int(catalog.data.locations[location_id].water)
+	result.assign(bait_pool_cache.get(water, {}).get(bait, []))
 	return result
 
 # Pure catalog compatibility and normalized retrieve mechanics.
@@ -421,12 +459,10 @@ static func spin_compatible(rod: Array, lure: Array) -> bool:
 
 func spin_pool(location_id: int, lure_index: int) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
-	if lure_index < 0 or lure_index >= catalog.data.spinLures.size():
+	if location_id < 0 or location_id >= catalog.data.locations.size() or lure_index < 0 or lure_index >= catalog.data.spinLures.size():
 		return result
-	var ids: Array = catalog.data.spinLures[lure_index][4]
-	for entry in fish_pool(location_id):
-		if ids.has(entry["id"]):
-			result.append(entry)
+	var water: int = int(catalog.data.locations[location_id].water)
+	result.assign(spin_pool_cache.get(water, {}).get(lure_index, []))
 	return result
 
 func active_catch_pool() -> Array[Dictionary]:
@@ -436,6 +472,7 @@ static func retrieve_step(distance: float, held: bool, delta: float) -> float:
 	return maxf(0.0, distance - maxf(delta, 0.0) * 0.12) if held else distance
 
 func update_spin_display() -> void:
+	fight_ui_elapsed = 0.0
 	fight_label.text = "Приманка до берега: %d%%" % roundi(spin_distance * 100.0)
 	tension_bar.value = (1.0 - spin_distance) * 100.0
 	reel_button.text = "Проводка (утримуй)"
@@ -450,7 +487,7 @@ func advance_spin(delta: float) -> void:
 		cast_button.text = "Приманку витягнуто / Закинути знову"
 	elif bite_time_left <= 0.0:
 		set_cast_state(CastState.BITE)
-	else:
+	elif fight_ui_elapsed >= FIGHT_UI_INTERVAL:
 		update_spin_display()
 
 func spin_items(key: String) -> Array:
@@ -734,10 +771,12 @@ func verify_depth_model() -> void:
 
 func choose_catch(pool: Array[Dictionary], depth: float) -> Dictionary:
 	var schools: Array = population_schools(active_location_id)
+	var by_species: Dictionary = group_schools(schools)
+	var aspect: float = population_aspect()
 	var total: float = 0.0
 	var weights: Array[float] = []
 	for entry in pool:
-		var weight: float = rarity_weight(entry) * depth_weight(entry, depth) * active_feed_effect(entry) * school_factor(entry, schools, cast_uv, population_aspect())
+		var weight: float = rarity_weight(entry) * depth_weight(entry, depth) * active_feed_effect(entry) * school_factor(entry, by_species.get(int(entry["id"]), []), cast_uv, aspect)
 		weights.append(weight)
 		total += weight
 	var roll: float = randf() * total
@@ -907,10 +946,11 @@ func advance_fight(delta: float) -> void:
 			refresh_spin_inventory()
 			refresh_feeder_inventory()
 			cast_button.text += " · Рівень %d!" % lab_level(lab_xp)
-	else:
+	elif fight_ui_elapsed >= FIGHT_UI_INTERVAL:
 		update_fight_display()
 
 func update_fight_display() -> void:
+	fight_ui_elapsed = 0.0
 	fight_label.text = "До берега: %d%% | %s" % [roundi(fight_distance * 100.0),
 		"Послаб натяг!" if fight_tension >= 0.75 else "Контролюй волосінь"]
 	tension_bar.value = fight_tension * 100.0
@@ -4131,7 +4171,7 @@ static func school_point(poly: PackedVector2Array) -> Vector2:
 	return poly[0]
 
 func population_schools(location: int) -> Array:
-	var poly: PackedVector2Array = read_water_outline(catalog.scenes[location])
+	var poly: PackedVector2Array = water_outline if location == active_location_id else read_water_outline(catalog.scenes[location])
 	if poly.size() < 3:
 		return []
 	var state: Dictionary = fish_population.get(location, {"at": permit_clock, "schools": []})
@@ -4184,10 +4224,11 @@ func deplete_school(entry: Dictionary, point: Vector2) -> void:
 	var schools: Array = population_schools(active_location_id)
 	var chosen: Dictionary = {}
 	var best: float = 0.0
+	var aspect: float = population_aspect()
 	for q in schools:
 		if int(q["id"]) != int(entry["id"]):
 			continue
-		var d: float = school_distance(Vector2(float(q["x"]), float(q["y"])), point, population_aspect())
+		var d: float = school_distance(Vector2(float(q["x"]), float(q["y"])), point, aspect)
 		var value: float = float(q["stock"]) * exp(-0.5 * pow(d / 0.075, 2.0))
 		if value > best:
 			best = value
@@ -4570,3 +4611,71 @@ static func fish_matches_water(entry: Dictionary, water: int) -> bool:
 		if (id is int or id is float) and float(id) == float(water):
 			return true
 	return false
+
+func build_fish_pool_index() -> void:
+	water_pool_cache.clear()
+	bait_pool_cache.clear()
+	spin_pool_cache.clear()
+	for location in catalog.data.locations:
+		var water: int = int(location["water"])
+		if water_pool_cache.has(water):
+			continue
+		var entries: Array[Dictionary] = []
+		var baits: Dictionary = {}
+		var lures: Dictionary = {}
+		for bait in catalog.data.baits:
+			baits[str(bait[0])] = []
+		for i in range(catalog.data.spinLures.size()):
+			lures[i] = []
+		for entry in catalog.data.fish:
+			if not fish_matches_water(entry, water):
+				continue
+			entries.append(entry)
+			var allowed: Variant = entry.get("baits")
+			if allowed is Array:
+				for bait in baits:
+					if allowed.has(bait):
+						baits[bait].append(entry)
+			for i in lures:
+				if catalog.data.spinLures[i][4].has(entry["id"]):
+					lures[i].append(entry)
+		water_pool_cache[water] = entries
+		bait_pool_cache[water] = baits
+		spin_pool_cache[water] = lures
+
+static func group_schools(schools: Array) -> Dictionary:
+	var result: Dictionary = {}
+	for q in schools:
+		var id: int = int(q["id"])
+		if not result.has(id):
+			result[id] = []
+		result[id].append(q)
+	return result
+
+func verify_pool_index() -> void:
+	for location in range(catalog.data.locations.size()):
+		var expected: Array[Dictionary] = []
+		for entry in catalog.data.fish:
+			if fish_matches_water(entry, int(catalog.data.locations[location]["water"])):
+				expected.append(entry)
+		assert(fish_pool(location) == expected, "Indexed fish pool preserves original ordering")
+		for bait in catalog.data.baits:
+			var filtered: Array[Dictionary] = []
+			for entry in expected:
+				if entry["baits"] is Array and entry["baits"].has(bait[0]):
+					filtered.append(entry)
+			assert(bait_pool(location, str(bait[0])) == filtered, "Indexed bait pool equivalence")
+		for i in range(catalog.data.spinLures.size()):
+			var filtered: Array[Dictionary] = []
+			for entry in expected:
+				if catalog.data.spinLures[i][4].has(entry["id"]):
+					filtered.append(entry)
+			assert(spin_pool(location, i) == filtered, "Indexed lure pool equivalence")
+	var detached: Array[Dictionary] = fish_pool(0)
+	detached.clear()
+	assert(not fish_pool(0).is_empty(), "Caller cannot clear cached pool")
+	var schools: Array = [{"id":0,"x":0.5,"y":0.5,"stock":0.8},{"id":1,"x":0.4,"y":0.5,"stock":0.9},{"id":0,"x":0.6,"y":0.6,"stock":0.7}]
+	var grouped: Dictionary = group_schools(schools)
+	for entry in catalog.data.fish:
+		assert(is_equal_approx(school_factor(entry, schools, Vector2(0.5,0.5), 1.4), school_factor(entry, grouped.get(int(entry["id"]), []), Vector2(0.5,0.5), 1.4)), "Grouped schools preserve catch probabilities")
+	print("POOL_INDEX_OPTIMIZATION_PASS")
