@@ -76,7 +76,20 @@ jobs:
         run: |
           set -euo pipefail
           sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK not found}}"
-          sdkmanager --sdk_root="$sdk" "platform-tools" "build-tools;35.0.0" "platforms;android-35"
+          manager="$(find "$sdk/cmdline-tools" -type f -path '*/bin/sdkmanager' 2>/dev/null | sort -V | tail -1 || true)"
+          if [ -z "$manager" ]; then
+            curl -fL --retry 3 -o /tmp/android-commandline.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+            mkdir -p "$sdk/cmdline-tools"
+            unzip -q /tmp/android-commandline.zip -d /tmp/android-commandline
+            mv /tmp/android-commandline/cmdline-tools "$sdk/cmdline-tools/lab"
+            manager="$sdk/cmdline-tools/lab/bin/sdkmanager"
+          fi
+          test -x "$manager"
+          # yes exits with SIGPIPE after the SDK has consumed all answers.
+          set +o pipefail
+          yes | "$manager" --sdk_root="$sdk" --licenses >/tmp/android-licenses.log
+          set -o pipefail
+          "$manager" --sdk_root="$sdk" "platform-tools" "build-tools;35.0.0" "platforms;android-35"
           curl -fL --retry 3 -o /tmp/godot-templates.tpz https://github.com/godotengine/godot-builds/releases/download/4.5.1-stable/Godot_v4.5.1-stable_export_templates.tpz
           mkdir -p "$HOME/.local/share/godot/export_templates/4.5.1.stable" "$HOME/.config/godot"
           unzip -q /tmp/godot-templates.tpz 'templates/android_debug.apk' 'templates/android_release.apk' 'templates/version.txt' -d /tmp/godot-templates
