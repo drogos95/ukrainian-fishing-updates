@@ -1176,7 +1176,8 @@ func capture_home_preview(path: String) -> void:
 	var avatar_image: Image = home_avatar_picture.texture.get_image()
 	assert(avatar_image.get_pixel(0, 0).a == 0.0 and avatar_image.get_pixel(72, 72).a > 0.99, "Circular home avatar mask")
 	assert(avatar_texture(player_avatar).get_image().get_pixel(0, 0).a > 0.99, "Full profile portrait stays square")
-	assert(home_hero.get_parent().is_ancestor_of(home_profile) and home_hero.get_parent().is_ancestor_of(home_balance), "Profile, balance and title share the hero panel")
+	assert(home_hero.get_parent() == home_panel and home_panel.is_ancestor_of(home_profile) and home_panel.is_ancestor_of(home_balance), "Profile and balance overlay the shared home background")
+	assert(home_hero.mouse_filter == Control.MOUSE_FILTER_IGNORE and home_hero.size.is_equal_approx(home_panel.size), "Full screen passive background")
 	assert(home_buttons[0].get_global_rect().position.y < 320, "Profile header remains compact")
 	assert(last_card.get_global_rect().end.y <= nav_top, "All eight home sections fit above navigation")
 	var screenshot: Image = get_viewport().get_texture().get_image()
@@ -7582,6 +7583,17 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	home_panel.add_child(background)
 	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	background.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# The location is the background of the entire home screen, not a button.
+	home_hero = FreshUI.picture(photo, 0, 0)
+	home_panel.add_child(home_hero)
+	home_hero.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	home_hero.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	var shade := TextureRect.new()
+	shade.texture = home_header_fade()
+	shade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	home_panel.add_child(shade)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var root := VBoxContainer.new()
 	root.add_theme_constant_override("separation", 5)
 	home_panel.add_child(root)
@@ -7590,22 +7602,10 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	root.offset_right = -10
 	root.offset_top = 8
 	root.offset_bottom = -8
-	var hero := Panel.new()
+	var hero := Control.new()
 	hero.custom_minimum_size.y = 214
 	hero.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hero.add_theme_stylebox_override("panel", FreshUI.surface(Color("#101b16"), Color("#b49a56"), 15, 0))
-	hero.clip_children = CanvasItem.CLIP_CHILDREN_AND_DRAW
 	root.add_child(hero)
-	home_hero = FreshUI.picture(home_landscape_texture(photo), 0, 0)
-	hero.add_child(home_hero)
-	home_hero.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	home_hero.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	var shade := TextureRect.new()
-	shade.texture = home_header_fade()
-	shade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hero.add_child(shade)
-	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var brand := VBoxContainer.new()
 	brand.add_theme_constant_override("separation", 0)
 	brand.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -7681,13 +7681,6 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	home_balance.add_theme_font_override("font", home_bold_font())
 	home_balance.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	wallet.add_child(home_balance)
-	var rim := Panel.new()
-	var rim_style := FreshUI.surface(Color.TRANSPARENT, Color("#b49a56"), 15, 0)
-	rim_style.draw_center = false
-	rim.add_theme_stylebox_override("panel", rim_style)
-	rim.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hero.add_child(rim)
-	rim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -7883,8 +7876,8 @@ func refresh_home_header() -> void:
 	home_xp_bar.max_value = maxi(1, goal - base)
 	home_xp_bar.value = goal - base if level >= LAB_MAX_LEVEL else lab_xp - base
 	home_balance.text = "%.2f грн" % (float(lab_money_cents) / 100.0)
-	if home_landscape_source != photo:
-		home_hero.texture = home_landscape_texture(photo)
+	if home_hero.texture != photo:
+		home_hero.texture = photo
 
 func open_home_exit() -> void:
 	home_exit_confirm.dialog_text = "Зберегти прогрес і вийти з гри?"
@@ -7942,25 +7935,10 @@ func home_bold_font() -> SystemFont:
 	font.font_weight = 700
 	return font
 
-var home_landscape_source: Texture2D
-
-func home_landscape_texture(source: Texture2D) -> Texture2D:
-	home_landscape_source = source
-	if source == null:
-		return null
-	var size: Vector2 = source.get_size()
-	var crop_height: float = minf(size.y, size.x / 1.74)
-	var crop_width: float = minf(size.x, crop_height * 1.74)
-	var landscape := AtlasTexture.new()
-	landscape.atlas = source
-	landscape.region = Rect2((size.x - crop_width) * 0.5, 0.0, crop_width, crop_height)
-	landscape.filter_clip = true
-	return landscape
-
 func home_header_fade() -> GradientTexture2D:
 	var ramp := Gradient.new()
-	ramp.offsets = PackedFloat32Array([0.0, 0.29, 0.51, 1.0])
-	ramp.colors = PackedColorArray([Color(0.025, 0.06, 0.04, 0.96), Color(0.025, 0.05, 0.04, 0.74), Color(0.01, 0.02, 0.02, 0.03), Color(0.01, 0.02, 0.02, 0.80)])
+	ramp.offsets = PackedFloat32Array([0.0, 0.09, 0.20, 0.30, 0.48, 1.0])
+	ramp.colors = PackedColorArray([Color(0.025, 0.06, 0.04, 0.83), Color(0.025, 0.05, 0.04, 0.46), Color(0.01, 0.02, 0.02, 0.10), Color(0.01, 0.03, 0.02, 0.55), Color(0.025, 0.06, 0.04, 0.70), Color(0.025, 0.06, 0.04, 0.84)])
 	var texture := GradientTexture2D.new()
 	texture.gradient = ramp
 	texture.width = 64
