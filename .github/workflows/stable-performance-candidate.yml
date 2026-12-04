@@ -1,4 +1,4 @@
-name: Stable 0.42.8 performance candidate (no publish)
+name: Stable 0.42.10 performance candidate (no publish)
 on:
   push:
     branches: [stable-0.42.9-performance]
@@ -52,10 +52,10 @@ jobs:
           from stable_render_idle import patch
           s=patch(s)
           # Cache immutable particle geometry at the current raster scale.
-          edit("function rainDraw(dt,w){", "let rainGeometryRatio=NaN,rainGeometryCache=null;\nfunction rainParticleGeometry(p,d,scale){\n return {speed:p.speed*d.v*scale,length:p.length*d.size*scale,ww:Math.max(1.0,p.width*d.size*scale*3.8)};\n}\nfunction rainDraw(dt,w){")
+          edit("function rainDraw(dt,w){", "let rainGeometryRatio=NaN,rainGeometryCache=null;\nfunction rainParticleGeometry(p,d,scale){\n const speed=p.speed*d.v*scale,length=p.length*d.size*scale,ww=Math.max(1.0,p.width*d.size*scale*3.8);\n return {speed,length,ww,pad:length+ww,alphaBase:p.alpha*d.alpha};\n}\nfunction rainDraw(dt,w){")
           edit(" for(let j=0;j<3;j++){\n  const p=rainPlanes[j],particles=rainParticles[j],baseCount=", " if(rainGeometryRatio!==ratio||!rainGeometryCache){\n  rainGeometryCache=rainPlanes.map((p,j)=>rainParticles[j].map(d=>rainParticleGeometry(p,d,ratio)));\n  rainGeometryRatio=ratio;\n }\n const margin=48*ratio,spanX=W+2*margin,spanY=H+2*margin;\n for(let j=0;j<3;j++){\n  const p=rainPlanes[j],particles=rainParticles[j],baseCount=")
-          edit("  const margin=48*ratio,spanX=W+2*margin,spanY=H+2*margin;\n  for(let i=0;i<count;i++){\n   const d=particles[i],speed=p.speed*d.v*ratio;", "  const geometry=rainGeometryCache[j];\n  for(let i=0;i<count;i++){\n   const d=particles[i],{speed,length,ww}=geometry[i];")
-          edit("   const length=p.length*d.size*ratio,ww=Math.max(1.0,p.width*d.size*ratio*3.8);\n   rc.globalAlpha=p.alpha*d.alpha*rainLevel*(1-dark*.26);\n   const pad=length+ww;\n   if(x+pad>=0&&x-pad<=W&&y+pad>=0&&y-pad<=H){", "   const pad=length+ww;\n   if(x+pad>=0&&x-pad<=W&&y+pad>=0&&y-pad<=H){\n    rc.globalAlpha=p.alpha*d.alpha*rainLevel*(1-dark*.26);")
+          edit("  const margin=48*ratio,spanX=W+2*margin,spanY=H+2*margin;\n  for(let i=0;i<count;i++){\n   const d=particles[i],speed=p.speed*d.v*ratio;", "  const geometry=rainGeometryCache[j];\n  for(let i=0;i<count;i++){\n   const d=particles[i],{speed,length,ww,pad,alphaBase}=geometry[i];")
+          edit("   const length=p.length*d.size*ratio,ww=Math.max(1.0,p.width*d.size*ratio*3.8);\n   rc.globalAlpha=p.alpha*d.alpha*rainLevel*(1-dark*.26);\n   const pad=length+ww;\n   if(x+pad>=0&&x-pad<=W&&y+pad>=0&&y-pad<=H){", "   if(x+pad>=0&&x-pad<=W&&y+pad>=0&&y-pad<=H){\n    rc.globalAlpha=alphaBase*rainLevel*(1-dark*.26);")
           # Never alter or recompress art. Audit exact data URI equality and report duplicates.
           pat=re.compile(r'data:[^,\s"\x27]{1,120};base64,[A-Za-z0-9+/=]+')
           before=collections.Counter(pat.findall(raw.decode('utf-8')))
@@ -130,12 +130,19 @@ jobs:
           let samples=0;
           for(const scale of [.52,.88,1,1.188,1.3161273805001121,2,3]){
             for(let i=0;i<900;i++){
-              const p={speed:145+i%240,length:8+i%23,width:.7+(i%7)*.2};
-              const d={v:.7+(i%65)/100,size:.65+(i%68)/100};
+              const p={speed:145+i%240,length:8+i%23,width:.7+(i%7)*.2,alpha:(i%101)/100};
+              const d={v:.7+(i%65)/100,size:.65+(i%68)/100,alpha:.15+(i%86)/100};
               const actual=geometry(p,d,scale);
               assert.equal(actual.speed,p.speed*d.v*scale);
               assert.equal(actual.length,p.length*d.size*scale);
               assert.equal(actual.ww,Math.max(1.0,p.width*d.size*scale*3.8));
+              assert.equal(actual.pad,p.length*d.size*scale+Math.max(1.0,p.width*d.size*scale*3.8));
+              assert.equal(actual.alphaBase,p.alpha*d.alpha);
+              for(const rainLevel of [0,.13,.5,1]){
+                for(const dark of [0,.37,1]){
+                  assert.equal(actual.alphaBase*rainLevel*(1-dark*.26),p.alpha*d.alpha*rainLevel*(1-dark*.26));
+                }
+              }
               samples++;
             }
           }
