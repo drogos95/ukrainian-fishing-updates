@@ -1,0 +1,178 @@
+name: Return modular OTA to stable channel
+on:
+  push:
+    branches: [lab-modular-ota]
+    paths: ['.github/workflows/return-to-stable.yml']
+permissions:
+  contents: read
+concurrency:
+  group: modular-test-only
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/lab-modular-ota'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /tools/release_universal.py
+            /tools/update-public-key.b64
+            /update.json
+      - name: Verify signed baselines and build rollback candidate
+        run: |
+          set -eu
+          mkdir /tmp/return
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/fac7a25439ffe63d2a18c283696af24160c02a9e/update.json -o /tmp/old.json
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/fac7a25439ffe63d2a18c283696af24160c02a9e/game-0.42.7.html -o /tmp/old.html
+          python3 - <<'PY'
+          import base64, hashlib, json, re, sys
+          from pathlib import Path
+          sys.path.insert(0,'tools')
+          from release_universal import verify_signature, public_key
+          def signed(path):
+              e=json.loads(Path(path).read_bytes())
+              p=base64.b64decode(e['payload'],validate=True)
+              verify_signature(public_key(),p,base64.b64decode(e['signature'],validate=True))
+              return json.loads(p)
+          root='https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/'
+          current=signed('update.json')
+          assert current['version']=='0.42.8' and current['url']==root+'lab-modular-ota/game-modular-0.42.8.html'
+          stable=signed('/tmp/old.json')
+          old=Path('/tmp/old.html').read_bytes()
+          assert stable['version']=='0.42.7' and stable['url']==root+'main/game-0.42.7.html'
+          assert hashlib.sha256(old).hexdigest()==stable['sha256']=='79a0aa3de045571104ba9458a6f864f92bcd55629ceb7007e3841deb8c349e2f'
+          js=r"""(() => {
+            'use strict';
+            const origin='https://appassets.androidplatform.net';
+            if(location.origin!==origin)return;
+            const marker='uf_return_to_main_0429_completed';
+            const channel='https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/main/update.json';
+            function start(){
+              try{if(localStorage.getItem(marker)==='1')return;}catch(e){}
+              let attempts=0;
+              function ready(){
+                const ui=window.fishUpdateUI;
+                if(!ui||typeof ui.message!=='function'){
+                  if(++attempts<40)setTimeout(ready,250);
+                  return;
+                }
+                const original=ui.message;
+                function restore(){if(ui.message===wrapped)ui.message=original;}
+                function wrapped(message,...args){
+                  if(message==='Канал оновлень збережено.'){
+                    try{localStorage.setItem(marker,'1');}catch(e){}
+                    restore();
+                  }
+                  return original.call(this,message,...args);
+                }
+                ui.message=wrapped;
+                setTimeout(restore,10000);
+                location.href=origin+'/native/update/channel-save/'+encodeURIComponent(channel);
+              }
+              ready();
+            }
+            if(document.readyState==='complete')setTimeout(start,1200);
+            else window.addEventListener('load',()=>setTimeout(start,1200),{once:true});
+          })();"""
+          closing=list(re.finditer(br'</body\s*>',old,re.I))
+          assert len(closing)==1
+          at=closing[0].start()
+          html=old[:at]+b'<script id="uf-return-to-main-0429">'+js.encode()+b'</script>'+old[at:]
+          assert len(html)<50*1024*1024
+          assert html[:at]+html[at+len(html)-len(old):]==old
+          Path('/tmp/return/game-0.42.9.html').write_bytes(html)
+          Path('/tmp/return/bridge.js').write_text(js)
+          Path('/tmp/return/baseline.json').write_bytes(Path('update.json').read_bytes())
+          print('Verified exact stable HTML; rollback bytes:',len(html))
+          PY
+      - name: Test one-time channel migration, retry and web isolation
+        run: |
+          node - <<'JS'
+          const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
+          const src=fs.readFileSync('/tmp/return/bridge.js','utf8');
+          const key='uf_return_to_main_0429_completed';
+          const url='https://appassets.androidplatform.net/native/update/channel-save/'+encodeURIComponent('https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/main/update.json');
+          function run(origin,store,ack){
+            let timers=[],navigations=[],messages=[];
+            const original=function(m){messages.push(m)};
+            const ui={message:original};
+            const location={origin,set href(v){navigations.push(v);if(ack)ui.message(ack);}};
+            const ctx={location,document:{readyState:'complete'},window:{fishUpdateUI:ui},localStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)},setTimeout:f=>timers.push(f),encodeURIComponent};
+            vm.runInNewContext(src,ctx);
+            while(timers.length)timers.shift()();
+            assert.equal(ui.message,original);
+            return navigations;
+          }
+          const native='https://appassets.androidplatform.net',store=new Map([['existing-save','unchanged']]);
+          assert.deepEqual(run(native,store,'error'),[url]);assert.equal(store.has(key),false);
+          assert.deepEqual(run(native,store,'Канал оновлень збережено.'),[url]);assert.equal(store.get(key),'1');
+          assert.deepEqual(run(native,store,'Канал оновлень збережено.'),[]);
+          assert.deepEqual(run('https://example.org',new Map(),null),[]);
+          assert.equal(store.get('existing-save'),'unchanged');
+          console.log('Channel migration tests passed');
+          JS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verified-return-to-stable
+          path: /tmp/return/
+          retention-days: 1
+          if-no-files-found: error
+  publish:
+    needs: prepare
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/lab-modular-ota'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /tools/release_universal.py
+            /tools/update-public-key.b64
+            /update.json
+            /game-0.42.9.html
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: verified-return-to-stable
+          path: /tmp/return
+      - name: Check branch and baseline before signing
+        run: |
+          set -eu
+          git fetch origin lab-modular-ota
+          test "$(git rev-parse HEAD)" = "$(git rev-parse origin/lab-modular-ota)"
+          cmp update.json /tmp/return/baseline.json
+          test ! -e game-0.42.9.html
+      - name: Sign and verify rollback
+        env:
+          FISH_SIGNING_KEY: ${{ secrets.FISH_SIGNING_KEY }}
+        run: |
+          python3 - <<'PY'
+          import base64, hashlib, json, os, sys
+          from pathlib import Path
+          sys.path.insert(0,'tools')
+          from release_universal import sign_payload, verify_signature, public_key
+          data=Path('/tmp/return/game-0.42.9.html').read_bytes()
+          assert len(data)<50*1024*1024
+          payload=json.dumps(dict(version='0.42.9',url='https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/lab-modular-ota/game-0.42.9.html',sha256=hashlib.sha256(data).hexdigest(),notes='Повернення до стабільної гри 0.42.7 та стандартного каналу. Збережіть резервну копію прогресу перед встановленням. Наступні оновлення основного каналу мають бути новішими за 0.42.9.',minShell=1),ensure_ascii=False,separators=(',',':')).encode()
+          key=os.environ.pop('FISH_SIGNING_KEY','').strip()
+          assert key,'Signing key unavailable'
+          sig=sign_payload(payload,key)
+          verify_signature(public_key(),payload,sig)
+          Path('game-0.42.9.html').write_bytes(data)
+          Path('update.json').write_text(json.dumps(dict(payload=base64.b64encode(payload).decode(),signature=base64.b64encode(sig).decode()),indent=2)+'\n')
+          PY
+      - name: Publish atomically to experimental branch only
+        run: |
+          set -eu
+          test "$GITHUB_REF" = refs/heads/lab-modular-ota
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- update.json game-0.42.9.html
+          git commit -m 'Return modular test users to stable channel'
+          git push origin HEAD:refs/heads/lab-modular-ota
