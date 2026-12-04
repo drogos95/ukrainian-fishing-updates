@@ -5765,5 +5765,5 @@ func refresh_lab_download_dialog() -> void:
 	elif available:
 		lab_update_message.text = "Доступна %s · %.1f МБ\nПрогрес зберігається." % [str(lab_updater.latest["version_name"]),float(lab_updater.latest["size_bytes"])/1000000.0]
 	else:
-		lab_update_message.text = "Немає нового оновлення."
+		lab_update_message.text = "Встановлено актуальну версію Godot LAB."
 
