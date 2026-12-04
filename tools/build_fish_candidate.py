@@ -37,18 +37,6 @@ if gameplay:
     assert request['feature'] in ('bulk_equipment_resale','compact_resale_ui','polish_performance','clean_menu_background','unified_menu_style','equipment_cleanup','water_animation_clarity','water_animation_visible','restore_natural_animation','directional_current_foreground','continuous_river_flow','keepnet_shop_optimization','hide_starter_shop_gear','selective_starter_recovery_back','ornament_glass_menus','polished_kit_requirements','kit_cards_v2','frame_pacing_audit','dig_without_time','starter_spinning_reel','tackle_scale_clearance','tackle_right_cleanup','full_revision','tackle_proportions','reel_visual_scale','starter_reel_ratio','compact_starter_rod','unified_rod_proportions','float_visual_audit','starter_line_physics','starter_line_visibility','natural_line_dynamics','guide_line_visibility','unified_line_render','ring_line_kinematics','ring_phase_alignment','ring_gravity_clearance','taut_guide_line','all_tackle_line_physics','runtime_revision_v2','feeder_flight_visuals','ios_touch_guard','clean_grid_tackle_touch','uniform_clear_glass','clear_update_dialog','menu_readability_audit','anchor_update_title','actual_title_anchor','reel_roller_contact','cross_platform_audit','mobile_feedback','reel_overlay_cleanup','reel_line_occlusion','shore_profile_contrast','clear_glass_otter','grouped_keepnet','maintenance_041','global_hints','night_trophy_sales','float_cast_range','hide_fatigue_hint','moonlit_night','soft_moonlight','blue_night_grade','ros_night_masks','seamless_night_masks','layered_rain','fine_rain_night_tackle','rain_wind_alignment','calm_water_coverage','living_nature','terminal_models_25d','order_ready_hints','session_maintenance','lab_r247_promotion','clipboard_save_export','compact_save_recovery')
 s=raw.decode()
 source_version=base
-if gameplay and request['feature']=='compact_save_recovery':
-    source_version='0.42.7'
-    recovery=Path('game-0.42.7.html').read_bytes()
-    assert hashlib.sha256(recovery).hexdigest()=='79a0aa3de045571104ba9458a6f864f92bcd55629ceb7007e3841deb8c349e2f'
-    original=s
-    s=recovery.decode()
-    for key in ('SAVE_KEY','MANUAL_SAVE_KEY','LEGACY_SAVE_KEYS'):
-        pattern=r'\b'+key+r'\s*=\s*([^;\n]+)'
-        before=re.search(pattern,original)
-        after=re.search(pattern,s)
-        assert before and after and before.group(1)==after.group(1),key
-    print('Pinned compact recovery source 0.42.7; storage keys unchanged')
 anchor='const embeddedPhotoPack='
 assert s.count(anchor+'{')==1
 start=s.index(anchor+'{')+len(anchor)
@@ -335,7 +323,7 @@ if gameplay and request['feature']=='lab_r247_promotion':
     s,n=re.subn(r'<title>[^<]*</title>', '<title>Українська риболовля — '+target+'</title>',s,count=1)
     assert n==1
     print('Pinned laboratory promotion; production storage identifiers retained')
-if gameplay and request['feature'] in ('clipboard_save_export','compact_save_recovery'):
+if gameplay and request['feature']=='clipboard_save_export':
     anchor=r"b\(\s*['\"]Завантажити['\"]\s*,\s*['\"]manualAutoLoad\(\)['\"]\s*,\s*manualSaveBusy\s*\)"
     s,n=re.subn(anchor,lambda m:m.group(0)+"}"+chr(36)+"{b('Копіювати збереження','showClipboardSaveExport()',manualSaveBusy)",s)
     assert n==1, 'Expected exactly one original save menu anchor'
@@ -366,9 +354,46 @@ function showClipboardSaveExport(){
     assert s.count('</body>')==1
     s=s.replace('</body>',script+'</body>')
 if gameplay and request['feature']=='compact_save_recovery':
+    # Keep all 0.42.9 game logic, save keys, masks and dimensions. Reduce only
+    # embedded photographic asset encoding sizes to fit the old Android shell.
     s=re.sub(r'BETA\s+0\.42\.\d+',target,s)
-    assert len(s.encode())<50*1024*1024,'Android legacy updater limit exceeded'
-    print('Android update payload bytes:',len(s.encode()))
+    ceiling=49*1024*1024
+    original=s
+    pattern=re.compile(r'data:image/(webp|jpeg);base64,([A-Za-z0-9+/=]{80000,})')
+    matches=sorted(pattern.finditer(original),key=lambda m:len(m.group(0)),reverse=True)
+    replacements={}
+    size=len(original.encode())
+    for quality in (92,88,84,80,76):
+        for m in matches:
+            if size<=ceiling:break
+            old=m.group(0)
+            current=replacements.get(old,old)
+            with Image.open(io.BytesIO(base64.b64decode(m.group(2),validate=True))) as im:
+                im.load()
+                if im.width<400 or im.height<300:continue
+                # Preserve transparent artwork alpha exactly, and do not
+                # modify grayscale masks or indexed images.
+                if im.mode not in ('RGB','RGBA'):continue
+                buffer=io.BytesIO()
+                if m.group(1)=='webp':
+                    im.save(buffer,format='WEBP',quality=quality,method=4,exact=True,alpha_quality=100)
+                else:
+                    if im.mode!='RGB':continue
+                    im.save(buffer,format='JPEG',quality=quality,optimize=True)
+                encoded=buffer.getvalue()
+                with Image.open(io.BytesIO(encoded)) as check:
+                    assert check.size==im.size
+                    if im.mode=='RGBA':
+                        assert check.convert('RGBA').getchannel('A').tobytes()==im.getchannel('A').tobytes()
+            new='data:image/'+m.group(1)+';base64,'+base64.b64encode(encoded).decode('ascii')
+            if len(new)<len(current):
+                size-= (len(current)-len(new))*original.count(old)
+                replacements[old]=new
+        if size<=ceiling:break
+    s=pattern.sub(lambda m:replacements.get(m.group(0),m.group(0)),original)
+    assert 'function showClipboardSaveExport()' in s
+    assert len(s.encode())<=ceiling,'Android legacy updater limit exceeded'
+    print('Android update payload bytes:',len(s.encode()),'optimized images:',len(replacements))
 out=Path('/tmp/fish-candidate');out.mkdir()
 (out/'game.html').write_bytes(s.encode())
 (out/'report.json').write_text(json.dumps(dict(base=base,target=target,hd=hd,ids=sorted(int(k[1:]) for k in expected),package=f.name,lab_required=request.get('lab_required',False),sha256=hashlib.sha256(s.encode()).hexdigest()),indent=2))
