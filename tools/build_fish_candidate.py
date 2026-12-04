@@ -34,8 +34,21 @@ assert gameplay or f.name=='fish-hd-'+target+'.json'
 if gameplay:
     assert set(request) in ({'base_version','version','feature'},{'base_version','version','feature','lab_required'})
     assert type(request.get('lab_required',False)) is bool
-    assert request['feature'] in ('bulk_equipment_resale','compact_resale_ui','polish_performance','clean_menu_background','unified_menu_style','equipment_cleanup','water_animation_clarity','water_animation_visible','restore_natural_animation','directional_current_foreground','continuous_river_flow','keepnet_shop_optimization','hide_starter_shop_gear','selective_starter_recovery_back','ornament_glass_menus','polished_kit_requirements','kit_cards_v2','frame_pacing_audit','dig_without_time','starter_spinning_reel','tackle_scale_clearance','tackle_right_cleanup','full_revision','tackle_proportions','reel_visual_scale','starter_reel_ratio','compact_starter_rod','unified_rod_proportions','float_visual_audit','starter_line_physics','starter_line_visibility','natural_line_dynamics','guide_line_visibility','unified_line_render','ring_line_kinematics','ring_phase_alignment','ring_gravity_clearance','taut_guide_line','all_tackle_line_physics','runtime_revision_v2','feeder_flight_visuals','ios_touch_guard','clean_grid_tackle_touch','uniform_clear_glass','clear_update_dialog','menu_readability_audit','anchor_update_title','actual_title_anchor','reel_roller_contact','cross_platform_audit','mobile_feedback','reel_overlay_cleanup','reel_line_occlusion','shore_profile_contrast','clear_glass_otter','grouped_keepnet','maintenance_041','global_hints','night_trophy_sales','float_cast_range','hide_fatigue_hint','moonlit_night','soft_moonlight','blue_night_grade','ros_night_masks','seamless_night_masks','layered_rain','fine_rain_night_tackle','rain_wind_alignment','calm_water_coverage','living_nature','terminal_models_25d','order_ready_hints','session_maintenance','lab_r247_promotion','clipboard_save_export')
+    assert request['feature'] in ('bulk_equipment_resale','compact_resale_ui','polish_performance','clean_menu_background','unified_menu_style','equipment_cleanup','water_animation_clarity','water_animation_visible','restore_natural_animation','directional_current_foreground','continuous_river_flow','keepnet_shop_optimization','hide_starter_shop_gear','selective_starter_recovery_back','ornament_glass_menus','polished_kit_requirements','kit_cards_v2','frame_pacing_audit','dig_without_time','starter_spinning_reel','tackle_scale_clearance','tackle_right_cleanup','full_revision','tackle_proportions','reel_visual_scale','starter_reel_ratio','compact_starter_rod','unified_rod_proportions','float_visual_audit','starter_line_physics','starter_line_visibility','natural_line_dynamics','guide_line_visibility','unified_line_render','ring_line_kinematics','ring_phase_alignment','ring_gravity_clearance','taut_guide_line','all_tackle_line_physics','runtime_revision_v2','feeder_flight_visuals','ios_touch_guard','clean_grid_tackle_touch','uniform_clear_glass','clear_update_dialog','menu_readability_audit','anchor_update_title','actual_title_anchor','reel_roller_contact','cross_platform_audit','mobile_feedback','reel_overlay_cleanup','reel_line_occlusion','shore_profile_contrast','clear_glass_otter','grouped_keepnet','maintenance_041','global_hints','night_trophy_sales','float_cast_range','hide_fatigue_hint','moonlit_night','soft_moonlight','blue_night_grade','ros_night_masks','seamless_night_masks','layered_rain','fine_rain_night_tackle','rain_wind_alignment','calm_water_coverage','living_nature','terminal_models_25d','order_ready_hints','session_maintenance','lab_r247_promotion','clipboard_save_export','compact_save_recovery')
 s=raw.decode()
+source_version=base
+if gameplay and request['feature']=='compact_save_recovery':
+    source_version='0.42.7'
+    recovery=Path('game-0.42.7.html').read_bytes()
+    assert hashlib.sha256(recovery).hexdigest()=='79a0aa3de045571104ba9458a6f864f92bcd55629ceb7007e3841deb8c349e2f'
+    original=s
+    s=recovery.decode()
+    for key in ('SAVE_KEY','MANUAL_SAVE_KEY','LEGACY_SAVE_KEYS'):
+        pattern=r'\b'+key+r'\s*=\s*([^;\n]+)'
+        before=re.search(pattern,original)
+        after=re.search(pattern,s)
+        assert before and after and before.group(1)==after.group(1),key
+    print('Pinned compact recovery source 0.42.7; storage keys unchanged')
 anchor='const embeddedPhotoPack='
 assert s.count(anchor+'{')==1
 start=s.index(anchor+'{')+len(anchor)
@@ -65,7 +78,7 @@ assert len({pack[k]['thumb'] for k in keys})==103
 hd=sum(Image.open(io.BytesIO(base64.b64decode(pack[k]['src'].split(',',1)[1]))).size==(1280,960) for k in keys)
 if expected:
     s=s[:start]+json.dumps(pack,ensure_ascii=False,separators=(',',':'))+s[start+used:]
-s,n=re.subn(r'(?<![A-Za-z0-9.])'+re.escape(base)+r'(?![A-Za-z0-9.])',target,s)
+s,n=re.subn(r'(?<![A-Za-z0-9.])'+re.escape(source_version)+r'(?![A-Za-z0-9.])',target,s)
 assert n>0
 from add_equipment_resale import patch
 s=patch(s) if 'function resaleEntry(' not in s else s
@@ -322,7 +335,7 @@ if gameplay and request['feature']=='lab_r247_promotion':
     s,n=re.subn(r'<title>[^<]*</title>', '<title>Українська риболовля — '+target+'</title>',s,count=1)
     assert n==1
     print('Pinned laboratory promotion; production storage identifiers retained')
-if gameplay and request['feature']=='clipboard_save_export':
+if gameplay and request['feature'] in ('clipboard_save_export','compact_save_recovery'):
     anchor=r"b\(\s*['\"]Завантажити['\"]\s*,\s*['\"]manualAutoLoad\(\)['\"]\s*,\s*manualSaveBusy\s*\)"
     s,n=re.subn(anchor,lambda m:m.group(0)+"}"+chr(36)+"{b('Копіювати збереження','showClipboardSaveExport()',manualSaveBusy)",s)
     assert n==1, 'Expected exactly one original save menu anchor'
@@ -352,6 +365,10 @@ function showClipboardSaveExport(){
 </script>"""
     assert s.count('</body>')==1
     s=s.replace('</body>',script+'</body>')
+if gameplay and request['feature']=='compact_save_recovery':
+    s=re.sub(r'BETA\s+0\.42\.\d+',target,s)
+    assert len(s.encode())<50*1024*1024,'Android legacy updater limit exceeded'
+    print('Android update payload bytes:',len(s.encode()))
 out=Path('/tmp/fish-candidate');out.mkdir()
 (out/'game.html').write_bytes(s.encode())
 (out/'report.json').write_text(json.dumps(dict(base=base,target=target,hd=hd,ids=sorted(int(k[1:]) for k in expected),package=f.name,lab_required=request.get('lab_required',False),sha256=hashlib.sha256(s.encode()).hexdigest()),indent=2))

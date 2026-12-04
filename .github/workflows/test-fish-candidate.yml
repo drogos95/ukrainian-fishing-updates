@@ -54,6 +54,9 @@ jobs:
         run: |
           base=$(python3 -c 'import base64,json,re; v=json.loads(base64.b64decode(json.load(open("update.json"))["payload"]))["version"]; assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",v); print(v)')
           git sparse-checkout add "/game-${base}.html"
+          if test "$base" = "0.42.9" && test -f gameplay-0.42.10.json; then
+            git sparse-checkout add /game-0.42.7.html
+          fi
       - uses: actions/setup-python@v5
         if: steps.pending.outputs.exists == 'true'
         with:
