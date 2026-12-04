@@ -123,18 +123,16 @@ jobs:
           mkdir -p "$RUNNER_TEMP/lab-signing" "$RUNNER_TEMP/lab-apk"
           key="$RUNNER_TEMP/lab-signing/lab.keystore"
           trap 'rm -f "$key"' EXIT
-          if [ -n "$LAB_KEYSTORE_B64" ]; then
-            test -n "$LAB_KEY_ALIAS" && test -n "$LAB_KEY_PASSWORD"
-            printf '%s' "$LAB_KEYSTORE_B64" | base64 -d > "$key"
-            kind=persistent
-            alias="$LAB_KEY_ALIAS"
-            password="$LAB_KEY_PASSWORD"
-          else
-            keytool -genkeypair -keystore "$key" -storetype JKS -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Fishing Godot LAB disposable debug"
-            kind=disposable
-            alias=androiddebugkey
-            password=android
+          # Never silently publish a differently signed LAB APK.
+          if [ -z "$LAB_KEYSTORE_B64" ] || [ -z "$LAB_KEY_ALIAS" ] || [ -z "$LAB_KEY_PASSWORD" ]; then
+            echo "::error::Permanent LAB signing requires all three GODOT_LAB secrets."
+            exit 1
           fi
+          printf '%s' "$LAB_KEYSTORE_B64" | base64 -d > "$key"
+          kind=persistent
+          alias="$LAB_KEY_ALIAS"
+          password="$LAB_KEY_PASSWORD"
+          keytool -list -keystore "$key" -storepass:env LAB_KEY_PASSWORD -alias "$alias" >/dev/null
           export GODOT_ANDROID_KEYSTORE_DEBUG_PATH="$key"
           export GODOT_ANDROID_KEYSTORE_DEBUG_USER="$alias"
           export GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD="$password"
@@ -151,9 +149,7 @@ jobs:
           cd "$RUNNER_TEMP/lab-apk"
           sha256sum fishing-godot-lab.apk > SHA256SUMS.txt
           printf 'Signing: %s\nCommit: %s\nVersion code: %s\n' "$kind" "$GITHUB_SHA" "$GITHUB_RUN_NUMBER" > build-info.txt
-          if [ "$kind" = disposable ]; then
-            printf '\nTemporary test signature. Future APKs may require uninstalling this one. Export test progress before uninstalling.\n' >> build-info.txt
-          fi
+          printf 'Permanent LAB signature; keep the package ID and signing certificate unchanged for upgrades.\n' >> build-info.txt
       - uses: actions/upload-artifact@v4
         with:
           name: fishing-godot-lab-android-arm64
@@ -169,6 +165,8 @@ jobs:
             godot-prototype/main.tscn
             godot-prototype/main.gd
             godot-prototype/native_rig_3d.gd
+            godot-prototype/river_scene.gd
+            GODOT_LAB_HANDOFF.md
             godot-prototype/save_bridge.gd
             godot-prototype/native_save.gd
             godot-prototype/test_native_save.gd
