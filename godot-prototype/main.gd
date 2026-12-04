@@ -1930,17 +1930,17 @@ func refresh_shop() -> void:
 			var label: String = "Спінінг" if key == "spinRod" else "Приманка"
 			var status: String = " · Є" if spin_owned[key].has(i) else " · Рів. %d" % spin_required_level(key, i)
 			shop_items.append({"key": key, "index": i})
-			shop_list.add_item("%s: %s · %.2f грн%s" % [label, str(entry[0]), float(discounted_price(spin_price_cents(key, i))) / 100.0, status])
+			shop_list.add_item("%s: %s · %.2f грн%s" % [label, str(entry[0]), float(discounted_price(spin_price_cents(key, i))) / 100.0, status], menu_icon(key+"-"+str(i)))
 	for key in FEEDER_KEYS:
 		for i in range(feeder_items(key).size()):
 			var entry: Array = feeder_items(key)[i]
 			var label: String = "Фідер" if key == "feederRod" else "Годівниця"
 			var status: String = " · Є" if feeder_owned[key].has(i) else " · Рів. %d" % feeder_required_level(key, i)
 			shop_items.append({"key": key, "index": i})
-			shop_list.add_item("%s: %s · %.2f грн%s" % [label, str(entry[0]), float(discounted_price(feeder_price_cents(key, i))) / 100.0, status])
+			shop_list.add_item("%s: %s · %.2f грн%s" % [label, str(entry[0]), float(discounted_price(feeder_price_cents(key, i))) / 100.0, status], menu_icon(key+"-"+str(i)))
 	for i in range(catalog.data.feeds.size()):
 		shop_items.append({"key": "feed", "index": i})
-		shop_list.add_item("Прикормка: %s · %.2f грн/5 порц. · Є %d" % [str(catalog.data.feeds[i]["n"]), float(discounted_price(feed_price_cents(i))) / 100.0, feed_stock[i]])
+		shop_list.add_item("Прикормка: %s · %.2f грн/5 порц. · Є %d" % [str(catalog.data.feeds[i]["n"]), float(discounted_price(feed_price_cents(i))) / 100.0, feed_stock[i]], menu_icon("feed-"+str(i)))
 	for i in range(PERMIT_NAMES.size()):
 		shop_items.append({"key": "permit", "index": i})
 		shop_list.add_item("Дозвіл: %s · %.2f грн · %s" % [PERMIT_NAMES[i], float(PERMIT_PRICES[i]) / 100.0, permit_status(i)])
@@ -3809,6 +3809,7 @@ func setup_artifact_shop() -> void:
 	artifact_shop_summary = Label.new()
 	column.add_child(artifact_shop_summary)
 	artifact_shop_list = ItemList.new()
+	configure_menu_icon_list(artifact_shop_list)
 	artifact_shop_list.custom_minimum_size = Vector2(320, 200)
 	column.add_child(artifact_shop_list)
 	artifact_buy_button = Button.new()
@@ -3836,9 +3837,9 @@ func refresh_artifact_shop(selected: int = -1) -> void:
 	for i in range(5):
 		var entry: Dictionary = artifact_data["magnets"][i]
 		var status: String = "Активний" if int(artifact_state["equip"]) == i else "Є" if artifact_state["magnets"].has(i) else "За сюжетом" if i == 4 else "%.0f грн" % (float(discounted_price(int(entry["price"]) * 100)) / 100.0)
-		artifact_shop_list.add_item("%s · р. %d · %s" % [str(entry["n"]), int(entry["level"]), status])
-	artifact_shop_list.add_item("Пошуковий трос · " + ("Є" if artifact_state["rope"] else "%.0f грн" % (float(discounted_price(15000)) / 100.0)))
-	artifact_shop_list.add_item("Пошуковий гак · " + ("Є" if artifact_state["survey"] else "%.0f грн" % (float(discounted_price(52000)) / 100.0)))
+		artifact_shop_list.add_item("%s · р. %d · %s" % [str(entry["n"]), int(entry["level"]), status], menu_icon("search-"+str(5 if i == 4 else i)))
+	artifact_shop_list.add_item("Пошуковий трос · " + ("Є" if artifact_state["rope"] else "%.0f грн" % (float(discounted_price(15000)) / 100.0)), menu_icon("search-4"))
+	artifact_shop_list.add_item("Пошуковий гак · " + ("Є" if artifact_state["survey"] else "%.0f грн" % (float(discounted_price(52000)) / 100.0)), menu_icon("search-6"))
 	if selected >= 0 and selected < artifact_shop_list.item_count:
 		artifact_shop_list.select(selected)
 	artifact_repair_button.text = "Відновити комплект · %.0f грн" % (float(artifact_repair_cost()) / 100.0)
@@ -3954,7 +3955,7 @@ func refresh_artifact_journal() -> void:
 			continue
 		var id: int = int(item["id"])
 		var n: int = int(artifact_state["found"].get(id, 0))
-		artifact_album.add_item(("%s × %d" % [str(item["n"]), n]) if n > 0 else ("? · Металева" if item["metal"] else "? · Неметалева"))
+		artifact_album.add_item(("%s × %d" % [str(item["n"]), n]) if n > 0 else ("? · Металева" if item["metal"] else "? · Неметалева"), menu_icon("artifact-"+str(id)) if n > 0 else null)
 	var chapter: Dictionary = artifact_data["chapters"][sector]
 	var here: bool = active_location_id == int(chapter["spot"])
 	artifact_search_status.text = "%s · Рівень %d\n%s · Стан %d%%" % [str(chapter["n"]), int(chapter["level"]), catalog.location_name(int(chapter["spot"])), int(artifact_state["wear"])]
@@ -4014,6 +4015,7 @@ func setup_artifact_journal(column: VBoxContainer) -> void:
 	artifact_pull_button.button_down.connect(func(): artifact_search_held = true)
 	artifact_pull_button.button_up.connect(func(): artifact_search_held = false)
 	artifact_album = ItemList.new()
+	configure_menu_icon_list(artifact_album)
 	artifact_album.custom_minimum_size = Vector2(300, 120)
 	content.add_child(artifact_album)
 	artifact_chapter_button = Button.new()
@@ -4325,6 +4327,7 @@ func setup_sonar_shop(column: VBoxContainer) -> void:
 	sonar_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	content.add_child(sonar_status)
 	sonar_list = ItemList.new()
+	configure_menu_icon_list(sonar_list)
 	sonar_list.custom_minimum_size = Vector2(320, 130)
 	content.add_child(sonar_list)
 	sonar_action = Button.new()
@@ -4363,7 +4366,7 @@ func refresh_sonar_shop(selected: int = -1) -> void:
 	for id in range(3):
 		var model: Dictionary = sonar_data["sonars"][id]
 		var status: String = "Активний" if sonar_active == id else "Є" if sonar_owned.has(id) else "%.0f грн" % (float(sonar_price(id)) / 100.0)
-		sonar_list.add_item("%s · р. %d · %s" % [str(model["name"]), int(sonar_data["levels"][id]), status])
+		sonar_list.add_item("%s · р. %d · %s" % [str(model["name"]), int(sonar_data["levels"][id]), status], menu_icon("sonar-"+str(id)))
 	if selected >= 0 and selected < 3:
 		sonar_list.select(selected)
 	refresh_sonar_action()
@@ -5438,7 +5441,7 @@ func verify_interior_theme() -> void:
 # Only source artwork, downscaled in CI; no replacement or guessed images.
 func load_menu_art() -> bool:
 	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://assets/menu-art.json"))
-	if not parsed is Dictionary or parsed.size() != 148:
+	if not parsed is Dictionary or parsed.size() != 217:
 		return false
 	menu_art = parsed
 	return true
@@ -5468,6 +5471,11 @@ func verify_menu_art() -> void:
 		assert(menu_art.has("b"+str(i)), "Original bait art")
 	for i in range(5):
 		assert(menu_art.has("k"+str(i)), "Original keepnet art")
+	for spec in [["spinRod",6],["spinLure",8],["feederRod",4],["basket",5],["feed",6],["sonar",3],["search",7]]:
+		for i in range(spec[1]):
+			assert(menu_art.has(str(spec[0])+"-"+str(i)), "Original special gear art")
+	for item in artifact_data["artifacts"]:
+		assert(menu_art.has("artifact-"+str(int(item["id"]))), "Original artifact art")
 	for key in menu_art:
 		assert(ResourceLoader.exists(str(menu_art[key]["path"])), "Imported thumbnail "+str(key))
 	var sample: Texture2D = menu_icon("f0")

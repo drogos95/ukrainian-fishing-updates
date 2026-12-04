@@ -404,6 +404,54 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('node:ass
    return result;
   });
   assert.equal(thumbnails.length,148);
+  // Special gear and artifact art are procedural source images rather than
+  // entries in embeddedPhotoPack. Resolve through the original menu helpers.
+  const specialArt=await page.evaluate(async()=>{
+   const items=[];
+   for(const [key,count,art] of [
+    ['spinRod',spinRods.length,spinArt],
+    ['spinLure',spinLures.length,lureArt],
+    ['feederRod',feederRods.length,feederArt],
+    ['basket',baskets.length,basketArt],
+    ['feed',feeds.length,feedArt],
+    ['sonar',sonars.length,sonarArt],
+    ['search',7,i=>artifactGearRow(i,'','','')]
+   ]){
+    for(let i=0;i<count;i++)items.push([key+'-'+i,art(i)]);
+   }
+   for(const item of artifactCatalog)items.push(['artifact-'+item.id,artifactModels[item.id]]);
+   async function resolveArt(raw){
+    if(typeof raw!=='string')throw Error('Original artwork is not a string');
+    if(raw.startsWith('data:')||raw.startsWith('blob:'))return raw;
+    const doc=new DOMParser().parseFromString(raw,'text/html');
+    const img=doc.querySelector('img');
+    if(img)return img.getAttribute('src');
+    const svg=doc.querySelector('svg');
+    if(svg){
+     svg.setAttribute('xmlns','http://www.w3.org/2000/svg');
+     return 'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg.outerHTML);
+    }
+    throw Error('Original artwork has no image: '+raw.slice(0,150));
+   }
+   const result=[];
+   for(const [key,art] of items){
+    try{
+     const im=new Image();im.src=await resolveArt(art);await im.decode();
+     const scale=Math.min(1,192/Math.max(im.naturalWidth,im.naturalHeight));
+     const canvas=document.createElement('canvas');
+     canvas.width=Math.max(1,Math.round(im.naturalWidth*scale));
+     canvas.height=Math.max(1,Math.round(im.naturalHeight*scale));
+     const ctx=canvas.getContext('2d');ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
+     ctx.drawImage(im,0,0,canvas.width,canvas.height);
+     result.push({key,w:canvas.width,h:canvas.height,credit:'Original r247 artwork',png:canvas.toDataURL('image/png').split(',')[1]});
+    }catch(err){throw Error('Artwork '+key+': '+err.message)}
+   }
+   return result;
+  });
+  assert.equal(specialArt.length,69);
+  thumbnails.push(...specialArt);
+  assert.equal(new Set(thumbnails.map(t=>t.key)).size,217);
+
   const menuArt={};
   for(const t of thumbnails){
    const filename='menu-'+t.key+'.png';
