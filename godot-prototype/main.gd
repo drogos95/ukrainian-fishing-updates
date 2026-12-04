@@ -62,10 +62,10 @@ class HomeGlyph extends Control:
 					draw_line(Vector2(17,9+i*4), Vector2(22,9+i*4), tint, 1, true)
 
 class FreshUI extends RefCounted:
-	static func surface(fill: Color, edge: Color, radius: int = 9, pad: int = 7, opacity: float = 0.78) -> StyleBoxFlat:
+	static func surface(fill: Color, edge: Color, radius: int = 9, pad: int = 7, opacity: float = 0.60) -> StyleBoxFlat:
 		var box := StyleBoxFlat.new()
 		box.bg_color = Color(fill.r, fill.g, fill.b, fill.a * opacity)
-		box.border_color = edge
+		box.border_color = Color(edge.r, edge.g, edge.b, edge.a * 0.42) if edge.is_equal_approx(Color("#887747")) else edge
 		box.set_border_width_all(1)
 		box.set_corner_radius_all(radius)
 		box.content_margin_left = pad
@@ -3289,7 +3289,7 @@ func setup_shop() -> void:
 		tab.autowrap_mode = TextServer.AUTOWRAP_OFF
 		tab.add_theme_font_size_override("font_size", 12)
 		tab.add_theme_font_override("font", home_bold_font())
-		var active_style := FreshUI.surface(Color("#386b3b"), Color("#e0c780"), 9, 6, 0.85)
+		var active_style := FreshUI.surface(Color("#386b3b"), Color("#e0c780"), 9, 6, 0.75)
 		active_style.set_border_width_all(2)
 		tab.add_theme_stylebox_override("pressed", active_style)
 		fresh_shop_tab_bar.add_child(tab)
@@ -3427,8 +3427,8 @@ func select_shop_group(index: int) -> void:
 		tab.toggle_mode = true
 		tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		tab.add_theme_font_size_override("font_size", 11)
-		tab.add_theme_stylebox_override("normal", FreshUI.surface(Color("#142119"), Color("#887747"), 8, 5, 0.70))
-		tab.add_theme_stylebox_override("pressed", FreshUI.surface(Color("#304a2d"), Color("#d4b85d"), 8, 5, 0.82))
+		tab.add_theme_stylebox_override("normal", FreshUI.surface(Color("#142119"), Color("#887747"), 8, 5, 0.56))
+		tab.add_theme_stylebox_override("pressed", FreshUI.surface(Color("#304a2d"), Color("#d4b85d"), 8, 5, 0.72))
 		fresh_shop_subtabs.add_child(tab)
 		fresh_shop_subtab_buttons[id] = tab
 		tab.pressed.connect(open_shop_category.bind(id))
@@ -7505,7 +7505,7 @@ func prepare_menu_page(page: MenuPage, overlay: CanvasLayer) -> void:
 	var inset := MarginContainer.new()
 	inset.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	for side in ["left", "right", "top", "bottom"]:
-		inset.add_theme_constant_override("margin_" + side, 10)
+		inset.add_theme_constant_override("margin_" + side, 18 if side == "bottom" else 10)
 	page.add_child(inset)
 	var root := VBoxContainer.new()
 	root.add_theme_constant_override("separation", 8)
@@ -7580,7 +7580,7 @@ func prepare_menu_page(page: MenuPage, overlay: CanvasLayer) -> void:
 		order_detail.reparent(root, false)
 		action_row.reparent(root, false)
 	var nav_frame := FreshUI.panel(Color("#404a3c"))
-	nav_frame.add_theme_stylebox_override("panel", FreshUI.surface(Color("#142119"), Color("#b49a56"), 13, 3))
+	nav_frame.add_theme_stylebox_override("panel", FreshUI.surface(Color("#142119"), Color.TRANSPARENT, 13, 3, 0.62))
 	root.add_child(nav_frame)
 	var footer := HBoxContainer.new()
 	footer.add_theme_constant_override("separation", 0)
@@ -7588,7 +7588,7 @@ func prepare_menu_page(page: MenuPage, overlay: CanvasLayer) -> void:
 	for i in range(4):
 		var nav := FreshUI.button("", false, 48)
 		nav.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		nav.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
+		style_menu_nav_item(nav, (i == 2 and page == ranking_dialog) or (i == 3 and page in [stats_dialog, profile_avatar_dialog, medal_dialog]))
 		footer.add_child(nav)
 		var nav_column := VBoxContainer.new()
 		nav_column.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -7606,6 +7606,17 @@ func prepare_menu_page(page: MenuPage, overlay: CanvasLayer) -> void:
 		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		nav_column.add_child(caption)
 		nav.pressed.connect(open_page_navigation.bind(page, i))
+
+func style_menu_nav_item(item: Button, active: bool) -> void:
+	if active:
+		var selected := FreshUI.surface(Color("#253a20"), Color("#a8d36c"), 8, 1, 0.36)
+		selected.set_border_width_all(0)
+		selected.border_width_bottom = 2
+		item.add_theme_stylebox_override("normal", selected)
+	else:
+		item.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
+	item.add_theme_stylebox_override("hover", FreshUI.surface(Color("#253523"), Color.TRANSPARENT, 8, 1, 0.4))
+	item.add_theme_stylebox_override("pressed", FreshUI.surface(Color("#253523"), Color.TRANSPARENT, 8, 1, 0.65))
 
 func open_page_navigation(page: MenuPage, index: int) -> void:
 	page.hide()
@@ -7655,7 +7666,7 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	root.offset_left = 10
 	root.offset_right = -10
 	root.offset_top = 8
-	root.offset_bottom = -8
+	root.offset_bottom = -16
 	var hero := Control.new()
 	hero.custom_minimum_size.y = 214
 	hero.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -7775,7 +7786,7 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	version.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	stack.add_child(version)
 	var nav_frame := FreshUI.panel(Color("#404a3c"))
-	nav_frame.add_theme_stylebox_override("panel", FreshUI.surface(Color("#142119"), Color("#b49a56"), 13, 3))
+	nav_frame.add_theme_stylebox_override("panel", FreshUI.surface(Color("#142119"), Color.TRANSPARENT, 13, 3, 0.62))
 	root.add_child(nav_frame)
 	home_nav = HBoxContainer.new()
 	home_nav.add_theme_constant_override("separation", 0)
@@ -7783,12 +7794,7 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	for i in range(4):
 		var item := FreshUI.button("", false, 48)
 		item.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		if i == 0:
-			item.add_theme_stylebox_override("normal", FreshUI.surface(Color("#253a20"), Color("#67843c"), 9, 1))
-		else:
-			item.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
-		item.add_theme_stylebox_override("hover", FreshUI.surface(Color("#1c2820"), Color.TRANSPARENT, 8, 1))
-		item.add_theme_stylebox_override("pressed", FreshUI.surface(Color("#253523"), Color.TRANSPARENT, 8, 1))
+		style_menu_nav_item(item, i == 0)
 		home_nav.add_child(item)
 		var column := VBoxContainer.new()
 		column.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -8398,7 +8404,7 @@ func build_original_interior_theme() -> Theme:
 	var cream := Color("#f4dfb1")
 	var soft := Color("#d5dece")
 	var gold := Color("#b49a56")
-	var edge := Color("#887747")
+	var edge := Color("#8877476b")
 	var panel: StyleBoxFlat = mobile_style(Color("#142119ed"),gold,12)
 	panel.set_corner_radius_all(24)
 	panel.content_margin_top = 12
@@ -8430,17 +8436,17 @@ func build_original_interior_theme() -> Theme:
 	result.set_constant("separation","VBoxContainer",8)
 	result.set_constant("separation","HBoxContainer",6)
 	for kind in ["Button","OptionButton","CheckButton"]:
-		var normal: StyleBoxFlat = mobile_style(Color("#1c2920c7"),edge,9)
+		var normal: StyleBoxFlat = mobile_style(Color("#1c292099"),edge,9)
 		normal.set_corner_radius_all(8)
 		normal.content_margin_top = 6
 		normal.content_margin_bottom = 6
 		var hover: StyleBoxFlat = normal.duplicate()
-		hover.bg_color = Color("#2d4030d6")
+		hover.bg_color = Color("#2d4030b3")
 		var pressed: StyleBoxFlat = normal.duplicate()
-		pressed.bg_color = Color("#305e35d9")
+		pressed.bg_color = Color("#305e35bf")
 		pressed.border_color = gold
 		var disabled: StyleBoxFlat = normal.duplicate()
-		disabled.bg_color = Color("#1a241cbf")
+		disabled.bg_color = Color("#1a241c8c")
 		disabled.border_color = Color(0.45,0.47,0.34,0.4)
 		var focus: StyleBoxFlat = normal.duplicate()
 		focus.bg_color = Color.TRANSPARENT
@@ -8455,16 +8461,16 @@ func build_original_interior_theme() -> Theme:
 		result.set_color("font_hover_color",kind,cream)
 		result.set_color("font_pressed_color",kind,cream)
 		result.set_color("font_disabled_color",kind,Color(soft.r,soft.g,soft.b,0.55))
-	var inset: StyleBoxFlat = mobile_style(Color("#18271ed9"),edge,8)
+	var inset: StyleBoxFlat = mobile_style(Color("#18271eb3"),edge,8)
 	inset.set_corner_radius_all(13)
 	result.set_stylebox("panel","ItemList",inset)
-	result.set_stylebox("selected","ItemList",mobile_style(Color("#305e35d9"),gold,6))
-	result.set_stylebox("selected_focus","ItemList",mobile_style(Color("#305e35d9"),gold,6))
+	result.set_stylebox("selected","ItemList",mobile_style(Color("#305e35bf"),gold,6))
+	result.set_stylebox("selected_focus","ItemList",mobile_style(Color("#305e35bf"),gold,6))
 	result.set_color("font_color","ItemList",cream)
 	result.set_color("font_selected_color","ItemList",cream)
 	result.set_constant("v_separation","ItemList",10)
 	result.set_stylebox("panel","PopupMenu",inset.duplicate())
-	result.set_stylebox("hover","PopupMenu",mobile_style(Color("#305e35d9"),gold,6))
+	result.set_stylebox("hover","PopupMenu",mobile_style(Color("#305e35bf"),gold,6))
 	result.set_color("font_color","PopupMenu",cream)
 	result.set_stylebox("scroll","VScrollBar",mobile_style(Color("#17231a"),Color.TRANSPARENT,3))
 	result.set_stylebox("grabber","VScrollBar",mobile_style(Color("#a18e57"),Color.TRANSPARENT,3))
@@ -8534,7 +8540,7 @@ func verify_interior_theme() -> void:
 		var shade := page.get_node_or_null("MenuBackdropShade") as TextureRect
 		assert(backdrop != null and backdrop.texture == photo and backdrop.mouse_filter == Control.MOUSE_FILTER_IGNORE, "Shared passive location backdrop")
 		assert(shade != null and shade.texture == home_header_fade() and shade.mouse_filter == Control.MOUSE_FILTER_IGNORE, "Shared home gradient")
-	assert(FreshUI.surface(Color("#17251c"), Color("#b49a56")).bg_color.a < 1.0, "Translucent menu cards")
+	assert(is_equal_approx(FreshUI.surface(Color("#17251c"), Color("#b49a56")).bg_color.a, 0.60), "Light translucent menu cards")
 	assert((interior_ui_theme.get_stylebox("normal", "Button") as StyleBoxFlat).bg_color.a < 1.0, "Translucent inherited buttons")
 	assert(catch_dialog is AcceptDialog, "Catch remains a modal decision")
 	assert(fresh_shop_tabs.size() == 4 and fresh_shop_rows.get_child_count() > 0, "New direct purchase cards")
