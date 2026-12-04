@@ -22,4 +22,62 @@ async function main(){
   assert.deepEqual(grid.children.map(n=>n.id),['tgRankingButton','tgImportButton']);
   console.log('PASS Telegram player UI: browser isolation, menu insertion, file limits and API requests');
 }
-main().catch(e=>{console.error(e);process.exitCode=1;});
+
+async function testNativeRestore(){
+  // Execute the actual preview importer with synthetic catalog and storage.
+  const html=fs.readFileSync(process.env.TELEGRAM_PREVIEW_HTML||'/tmp/telegram-preview/index.html','utf8');
+  const start=html.indexOf('function capWormInventory(data)');
+  const end=html.indexOf('function importSave(){',start);
+  assert.ok(start>=0&&end>start,'native save functions missing');
+  const valid={money:725,loc:0,items:{rod:0},wear:{rod:98},owned:{rod:[0]},bait:{'Хробак':75},bag:[{id:0,w:0.5}],records:{},permits:[],xp:120,frameRate:30};
+  const old={money:15},calls=[];
+  let agree=false;
+  const ctx={window:{Telegram:{WebApp:{initData:'signed'}}},autoSaveReady:true,manualSaveBusy:false,
+    locs:[{}],gear:{rod:[{}]},fish:[{}],fresh:()=>({started:false}),s:old,pending:null,
+    openGameConfirm:async()=>{calls.push('confirm');return agree;},
+    magnetLeave:()=>{},applyAutoSave:next=>{ctx.s=next;calls.push('apply');},
+    refreshScene:()=>{},render:()=>{},MenuMusic:{setVolume(){}},LakeAudio:{update(){}},
+    save:()=>calls.push('save'),autoSaveWrite:Promise.resolve(true),storage:false,
+    SAVE_KEY:'test-save',loadedSaveKey:null,migrationStored:true,
+    saveMenuMessage:msg=>calls.push(msg),drawPanel:()=>{},fmt:String,
+    gameNotice:msg=>calls.push(msg)};
+  vm.createContext(ctx);
+  vm.runInContext(html.slice(start,end),ctx);
+  const restore=ctx.window.TelegramGameRestore;
+  assert.equal(typeof restore,'function');
+  const file=(value,size)=>{const raw=typeof value==='string'?value:JSON.stringify(value);return {size:size??Buffer.byteLength(raw),text:async()=>raw};};
+  await restore(file('\uFEFF'+JSON.stringify(valid)),false);
+  assert.equal(ctx.s,old);
+  assert.deepEqual(calls,[]);
+  for(const invalid of ['broken',{}, {...valid,money:-1}, {...valid,loc:99},
+    {...valid,items:{rod:99}}, {...valid,bag:[{id:0,w:0}]}]){
+    await assert.rejects(restore(file(invalid),false));
+  }
+  await assert.rejects(restore(file(valid,50*1024*1024+1),false),/завеликий/);
+  ctx.autoSaveReady=false;
+  await assert.rejects(restore(file(valid),false),/завантажується/);
+  ctx.autoSaveReady=true;ctx.manualSaveBusy=true;
+  await assert.rejects(restore(file(valid),false),/завантажується/);
+  ctx.manualSaveBusy=false;ctx.window.Telegram.WebApp.initData='';
+  await assert.rejects(restore(file(valid),false),/Telegram required/);
+  ctx.window.Telegram.WebApp.initData='signed';
+  assert.equal(ctx.s,old);
+  assert.deepEqual(calls,[]);
+  await restore(file(valid),true);
+  assert.equal(ctx.s,old);
+  assert.deepEqual(calls,['confirm']);
+  agree=true;calls.length=0;
+  await restore(file(valid),true);
+  assert.equal(ctx.s.money,725);assert.equal(ctx.s.xp,120);
+  assert.equal(ctx.s.bag[0].w,0.5);assert.equal(ctx.s.items.rod,0);
+  assert.equal(ctx.s.bait['Хробак'],50);assert.equal(ctx.s.frameRate,30);
+  assert.equal(ctx.s.started,true);assert.equal(ctx.loadedSaveKey,'test-save');
+  assert.deepEqual(calls.slice(0,3),['confirm','apply','save']);
+  assert.match(calls[3],/Збережено/);
+  ctx.autoSaveWrite=Promise.resolve(false);calls.length=0;
+  await restore(file(valid),true);
+  assert.match(calls[3],/Сховище недоступне/);
+  console.log('PASS native Telegram restore: validation, cancellation, importer and persistence feedback');
+}
+
+main().then(testNativeRestore).catch(e=>{console.error(e);process.exitCode=1;});
