@@ -60,6 +60,9 @@ var lab_money_cents: int = 0
 var lab_xp: int = 0
 # Session catch records, keyed by original species ID, never by display name.
 var catch_records: Dictionary = {}
+# Session-only counters; catches/weight/trophies derived from catch_records.
+var player_stats: Dictionary = {}
+var stats_dialog: AcceptDialog
 var encyclopedia_button: Button
 var encyclopedia_dialog: AcceptDialog
 var encyclopedia_list: ItemList
@@ -137,6 +140,7 @@ func _ready():
 	verify_economy_model()
 	verify_permit_model()
 	verify_catch_records()
+	verify_player_stats()
 	verify_level_model()
 	verify_shop_model()
 	verify_resale_model()
@@ -729,6 +733,7 @@ func advance_fight(delta: float) -> void:
 	fight_distance = result.x
 	fight_tension = result.y
 	if fight_tension >= 1.0:
+		stat_add(player_stats, "breaks")
 		set_cast_state(CastState.IDLE)
 		cast_button.text = "Волосінь обірвалася / Закинути знову"
 	elif fight_distance <= 0.0:
@@ -743,11 +748,17 @@ func advance_fight(delta: float) -> void:
 		var leveled_up: bool = lab_level(lab_xp) > old_level
 		var allowed: bool = can_keep_current_catch(hooked_fish)
 		var is_trash: bool = hooked_fish.get("permit") == "trash"
+		if not is_trash:
+			stat_add(player_stats, "caught_" + current_method_key())
+		else:
+			stat_add(player_stats, "trash")
 		var stored: bool = false
 		if allowed:
 			stored = store_catch(hooked_fish, hooked_weight)
 		else:
 			update_keepnet()
+		if not stored and not is_trash:
+			stat_add(player_stats, "released")
 		set_cast_state(CastState.IDLE)
 		if stored:
 			cast_button.text = "%s — %s%s / У садку · +%d XP" % [caught_name, weight_text, trophy_text, earned_xp]
@@ -847,6 +858,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	refresh_feeder_inventory()
 	refresh_bait_picker()
 	cast_uv = uv
+	stat_add(player_stats, "casts")
+	stat_add(player_stats, "casts_" + current_method_key())
 	set_cast_state(CastState.IN_WATER)
 	get_viewport().set_input_as_handled()
 
@@ -1658,7 +1671,7 @@ func can_keep_current_catch(entry: Dictionary) -> bool:
 func permit_clock_paused() -> bool:
 	if not is_instance_valid(shop_dialog):
 		return true
-	return shop_dialog.visible or tackle_dialog.visible or resale_dialog.visible or keepnet_dialog.visible or encyclopedia_dialog.visible or import_picker.visible or import_confirm.visible
+	return shop_dialog.visible or tackle_dialog.visible or resale_dialog.visible or keepnet_dialog.visible or encyclopedia_dialog.visible or stats_dialog.visible or import_picker.visible or import_confirm.visible
 
 func permit_status(index: int) -> String:
 	var name: String = PERMIT_NAMES[index]
@@ -1730,6 +1743,8 @@ func sell_all_fish() -> void:
 	if value <= 0:
 		return
 	lab_money_cents += value
+	stat_add(player_stats, "sold", keepnet.size())
+	stat_add(player_stats, "fish_income_cents", value)
 	keepnet.clear()
 	update_keepnet()
 	cast_button.text = "Улов продано · +%.2f грн" % (float(value) / 100.0)
@@ -1773,6 +1788,66 @@ func verify_catch_records() -> void:
 	assert(catalog.data.fish.size() == 103, "Original encyclopedia catalog")
 	print("CATCH_RECORDS_PASS")
 
+static func stat_add(stats: Dictionary, key: String, amount: int = 1) -> void:
+	if amount > 0:
+		stats[key] = int(stats.get(key, 0)) + amount
+
+func current_method_key() -> String:
+	if spin_mode:
+		return "spin"
+	return "feeder" if feeder_mode else "float"
+
+static func catch_totals(records: Dictionary) -> Dictionary:
+	var total: Dictionary = {"count": 0, "grams": 0, "trophies": 0, "best_grams": 0, "best_id": -1}
+	for id in records:
+		var item: Dictionary = records[id]
+		total["count"] += int(item["count"])
+		total["grams"] += int(item["total_grams"])
+		total["trophies"] += int(item["trophies"])
+		if int(item["max_grams"]) > int(total["best_grams"]):
+			total["best_grams"] = int(item["max_grams"])
+			total["best_id"] = int(id)
+	return total
+
+func player_stats_text() -> String:
+	var totals: Dictionary = catch_totals(catch_records)
+	var best: String = "—"
+	var best_id: int = int(totals["best_id"])
+	if best_id >= 0 and best_id < catalog.data.fish.size():
+		best = "%s · %.3f кг" % [str(catalog.data.fish[best_id]["n"]), float(totals["best_grams"]) / 1000.0]
+	var output: PackedStringArray = PackedStringArray([
+		"Рівень %d · XP %d" % [lab_level(lab_xp), lab_xp],
+		"Баланс: %.2f грн" % (float(lab_money_cents) / 100.0),
+		"Закидань: %d · Спіймано: %d" % [int(player_stats.get("casts", 0)), int(totals["count"])],
+		"Загальна вага: %.3f кг · Видів: %d" % [float(totals["grams"]) / 1000.0, catch_records.size()],
+		"Трофеїв: %d · Рекорд: %s" % [int(totals["trophies"]), best],
+		"Відпущено: %d · Продано: %d" % [int(player_stats.get("released", 0)), int(player_stats.get("sold", 0))],
+		"Обривів: %d · Сміття: %d" % [int(player_stats.get("breaks", 0)), int(player_stats.get("trash", 0))],
+		"Виручка за рибу: %.2f грн" % (float(player_stats.get("fish_income_cents", 0)) / 100.0)
+	])
+	var labels: Dictionary = {"float": "Поплавець", "spin": "Спінінг", "feeder": "Фідер"}
+	for key in ["float", "spin", "feeder"]:
+		output.append("%s: %d риб / %d закидань" % [labels[key], int(player_stats.get("caught_" + key, 0)), int(player_stats.get("casts_" + key, 0))])
+	return "\n".join(output)
+
+func verify_player_stats() -> void:
+	var stats: Dictionary = {}
+	stat_add(stats, "casts")
+	stat_add(stats, "casts")
+	stat_add(stats, "casts", -1)
+	stat_add(stats, "fish_income_cents", 3500)
+	assert(int(stats["casts"]) == 2 and int(stats["fish_income_cents"]) == 3500, "Stat increments")
+	var records: Dictionary = {}
+	var empty: Dictionary = catch_totals(records)
+	assert(int(empty["count"]) == 0 and int(empty["best_id"]) == -1, "Empty statistics")
+	record_catch(records, {"id": 0, "trophy": 2.0}, 1000)
+	record_catch(records, {"id": 0, "trophy": 2.0}, 2200)
+	record_catch(records, {"id": 9, "trophy": 3.0}, 3500)
+	var totals: Dictionary = catch_totals(records)
+	assert(int(totals["count"]) == 3 and int(totals["grams"]) == 6700, "Aggregate catches")
+	assert(int(totals["trophies"]) == 2 and int(totals["best_id"]) == 9 and int(totals["best_grams"]) == 3500, "Aggregate records")
+	print("PLAYER_STATS_PASS")
+
 func setup_encyclopedia(row: HBoxContainer) -> void:
 	encyclopedia_button = Button.new()
 	encyclopedia_button.text = "Риби"
@@ -1799,6 +1874,18 @@ func setup_encyclopedia(row: HBoxContainer) -> void:
 	encyclopedia_detail.custom_minimum_size.x = 300
 	encyclopedia_detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	column.add_child(encyclopedia_detail)
+	var stats_button := Button.new()
+	stats_button.text = "Статистика гравця"
+	column.add_child(stats_button)
+	stats_dialog = AcceptDialog.new()
+	stats_dialog.title = "Статистика (тестова сесія)"
+	stats_dialog.ok_button_text = "Закрити"
+	add_child(stats_dialog)
+	stats_button.pressed.connect(func():
+		encyclopedia_dialog.hide()
+		stats_dialog.dialog_text = player_stats_text()
+		stats_dialog.popup_centered()
+	)
 	encyclopedia_list.item_selected.connect(show_encyclopedia_entry)
 	encyclopedia_filter.item_selected.connect(func(_index: int): refresh_encyclopedia())
 	encyclopedia_button.pressed.connect(func():
@@ -1910,6 +1997,7 @@ func release_selected_fish() -> void:
 	var index: int = selected[0]
 	if index >= 0 and index < keepnet.size():
 		keepnet.remove_at(index)
+		stat_add(player_stats, "released")
 		update_keepnet()
 		cast_button.text = "Закинути вудочку"
 

@@ -93,6 +93,30 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('node:ass
   for(const [name,source] of Object.entries(permitAudit.rules))console.log('PERMIT_RULE',name,JSON.stringify(source));
   console.log('PERMIT_STATE_KEYS',JSON.stringify(permitAudit.stateKeys));
   console.log('PERMIT_AUDIT_PASS',Object.keys(permitAudit.rules).length);
+  // Read achievement definitions and counters without touching the original save.
+  const achNames=[...new Set([...html.matchAll(/\b(?:const|let|var|function)\s+([A-Za-z_$][\w$]*)/g)].map(m=>m[1]).filter(n=>/^(ach|achievement)|record|statistic|trophy/i.test(n)))].slice(0,150);
+  const achAudit=await page.evaluate(names=>{
+   const tables={},rules={};
+   for(const name of [...new Set([...names,...Object.keys(window).filter(n=>/^(ach|achievement)|record|statistic|trophy/i.test(n))])]){
+    if(!/^[A-Za-z_$][\w$]*$/.test(name))continue;
+    try{
+     const value=eval(name);
+     if(typeof value==='function')rules[name]=String(value).slice(0,12000);
+     else if(value&&typeof value==='object'){
+      const raw=JSON.stringify(value);
+      if(raw&&raw.length<=30000)tables[name]=value;
+     }
+    }catch{}
+   }
+   return {tables,rules,stateKeys:Object.keys(s).filter(n=>/ach|record|stat|trophy|caught|earned|released/i.test(n))};
+  },achNames);
+  assert.ok(Object.keys(achAudit.rules).length>0,'Achievement rules missing');
+  fs.writeFileSync('godot-prototype/assets/achievement-source-audit.json',JSON.stringify(achAudit,null,2));
+  for(const [name,value] of Object.entries(achAudit.tables))console.log('ACHIEVEMENT_TABLE',name,JSON.stringify(value));
+  for(const [name,source] of Object.entries(achAudit.rules))console.log('ACHIEVEMENT_RULE',name,JSON.stringify(source));
+  console.log('ACHIEVEMENT_STATE_KEYS',JSON.stringify(achAudit.stateKeys));
+  console.log('ACHIEVEMENT_AUDIT_PASS',Object.keys(achAudit.rules).length);
+
 
 
  }finally{await browser.close()}
