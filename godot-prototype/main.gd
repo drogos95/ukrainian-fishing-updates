@@ -1,5 +1,54 @@
 extends Node2D
 
+# Small interface symbols drawn with vector primitives; no replacement game art.
+class HomeGlyph extends Control:
+	var kind: String = "book"
+	var tint: Color = Color("#e6c66f")
+	func _ready() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		queue_redraw()
+	func _draw() -> void:
+		var unit: float = minf(size.x, size.y) / 28.0
+		var origin: Vector2 = (size - Vector2(28,28) * unit) * 0.5
+		draw_set_transform(origin, 0, Vector2(unit, unit))
+		match kind:
+			"home":
+				draw_colored_polygon(PackedVector2Array([Vector2(2,12),Vector2(14,2),Vector2(26,12),Vector2(23,12),Vector2(23,25),Vector2(16,25),Vector2(16,17),Vector2(12,17),Vector2(12,25),Vector2(5,25),Vector2(5,12)]), tint)
+			"fish":
+				draw_arc(Vector2(12,12), 8, -0.4, 3.8, 20, tint, 2, true)
+				draw_line(Vector2(18,6), Vector2(22,2), tint, 2, true)
+				draw_line(Vector2(22,2), Vector2(22,14), tint, 2, true)
+			"trophy":
+				draw_rect(Rect2(8,3,12,10), tint, false, 2)
+				draw_arc(Vector2(8,7), 5, 1.57, 4.71, 12, tint, 2, true)
+				draw_arc(Vector2(20,7), 5, -1.57, 1.57, 12, tint, 2, true)
+				draw_line(Vector2(14,13), Vector2(14,22), tint, 2, true)
+				draw_line(Vector2(7,23), Vector2(21,23), tint, 2, true)
+			"profile":
+				draw_arc(Vector2(14,8), 5, 0, TAU, 24, tint, 2, true)
+				draw_arc(Vector2(14,24), 9, PI, TAU, 24, tint, 2, true)
+			"lock":
+				draw_arc(Vector2(14,11), 6, PI, TAU, 20, tint, 2, true)
+				draw_rect(Rect2(6,11,16,13), tint, false, 2)
+				draw_circle(Vector2(14,17), 2, tint)
+			"settings":
+				draw_arc(Vector2(14,14), 9, 0, TAU, 32, tint, 2, true)
+				draw_arc(Vector2(14,14), 3, 0, TAU, 16, tint, 2, true)
+				for i in range(8):
+					var v := Vector2.from_angle(TAU * float(i) / 8.0)
+					draw_line(Vector2(14,14)+v*9,Vector2(14,14)+v*12,tint,3,true)
+			"water":
+				draw_arc(Vector2(14,10), 7, PI, TAU, 20, tint, 2, true)
+				draw_line(Vector2(7,10), Vector2(14,23), tint, 2, true)
+				draw_line(Vector2(21,10), Vector2(14,23), tint, 2, true)
+				draw_circle(Vector2(14,9), 3, tint)
+			_:
+				draw_rect(Rect2(3,4,22,20), tint, false, 2)
+				draw_line(Vector2(14,4), Vector2(14,24), tint, 2, true)
+				for i in range(3):
+					draw_line(Vector2(6,9+i*4), Vector2(11,9+i*4), tint, 1, true)
+					draw_line(Vector2(17,9+i*4), Vector2(22,9+i*4), tint, 1, true)
+
 class FreshUI extends RefCounted:
 	static func surface(fill: Color, edge: Color, radius: int = 9, pad: int = 7) -> StyleBoxFlat:
 		var box := StyleBoxFlat.new()
@@ -593,6 +642,9 @@ var home_save_dialog: MenuPage
 var home_journal_dialog: MenuPage
 var journal_routes: Dictionary = {}
 var home_buttons: Array[Button] = []
+var home_banners: Array[TextureRect] = []
+var home_xp_text: Label
+var home_nav: HBoxContainer
 var fishing_setup_dialog: MenuPage
 var fishing_setup_button: Button
 var mobile_ui_theme: Theme
@@ -744,7 +796,7 @@ func _ready():
 		assert(equipment_groups.size() == 9 and equipment_special_pickers.size() == 4, "Equipment navigation completeness")
 		assert(equipment_visible_for_mode("rod", 0) and not equipment_visible_for_mode("rod", 1) and equipment_visible_for_mode("spinLure", 1) and equipment_visible_for_mode("basket", 2) and not equipment_visible_for_mode("hook", 1), "Equipment mode routing")
 		assert(is_instance_valid(home_journal_dialog) and journal_routes.size() == 4, "Journal navigation routes")
-		assert(home_buttons[0].text == "Продовжити риболовлю", "Original primary action")
+		assert(home_buttons[0].tooltip_text == "Магазин" and home_nav.get_child_count() == 4, "Approved home navigation")
 		print("ORIGINAL_HOME_MENU_PASS")
 		verify_interior_theme()
 		verify_menu_cards()
@@ -763,6 +815,22 @@ func _ready():
 		lab_updater.check.call_deferred()
 	get_viewport().size_changed.connect(queue_redraw)
 	queue_redraw()
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--capture-home="):
+			capture_home_preview.call_deferred(arg.trim_prefix("--capture-home="))
+
+func capture_home_preview(path: String) -> void:
+	await get_tree().create_timer(0.7).timeout
+	await RenderingServer.frame_post_draw
+	var screenshot: Image = get_viewport().get_texture().get_image()
+	var error: Error = screenshot.save_png(path)
+	if error != OK:
+		push_error("Home preview capture failed")
+		get_tree().quit(1)
+		return
+	print("HOME_VISUAL_CAPTURE_PASS ", screenshot.get_size())
+	get_tree().quit()
+
 func _process(delta: float):
 	fight_ui_elapsed += maxf(delta, 0.0)
 	var menu_open: bool = permit_clock_paused()
@@ -6175,7 +6243,7 @@ func back_from_menu(dialog: MenuPage) -> void:
 		show_encyclopedia_page(false)
 		return
 	dialog.hide()
-	if dialog in [encyclopedia_dialog, achievement_dialog, artifact_journal, order_dialog, stats_dialog, research_dialog]:
+	if dialog in [achievement_dialog, artifact_journal, order_dialog, stats_dialog, research_dialog]:
 		home_journal_dialog.popup_centered()
 	elif dialog in [sonar_dialog, artifact_shop]:
 		refresh_shop()
@@ -6280,6 +6348,7 @@ func refresh_hud_height() -> void:
 
 # Mobile-first navigation using native gameplay panels.
 # Keep this navigation layer independent of the fishing scene renderer.
+# The approved home layout is composed separately from all legacy menu widgets.
 func setup_original_home(overlay: CanvasLayer) -> void:
 	home_panel = Control.new()
 	overlay.add_child(home_panel)
@@ -6287,34 +6356,50 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	home_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	home_panel.theme = interior_ui_theme
 	var background := ColorRect.new()
-	background.color = Color("#101214")
+	background.color = Color("#090d0e")
+	home_panel.add_child(background)
 	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	background.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	home_panel.add_child(background)
 	var root := VBoxContainer.new()
+	root.add_theme_constant_override("separation", 5)
 	home_panel.add_child(root)
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	root.offset_left = 12
-	root.offset_right = -12
-	root.offset_top = 12
-	root.offset_bottom = -12
-	root.add_theme_constant_override("separation", 8)
+	root.offset_left = 10
+	root.offset_right = -10
+	root.offset_top = 8
+	root.offset_bottom = -8
 	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 8)
 	root.add_child(header)
+	var avatar := FreshUI.panel(Color("#b49a56"))
+	header.add_child(avatar)
+	avatar.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	avatar.add_child(FreshUI.picture(menu_icon("f0"), 38, 38))
 	var player := VBoxContainer.new()
 	player.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	player.alignment = BoxContainer.ALIGNMENT_CENTER
+	player.add_theme_constant_override("separation", 2)
 	header.add_child(player)
-	home_profile = Label.new()
-	home_profile.add_theme_font_size_override("font_size", 15)
+	home_profile = FreshUI.label("", 15)
 	player.add_child(home_profile)
 	home_xp_bar = ProgressBar.new()
 	home_xp_bar.show_percentage = false
-	home_xp_bar.custom_minimum_size.y = 8
+	home_xp_bar.custom_minimum_size.y = 6
+	home_xp_bar.add_theme_stylebox_override("background", FreshUI.surface(Color("#262c26"), Color("#394437"), 3, 0))
+	home_xp_bar.add_theme_stylebox_override("fill", FreshUI.surface(Color("#86ba4d"), Color("#a4cb68"), 3, 0))
 	player.add_child(home_xp_bar)
-	home_balance = Label.new()
-	home_balance.add_theme_color_override("font_color", Color("#edcd76"))
+	home_xp_text = FreshUI.label("", 10, Color("#d0d2ca"))
+	player.add_child(home_xp_text)
+	var balance_box := FreshUI.panel(Color("#6e6240"))
+	balance_box.size_flags_horizontal = Control.SIZE_SHRINK_END
+	header.add_child(balance_box)
+	var money := VBoxContainer.new()
+	money.add_theme_constant_override("separation", 0)
+	balance_box.add_child(money)
+	money.add_child(FreshUI.label("Баланс", 10, Color("#dec773")))
+	home_balance = FreshUI.label("", 14, Color("#f4d76b"))
 	home_balance.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	header.add_child(home_balance)
+	money.add_child(home_balance)
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -6324,70 +6409,78 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	stack.add_theme_constant_override("separation", 5)
 	scroll.add_child(stack)
 	var hero := Control.new()
-	hero.custom_minimum_size.y = 168
+	hero.custom_minimum_size.y = 184
 	hero.clip_contents = true
 	stack.add_child(hero)
-	home_hero = TextureRect.new()
+	home_hero = FreshUI.picture(photo, 0, 0)
 	hero.add_child(home_hero)
 	home_hero.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	home_hero.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	home_hero.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	home_hero.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var shade := ColorRect.new()
-	shade.color = Color(0.0,0.0,0.0,0.42)
+	var shade := TextureRect.new()
+	shade.texture = home_fade(false)
+	shade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hero.add_child(shade)
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var heading := Label.new()
-	heading.text = "Українська\nриболовля"
-	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	heading.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	heading.add_theme_font_size_override("font_size", 29)
-	heading.add_theme_color_override("font_shadow_color", Color.BLACK)
-	heading.add_theme_constant_override("shadow_offset_y", 3)
-	hero.add_child(heading)
-	heading.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	heading.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var start := Button.new()
-	start.text = "Продовжити риболовлю"
-	style_primary_action(start)
-	start.custom_minimum_size.y = 52
-	start.add_theme_font_size_override("font_size", 17)
-	stack.add_child(start)
-	home_buttons.append(start)
-	start.pressed.connect(func(): home_open = false)
+	var brand := VBoxContainer.new()
+	brand.add_theme_constant_override("separation", 0)
+	brand.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hero.add_child(brand)
+	brand.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	brand.offset_top = -78
+	brand.offset_bottom = -10
+	var title := FreshUI.label("Українська риболовля", 25)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_color_override("font_shadow_color", Color.BLACK)
+	title.add_theme_constant_override("shadow_offset_y", 2)
+	brand.add_child(title)
+	var sub := FreshUI.label("— Симулятор —", 14, Color("#f1ce68"))
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	brand.add_child(sub)
 	var tiles := GridContainer.new()
 	tiles.columns = 1
-	tiles.add_theme_constant_override("v_separation", 6)
+	tiles.add_theme_constant_override("v_separation", 4)
 	stack.add_child(tiles)
-	add_home_tile(tiles, "Магазин", "Снасті та ліцензії", open_home_shop, menu_icon("greel-0"))
-	add_home_tile(tiles, "Спорядження", "Налаштувати комплект", func(): tackle_button.pressed.emit(), menu_icon("grod-0"))
-	add_home_tile(tiles, "Водойми", "Оберіть місце", open_home_waters, photo)
-	add_home_tile(tiles, "Садок", "Ваш улов та трофеї", func(): keepnet_button.pressed.emit(), menu_icon("k0"))
-	add_home_tile(tiles, "Щоденник", "Риби, завдання, статистика", func(): home_journal_dialog.popup_centered(), menu_icon("f0"))
+	add_home_tile(tiles, "Магазин", "Снасті, наживки та ліцензії", open_home_shop, menu_icon("greel-0"), "shop")
+	add_home_tile(tiles, "Спорядження", "Комплекти та оснащення", func(): tackle_button.pressed.emit(), menu_icon("grod-0"), "gear")
+	add_home_tile(tiles, "Щоденник", "Статистика, досягнення, завдання", func(): home_journal_dialog.popup_centered(), null, "journal")
 	setup_home_journal()
-	home_rank_tile = add_home_tile(tiles, "Рекорди та рейтинг", "Таблиці гравців · незабаром", func(): pass)
+	add_home_tile(tiles, "Енциклопедія", "Види риб та інформація", func(): encyclopedia_button.pressed.emit(), menu_icon("f0"), "book")
+	add_home_tile(tiles, "Водойми", "Озера, річки та ставки", open_home_waters, null, "water")
+	add_home_tile(tiles, "Садок", "Улов та трофеї", func(): keepnet_button.pressed.emit(), menu_icon("k0"), "net")
+	home_rank_tile = add_home_tile(tiles, "Рекорди та рейтинг", "Таблиці гравців · незабаром", func(): pass, null, "lock")
 	home_rank_tile.disabled = true
-	home_rank_tile.modulate = Color(0.65, 0.65, 0.65)
-	add_home_tile(tiles, "Налаштування", "Звук та графіка", func(): settings_button.pressed.emit())
-	var version := Label.new()
-	version.text = "PENGUIN GAMES · GODOT LAB · " + lab_updater.current_name
-	version.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	version.add_theme_font_size_override("font_size", 11)
-	stack.add_child(version)
-	lab_home_update = Button.new()
-	lab_home_update.text = "Доступне оновлення"
-	style_primary_action(lab_home_update)
+	home_rank_tile.modulate = Color(0.66, 0.66, 0.66)
+	add_home_tile(tiles, "Налаштування", "Графіка, збереження, оновлення", func(): settings_button.pressed.emit(), null, "settings")
+	lab_home_update = FreshUI.button("Доступне оновлення", true, 40)
 	lab_home_update.hide()
 	stack.add_child(lab_home_update)
 	lab_home_update.pressed.connect(open_lab_update)
-	var nav := HBoxContainer.new()
-	root.add_child(nav)
+	var version := FreshUI.label("PENGUIN GAMES · " + lab_updater.current_name, 9, Color("#a0a59b"))
+	version.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	stack.add_child(version)
+	home_nav = HBoxContainer.new()
+	home_nav.add_theme_constant_override("separation", 0)
+	root.add_child(home_nav)
 	for i in range(4):
-		var item := FreshUI.button(["⌂\nГоловна", "◌\nЛовля", "☆\nЗавдання", "♙\nПрофіль"][i], i == 0, 46)
+		var item := FreshUI.button("", false, 48)
 		item.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		item.add_theme_font_size_override("font_size", 11)
-		nav.add_child(item)
+		item.add_theme_stylebox_override("normal", FreshUI.surface(Color("#111617"), Color("#363e38"), 7, 1))
+		home_nav.add_child(item)
+		var column := VBoxContainer.new()
+		column.alignment = BoxContainer.ALIGNMENT_CENTER
+		column.add_theme_constant_override("separation", 0)
+		column.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		item.add_child(column)
+		column.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		var icon := HomeGlyph.new()
+		icon.kind = ["home", "fish", "trophy", "profile"][i]
+		icon.tint = Color("#91c955") if i == 0 else Color("#d3d8d1")
+		icon.custom_minimum_size = Vector2(22, 22)
+		column.add_child(icon)
+		var caption := FreshUI.label(["Головна", "Риболовля", "Завдання", "Профіль"][i], 10, icon.tint)
+		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		column.add_child(caption)
 		item.pressed.connect(open_home_navigation.bind(i))
 	refresh_home_header()
 	home_water_dialog = MenuPage.new()
@@ -6439,7 +6532,6 @@ func setup_home_journal() -> void:
 	tiles.columns = 1
 	tiles.add_theme_constant_override("v_separation", 6)
 	content.add_child(tiles)
-	add_journal_link(tiles, "Енциклопедія риб", func(): encyclopedia_button.pressed.emit())
 	for key in ["Статистика", "Досягнення", "Артефакти", "Дослідницькі завдання"]:
 		var route: Button = journal_routes[key]
 		add_journal_link(tiles, "Дослідження" if key == "Дослідницькі завдання" else key, func(): route.pressed.emit())
@@ -6482,59 +6574,88 @@ func refresh_home_header() -> void:
 	var level: int = lab_level(lab_xp)
 	var base: int = lab_xp_threshold(level)
 	var goal: int = lab_xp_threshold(mini(level + 1, LAB_MAX_LEVEL))
-	home_profile.text = "Рівень %d · %d XP" % [level, lab_xp]
+	home_profile.text = "Рівень %d" % level
+	home_xp_text.text = "%d / %d XP" % [lab_xp, goal]
 	home_xp_bar.max_value = maxi(1, goal - base)
 	home_xp_bar.value = goal - base if level >= LAB_MAX_LEVEL else lab_xp - base
-	home_balance.text = "Баланс\n%.2f грн" % (float(lab_money_cents) / 100.0)
+	home_balance.text = "%.2f грн" % (float(lab_money_cents) / 100.0)
 	if home_hero.texture != photo:
 		home_hero.texture = photo
+	for banner in home_banners:
+		if banner.texture != photo:
+			banner.texture = photo
 
-func add_home_tile(grid: GridContainer, heading: String, subtitle: String, action: Callable, image: Texture2D = null) -> Button:
-	var tile := FreshUI.button("", false, 57)
+func add_home_tile(grid: GridContainer, heading: String, subtitle: String, action: Callable, image: Texture2D = null, glyph: String = "book") -> Button:
+	var tile := FreshUI.button("", false, 51)
 	tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tile.custom_minimum_size.x = 260
+	tile.clip_contents = true
 	grid.add_child(tile)
 	var art := FreshUI.picture(photo, 0, 0)
-	art.modulate = Color(0.36, 0.40, 0.34, 0.85)
 	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	tile.clip_contents = true
 	tile.add_child(art)
 	art.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	art.offset_left = 155
+	art.offset_left = 2
 	art.offset_top = 2
 	art.offset_right = -2
 	art.offset_bottom = -2
+	home_banners.append(art)
+	var shade := TextureRect.new()
+	shade.texture = home_fade(true)
+	shade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tile.add_child(shade)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var outline := Panel.new()
+	outline.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var edge := FreshUI.surface(Color.TRANSPARENT, Color("#d4b45f") if glyph == "shop" else Color("#777153"), 8, 0)
+	edge.draw_center = false
+	outline.add_theme_stylebox_override("panel", edge)
+	tile.add_child(outline)
+	outline.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
 	tile.add_child(row)
 	row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	row.offset_left = 8
-	row.offset_right = -8
+	row.offset_left = 9
+	row.offset_right = -9
 	row.offset_top = 4
 	row.offset_bottom = -4
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var thumbnail := FreshUI.picture(image, 46, 40)
-	if image == null:
-		var marker := FreshUI.label("◇", 25, Color("#e8cb74"))
-		marker.custom_minimum_size.x = 46
-		marker.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		marker.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		row.add_child(marker)
+	if image != null:
+		row.add_child(FreshUI.picture(image, 39, 35))
 	else:
-		row.add_child(thumbnail)
+		var marker := HomeGlyph.new()
+		marker.kind = glyph
+		marker.custom_minimum_size = Vector2(39, 35)
+		row.add_child(marker)
 	var labels := VBoxContainer.new()
 	labels.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	labels.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	labels.alignment = BoxContainer.ALIGNMENT_CENTER
-	labels.add_theme_constant_override("separation", 1)
+	labels.add_theme_constant_override("separation", 0)
 	row.add_child(labels)
 	labels.add_child(FreshUI.label(heading, 15))
-	labels.add_child(FreshUI.label(subtitle, 11, Color("#c6cac6")))
-	var arrow := FreshUI.label("›", 22, Color("#e8cb74"))
+	labels.add_child(FreshUI.label(subtitle, 11, Color("#e0e0d4")))
+	var arrow := FreshUI.label("›", 24, Color("#f1e5b8"))
 	arrow.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	row.add_child(arrow)
 	tile.tooltip_text = heading
 	tile.pressed.connect(action)
 	home_buttons.append(tile)
 	return tile
+
+func home_fade(horizontal: bool) -> GradientTexture2D:
+	var ramp := Gradient.new()
+	ramp.offsets = PackedFloat32Array([0.0, 0.52, 1.0])
+	ramp.colors = PackedColorArray([Color(0.025,0.035,0.035,0.97), Color(0.025,0.035,0.035,0.88), Color(0.025,0.035,0.035,0.30)]) if horizontal else PackedColorArray([Color(0.01,0.02,0.02,0.04), Color(0.01,0.02,0.02,0.13), Color(0.01,0.02,0.02,0.90)])
+	var texture := GradientTexture2D.new()
+	texture.gradient = ramp
+	texture.width = 256
+	texture.height = 64
+	texture.fill_from = Vector2.ZERO
+	texture.fill_to = Vector2(1, 0) if horizontal else Vector2(0, 1)
+	return texture
 
 func open_home_waters() -> void:
 	refresh_location_unlocks()
