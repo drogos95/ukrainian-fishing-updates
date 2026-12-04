@@ -12,6 +12,14 @@ class HomeGlyph extends Control:
 		var origin: Vector2 = (size - Vector2(28,28) * unit) * 0.5
 		draw_set_transform(origin, 0, Vector2(unit, unit))
 		match kind:
+			"coin":
+				draw_circle(Vector2(14,14), 11, Color("#98721d"))
+				draw_circle(Vector2(14,14), 9, Color("#e9c454"))
+				draw_arc(Vector2(14,14), 7, 0, TAU, 24, Color("#fff0a4"), 1.3, true)
+			"shop":
+				draw_polyline(PackedVector2Array([Vector2(2,4),Vector2(6,4),Vector2(10,19),Vector2(22,19),Vector2(26,8),Vector2(8,8)]), tint, 2, true)
+				draw_circle(Vector2(11,24), 2, tint)
+				draw_circle(Vector2(21,24), 2, tint)
 			"home":
 				draw_colored_polygon(PackedVector2Array([Vector2(2,12),Vector2(14,2),Vector2(26,12),Vector2(23,12),Vector2(23,25),Vector2(16,25),Vector2(16,17),Vector2(12,17),Vector2(12,25),Vector2(5,25),Vector2(5,12)]), tint)
 			"fish":
@@ -822,6 +830,13 @@ func _ready():
 func capture_home_preview(path: String) -> void:
 	await get_tree().create_timer(0.7).timeout
 	await RenderingServer.frame_post_draw
+	var view_size: Vector2 = get_viewport_rect().size
+	var last_card: Button = home_buttons[-1]
+	var nav_top: float = home_nav.get_global_rect().position.y
+	print("HOME_LAYOUT_BOUNDS ", {"balance":home_balance.get_global_rect(), "last_card":last_card.get_global_rect(), "nav_top":nav_top,"viewport":view_size})
+	assert(home_balance.size.x >= 40 and home_balance.size.y <= 28, "Balance is one readable line")
+	assert(home_buttons[0].get_global_rect().position.y < 320, "Profile header remains compact")
+	assert(last_card.get_global_rect().end.y <= nav_top, "All eight home sections fit above navigation")
 	var screenshot: Image = get_viewport().get_texture().get_image()
 	var error: Error = screenshot.save_png(path)
 	if error != OK:
@@ -6369,18 +6384,24 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	root.offset_top = 8
 	root.offset_bottom = -8
 	var header := HBoxContainer.new()
+	header.custom_minimum_size.y = 62
 	header.add_theme_constant_override("separation", 8)
 	root.add_child(header)
 	var avatar := FreshUI.panel(Color("#b49a56"))
+	avatar.add_theme_stylebox_override("panel", FreshUI.surface(Color("#302c20"), Color("#d6ba63"), 27, 5))
 	header.add_child(avatar)
+	avatar.custom_minimum_size = Vector2(54,54)
 	avatar.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	avatar.add_child(FreshUI.picture(menu_icon("f0"), 38, 38))
+	avatar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	avatar.add_child(FreshUI.picture(menu_icon("f0"), 42, 42))
 	var player := VBoxContainer.new()
 	player.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	player.alignment = BoxContainer.ALIGNMENT_CENTER
 	player.add_theme_constant_override("separation", 2)
 	header.add_child(player)
 	home_profile = FreshUI.label("", 15)
+	home_profile.autowrap_mode = TextServer.AUTOWRAP_OFF
+	home_profile.add_theme_font_override("font", home_bold_font())
 	player.add_child(home_profile)
 	home_xp_bar = ProgressBar.new()
 	home_xp_bar.show_percentage = false
@@ -6389,17 +6410,34 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	home_xp_bar.add_theme_stylebox_override("fill", FreshUI.surface(Color("#86ba4d"), Color("#a4cb68"), 3, 0))
 	player.add_child(home_xp_bar)
 	home_xp_text = FreshUI.label("", 10, Color("#d0d2ca"))
+	home_xp_text.autowrap_mode = TextServer.AUTOWRAP_OFF
 	player.add_child(home_xp_text)
 	var balance_box := FreshUI.panel(Color("#6e6240"))
+	balance_box.add_theme_stylebox_override("panel", FreshUI.surface(Color("#1c211d"), Color("#655f46"), 14, 6))
+	balance_box.custom_minimum_size = Vector2(120,48)
 	balance_box.size_flags_horizontal = Control.SIZE_SHRINK_END
+	balance_box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	header.add_child(balance_box)
 	var money := VBoxContainer.new()
-	money.add_theme_constant_override("separation", 0)
+	money.add_theme_constant_override("separation", 1)
 	balance_box.add_child(money)
-	money.add_child(FreshUI.label("Баланс", 10, Color("#dec773")))
-	home_balance = FreshUI.label("", 14, Color("#f4d76b"))
-	home_balance.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	money.add_child(home_balance)
+	var balance_title := FreshUI.label("Баланс", 11, Color("#dec773"))
+	balance_title.autowrap_mode = TextServer.AUTOWRAP_OFF
+	balance_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	money.add_child(balance_title)
+	var wallet := HBoxContainer.new()
+	wallet.alignment = BoxContainer.ALIGNMENT_CENTER
+	wallet.add_theme_constant_override("separation", 4)
+	money.add_child(wallet)
+	var coin := HomeGlyph.new()
+	coin.kind = "coin"
+	coin.custom_minimum_size = Vector2(16,16)
+	wallet.add_child(coin)
+	home_balance = FreshUI.label("", 13, Color("#f4d76b"))
+	home_balance.autowrap_mode = TextServer.AUTOWRAP_OFF
+	home_balance.add_theme_font_override("font", home_bold_font())
+	home_balance.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	wallet.add_child(home_balance)
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -6409,7 +6447,7 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	stack.add_theme_constant_override("separation", 5)
 	scroll.add_child(stack)
 	var hero := Control.new()
-	hero.custom_minimum_size.y = 184
+	hero.custom_minimum_size.y = 198
 	hero.clip_contents = true
 	stack.add_child(hero)
 	home_hero = FreshUI.picture(photo, 0, 0)
@@ -6430,6 +6468,7 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	brand.offset_top = -78
 	brand.offset_bottom = -10
 	var title := FreshUI.label("Українська риболовля", 25)
+	title.add_theme_font_override("font", home_bold_font())
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.add_theme_color_override("font_shadow_color", Color.BLACK)
 	title.add_theme_constant_override("shadow_offset_y", 2)
@@ -6441,7 +6480,7 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	tiles.columns = 1
 	tiles.add_theme_constant_override("v_separation", 4)
 	stack.add_child(tiles)
-	add_home_tile(tiles, "Магазин", "Снасті, наживки та ліцензії", open_home_shop, menu_icon("greel-0"), "shop")
+	add_home_tile(tiles, "Магазин", "Снасті, наживки та ліцензії", open_home_shop, null, "shop")
 	add_home_tile(tiles, "Спорядження", "Комплекти та оснащення", func(): tackle_button.pressed.emit(), menu_icon("grod-0"), "gear")
 	add_home_tile(tiles, "Щоденник", "Статистика, досягнення, завдання", func(): home_journal_dialog.popup_centered(), null, "journal")
 	setup_home_journal()
@@ -6459,13 +6498,18 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	var version := FreshUI.label("PENGUIN GAMES · " + lab_updater.current_name, 9, Color("#a0a59b"))
 	version.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	stack.add_child(version)
+	var nav_frame := FreshUI.panel(Color("#404a3c"))
+	nav_frame.add_theme_stylebox_override("panel", FreshUI.surface(Color("#111716"), Color("#3c453b"), 13, 3))
+	root.add_child(nav_frame)
 	home_nav = HBoxContainer.new()
 	home_nav.add_theme_constant_override("separation", 0)
-	root.add_child(home_nav)
+	nav_frame.add_child(home_nav)
 	for i in range(4):
 		var item := FreshUI.button("", false, 48)
 		item.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		item.add_theme_stylebox_override("normal", FreshUI.surface(Color("#111617"), Color("#363e38"), 7, 1))
+		item.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
+		item.add_theme_stylebox_override("hover", FreshUI.surface(Color("#1c2820"), Color.TRANSPARENT, 8, 1))
+		item.add_theme_stylebox_override("pressed", FreshUI.surface(Color("#253523"), Color.TRANSPARENT, 8, 1))
 		home_nav.add_child(item)
 		var column := VBoxContainer.new()
 		column.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -6478,7 +6522,8 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 		icon.tint = Color("#91c955") if i == 0 else Color("#d3d8d1")
 		icon.custom_minimum_size = Vector2(22, 22)
 		column.add_child(icon)
-		var caption := FreshUI.label(["Головна", "Риболовля", "Завдання", "Профіль"][i], 10, icon.tint)
+		var caption := FreshUI.label(["Головна", "Риболовля", "Завдання", "Профіль"][i], 11, icon.tint)
+		caption.autowrap_mode = TextServer.AUTOWRAP_OFF
 		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		column.add_child(caption)
 		item.pressed.connect(open_home_navigation.bind(i))
@@ -6586,7 +6631,7 @@ func refresh_home_header() -> void:
 			banner.texture = photo
 
 func add_home_tile(grid: GridContainer, heading: String, subtitle: String, action: Callable, image: Texture2D = null, glyph: String = "book") -> Button:
-	var tile := FreshUI.button("", false, 51)
+	var tile := FreshUI.button("", false, 56)
 	tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tile.custom_minimum_size.x = 260
 	tile.clip_contents = true
@@ -6635,9 +6680,19 @@ func add_home_tile(grid: GridContainer, heading: String, subtitle: String, actio
 	labels.alignment = BoxContainer.ALIGNMENT_CENTER
 	labels.add_theme_constant_override("separation", 0)
 	row.add_child(labels)
-	labels.add_child(FreshUI.label(heading, 15))
-	labels.add_child(FreshUI.label(subtitle, 11, Color("#e0e0d4")))
+	var heading_label := FreshUI.label(heading, 15)
+	heading_label.add_theme_font_override("font", home_bold_font())
+	heading_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	heading_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	labels.add_child(heading_label)
+	var subtitle_label := FreshUI.label(subtitle, 11, Color("#e0e0d4"))
+	subtitle_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	subtitle_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	labels.add_child(subtitle_label)
 	var arrow := FreshUI.label("›", 24, Color("#f1e5b8"))
+	arrow.autowrap_mode = TextServer.AUTOWRAP_OFF
+	arrow.custom_minimum_size.x = 18
+	arrow.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	arrow.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	row.add_child(arrow)
 	tile.tooltip_text = heading
@@ -6645,10 +6700,16 @@ func add_home_tile(grid: GridContainer, heading: String, subtitle: String, actio
 	home_buttons.append(tile)
 	return tile
 
+func home_bold_font() -> SystemFont:
+	var font := SystemFont.new()
+	font.font_names = PackedStringArray(["Noto Sans", "Roboto", "sans-serif"])
+	font.font_weight = 700
+	return font
+
 func home_fade(horizontal: bool) -> GradientTexture2D:
 	var ramp := Gradient.new()
 	ramp.offsets = PackedFloat32Array([0.0, 0.52, 1.0])
-	ramp.colors = PackedColorArray([Color(0.025,0.035,0.035,0.97), Color(0.025,0.035,0.035,0.88), Color(0.025,0.035,0.035,0.30)]) if horizontal else PackedColorArray([Color(0.01,0.02,0.02,0.04), Color(0.01,0.02,0.02,0.13), Color(0.01,0.02,0.02,0.90)])
+	ramp.colors = PackedColorArray([Color(0.025,0.035,0.035,0.97), Color(0.025,0.035,0.035,0.83), Color(0.025,0.035,0.035,0.20)]) if horizontal else PackedColorArray([Color(0.01,0.02,0.02,0.04), Color(0.01,0.02,0.02,0.13), Color(0.01,0.02,0.02,0.90)])
 	var texture := GradientTexture2D.new()
 	texture.gradient = ramp
 	texture.width = 256
