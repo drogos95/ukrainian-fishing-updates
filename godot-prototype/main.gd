@@ -111,6 +111,91 @@ class FreshUI extends RefCounted:
 		return image
 
 
+# A compact, swipe-only selector. Vertical gestures still reach the page scroll.
+class SwipeWaterPicker extends PanelContainer:
+	signal item_selected(index: int)
+	var names: PackedStringArray = []
+	var selected: int = 0
+	var caption: Label
+	var counter: Label
+	var touch_id: int = -1
+	var mouse_tracking: bool = false
+	var start_position: Vector2
+
+	func _ready() -> void:
+		mouse_filter = Control.MOUSE_FILTER_PASS
+		size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		add_theme_stylebox_override("panel", FreshUI.surface(Color("#213927"), Color("#8caa57"), 9, 7))
+		var row := HBoxContainer.new()
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(row)
+		var left := FreshUI.label("‹", 24, Color("#a5bc86"))
+		left.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		row.add_child(left)
+		var middle := VBoxContainer.new()
+		middle.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		middle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		middle.add_theme_constant_override("separation", 1)
+		row.add_child(middle)
+		caption = FreshUI.label("", 16)
+		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		middle.add_child(caption)
+		counter = FreshUI.label("", 11, Color("#bdc8b6"))
+		counter.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		middle.add_child(counter)
+		var right := FreshUI.label("›", 24, Color("#a5bc86"))
+		right.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		row.add_child(right)
+		update_caption()
+
+	func update_caption() -> void:
+		if names.is_empty() or not is_instance_valid(caption):
+			return
+		caption.text = names[selected]
+		counter.text = "Свайп ліворуч / праворуч  ·  %d/%d" % [selected + 1, names.size()]
+
+	func select(index: int) -> void:
+		if names.is_empty():
+			return
+		var next: int = posmod(index, names.size())
+		if next == selected:
+			return
+		selected = next
+		update_caption()
+		item_selected.emit(selected)
+
+	func contains_point(point: Vector2) -> bool:
+		var local: Vector2 = get_global_transform_with_canvas().affine_inverse() * point
+		return Rect2(Vector2.ZERO, size).has_point(local)
+
+	func finish_swipe(point: Vector2) -> void:
+		var delta: Vector2 = point - start_position
+		if absf(delta.x) >= 38.0 and absf(delta.x) > absf(delta.y) * 1.4:
+			select(selected + (1 if delta.x < 0.0 else -1))
+
+	func _input(event: InputEvent) -> void:
+		if not is_visible_in_tree():
+			touch_id = -1
+			mouse_tracking = false
+			return
+		if event is InputEventScreenTouch:
+			if event.pressed:
+				if touch_id == -1 and contains_point(event.position):
+					touch_id = event.index
+					start_position = event.position
+			elif event.index == touch_id:
+				touch_id = -1
+				finish_swipe(event.position)
+		elif event is InputEventMouseButton and event.device != -1 and event.button_index == MOUSE_BUTTON_LEFT:
+			if event.pressed:
+				mouse_tracking = touch_id == -1 and contains_point(event.position)
+				if mouse_tracking:
+					start_position = event.position
+			elif mouse_tracking:
+				mouse_tracking = false
+				finish_swipe(event.position)
+
+
 # Actual full-screen Control pages, independent of legacy modal windows.
 class MenuPage extends PanelContainer:
 	signal about_to_popup
@@ -525,7 +610,7 @@ var achievement_filter: OptionButton
 var medal_dialog: MenuPage
 var medal_art: Dictionary = {}
 var encyclopedia_search: LineEdit
-var encyclopedia_water: OptionButton
+var encyclopedia_water: SwipeWaterPicker
 var encyclopedia_progress: ProgressBar
 var encyclopedia_saved_scroll: int = 0
 var order_filter: OptionButton
@@ -924,9 +1009,30 @@ func capture_home_preview(path: String) -> void:
 	get_viewport().get_texture().get_image().save_png(path.get_base_dir().path_join("encyclopedia.png"))
 	var expected_species: int = 0
 	for fish_entry in catalog.data.fish:
-		if fish_entry.get("permit") != "trash":
+		if fish_entry.get("permit") != "trash" and (catch_records.get(int(fish_entry["id"]), {}) as Dictionary).is_empty():
 			expected_species += 1
-	assert(encyclopedia_list.item_count == expected_species, "All encyclopedia species visible")
+	assert(encyclopedia_filter.item_count == 3 and encyclopedia_list.item_count == expected_species, "Uncaught species default")
+	var swipe_origin: Vector2 = encyclopedia_water.get_global_transform_with_canvas() * (encyclopedia_water.size * 0.5)
+	var touch := InputEventScreenTouch.new()
+	touch.index = 0
+	touch.position = swipe_origin
+	touch.pressed = true
+	encyclopedia_water._input(touch)
+	touch.pressed = false
+	touch.position = swipe_origin + Vector2(-80, 0)
+	encyclopedia_water._input(touch)
+	assert(encyclopedia_water.selected == 1, "Horizontal swipe selects next water")
+	for fish_id in encyclopedia_ids:
+		assert(fish_matches_water(catalog.data.fish[fish_id], 0), "Water filter updates on swipe")
+	touch.pressed = true
+	touch.position = swipe_origin
+	encyclopedia_water._input(touch)
+	touch.pressed = false
+	touch.position = swipe_origin + Vector2(0, 80)
+	encyclopedia_water._input(touch)
+	assert(encyclopedia_water.selected == 1, "Vertical swipe does not change water")
+	encyclopedia_water.select(0)
+	assert(encyclopedia_list.item_count == expected_species, "All waters restored")
 	assert(encyclopedia_list.item_count > 0, "Encyclopedia has entries")
 	encyclopedia_list.choose(0)
 	await get_tree().create_timer(0.4).timeout
@@ -3934,19 +4040,17 @@ func setup_encyclopedia(row: HBoxContainer) -> void:
 	encyclopedia_search.custom_minimum_size.y = 42
 	encyclopedia_search.clear_button_enabled = true
 	column.add_child(encyclopedia_search)
-	encyclopedia_water = OptionButton.new()
-	encyclopedia_water.custom_minimum_size.y = 42
-	encyclopedia_water.add_item("Будь-яка водойма")
+	encyclopedia_water = SwipeWaterPicker.new()
+	encyclopedia_water.names.append("Усі водойми")
 	for water in catalog.data.waterNames:
-		encyclopedia_water.add_item(str(water))
+		encyclopedia_water.names.append(str(water))
 	column.add_child(encyclopedia_water)
 	encyclopedia_filter = OptionButton.new()
-	encyclopedia_filter.add_item("Усі")
 	encyclopedia_filter.add_item("Не спіймані")
 	encyclopedia_filter.add_item("Спіймані")
 	encyclopedia_filter.add_item("Трофеї")
 	column.add_child(encyclopedia_filter)
-	add_mobile_filter_tabs(column, encyclopedia_filter, ["Усі", "Не спіймані", "Спіймані", "Трофеї"])
+	add_mobile_filter_tabs(column, encyclopedia_filter, ["Не спіймані", "Спіймані", "Трофеї"])
 	encyclopedia_list = MenuCards.new()
 	encyclopedia_list.wide_cards = false
 	encyclopedia_list.custom_card_height = 152
@@ -4019,11 +4123,11 @@ func refresh_encyclopedia() -> void:
 			continue
 		if encyclopedia_water.selected > 0 and not fish_matches_water(entry, encyclopedia_water.selected - 1):
 			continue
-		if encyclopedia_filter.selected == 1 and not record.is_empty():
+		if encyclopedia_filter.selected == 0 and not record.is_empty():
 			continue
-		if encyclopedia_filter.selected == 2 and record.is_empty():
+		if encyclopedia_filter.selected == 1 and record.is_empty():
 			continue
-		if encyclopedia_filter.selected == 3 and trophies == 0:
+		if encyclopedia_filter.selected == 2 and trophies == 0:
 			continue
 		var status: String = " · Не спіймано" if record.is_empty() else " · %.3f кг" % (float(record["max_grams"]) / 1000.0)
 		if trophies > 0:
