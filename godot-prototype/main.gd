@@ -536,6 +536,9 @@ var encyclopedia_dialog: MenuPage
 var encyclopedia_list: MenuCards
 var encyclopedia_summary: Label
 var encyclopedia_detail: Label
+var encyclopedia_conditions: Label
+var encyclopedia_records: Label
+var encyclopedia_entry_title: Label
 var encyclopedia_filter: OptionButton
 var encyclopedia_browse_page: VBoxContainer
 var encyclopedia_entry_page: VBoxContainer
@@ -919,6 +922,21 @@ func capture_home_preview(path: String) -> void:
 	await get_tree().create_timer(0.4).timeout
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png(path.get_base_dir().path_join("encyclopedia.png"))
+	var expected_species: int = 0
+	for fish_entry in catalog.data.fish:
+		if fish_entry.get("permit") != "trash":
+			expected_species += 1
+	assert(encyclopedia_list.item_count == expected_species, "All encyclopedia species visible")
+	assert(encyclopedia_list.item_count > 0, "Encyclopedia has entries")
+	encyclopedia_list.choose(0)
+	await get_tree().create_timer(0.4).timeout
+	await RenderingServer.frame_post_draw
+	assert(encyclopedia_entry_page.visible and not encyclopedia_browse_page.visible, "Encyclopedia details replace list")
+	assert(not encyclopedia_entry_title.text.is_empty() and not encyclopedia_conditions.text.is_empty(), "Original fish data shown")
+	get_viewport().get_texture().get_image().save_png(path.get_base_dir().path_join("encyclopedia-entry.png"))
+	show_encyclopedia_page(false)
+	assert(encyclopedia_browse_page.visible and not encyclopedia_entry_page.visible, "Return to encyclopedia list")
+	print("ENCYCLOPEDIA_VISUAL_CAPTURE_PASS ", expected_species)
 	encyclopedia_dialog.hide()
 	achievement_filter.select(3)
 	refresh_achievements()
@@ -3900,7 +3918,7 @@ func setup_encyclopedia(row: HBoxContainer) -> void:
 	back.pressed.connect(func(): show_encyclopedia_page(false))
 	back.hide()
 	encyclopedia_entry_image = TextureRect.new()
-	encyclopedia_entry_image.custom_minimum_size.y = 110
+	encyclopedia_entry_image.custom_minimum_size.y = 150
 	encyclopedia_entry_image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	encyclopedia_entry_image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	encyclopedia_entry_page.add_child(encyclopedia_entry_image)
@@ -3923,21 +3941,24 @@ func setup_encyclopedia(row: HBoxContainer) -> void:
 		encyclopedia_water.add_item(str(water))
 	column.add_child(encyclopedia_water)
 	encyclopedia_filter = OptionButton.new()
+	encyclopedia_filter.add_item("Усі")
 	encyclopedia_filter.add_item("Не спіймані")
 	encyclopedia_filter.add_item("Спіймані")
 	encyclopedia_filter.add_item("Трофеї")
 	column.add_child(encyclopedia_filter)
-	add_mobile_filter_tabs(column, encyclopedia_filter, ["Не спіймані", "Спіймані", "Трофеї"])
+	add_mobile_filter_tabs(column, encyclopedia_filter, ["Усі", "Не спіймані", "Спіймані", "Трофеї"])
 	encyclopedia_list = MenuCards.new()
 	encyclopedia_list.wide_cards = false
 	encyclopedia_list.custom_card_height = 152
 	configure_menu_icon_list(encyclopedia_list)
 	encyclopedia_list.custom_minimum_size = Vector2(280, 300)
 	column.add_child(encyclopedia_list)
-	encyclopedia_detail = Label.new()
-	encyclopedia_detail.custom_minimum_size.x = 300
-	encyclopedia_detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	encyclopedia_entry_page.add_child(encyclopedia_detail)
+	encyclopedia_entry_title = FreshUI.label("", 22, Color("#e8cb74"))
+	encyclopedia_entry_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	encyclopedia_entry_page.add_child(encyclopedia_entry_title)
+	encyclopedia_detail = encyclopedia_section("Характеристики")
+	encyclopedia_conditions = encyclopedia_section("Де і на що ловити")
+	encyclopedia_records = encyclopedia_section("Мої рекорди")
 	stats_dialog = MenuPage.new()
 	stats_dialog.title = "Профіль"
 	stats_dialog.ok_button_text = "Закрити"
@@ -3958,6 +3979,17 @@ func setup_encyclopedia(row: HBoxContainer) -> void:
 			refresh_encyclopedia()
 			encyclopedia_dialog.popup_centered()
 	)
+
+func encyclopedia_section(caption: String) -> Label:
+	var panel := FreshUI.panel()
+	encyclopedia_entry_page.add_child(panel)
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 6)
+	panel.add_child(column)
+	column.add_child(FreshUI.label(caption, 15, Color("#e8cb74")))
+	var body := FreshUI.label("", 14)
+	column.add_child(body)
+	return body
 
 func show_encyclopedia_page(detail: bool) -> void:
 	encyclopedia_browse_page.visible = not detail
@@ -3987,11 +4019,11 @@ func refresh_encyclopedia() -> void:
 			continue
 		if encyclopedia_water.selected > 0 and not fish_matches_water(entry, encyclopedia_water.selected - 1):
 			continue
-		if encyclopedia_filter.selected == 0 and not record.is_empty():
+		if encyclopedia_filter.selected == 1 and not record.is_empty():
 			continue
-		if encyclopedia_filter.selected == 1 and record.is_empty():
+		if encyclopedia_filter.selected == 2 and record.is_empty():
 			continue
-		if encyclopedia_filter.selected == 2 and trophies == 0:
+		if encyclopedia_filter.selected == 3 and trophies == 0:
 			continue
 		var status: String = " · Не спіймано" if record.is_empty() else " · %.3f кг" % (float(record["max_grams"]) / 1000.0)
 		if trophies > 0:
@@ -4002,7 +4034,8 @@ func refresh_encyclopedia() -> void:
 	encyclopedia_summary.text = "Відкрито видів %d/%d · Трофеїв %d" % [found, species_count, trophy_count]
 	encyclopedia_progress.max_value = maxi(1,species_count)
 	encyclopedia_progress.value = found
-	encyclopedia_detail.text = "Обери вид риби" if not encyclopedia_ids.is_empty() else "Поки немає записів."
+	if is_instance_valid(encyclopedia_list.empty_label):
+		encyclopedia_list.empty_label.text = "Риб за цими фільтрами не знайдено"
 
 func show_encyclopedia_entry(index: int) -> void:
 	if index < 0 or index >= encyclopedia_ids.size():
@@ -4023,12 +4056,13 @@ func show_encyclopedia_entry(index: int) -> void:
 	for water in range(catalog.data.waterNames.size()):
 		if fish_matches_water(entry, water):
 			waters.append(str(catalog.data.waterNames[water]))
-	encyclopedia_detail.text = "%s\nСередня вага %.2f кг · Макс. %.2f кг\nТрофей від %.2f кг · Глибина %.2f м\nНаживки: %s%s\nСпіймано: %d · Рекорд: %.3f кг · Трофеїв: %d" % [
-		str(entry["n"]), float(entry["avg"]), float(entry["max"]), float(entry["trophy"]), float(entry["depth"]), ", ".join(bait_names), restriction,
+	encyclopedia_entry_title.text = str(entry["n"])
+	encyclopedia_detail.text = "Середня вага: %.2f кг\nМаксимальна вага: %.2f кг\nТрофей від: %.2f кг\nГлибина: %.2f м" % [
+		float(entry["avg"]), float(entry["max"]), float(entry["trophy"]), float(entry["depth"])]
+	encyclopedia_conditions.text = "Водойми: %s\nНаживки: %s%s" % [
+		", ".join(waters) if not waters.is_empty() else "—", ", ".join(bait_names) if not bait_names.is_empty() else "—", restriction]
+	encyclopedia_records.text = "Ще не спіймано" if record.is_empty() else "Спіймано: %d\nРекорд: %.3f кг\nТрофеїв: %d" % [
 		int(record.get("count", 0)), float(record.get("max_grams", 0)) / 1000.0, int(record.get("trophies", 0))]
-	encyclopedia_detail.text += "\nВодойми: " + ", ".join(waters)
-	if int(record.get("trophies",0)) > 0:
-		encyclopedia_detail.text += "\nТрофейний рекорд"
 	encyclopedia_saved_scroll = encyclopedia_dialog.body_scroll.scroll_vertical
 	encyclopedia_entry_image.texture = menu_icon("f"+str(id))
 	show_encyclopedia_page(true)
