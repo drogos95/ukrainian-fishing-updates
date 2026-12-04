@@ -88,31 +88,27 @@
         await load();
       }catch(e){if(active())status.textContent=e.message;}
     }
-    async function transfer(){
+    function transfer(){
       const {content,status,active}=open('Перенесення прогресу');
       const file=el('input');file.type='file';file.accept='.json,application/json';file.setAttribute('aria-label','Файл збереження Android');
-      const send=btn('Передати копію на перевірку',async()=>{
-        const selected=file.files?.[0];if(!selected){status.textContent='Спочатку оберіть файл.';return;}
-        send.disabled=true;cancel.disabled=true;
+      const restore=btn('Відновити прогрес',async()=>{
+        const selected=file.files?.[0];
+        if(!selected){status.textContent='Спочатку оберіть файл.';return;}
+        restore.disabled=true;
         try{
-          if(selected.size>MAX_FILE)throw Error('Файл завеликий (максимум 250 КіБ).');
-          const save=parseSave(await selected.text());
-          await call('import',{method:'POST',body:{save}});
-          if(active()){status.textContent='Копію прийнято на перевірку. Активний прогрес не змінено.';file.value='';}
-        }catch(e){if(active())status.textContent=e.message;}
-        finally{send.disabled=false;cancel.disabled=false;}
+          if(selected.size>50*1024*1024)throw Error('Файл завеликий (максимум 50 МіБ).');
+          const hook=window.TelegramGameRestore;
+          if(typeof hook!=='function')throw Error('Механізм відновлення недоступний.');
+          // Validate against the actual game catalog before closing this top-layer dialog.
+          await hook(selected, false);
+          if(!active())return;
+          dialog.close();
+          // The original game handles explicit overwrite confirmation and persistence.
+          await hook(selected, true);
+        }catch(e){if(active())status.textContent=e.message;else console.warn('Local restore unavailable');}
+        finally{restore.disabled=false;}
       });
-      const cancel=btn('Скасувати незавершений імпорт',async()=>{
-        send.disabled=true;cancel.disabled=true;
-        try{await call('import',{method:'DELETE'});if(active())status.textContent='Незавершений імпорт видалено.';}
-        catch(e){if(active())status.textContent=e.message;}
-        finally{send.disabled=false;cancel.disabled=false;}
-      });
-      content.append(el('p','У встановленій грі створіть файл експорту збереження. Оберіть його тут. Це тестова передача копії, а не відновлення; вихідне збереження залишається на телефоні.'),file,send,cancel);
-      send.disabled=true;cancel.disabled=true;
-      try{const state=await call('import');if(active())status.textContent=state.status==='pending_validation'?'Є копія, яка очікує перевірки.':'Немає незавершених імпортів.';}
-      catch(e){if(active())status.textContent=e.message;}
-      finally{send.disabled=false;cancel.disabled=false;}
+      content.append(el('p','В основній грі відкрийте збереження → Перенесення прогресу → Експортувати. Оберіть файл ua-fishing-save.json тут.'),file,restore,el('p','Після перевірки гра попросить підтвердити заміну поточного прогресу. Android-копія не зміниться. Це локальне відновлення; хмарна синхронізація ще не підключена.'));
     }
     const add=(id,label,sub,action)=>{
       const button=btn('',action);button.id=id;button.append(el('span',label,'homeBtnT'),el('small',sub));grid.append(button);
