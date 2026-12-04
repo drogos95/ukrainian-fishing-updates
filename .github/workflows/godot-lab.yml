@@ -134,7 +134,7 @@ jobs:
               for(const [name,title] of entryMenus){
                 try{
                   await load(false);
-                  await page.locator('button').filter({hasText:title}).first().click({timeout:5000});
+                  await page.locator('button:visible').filter({hasText:title}).first().click({timeout:5000});
                   await snapshot('home-'+name);
                 }catch(e){report.errors.push({name:'home-'+name,error:String(e).slice(0,240)});}
               }
