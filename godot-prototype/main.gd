@@ -9,7 +9,7 @@ var location_picker: OptionButton
 var bait_picker: OptionButton
 var selected_bait: String = ""
 var bait_stock: Dictionary = {}
-# Spin preview: catalog tackle is available for testing; ownership comes next.
+# Session-only spin inventory; starter pair granted for testing.
 var spin_mode: bool = false
 var method_picker: OptionButton
 var spin_row: HBoxContainer
@@ -19,6 +19,9 @@ var spin_lure_picker: OptionButton
 var spin_rod_index: int = 0
 var spin_lure_index: int = 0
 var spin_distance: float = 1.0
+var spin_owned: Dictionary = {"spinRod": [0], "spinLure": [0]}
+var spin_condition: Dictionary = {"spinRod": {0: 100}, "spinLure": {0: 100}}
+const SPIN_KEYS: Array[String] = ["spinRod", "spinLure"]
 var depth_picker: SpinBox
 var selected_depth: float = 1.5
 const TACKLE_KEYS: Array[String] = ["rod", "reel", "line", "hook"]
@@ -108,6 +111,7 @@ func _ready():
 	verify_resale_model()
 	verify_wear_model()
 	verify_spin_model()
+	verify_spin_inventory()
 	verify_bait_stock_model()
 	verify_keepnet_upgrades()
 	for entry in catalog.data.baits:
@@ -185,6 +189,7 @@ func set_cast_state(next_state: CastState) -> void:
 		if fight_tension >= 1.0:
 			wear_item(tackle_condition["line"], int(tackle_selection["line"]), 8)
 		update_tackle_summary()
+		refresh_spin_inventory()
 	cast_state = next_state
 	refresh_repair_button()
 	bite_time_left = 0.0
@@ -296,6 +301,65 @@ func advance_spin(delta: float) -> void:
 		set_cast_state(CastState.BITE)
 	else:
 		update_spin_display()
+
+func spin_items(key: String) -> Array:
+	return catalog.data.spinRods if key == "spinRod" else catalog.data.spinLures
+
+func spin_price_cents(key: String, index: int) -> int:
+	var entry: Array = spin_items(key)[index]
+	return roundi(float(entry[3] if key == "spinRod" else entry[2]) * 100.0)
+
+func spin_required_level(key: String, index: int) -> int:
+	# Temporary LAB unlock curve, not the original level requirements.
+	return TACKLE_UNLOCK_LEVELS[index] if key == "spinRod" else 1
+
+static func purchase_spin(owned: Dictionary, key: String, index: int, count: int, level: int, required: int, balance: int, price: int) -> int:
+	if not SPIN_KEYS.has(key) or not owned.has(key) or index < 0 or index >= count:
+		return -1
+	if owned[key].has(index) or level < required or price <= 0 or balance < price:
+		return -1
+	owned[key].append(index)
+	return balance - price
+
+func refresh_spin_inventory() -> void:
+	for key in SPIN_KEYS:
+		var picker: OptionButton = spin_rod_picker if key == "spinRod" else spin_lure_picker
+		for i in range(picker.item_count):
+			var entry: Array = spin_items(key)[i]
+			var owned: bool = spin_owned[key].has(i)
+			var size_text: String = "%d–%d г" % [int(entry[1]), int(entry[2])] if key == "spinRod" else "%d г" % int(entry[1])
+			var status: String = "%d%%" % int(spin_condition[key].get(i, 0)) if owned else "Не придбано"
+			picker.set_item_text(i, "%s · %s · %s" % [str(entry[0]), size_text, status])
+			picker.set_item_disabled(i, not owned or lab_level(lab_xp) < spin_required_level(key, i))
+
+func select_spin_item(index: int, key: String) -> void:
+	var picker: OptionButton = spin_rod_picker if key == "spinRod" else spin_lure_picker
+	var previous: int = spin_rod_index if key == "spinRod" else spin_lure_index
+	if cast_state != CastState.IDLE or not spin_owned[key].has(index) or lab_level(lab_xp) < spin_required_level(key, index):
+		picker.select(previous)
+		return
+	if key == "spinRod":
+		spin_rod_index = index
+	else:
+		spin_lure_index = index
+	update_tackle_summary()
+
+func verify_spin_inventory() -> void:
+	var rod_prices: Array[int] = [850, 2200, 6500, 15000, 35000, 85000]
+	var lure_prices: Array[int] = [65, 95, 160, 85, 130, 240, 320, 55]
+	for i in range(rod_prices.size()):
+		assert(spin_price_cents("spinRod", i) == rod_prices[i] * 100, "Original rod price")
+	for i in range(lure_prices.size()):
+		assert(spin_price_cents("spinLure", i) == lure_prices[i] * 100, "Original lure price")
+	var sample: Dictionary = {"spinRod": [0], "spinLure": [0]}
+	assert(purchase_spin(sample, "spinRod", 1, 6, 1, 5, 220000, 220000) == -1, "Level gate")
+	assert(purchase_spin(sample, "spinRod", 1, 6, 5, 5, 219999, 220000) == -1, "Funds gate")
+	assert(sample["spinRod"].size() == 1, "Rejected purchase")
+	assert(purchase_spin(sample, "spinRod", 1, 6, 5, 5, 220000, 220000) == 0, "Rod purchase")
+	assert(purchase_spin(sample, "spinRod", 1, 6, 5, 5, 220000, 220000) == -1, "Duplicate rod")
+	assert(purchase_spin(sample, "spinLure", 7, 8, 1, 1, 5500, 5500) == 0, "Lure purchase")
+	assert(purchase_spin(sample, "spinLure", 8, 8, 1, 1, 5500, 5500) == -1, "Invalid lure")
+	print("SPIN_INVENTORY_PASS")
 
 func verify_spin_model() -> void:
 	assert(catalog.data.spinRods.size() == 6 and catalog.data.spinLures.size() == 8, "Original spin catalog")
@@ -529,6 +593,9 @@ func toggle_cast() -> void:
 		if active_lowest_condition() <= 0:
 			cast_button.text = "Спорядження потребує ремонту"
 			return
+		if spin_mode and (not spin_owned["spinRod"].has(spin_rod_index) or not spin_owned["spinLure"].has(spin_lure_index)):
+			cast_button.text = "Придбай спінінгове спорядження"
+			return
 		if spin_mode and not spin_compatible(catalog.data.spinRods[spin_rod_index], catalog.data.spinLures[spin_lure_index]):
 			cast_button.text = "Вага приманки поза тестом спінінга"
 			return
@@ -573,6 +640,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	damage_equipped(1)
 	update_tackle_summary()
+	refresh_spin_inventory()
 	refresh_bait_picker()
 	cast_uv = uv
 	set_cast_state(CastState.IN_WATER)
@@ -658,8 +726,9 @@ func setup_legacy_import():
 	spin_row.add_child(spin_lure_picker)
 	spin_rod_picker.select(0)
 	spin_lure_picker.select(0)
-	spin_rod_picker.item_selected.connect(func(index: int): spin_rod_index = index)
-	spin_lure_picker.item_selected.connect(func(index: int): spin_lure_index = index)
+	spin_rod_picker.item_selected.connect(select_spin_item.bind("spinRod"))
+	spin_lure_picker.item_selected.connect(select_spin_item.bind("spinLure"))
+	refresh_spin_inventory()
 	spin_row.hide()
 	var equipment_row := HBoxContainer.new()
 	column.add_child(equipment_row)
@@ -719,6 +788,8 @@ func select_method(index: int) -> void:
 	spin_mode = index == 1
 	bait_depth_row.visible = not spin_mode
 	spin_row.visible = spin_mode
+	refresh_spin_inventory()
+	update_tackle_summary()
 	cast_button.text = "Закинути спінінг" if spin_mode else "Закинути вудочку"
 
 func setup_tackle_picker(column: Control) -> void:
@@ -792,8 +863,8 @@ func select_tackle(index: int, key: String) -> void:
 	update_tackle_summary()
 
 func update_tackle_summary() -> void:
-	tackle_summary.text = "Рів. %d · Міцність %.1f · Стан %d%%" % [lab_level(lab_xp), effective_tackle_strength(), lowest_condition()]
-	tackle_button.text = "Спорядження · %d%%" % lowest_condition()
+	tackle_summary.text = "Рів. %d · Міцність %.1f · Стан %d%%" % [lab_level(lab_xp), effective_tackle_strength(), active_lowest_condition()]
+	tackle_button.text = "Спорядження · %d%%" % active_lowest_condition()
 	refresh_repair_button()
 
 # Provisional wear/repair coefficients, not the original game's balance.
@@ -817,10 +888,11 @@ func lowest_condition() -> int:
 func active_lowest_condition() -> int:
 	if not spin_mode:
 		return lowest_condition()
-	return mini(int(tackle_condition["reel"].get(int(tackle_selection["reel"]), 0)), int(tackle_condition["line"].get(int(tackle_selection["line"]), 0)))
+	var common: int = mini(int(tackle_condition["reel"].get(int(tackle_selection["reel"]), 0)), int(tackle_condition["line"].get(int(tackle_selection["line"]), 0)))
+	return mini(common, mini(int(spin_condition["spinRod"].get(spin_rod_index, 0)), int(spin_condition["spinLure"].get(spin_lure_index, 0))))
 
 func effective_tackle_strength() -> float:
-	var result: float = float(catalog.data.spinRods[spin_rod_index][4]) if spin_mode else INF
+	var result: float = float(catalog.data.spinRods[spin_rod_index][4]) * condition_factor(int(spin_condition["spinRod"].get(spin_rod_index, 0))) if spin_mode else INF
 	for key in TACKLE_KEYS:
 		if spin_mode and (key == "rod" or key == "hook"):
 			continue
@@ -830,6 +902,9 @@ func effective_tackle_strength() -> float:
 	return result
 
 func damage_equipped(amount: int) -> void:
+	if spin_mode:
+		wear_item(spin_condition["spinRod"], spin_rod_index, amount)
+		wear_item(spin_condition["spinLure"], spin_lure_index, amount)
 	for key in TACKLE_KEYS:
 		if spin_mode and (key == "rod" or key == "hook"):
 			continue
@@ -837,7 +912,12 @@ func damage_equipped(amount: int) -> void:
 
 func equipped_repair_cost() -> int:
 	var total: int = 0
+	if spin_mode:
+		total += item_repair_cost(spin_price_cents("spinRod", spin_rod_index), int(spin_condition["spinRod"].get(spin_rod_index, 0)))
+		total += item_repair_cost(spin_price_cents("spinLure", spin_lure_index), int(spin_condition["spinLure"].get(spin_lure_index, 0)))
 	for key in TACKLE_KEYS:
+		if spin_mode and (key == "rod" or key == "hook"):
+			continue
 		var index: int = int(tackle_selection[key])
 		total += item_repair_cost(gear_price_cents(key, index), int(tackle_condition[key].get(index, 0)))
 	return total
@@ -845,17 +925,23 @@ func equipped_repair_cost() -> int:
 func refresh_repair_button() -> void:
 	var cost: int = equipped_repair_cost()
 	repair_button.text = "Ремонт комплекту · %.2f грн" % (float(cost) / 100.0)
-	repair_button.disabled = lowest_condition() >= 100 or lab_money_cents < cost or cast_state != CastState.IDLE
+	repair_button.disabled = active_lowest_condition() >= 100 or lab_money_cents < cost or cast_state != CastState.IDLE
 
 func repair_equipped() -> void:
-	if cast_state != CastState.IDLE or lowest_condition() >= 100:
+	if cast_state != CastState.IDLE or active_lowest_condition() >= 100:
 		return
 	var cost: int = equipped_repair_cost()
 	if lab_money_cents < cost:
 		return
 	lab_money_cents -= cost
+	if spin_mode:
+		spin_condition["spinRod"][spin_rod_index] = 100
+		spin_condition["spinLure"][spin_lure_index] = 100
 	for key in TACKLE_KEYS:
+		if spin_mode and (key == "rod" or key == "hook"):
+			continue
 		tackle_condition[key][int(tackle_selection[key])] = 100
+	refresh_spin_inventory()
 	refresh_tackle_unlocks()
 	update_tackle_summary()
 	update_keepnet()
@@ -1100,6 +1186,13 @@ func refresh_shop() -> void:
 		var bait_name: String = str(catalog.data.baits[i][0])
 		shop_items.append({"key": "bait", "index": i})
 		shop_list.add_item("Наживка: %s · %.2f грн/шт. · Є %d" % [bait_name, float(bait_price_cents(i)) / 100.0, int(bait_stock[bait_name])])
+	for key in SPIN_KEYS:
+		for i in range(spin_items(key).size()):
+			var entry: Array = spin_items(key)[i]
+			var label: String = "Спінінг" if key == "spinRod" else "Приманка"
+			var status: String = " · Є" if spin_owned[key].has(i) else " · Рів. %d" % spin_required_level(key, i)
+			shop_items.append({"key": key, "index": i})
+			shop_list.add_item("%s: %s · %.2f грн%s" % [label, str(entry[0]), float(spin_price_cents(key, i)) / 100.0, status])
 	# The starter keepnet is already equipped and never listed for purchase.
 	for i in range(keepnet_tier + 1, catalog.data.keepnets.size()):
 		var entry: Array = catalog.data.keepnets[i]
@@ -1115,7 +1208,9 @@ func refresh_buy_button() -> void:
 	var row: Dictionary = shop_items[selected[0]]
 	var key: String = str(row["key"])
 	var index: int = int(row["index"])
-	if key == "keepnet":
+	if SPIN_KEYS.has(key):
+		buy_button.disabled = cast_state != CastState.IDLE or spin_owned[key].has(index) or lab_level(lab_xp) < spin_required_level(key, index) or lab_money_cents < spin_price_cents(key, index)
+	elif key == "keepnet":
 		buy_button.disabled = cast_state != CastState.IDLE or not can_upgrade_keepnet(index)
 	elif key == "bait":
 		var bait_name: String = str(catalog.data.baits[index][0])
@@ -1133,7 +1228,11 @@ func buy_selected_tackle() -> void:
 	var key: String = str(row["key"])
 	var index: int = int(row["index"])
 	var remaining: int
-	if key == "keepnet":
+	if SPIN_KEYS.has(key):
+		remaining = purchase_spin(spin_owned, key, index, spin_items(key).size(), lab_level(lab_xp), spin_required_level(key, index), lab_money_cents, spin_price_cents(key, index))
+		if remaining >= 0:
+			spin_condition[key][index] = 100
+	elif key == "keepnet":
 		if not can_upgrade_keepnet(index):
 			return
 		remaining = lab_money_cents - keepnet_price_cents(index)
@@ -1148,6 +1247,7 @@ func buy_selected_tackle() -> void:
 	if TACKLE_KEYS.has(key):
 		tackle_condition[key][index] = 100
 	lab_money_cents = remaining
+	refresh_spin_inventory()
 	refresh_bait_picker()
 	var selected_row: int = selected[0]
 	refresh_shop()
