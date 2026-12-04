@@ -52,10 +52,13 @@ jobs:
           from stable_render_idle import patch
           s=patch(s)
           # Cache immutable particle geometry at the current raster scale.
-          edit("function rainDraw(dt,w){", "let rainGeometryRatio=NaN,rainGeometryCache=null;\nfunction rainParticleGeometry(p,d,scale){\n const speed=p.speed*d.v*scale,length=p.length*d.size*scale,ww=Math.max(1.0,p.width*d.size*scale*3.8);\n return {speed,length,ww,pad:length+ww,alphaBase:p.alpha*d.alpha};\n}\nfunction rainDraw(dt,w){")
-          edit(" for(let j=0;j<3;j++){\n  const p=rainPlanes[j],particles=rainParticles[j],baseCount=", " if(rainGeometryRatio!==ratio||!rainGeometryCache){\n  rainGeometryCache=rainPlanes.map((p,j)=>rainParticles[j].map(d=>rainParticleGeometry(p,d,ratio)));\n  rainGeometryRatio=ratio;\n }\n const margin=48*ratio,spanX=W+2*margin,spanY=H+2*margin;\n for(let j=0;j<3;j++){\n  const p=rainPlanes[j],particles=rainParticles[j],baseCount=")
-          edit("  const margin=48*ratio,spanX=W+2*margin,spanY=H+2*margin;\n  for(let i=0;i<count;i++){\n   const d=particles[i],speed=p.speed*d.v*ratio;", "  const geometry=rainGeometryCache[j];\n  for(let i=0;i<count;i++){\n   const d=particles[i],{speed,length,ww,pad,alphaBase}=geometry[i];")
-          edit("   const length=p.length*d.size*ratio,ww=Math.max(1.0,p.width*d.size*ratio*3.8);\n   rc.globalAlpha=p.alpha*d.alpha*rainLevel*(1-dark*.26);\n   const pad=length+ww;\n   if(x+pad>=0&&x-pad<=W&&y+pad>=0&&y-pad<=H){", "   if(x+pad>=0&&x-pad<=W&&y+pad>=0&&y-pad<=H){\n    rc.globalAlpha=alphaBase*rainLevel*(1-dark*.26);")
+          edit("function rainDraw(dt,w){", "let rainGeometryRatio=NaN,rainGeometryW=-1,rainGeometryH=-1,rainGeometryCache=null;\nfunction rainParticleGeometry(p,d,scale,spanX,spanY){\n const speed=p.speed*d.v*scale,length=p.length*d.size*scale,ww=Math.max(1.0,p.width*d.size*scale*3.8);\n return {speed,length,ww,pad:length+ww,alphaBase:p.alpha*d.alpha,baseX:d.x*spanX,baseY:d.y*spanY};\n}\nfunction rainDraw(dt,w){")
+          edit(" for(let j=0;j<3;j++){\n  const p=rainPlanes[j],particles=rainParticles[j],baseCount=", " const margin=48*ratio,spanX=W+2*margin,spanY=H+2*margin;\n if(rainGeometryRatio!==ratio||rainGeometryW!==W||rainGeometryH!==H||!rainGeometryCache){\n  rainGeometryCache=rainPlanes.map((p,j)=>rainParticles[j].map(d=>rainParticleGeometry(p,d,ratio,spanX,spanY)));\n  rainGeometryRatio=ratio;rainGeometryW=W;rainGeometryH=H;\n }\n const rainDarkFactor=1-dark*.26;\n for(let j=0;j<3;j++){\n  const p=rainPlanes[j],particles=rainParticles[j],baseCount=")
+          edit("  const margin=48*ratio,spanX=W+2*margin,spanY=H+2*margin;\n  for(let i=0;i<count;i++){\n   const d=particles[i],speed=p.speed*d.v*ratio;", "  const geometry=rainGeometryCache[j];\n  for(let i=0;i<count;i++){\n   const {speed,length,ww,pad,alphaBase,baseX,baseY}=geometry[i];")
+          edit("   const length=p.length*d.size*ratio,ww=Math.max(1.0,p.width*d.size*ratio*3.8);\n   rc.globalAlpha=p.alpha*d.alpha*rainLevel*(1-dark*.26);\n   const pad=length+ww;\n   if(x+pad>=0&&x-pad<=W&&y+pad>=0&&y-pad<=H){", "   if(x+pad>=0&&x-pad<=W&&y+pad>=0&&y-pad<=H){\n    rc.globalAlpha=alphaBase*rainLevel*rainDarkFactor;")
+          # Cache pixel-space origin at the current raster dimensions. Preserve modulo arithmetic exactly.
+          edit("const x=((d.x*spanX+speed*wind.drift)%spanX+spanX)%spanX-margin;", "const x=((baseX+speed*wind.drift)%spanX+spanX)%spanX-margin;")
+          edit("const y=((d.y*spanY+t*speed)%spanY+spanY)%spanY-margin;", "const y=((baseY+t*speed)%spanY+spanY)%spanY-margin;")
           # Never alter or recompress art. Audit exact data URI equality and report duplicates.
           pat=re.compile(r'data:[^,\s"\x27]{1,120};base64,[A-Za-z0-9+/=]+')
           before=collections.Counter(pat.findall(raw.decode('utf-8')))
@@ -124,15 +127,23 @@ jobs:
           node - <<'JS'
           const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
           const source=fs.readFileSync('/tmp/fish-candidate/game.html','utf8');
-          const match=source.match(/function rainParticleGeometry\(p,d,scale\)\{[\s\S]*?\n\}/);
+          const match=source.match(/function rainParticleGeometry\(p,d,scale,spanX,spanY\)\{[\s\S]*?\n\}/);
           assert.ok(match,'Particle geometry helper missing');
           const geometry=vm.runInNewContext('('+match[0]+')');
           let samples=0;
           for(const scale of [.52,.88,1,1.188,1.3161273805001121,2,3]){
             for(let i=0;i<900;i++){
               const p={speed:145+i%240,length:8+i%23,width:.7+(i%7)*.2,alpha:(i%101)/100};
-              const d={v:.7+(i%65)/100,size:.65+(i%68)/100,alpha:.15+(i%86)/100};
-              const actual=geometry(p,d,scale);
+              const d={v:.7+(i%65)/100,size:.65+(i%68)/100,alpha:.15+(i%86)/100,x:(i*173%997)/997,y:(i*317%991)/991};
+              const margin=48*scale,spanX=320+i%5*137+2*margin,spanY=640+i%7*89+2*margin;
+              const actual=geometry(p,d,scale,spanX,spanY);
+              assert.equal(actual.baseX,d.x*spanX);
+              assert.equal(actual.baseY,d.y*spanY);
+              for(const time of [-100,0,.01,30,3600,86400]){
+                const drift=time*.055;
+                assert.equal(((actual.baseX+actual.speed*drift)%spanX+spanX)%spanX-margin,((d.x*spanX+p.speed*d.v*scale*drift)%spanX+spanX)%spanX-margin);
+                assert.equal(((actual.baseY+time*actual.speed)%spanY+spanY)%spanY-margin,((d.y*spanY+time*(p.speed*d.v*scale))%spanY+spanY)%spanY-margin);
+              }
               assert.equal(actual.speed,p.speed*d.v*scale);
               assert.equal(actual.length,p.length*d.size*scale);
               assert.equal(actual.ww,Math.max(1.0,p.width*d.size*scale*3.8));
