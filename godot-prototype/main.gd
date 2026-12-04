@@ -107,6 +107,8 @@ var catch_dialog: AcceptDialog
 var catch_summary: Label
 var catch_picture: TextureRect
 var catch_release_button: Button
+var catch_sale_button: Button
+var catch_sale_confirm: ConfirmationDialog
 var catch_pending_index: int = -1
 var catch_pending_entry: Dictionary = {}
 var keepnet_dialog: AcceptDialog
@@ -2434,6 +2436,13 @@ func verify_landed_choice() -> void:
 	assert(take_landed_choice(entries, 1, expected) == expected, "Release exact landed catch")
 	assert(entries.size() == 1 and int(entries[0]["id"]) == 1, "Earlier catch preserved")
 	assert(take_landed_choice(entries, 1, expected).is_empty(), "No duplicate release")
+	var sale_entries: Array[Dictionary] = [{"id": 1, "grams": 200}, {"id": 2, "grams": 400}]
+	var sale_item: Dictionary = sale_entries[1].duplicate(true)
+	assert(take_landed_sale(sale_entries, 0, sale_item, {"price": 35}) == 0, "No sale of earlier fish")
+	assert(take_landed_sale(sale_entries, 1, sale_item, {"price": 35, "permit": "release"}) == 0, "No protected sale")
+	assert(take_landed_sale(sale_entries, 1, sale_item, {"price": 35}) == 1400, "Direct sale at market price")
+	assert(sale_entries.size() == 1 and int(sale_entries[0]["id"]) == 1, "Other fish preserved")
+	assert(take_landed_sale(sale_entries, 1, sale_item, {"price": 35}) == 0, "No duplicate sale")
 	print("LANDED_CHOICE_PASS")
 
 func verify_catch_records() -> void:
@@ -3136,6 +3145,16 @@ func setup_catch_dialog() -> void:
 	catch_release_button.custom_minimum_size.y = 44
 	column.add_child(catch_release_button)
 	catch_release_button.pressed.connect(release_landed_catch)
+	catch_sale_button = Button.new()
+	catch_sale_button.custom_minimum_size.y = 44
+	column.add_child(catch_sale_button)
+	catch_sale_button.pressed.connect(confirm_landed_sale)
+	catch_sale_confirm = ConfirmationDialog.new()
+	catch_sale_confirm.title = "Продаж риби"
+	catch_sale_confirm.ok_button_text = "Продати"
+	catch_sale_confirm.cancel_button_text = "Скасувати"
+	catch_dialog.add_child(catch_sale_confirm)
+	catch_sale_confirm.confirmed.connect(sell_landed_catch)
 	catch_dialog.confirmed.connect(clear_landed_choice)
 	catch_dialog.close_requested.connect(clear_landed_choice)
 
@@ -3150,10 +3169,51 @@ static func take_landed_choice(entries: Array[Dictionary], index: int, expected:
 	entries.remove_at(index)
 	return item
 
+static func take_landed_sale(entries: Array[Dictionary], index: int, expected: Dictionary, entry: Dictionary) -> int:
+	var value: int = sale_value_cents(entry, int(expected.get("grams", 0)), bool(expected.get("lawful_at_capture", false)))
+	if value <= 0 or take_landed_choice(entries, index, expected).is_empty():
+		return 0
+	return value
+
+func landed_sale_value() -> int:
+	var id: int = int(catch_pending_entry.get("id", -1))
+	if catch_pending_index < 0 or catch_pending_index >= keepnet.size() or keepnet[catch_pending_index] != catch_pending_entry or id < 0 or id >= catalog.data.fish.size():
+		return 0
+	return sale_value_cents(catalog.data.fish[id], int(catch_pending_entry["grams"]), bool(catch_pending_entry.get("lawful_at_capture", false)))
+
+func confirm_landed_sale() -> void:
+	var value: int = landed_sale_value()
+	if value <= 0 or not catch_dialog.visible:
+		return
+	var entry: Dictionary = catalog.data.fish[int(catch_pending_entry["id"])]
+	catch_sale_confirm.dialog_text = "Продати %s за %.0f грн?" % [str(entry["n"]), float(value) / 100.0]
+	catch_sale_confirm.popup_centered()
+
+func sell_landed_catch() -> void:
+	if not catch_dialog.visible or landed_sale_value() <= 0:
+		return
+	var entry: Dictionary = catalog.data.fish[int(catch_pending_entry["id"])]
+	var value: int = take_landed_sale(keepnet, catch_pending_index, catch_pending_entry, entry)
+	if value <= 0:
+		return
+	clear_landed_choice()
+	catch_sale_button.hide()
+	catch_release_button.hide()
+	catch_dialog.ok_button_text = "Продовжити"
+	lab_money_cents += value
+	stat_add(player_stats, "sold")
+	stat_add(player_stats, "fish_income_cents", value)
+	unlock_ready_achievements()
+	update_keepnet()
+	cast_button.text = "%s — продано за %.0f грн" % [str(entry["n"]), float(value) / 100.0]
+	catch_summary.text = cast_button.text
+	save_native_progress()
+
 func release_landed_catch() -> void:
 	var item := take_landed_choice(keepnet, catch_pending_index, catch_pending_entry)
 	clear_landed_choice()
 	catch_release_button.hide()
+	catch_sale_button.hide()
 	catch_dialog.ok_button_text = "Продовжити"
 	if item.is_empty():
 		return
@@ -3173,6 +3233,9 @@ func show_landed_catch(entry: Dictionary, result_text: String, stored: bool) -> 
 		catch_pending_index = keepnet.size() - 1
 		catch_pending_entry = keepnet.back().duplicate(true)
 	catch_release_button.visible = catch_pending_index >= 0
+	var sale_value: int = landed_sale_value()
+	catch_sale_button.visible = sale_value > 0
+	catch_sale_button.text = "Продати · %.0f грн" % (float(sale_value) / 100.0)
 	catch_dialog.ok_button_text = "Залишити в садку" if catch_release_button.visible else "Продовжити"
 	catch_picture.texture = menu_icon("f" + str(int(entry["id"])))
 	catch_picture.visible = catch_picture.texture != null
