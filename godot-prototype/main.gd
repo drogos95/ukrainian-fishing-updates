@@ -218,6 +218,7 @@ var home_buttons: Array[Button] = []
 var fishing_setup_dialog: AcceptDialog
 var fishing_setup_button: Button
 var mobile_ui_theme: Theme
+var interior_ui_theme: Theme
 var settings_content: VBoxContainer
 var fishing_status: Label
 var last_fishing_status: String = ""
@@ -347,6 +348,7 @@ func _ready():
 		assert(home_buttons.size() == 7 and home_open, "Original home menu structure")
 		assert(home_buttons[0].text == "Продовжити риболовлю", "Original primary action")
 		print("ORIGINAL_HOME_MENU_PASS")
+		verify_interior_theme()
 	native_save_schema = native_snapshot()
 	if run_model_tests:
 		verify_native_gameplay_save()
@@ -1186,6 +1188,7 @@ func setup_legacy_import():
 	panel.offset_bottom = 136
 	panel.grow_vertical = Control.GROW_DIRECTION_END
 	mobile_ui_theme = build_mobile_theme()
+	interior_ui_theme = build_original_interior_theme()
 	panel.theme = build_fishing_hud_theme()
 	panel.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
 	var hud := VBoxContainer.new()
@@ -1432,7 +1435,7 @@ func setup_legacy_import():
 	compact_mobile_controls(bottom)
 	refresh_original_fishing_hud()
 	for child in get_children():
-		if child is AcceptDialog and not child is FileDialog and not child is ConfirmationDialog:
+		if child is AcceptDialog and not child is FileDialog:
 			prepare_mobile_dialog(child)
 	panel.minimum_size_changed.connect(func(): refresh_hud_height.call_deferred())
 	fishing_bottom.minimum_size_changed.connect(func(): refresh_hud_height.call_deferred())
@@ -1463,7 +1466,7 @@ func setup_tackle_picker(column: Control) -> void:
 	tackle_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	column.add_child(tackle_button)
 	tackle_dialog = AcceptDialog.new()
-	tackle_dialog.title = "Тестове спорядження"
+	tackle_dialog.title = "Спорядження"
 	tackle_dialog.ok_button_text = "Готово"
 	add_child(tackle_dialog)
 	var choices_column := VBoxContainer.new()
@@ -1738,7 +1741,7 @@ func verify_resale_model() -> void:
 
 func setup_resale() -> void:
 	resale_dialog = AcceptDialog.new()
-	resale_dialog.title = "Продати спорядження (тест)"
+	resale_dialog.title = "Продати спорядження"
 	resale_dialog.ok_button_text = "Закрити"
 	add_child(resale_dialog)
 	var column := VBoxContainer.new()
@@ -1864,7 +1867,7 @@ func verify_bait_stock_model() -> void:
 
 func setup_shop() -> void:
 	shop_dialog = AcceptDialog.new()
-	shop_dialog.title = "Магазин (тест)"
+	shop_dialog.title = "Магазин"
 	shop_dialog.ok_button_text = "Закрити"
 	add_child(shop_dialog)
 	var column := VBoxContainer.new()
@@ -1876,6 +1879,7 @@ func setup_shop() -> void:
 	column.add_child(shop_list)
 	buy_button = Button.new()
 	buy_button.text = "Придбати"
+	style_primary_action(buy_button)
 	buy_button.disabled = true
 	column.add_child(buy_button)
 	shop_list.item_selected.connect(func(_index: int): refresh_buy_button())
@@ -2546,7 +2550,7 @@ func setup_achievements(column: VBoxContainer) -> void:
 	open_button.text = "Досягнення"
 	column.add_child(open_button)
 	achievement_dialog = AcceptDialog.new()
-	achievement_dialog.title = "Досягнення (тест)"
+	achievement_dialog.title = "Досягнення"
 	achievement_dialog.ok_button_text = "Закрити"
 	add_child(achievement_dialog)
 	var content := VBoxContainer.new()
@@ -2628,7 +2632,7 @@ func setup_encyclopedia(row: HBoxContainer) -> void:
 	encyclopedia_button.custom_minimum_size.y = 44
 	row.add_child(encyclopedia_button)
 	encyclopedia_dialog = AcceptDialog.new()
-	encyclopedia_dialog.title = "Енциклопедія риб (тест)"
+	encyclopedia_dialog.title = "Енциклопедія риб"
 	encyclopedia_dialog.ok_button_text = "Закрити"
 	add_child(encyclopedia_dialog)
 	var column := VBoxContainer.new()
@@ -2652,7 +2656,7 @@ func setup_encyclopedia(row: HBoxContainer) -> void:
 	stats_button.text = "Статистика гравця"
 	column.add_child(stats_button)
 	stats_dialog = AcceptDialog.new()
-	stats_dialog.title = "Статистика (тестова сесія)"
+	stats_dialog.title = "Статистика"
 	stats_dialog.ok_button_text = "Закрити"
 	add_child(stats_dialog)
 	stats_button.pressed.connect(func():
@@ -2790,7 +2794,7 @@ func setup_orders(column: VBoxContainer) -> void:
 	open_button.text = "Торгові замовлення"
 	column.add_child(open_button)
 	order_dialog = AcceptDialog.new()
-	order_dialog.title = "Торгові замовлення (тест)"
+	order_dialog.title = "Торгові замовлення"
 	order_dialog.ok_button_text = "Закрити"
 	add_child(order_dialog)
 	var content := VBoxContainer.new()
@@ -2968,7 +2972,7 @@ func setup_keepnet(row: Container) -> void:
 	keepnet_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(keepnet_button)
 	keepnet_dialog = AcceptDialog.new()
-	keepnet_dialog.title = "Садок (тест)"
+	keepnet_dialog.title = "Садок"
 	keepnet_dialog.ok_button_text = "Закрити"
 	add_child(keepnet_dialog)
 	var column := VBoxContainer.new()
@@ -4944,17 +4948,24 @@ func compact_mobile_controls(node: Node) -> void:
 		compact_mobile_controls(child)
 
 func prepare_mobile_dialog(dialog: AcceptDialog) -> void:
-	dialog.theme = mobile_ui_theme
+	dialog.theme = interior_ui_theme
+	style_primary_action(dialog.get_ok_button())
+	if dialog is ConfirmationDialog:
+		return
 	for child in dialog.get_children():
 		if child is VBoxContainer:
 			compact_mobile_controls(child)
 			var scroll := ScrollContainer.new()
+			scroll.name = "OriginalMenuScroll"
 			scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 			scroll.custom_minimum_size = Vector2(300, minf(540.0, maxf(100.0, child.get_combined_minimum_size().y)))
 			dialog.remove_child(child)
 			dialog.add_child(scroll)
 			scroll.add_child(child)
 			child.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			dialog.about_to_popup.connect(func():
+				layout_original_dialog.call_deferred(dialog,scroll)
+			)
 			break
 
 func refresh_hud_height() -> void:
@@ -5293,3 +5304,108 @@ func refresh_original_fishing_hud() -> void:
 	if feeder_mode:
 		hud_feed.text = "Прикормка\n%d порц." % feed_stock[feed_index]
 	cast_button.visible = not idle
+
+# Color tokens and spacing from original r247 #panel:not([data-section="menu"]).
+# Gradients and textured card art are not yet ported; retain the original palette.
+func build_original_interior_theme() -> Theme:
+	var result: Theme = mobile_ui_theme.duplicate()
+	var cream := Color("#f6f3e5")
+	var soft := Color("#d5dece")
+	var gold := Color("#b9aa71")
+	var edge := Color(167.0/255.0,159.0/255.0,102.0/255.0,0.49)
+	var panel: StyleBoxFlat = mobile_style(Color("#294c38"),gold,12)
+	panel.set_corner_radius_all(24)
+	panel.content_margin_top = 12
+	panel.content_margin_bottom = 14
+	result.set_stylebox("panel","AcceptDialog",panel)
+	var frame: StyleBoxFlat = mobile_style(Color("#294c38"),gold,12)
+	frame.set_corner_radius_all(24)
+	frame.expand_margin_top = 34
+	result.set_stylebox("embedded_border","Window",frame)
+	result.set_stylebox("embedded_unfocused_border","Window",frame.duplicate())
+	result.set_color("title_color","Window",cream)
+	result.set_font_size("title_font_size","Window",21)
+	result.set_constant("title_height","Window",34)
+	result.set_color("font_color","Label",cream)
+	result.set_color("font_color","RichTextLabel",cream)
+	result.set_constant("separation","VBoxContainer",8)
+	result.set_constant("separation","HBoxContainer",6)
+	for kind in ["Button","OptionButton","CheckButton"]:
+		var normal: StyleBoxFlat = mobile_style(Color("#254632"),edge,9)
+		normal.set_corner_radius_all(12)
+		normal.content_margin_top = 9
+		normal.content_margin_bottom = 9
+		var hover: StyleBoxFlat = normal.duplicate()
+		hover.bg_color = Color("#2b4d38")
+		var pressed: StyleBoxFlat = normal.duplicate()
+		pressed.bg_color = Color("#173325")
+		var disabled: StyleBoxFlat = normal.duplicate()
+		disabled.bg_color = Color("#20372b")
+		disabled.border_color = Color(0.45,0.47,0.34,0.4)
+		var focus: StyleBoxFlat = normal.duplicate()
+		focus.bg_color = Color.TRANSPARENT
+		focus.border_color = gold
+		focus.set_border_width_all(2)
+		result.set_stylebox("normal",kind,normal)
+		result.set_stylebox("hover",kind,hover)
+		result.set_stylebox("pressed",kind,pressed)
+		result.set_stylebox("disabled",kind,disabled)
+		result.set_stylebox("focus",kind,focus)
+		result.set_color("font_color",kind,cream)
+		result.set_color("font_hover_color",kind,cream)
+		result.set_color("font_pressed_color",kind,cream)
+		result.set_color("font_disabled_color",kind,Color(soft.r,soft.g,soft.b,0.55))
+	var inset: StyleBoxFlat = mobile_style(Color("#173325"),edge,8)
+	inset.set_corner_radius_all(13)
+	result.set_stylebox("panel","ItemList",inset)
+	result.set_stylebox("selected","ItemList",mobile_style(Color("#426544"),gold,6))
+	result.set_stylebox("selected_focus","ItemList",mobile_style(Color("#426544"),gold,6))
+	result.set_color("font_color","ItemList",cream)
+	result.set_color("font_selected_color","ItemList",cream)
+	result.set_constant("v_separation","ItemList",10)
+	result.set_stylebox("panel","PopupMenu",inset.duplicate())
+	result.set_stylebox("hover","PopupMenu",mobile_style(Color("#426544"),gold,6))
+	result.set_color("font_color","PopupMenu",cream)
+	result.set_stylebox("scroll","VScrollBar",mobile_style(Color("#163124"),Color.TRANSPARENT,3))
+	result.set_stylebox("grabber","VScrollBar",mobile_style(Color("#a6ad77"),Color.TRANSPARENT,3))
+	result.set_stylebox("grabber_highlight","VScrollBar",mobile_style(Color("#c2d59a"),Color.TRANSPARENT,3))
+	result.set_stylebox("grabber_pressed","VScrollBar",mobile_style(Color("#8bad67"),Color.TRANSPARENT,3))
+	return result
+
+func style_primary_action(button: Button) -> void:
+	var dark := Color("#142b1b")
+	var normal: StyleBoxFlat = mobile_style(Color("#c2d59a"),Color("#d9d09b"),10)
+	normal.set_corner_radius_all(12)
+	var pressed: StyleBoxFlat = normal.duplicate()
+	pressed.bg_color = Color("#8bad67")
+	var hover: StyleBoxFlat = normal.duplicate()
+	hover.bg_color = Color("#d4e8ac")
+	button.add_theme_stylebox_override("normal",normal)
+	button.add_theme_stylebox_override("hover",hover)
+	button.add_theme_stylebox_override("pressed",pressed)
+	for key in ["font_color","font_hover_color","font_pressed_color"]:
+		button.add_theme_color_override(key,dark)
+	button.custom_minimum_size.y = 44
+
+func layout_original_dialog(dialog: AcceptDialog,scroll: ScrollContainer) -> void:
+	if not is_instance_valid(dialog) or not dialog.visible:
+		return
+	if not get_window().gui_embed_subwindows:
+		return
+	var available: Vector2 = get_viewport_rect().size
+	var content: Control = scroll.get_child(0) as Control
+	if content == null:
+		return
+	scroll.custom_minimum_size = Vector2(maxf(220.0,available.x-62.0),clampf(content.get_combined_minimum_size().y,100.0,maxf(100.0,available.y*0.91-110.0)))
+	dialog.size = Vector2i(roundi(available.x-24.0),0)
+	dialog.reset_size()
+	dialog.size = Vector2i(maxi(dialog.size.x,roundi(available.x-24.0)),dialog.size.y)
+	dialog.position = Vector2i(roundi((available.x-float(dialog.size.x))/2.0),maxi(36,roundi(available.y-float(dialog.size.y)-10.0)))
+
+func verify_interior_theme() -> void:
+	var style: StyleBoxFlat = interior_ui_theme.get_stylebox("panel","AcceptDialog") as StyleBoxFlat
+	assert(style != null and style.bg_color.is_equal_approx(Color("#294c38")) and style.border_color.is_equal_approx(Color("#b9aa71")), "Original interior palette")
+	for dialog in [shop_dialog,tackle_dialog,keepnet_dialog,encyclopedia_dialog,settings_dialog,home_save_dialog,home_water_dialog]:
+		assert(dialog.theme == interior_ui_theme and dialog.get_node_or_null("OriginalMenuScroll") is ScrollContainer, "Shared scrollable original-style menu")
+	assert(buy_button.get_theme_stylebox("normal") is StyleBoxFlat, "Original primary purchase action")
+	print("ORIGINAL_INTERIOR_THEME_PASS")
