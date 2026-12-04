@@ -34,6 +34,12 @@ jobs:
           name: original-fishing-ui-reference
           path: ${{ runner.temp }}/original-ui-reference/
           if-no-files-found: error
+      - name: Copy original GLB models into native project
+        run: |
+          mkdir -p godot-prototype/assets/rig3d
+          cp "${RUNNER_TEMP}/original-ui-reference/rig3d/"*.glb godot-prototype/assets/rig3d/
+          cp "${RUNNER_TEMP}/original-ui-reference/rig3d/manifest.json" godot-prototype/assets/rig3d/
+          test "$(find godot-prototype/assets/rig3d -name '*.glb' | wc -l)" -eq 22
       - name: Install Godot 4.5.1
         run: |
           curl -fL --retry 3 -o /tmp/godot.zip https://github.com/godotengine/godot-builds/releases/download/4.5.1-stable/Godot_v4.5.1-stable_linux.x86_64.zip
@@ -162,6 +168,7 @@ jobs:
             godot-prototype/lab_icon.svg
             godot-prototype/main.tscn
             godot-prototype/main.gd
+            godot-prototype/native_rig_3d.gd
             godot-prototype/save_bridge.gd
             godot-prototype/native_save.gd
             godot-prototype/test_native_save.gd

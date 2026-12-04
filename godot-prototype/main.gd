@@ -172,6 +172,9 @@ var resale_sell_button: Button
 var resale_items: Array[Dictionary] = []
 var photo: Texture2D
 var rig_assets: Dictionary = {}
+const NativeRig = preload("res://native_rig_3d.gd")
+var native_rig: NativeRig
+var native_rig_ready: bool = false
 var rig_textures: Dictionary = {}
 var rig_visible_last: bool = false
 var reel_visual_angle: float = 0.0
@@ -315,6 +318,12 @@ func _ready():
 	add_child(fps_label)
 	apply_game_settings()
 	setup_legacy_import()
+	native_rig = NativeRig.new()
+	add_child(native_rig)
+	native_rig_ready = native_rig.initialize()
+	if run_model_tests:
+		assert(native_rig_ready and native_rig.verify_models(), "All original GLB tackle models import")
+		print("NATIVE_RIG_IMPORT_PASS 22")
 	if run_model_tests:
 		assert(controls_panel.get_combined_minimum_size().x <= 369.0, "Mobile HUD must fit 393px portrait viewport")
 		print("MOBILE_HUD_WIDTH_PASS")
@@ -341,6 +350,11 @@ func _process(delta: float):
 	if rig_visible and reeling and (cast_state == CastState.HOOKED or (spin_mode and cast_state == CastState.IN_WATER)):
 		reel_visual_angle = fposmod(reel_visual_angle + deg_to_rad(520.0 + 65.0 * int(tackle_selection["reel"])) * delta, TAU)
 		queue_redraw()
+	if native_rig_ready:
+		var mode: String = "spin" if spin_mode else "feeder" if feeder_mode else "float"
+		var rod_index: int = spin_rod_index if spin_mode else feeder_rod_index if feeder_mode else int(tackle_selection["rod"])
+		if native_rig.update_view(mode, rod_index, int(tackle_selection["reel"]), reel_visual_angle, get_viewport_rect().size, rig_visible):
+			queue_redraw()
 	if is_instance_valid(home_panel):
 		home_panel.visible = home_open and not menu_open
 	if is_instance_valid(controls_panel):
@@ -373,7 +387,12 @@ func _draw():
 	draw_texture_rect(photo, photo_rect, false)
 	if not rig_visible_last:
 		return
-	var tip: Vector2 = draw_original_rig(size)
+	var tip: Vector2
+	if native_rig_ready and native_rig.has_active_model():
+		draw_texture_rect(native_rig.texture(), native_rig.composite_rect(size), false)
+		tip = native_rig.line_tip(size)
+	else:
+		tip = draw_original_rig(size)
 	if cast_state == CastState.IN_WATER or cast_state == CastState.BITE or cast_state == CastState.HOOKED:
 		var point: Vector2 = photo_rect.position + cast_uv * photo_rect.size
 		if cast_state == CastState.BITE:
