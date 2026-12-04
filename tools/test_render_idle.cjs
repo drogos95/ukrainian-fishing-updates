@@ -24,11 +24,13 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
    const c=await page.evaluate(()=>WaterFX.debug());
    if(label==='after'){
     assert.equal(typeof b.water.menuRasterSkipped,'number');
-    assert.ok(b.water.animationTime-a.water.animationTime<.15,'Scene raster still running behind an idle menu');
+    assert.ok(b.water.menuRasterSkipped>a.water.menuRasterSkipped,'Idle menu did not skip scheduled raster work');
+    assert.ok(b.water.menuRasterDrawn-a.water.menuRasterDrawn<=2,'Scene raster still running behind an idle menu');
+    assert.ok(c.menuRasterDrawn>b.water.menuRasterDrawn,'Scene raster did not resume');
     assert.equal(c.menuRasterSkipped,b.water.menuRasterSkipped,'Renderer should resume after closing menu');
    }
    assert.deepEqual(errors,[]);
-   result[label]={menuAnimationSeconds:b.water.animationTime-a.water.animationTime,skipped:b.water.menuRasterSkipped??null,animationResumed:true,errors};
+   result[label]={menuAnimationSeconds:b.water.animationTime-a.water.animationTime,skipped:b.water.menuRasterSkipped??null,drawsDuringMenu:label==='after'?b.water.menuRasterDrawn-a.water.menuRasterDrawn:null,animationResumed:true,errors};
    await page.close();
   }
   fs.mkdirSync('/tmp/keepnet-performance',{recursive:true});
