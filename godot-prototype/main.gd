@@ -55,6 +55,7 @@ var keepnet_list: ItemList
 var keepnet_summary: Label
 var release_button: Button
 var sell_button: Button
+var trophy_sale_button: Button
 # Original order IDs, repeatable with at most three accepted contracts.
 var order_active: Array[int] = []
 var order_counts: Dictionary = {}
@@ -1179,9 +1180,13 @@ static func wear_item(conditions: Dictionary, index: int, amount: int) -> void:
 static func condition_factor(value: int) -> float:
 	return float(clampi(value, 0, 100)) / 100.0
 
-static func item_repair_cost(price: int, condition: int) -> int:
-	# Full restoration costs 25% of base price at zero condition.
-	return ceili(float(maxi(price, 0)) * (1.0 - condition_factor(condition)) * 0.25)
+static func item_repair_cost(price: int, condition: int, ordinary: bool = true) -> int:
+	# Original r247: 35% of base price, ordinary gear has a 20 UAH minimum
+	# full restoration basis; round each item's repair up to whole hryvnias.
+	var basis: int = maxi(price, 0) * 35
+	if ordinary:
+		basis = maxi(basis, 200000)
+	return ceili(float(basis * (100 - clampi(condition, 0, 100))) / 1000000.0) * 100
 
 func lowest_condition() -> int:
 	var result: int = 100
@@ -1227,11 +1232,9 @@ func damage_equipped(amount: int) -> void:
 func equipped_repair_cost() -> int:
 	var total: int = 0
 	if feeder_mode:
-		total += item_repair_cost(feeder_price_cents("feederRod", feeder_rod_index), int(feeder_condition["feederRod"].get(feeder_rod_index, 0)))
-		total += item_repair_cost(feeder_price_cents("basket", feeder_basket_index), int(feeder_condition["basket"].get(feeder_basket_index, 0)))
+		total += item_repair_cost(feeder_price_cents("feederRod", feeder_rod_index), int(feeder_condition["feederRod"].get(feeder_rod_index, 0)), false)
 	if spin_mode:
-		total += item_repair_cost(spin_price_cents("spinRod", spin_rod_index), int(spin_condition["spinRod"].get(spin_rod_index, 0)))
-		total += item_repair_cost(spin_price_cents("spinLure", spin_lure_index), int(spin_condition["spinLure"].get(spin_lure_index, 0)))
+		total += item_repair_cost(spin_price_cents("spinRod", spin_rod_index), int(spin_condition["spinRod"].get(spin_rod_index, 0)), false)
 	for key in TACKLE_KEYS:
 		if ((spin_mode or feeder_mode) and key == "rod") or (spin_mode and key == "hook"):
 			continue
@@ -1280,8 +1283,9 @@ func verify_wear_model() -> void:
 	wear_item(sample, 2, 5)
 	assert(int(sample[0]) == 100 and not sample.has(2), "Invalid wear")
 	assert(is_equal_approx(condition_factor(50), 0.5), "Strength factor")
-	assert(item_repair_cost(40000, 0) == 10000 and item_repair_cost(40000, 50) == 5000, "Repair price")
-	assert(item_repair_cost(40000, 100) == 0 and item_repair_cost(0, 0) == 0, "Free starter repair")
+	assert(item_repair_cost(40000, 0) == 14000 and item_repair_cost(40000, 50) == 7000, "Original repair price")
+	assert(item_repair_cost(40000, 100) == 0 and item_repair_cost(0, 0) == 2000, "Starter minimum")
+	assert(item_repair_cost(0, 99) == 100 and item_repair_cost(95000, 99, false) == 400, "Round up per item")
 	print("WEAR_MODEL_PASS")
 
 static func lab_xp_threshold(level: int) -> int:
@@ -1683,7 +1687,7 @@ func verify_keepnet_model() -> void:
 	assert(append_keepnet(entries, sample, 1500, 2000) and bool(entries[0]["trophy"]), "Trophy marker")
 	print("KEEPNET_MODEL_PASS")
 
-# Original catalog price is used as a per-kg rate in the LAB.
+# Original r247 market and trophy prices, using integer cents for the wallet.
 # Simulator restrictions, not real fishing regulations.
 static func permit_remaining(until: Dictionary, name: String, clock: float) -> float:
 	return maxf(0.0, float(until.get(name, 0.0)) - clock)
@@ -1777,11 +1781,28 @@ static func sale_value_cents(entry: Dictionary, grams: int, lawful_at_capture: b
 	var eligible: bool = can_keep_fish(entry) or (lawful_at_capture and PERMIT_NAMES.has(str(requirement)))
 	if grams <= 0 or not eligible:
 		return 0
-	return maxi(0, roundi(float(entry["price"]) * float(grams) / 10.0))
+	return maxi(1, roundi(float(entry["price"]) * float(grams) / 1000.0)) * 100
+
+static func trophy_value_cents(entry: Dictionary, grams: int, lawful_at_capture: bool = false) -> int:
+	if sale_value_cents(entry, grams, lawful_at_capture) <= 0:
+		return 0
+	var weight: float = float(grams) / 1000.0
+	var threshold: float = float(entry.get("trophy", 0.0))
+	if threshold <= 0.0 or weight < threshold:
+		return 0
+	return maxi(0, roundi(weight * float(entry["price"]) * (2.0 + minf(4.0, weight / threshold)))) * 100
+
+func keepnet_item_trophy_value(item: Dictionary) -> int:
+	var id: int = int(item["id"])
+	if id < 0 or id >= catalog.data.fish.size():
+		return 0
+	return trophy_value_cents(catalog.data.fish[id], int(item["grams"]), bool(item.get("lawful_at_capture", false)))
 
 func keepnet_sale_value() -> int:
 	var total: int = 0
 	for entry in keepnet:
+		if keepnet_item_trophy_value(entry) > 0:
+			continue
 		var id: int = int(entry["id"])
 		if id >= 0 and id < catalog.data.fish.size():
 			total += sale_value_cents(catalog.data.fish[id], int(entry["grams"]), bool(entry.get("lawful_at_capture", false)))
@@ -1790,7 +1811,13 @@ func keepnet_sale_value() -> int:
 func verify_economy_model() -> void:
 	var sample: Dictionary = {"price": 35}
 	assert(sale_value_cents(sample, 1000) == 3500, "One kg sale")
-	assert(sale_value_cents(sample, 250) == 875, "Fractional kg sale")
+	assert(sale_value_cents(sample, 250) == 900, "Original whole hryvnia rounding")
+	assert(sale_value_cents(sample, 1) == 100, "Minimum market price")
+	var trophy_sample: Dictionary = {"price": 35, "trophy": 2.0}
+	assert(trophy_value_cents(trophy_sample, 1999) == 0, "Below trophy threshold")
+	assert(trophy_value_cents(trophy_sample, 2000) == 21000, "Original trophy appraisal")
+	assert(trophy_value_cents(trophy_sample, 10000) == 210000, "Appraisal multiplier cap")
+	assert(trophy_value_cents({"price": 35, "trophy": 2.0, "permit": "release"}, 2000, true) == 0, "Protected trophy")
 	assert(sale_value_cents(sample, 0) == 0, "Invalid sale")
 	assert(sale_value_cents({"price": 100, "permit": "release"}, 1000) == 0, "Protected fish sale")
 	assert(sale_value_cents({"price": 100, "permit": "Сом"}, 1000) == 0, "Permit required")
@@ -1812,13 +1839,50 @@ func sell_all_fish() -> void:
 	var value: int = keepnet_sale_value()
 	if value <= 0:
 		return
+	var remaining: Array[Dictionary] = []
+	var sold: int = 0
+	for item in keepnet:
+		var id: int = int(item["id"])
+		if keepnet_item_trophy_value(item) > 0 or id < 0 or id >= catalog.data.fish.size():
+			remaining.append(item)
+		elif sale_value_cents(catalog.data.fish[id], int(item["grams"]), bool(item.get("lawful_at_capture", false))) > 0:
+			sold += 1
+		else:
+			remaining.append(item)
+	keepnet = remaining
 	lab_money_cents += value
-	stat_add(player_stats, "sold", keepnet.size())
+	stat_add(player_stats, "sold", sold)
 	stat_add(player_stats, "fish_income_cents", value)
 	unlock_ready_achievements()
-	keepnet.clear()
 	update_keepnet()
 	cast_button.text = "Улов продано · +%.2f грн" % (float(value) / 100.0)
+
+func refresh_trophy_sale_button() -> void:
+	trophy_sale_button.disabled = true
+	trophy_sale_button.text = "Продати вибраний трофей"
+	var selected: PackedInt32Array = keepnet_list.get_selected_items()
+	if selected.is_empty() or selected[0] >= keepnet.size():
+		return
+	var value: int = keepnet_item_trophy_value(keepnet[selected[0]])
+	if value > 0 and cast_state == CastState.IDLE:
+		trophy_sale_button.disabled = false
+		trophy_sale_button.text = "Оцінка трофея · %.0f грн" % (float(value) / 100.0)
+
+func sell_selected_trophy() -> void:
+	if cast_state != CastState.IDLE:
+		return
+	var selected: PackedInt32Array = keepnet_list.get_selected_items()
+	if selected.is_empty() or selected[0] >= keepnet.size():
+		return
+	var value: int = keepnet_item_trophy_value(keepnet[selected[0]])
+	if value <= 0:
+		return
+	keepnet.remove_at(selected[0])
+	lab_money_cents += value
+	stat_add(player_stats, "sold")
+	stat_add(player_stats, "fish_income_cents", value)
+	unlock_ready_achievements()
+	update_keepnet()
 
 func store_catch(fish_entry: Dictionary, weight: float) -> bool:
 	if not can_keep_current_catch(fish_entry):
@@ -2390,7 +2454,13 @@ func deliver_order(id: int, confirmed: bool = false) -> void:
 	if bool(q["trophy"]) and not confirmed:
 		pending_order = id
 		pending_selection.assign(picked)
-		order_confirm.dialog_text = "У замовлення піде трофей. Здати цілу рибу за %.2f грн та %d XP?" % [float(pay) / 100.0, int(order["xp"])]
+		var difference: int = 0
+		for index in picked:
+			var item: Dictionary = keepnet[index]
+			var appraisal: int = keepnet_item_trophy_value(item)
+			var market: int = sale_value_cents(catalog.data.fish[int(item["id"])], int(item["grams"]), bool(item.get("lawful_at_capture", false)))
+			difference += maxi(0, appraisal - market)
+		order_confirm.dialog_text = "У замовлення піде трофей. Окрема оцінка трофеїв на %.0f грн вища за продаж на вагу (без бонусу). Здати за %.0f грн та %d XP?" % [float(difference) / 100.0, float(pay) / 100.0, int(order["xp"])]
 		order_confirm.popup_centered()
 		return
 	if confirmed and picked != pending_selection:
@@ -2459,11 +2529,17 @@ func setup_keepnet(row: HBoxContainer) -> void:
 	release_button.text = "Випустити вибрану рибу"
 	release_button.disabled = true
 	column.add_child(release_button)
-	keepnet_list.item_selected.connect(func(_index: int): release_button.disabled = false)
+	keepnet_list.item_selected.connect(func(_index: int):
+		release_button.disabled = false
+		refresh_trophy_sale_button()
+	)
 	release_button.pressed.connect(release_selected_fish)
 	sell_button = Button.new()
 	column.add_child(sell_button)
 	sell_button.pressed.connect(sell_all_fish)
+	trophy_sale_button = Button.new()
+	column.add_child(trophy_sale_button)
+	trophy_sale_button.pressed.connect(sell_selected_trophy)
 	setup_orders(column)
 	keepnet_button.pressed.connect(func():
 		update_keepnet()
@@ -2479,10 +2555,11 @@ func update_keepnet() -> void:
 	var progress: String = "%d / %d XP" % [lab_xp, lab_xp_threshold(level + 1)] if level < LAB_MAX_LEVEL else "%d XP · MAX" % lab_xp
 	keepnet_summary.text = "%s · %d риб · %.3f / %.0f кг\nLAB: %.2f грн · Рів. %d · %s" % [str(catalog.data.keepnets[keepnet_tier][0]), keepnet.size(), kg, capacity_kg, float(lab_money_cents) / 100.0, level, progress]
 	var value: int = keepnet_sale_value()
-	sell_button.text = "Продати весь улов · %.2f грн" % (float(value) / 100.0)
+	sell_button.text = "Продати звичайну рибу · %.0f грн" % (float(value) / 100.0)
 	sell_button.disabled = keepnet.is_empty() or value <= 0
 	keepnet_list.clear()
 	release_button.disabled = true
+	refresh_trophy_sale_button()
 	for entry in keepnet:
 		var trophy_text: String = " · Трофей" if bool(entry["trophy"]) else ""
 		keepnet_list.add_item("%s · %.3f кг%s" % [str(entry["name"]), float(entry["grams"]) / 1000.0, trophy_text])
