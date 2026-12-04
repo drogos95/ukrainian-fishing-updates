@@ -106,6 +106,9 @@ var keepnet_button: Button
 var catch_dialog: AcceptDialog
 var catch_summary: Label
 var catch_picture: TextureRect
+var catch_release_button: Button
+var catch_pending_index: int = -1
+var catch_pending_entry: Dictionary = {}
 var keepnet_dialog: AcceptDialog
 var keepnet_list: ItemList
 var keepnet_summary: Label
@@ -318,6 +321,7 @@ func _ready():
 		verify_permit_model()
 	if run_model_tests:
 		verify_catch_records()
+		verify_landed_choice()
 	if run_model_tests:
 		verify_player_stats()
 	if run_model_tests:
@@ -1102,7 +1106,7 @@ func advance_fight(delta: float) -> void:
 			refresh_spin_inventory()
 			refresh_feeder_inventory()
 			cast_button.text += " · Рівень %d!" % lab_level(lab_xp)
-		show_landed_catch(hooked_fish, cast_button.text)
+		show_landed_catch(hooked_fish, cast_button.text, stored)
 	elif fight_ui_elapsed >= FIGHT_UI_INTERVAL:
 		update_fight_display()
 
@@ -2423,6 +2427,15 @@ static func record_catch(records: Dictionary, entry: Dictionary, grams: int) -> 
 	records[id] = item
 	return best
 
+func verify_landed_choice() -> void:
+	var entries: Array[Dictionary] = [{"id": 1, "grams": 200}, {"id": 2, "grams": 400}]
+	var expected: Dictionary = entries[1].duplicate(true)
+	assert(take_landed_choice(entries, 0, expected).is_empty(), "Cannot release another fish")
+	assert(take_landed_choice(entries, 1, expected) == expected, "Release exact landed catch")
+	assert(entries.size() == 1 and int(entries[0]["id"]) == 1, "Earlier catch preserved")
+	assert(take_landed_choice(entries, 1, expected).is_empty(), "No duplicate release")
+	print("LANDED_CHOICE_PASS")
+
 func verify_catch_records() -> void:
 	var records: Dictionary = {}
 	var sample: Dictionary = {"id": 9, "trophy": 2.0, "permit": "Сом"}
@@ -3099,8 +3112,8 @@ func verify_order_model() -> void:
 	assert(not bool(order_selection(sample, {"mix": [[0, 2], [1, 2]]})["ready"]), "Missing species count")
 	print("ORDER_MODEL_PASS")
 
-# First UI step: display the landed fish and existing resolved outcome.
-# Manual dispositions will be connected separately.
+# Keep the existing durable landing transaction; allow immediate release from
+# the catch window without recording the landing or awarding XP again.
 func setup_catch_dialog() -> void:
 	catch_dialog = AcceptDialog.new()
 	catch_dialog.title = "Улов"
@@ -3118,8 +3131,49 @@ func setup_catch_dialog() -> void:
 	catch_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	catch_summary.custom_minimum_size.x = 240
 	column.add_child(catch_summary)
+	catch_release_button = Button.new()
+	catch_release_button.text = "Випустити рибу"
+	catch_release_button.custom_minimum_size.y = 44
+	column.add_child(catch_release_button)
+	catch_release_button.pressed.connect(release_landed_catch)
+	catch_dialog.confirmed.connect(clear_landed_choice)
+	catch_dialog.close_requested.connect(clear_landed_choice)
 
-func show_landed_catch(entry: Dictionary, result_text: String) -> void:
+func clear_landed_choice() -> void:
+	catch_pending_index = -1
+	catch_pending_entry = {}
+
+static func take_landed_choice(entries: Array[Dictionary], index: int, expected: Dictionary) -> Dictionary:
+	if index < 0 or index >= entries.size() or expected.is_empty() or entries[index] != expected:
+		return {}
+	var item: Dictionary = entries[index]
+	entries.remove_at(index)
+	return item
+
+func release_landed_catch() -> void:
+	var item := take_landed_choice(keepnet, catch_pending_index, catch_pending_entry)
+	clear_landed_choice()
+	catch_release_button.hide()
+	catch_dialog.ok_button_text = "Продовжити"
+	if item.is_empty():
+		return
+	var entry: Dictionary = catalog.data.fish[int(item["id"])]
+	var message := track_release(entry, int(item["grams"]), int(item.get("location", -1)), true)
+	unlock_ready_achievements()
+	update_keepnet()
+	cast_button.text = "%s — випущено" % str(entry["n"])
+	if not message.is_empty():
+		cast_button.text += " · " + message
+	catch_summary.text = cast_button.text
+	save_native_progress()
+
+func show_landed_catch(entry: Dictionary, result_text: String, stored: bool) -> void:
+	clear_landed_choice()
+	if stored and entry.get("permit") != "trash" and not keepnet.is_empty():
+		catch_pending_index = keepnet.size() - 1
+		catch_pending_entry = keepnet.back().duplicate(true)
+	catch_release_button.visible = catch_pending_index >= 0
+	catch_dialog.ok_button_text = "Залишити в садку" if catch_release_button.visible else "Продовжити"
 	catch_picture.texture = menu_icon("f" + str(int(entry["id"])))
 	catch_picture.visible = catch_picture.texture != null
 	catch_summary.text = result_text
