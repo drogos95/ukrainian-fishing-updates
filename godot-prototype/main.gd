@@ -441,6 +441,11 @@ var hud_dig: Button
 var hud_refresh_elapsed: float = 0.0
 var home_open: bool = true
 var home_panel: Control
+var home_profile: Label
+var home_balance: Label
+var home_xp_bar: ProgressBar
+var home_hero: TextureRect
+var home_rank_tile: Button
 var home_water_dialog: AcceptDialog
 var home_water_list: MenuCards
 var home_water_notice: Label
@@ -594,7 +599,8 @@ func _ready():
 		assert(fishing_bottom.get_combined_minimum_size().x <= 365.0, "Bottom HUD must fit portrait viewport")
 		assert(hud_depth_minus.get_parent() == hud_depth_plus.get_parent(), "Original depth controls")
 		print("MOBILE_HUD_WIDTH_PASS")
-		assert(home_buttons.size() == 7 and home_open, "Home menu structure")
+		assert(home_buttons.size() == 10 and home_open, "Home menu structure")
+		assert(is_instance_valid(home_rank_tile) and home_rank_tile.disabled, "Future records and leaderboard are locked")
 		assert(equipment_groups.size() == 9 and equipment_special_pickers.size() == 4, "Equipment navigation completeness")
 		assert(equipment_visible_for_mode("rod", 0) and not equipment_visible_for_mode("rod", 1) and equipment_visible_for_mode("spinLure", 1) and equipment_visible_for_mode("basket", 2) and not equipment_visible_for_mode("hook", 1), "Equipment mode routing")
 		assert(is_instance_valid(home_journal_dialog) and journal_routes.size() == 4, "Journal navigation routes")
@@ -645,6 +651,8 @@ func _process(delta: float):
 			open_lab_update()
 	if is_instance_valid(home_panel):
 		home_panel.visible = home_open and not menu_open
+		if home_panel.visible:
+			refresh_home_header()
 	if is_instance_valid(controls_panel):
 		controls_panel.visible = not home_open and not menu_open
 		fishing_bottom.visible = controls_panel.visible
@@ -6021,86 +6029,118 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	overlay.add_child(home_panel)
 	home_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	home_panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	var home_theme: Theme = mobile_ui_theme.duplicate()
-	var sans := SystemFont.new()
-	sans.font_names = PackedStringArray(["Noto Sans", "Roboto", "sans-serif"])
-	home_theme.default_font = sans
-	home_theme.default_font_size = 16
-	home_theme.set_color("font_color", "Label", Color(0.96,0.95,0.89))
-	home_panel.theme = home_theme
-	var brand := Label.new()
-	brand.text = "P E N G U I N  G A M E S"
-	brand.position = Vector2(20,15)
-	brand.add_theme_font_size_override("font_size", 13)
-	brand.add_theme_color_override("font_shadow_color", Color(0.02,0.08,0.04,0.9))
-	brand.add_theme_constant_override("shadow_offset_y", 2)
-	home_panel.add_child(brand)
+	home_panel.theme = interior_ui_theme
+	var background := ColorRect.new()
+	background.color = Color("#101214")
+	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	background.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	home_panel.add_child(background)
+	var root := VBoxContainer.new()
+	home_panel.add_child(root)
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.offset_left = 12
+	root.offset_right = -12
+	root.offset_top = 12
+	root.offset_bottom = -12
+	root.add_theme_constant_override("separation", 8)
+	var header := HBoxContainer.new()
+	root.add_child(header)
+	var player := VBoxContainer.new()
+	player.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(player)
+	home_profile = Label.new()
+	home_profile.add_theme_font_size_override("font_size", 15)
+	player.add_child(home_profile)
+	home_xp_bar = ProgressBar.new()
+	home_xp_bar.show_percentage = false
+	home_xp_bar.custom_minimum_size.y = 8
+	player.add_child(home_xp_bar)
+	home_balance = Label.new()
+	home_balance.add_theme_color_override("font_color", Color("#edcd76"))
+	home_balance.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	header.add_child(home_balance)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	root.add_child(scroll)
 	var stack := VBoxContainer.new()
-	home_panel.add_child(stack)
-	stack.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	stack.offset_left = 16
-	stack.offset_right = -16
-	stack.offset_bottom = -12
-	stack.offset_top = -435
-	stack.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	stack.add_theme_constant_override("separation", 10)
+	stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	stack.add_theme_constant_override("separation", 8)
+	scroll.add_child(stack)
+	var hero := Control.new()
+	hero.custom_minimum_size.y = 144
+	hero.clip_contents = true
+	stack.add_child(hero)
+	home_hero = TextureRect.new()
+	hero.add_child(home_hero)
+	home_hero.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	home_hero.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	home_hero.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	home_hero.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var shade := ColorRect.new()
+	shade.color = Color(0.0,0.0,0.0,0.42)
+	hero.add_child(shade)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var heading := Label.new()
 	heading.text = "Українська\nриболовля"
 	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	heading.add_theme_font_size_override("font_size", 34)
-	heading.add_theme_color_override("font_shadow_color", Color(0.02,0.07,0.04,0.95))
+	heading.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	heading.add_theme_font_size_override("font_size", 29)
+	heading.add_theme_color_override("font_shadow_color", Color.BLACK)
 	heading.add_theme_constant_override("shadow_offset_y", 3)
-	stack.add_child(heading)
-	var card := PanelContainer.new()
-	var gold := Color(0.78,0.72,0.49,0.76)
-	var card_style: StyleBoxFlat = mobile_style(Color(0.035,0.14,0.105,0.82), gold, 13)
-	card_style.set_corner_radius_all(23)
-	card_style.content_margin_top = 15
-	card_style.content_margin_bottom = 12
-	card.add_theme_stylebox_override("panel", card_style)
-	stack.add_child(card)
-	var column := VBoxContainer.new()
-	column.add_theme_constant_override("separation", 8)
-	card.add_child(column)
+	hero.add_child(heading)
+	heading.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	heading.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var start := Button.new()
 	start.text = "Продовжити риболовлю"
+	style_primary_action(start)
 	start.custom_minimum_size.y = 52
-	start.add_theme_font_size_override("font_size", 19)
-	start.add_theme_color_override("font_color", Color(0.078,0.169,0.106))
-	start.add_theme_color_override("font_hover_color", Color(0.078,0.169,0.106))
-	start.add_theme_color_override("font_pressed_color", Color(0.078,0.169,0.106))
-	start.add_theme_stylebox_override("normal", mobile_style(Color(0.75,0.83,0.59), gold))
-	start.add_theme_stylebox_override("hover", mobile_style(Color(0.83,0.89,0.68), gold))
-	start.add_theme_stylebox_override("pressed", mobile_style(Color(0.63,0.76,0.49), gold))
-	column.add_child(start)
+	start.add_theme_font_size_override("font_size", 17)
+	stack.add_child(start)
 	home_buttons.append(start)
 	start.pressed.connect(func(): home_open = false)
 	var tiles := GridContainer.new()
-	tiles.columns = 2
-	tiles.add_theme_constant_override("h_separation", 8)
-	tiles.add_theme_constant_override("v_separation", 8)
-	column.add_child(tiles)
-	add_home_tile(tiles, "Водойми", "Оберіть місце", open_home_waters)
-	add_home_tile(tiles, "Магазин", "Снасті та ліцензії", func():
-		refresh_shop()
-		shop_dialog.popup_centered()
-	)
-	add_home_tile(tiles, "Спорядження", "Налаштувати комплект", func(): tackle_button.pressed.emit())
-	add_home_tile(tiles, "Щоденник", "Риби, завдання, нагороди", func(): home_journal_dialog.popup_centered())
+	tiles.columns = 1
+	tiles.add_theme_constant_override("v_separation", 6)
+	stack.add_child(tiles)
+	add_home_tile(tiles, "Магазин", "Снасті та ліцензії", open_home_shop, menu_icon("greel-0"))
+	add_home_tile(tiles, "Спорядження", "Налаштувати комплект", func(): tackle_button.pressed.emit(), menu_icon("grod-0"))
+	add_home_tile(tiles, "Водойми", "Оберіть місце", open_home_waters, photo)
+	add_home_tile(tiles, "Садок", "Ваш улов та трофеї", func(): keepnet_button.pressed.emit(), menu_icon("k0"))
+	add_home_tile(tiles, "Енциклопедія", "Види риб та рекорди улову", func(): encyclopedia_button.pressed.emit(), menu_icon("f0"))
+	add_home_tile(tiles, "Щоденник", "Завдання, статистика, нагороди", func(): home_journal_dialog.popup_centered())
 	setup_home_journal()
+	home_rank_tile = add_home_tile(tiles, "Рекорди та рейтинг", "Таблиці гравців · незабаром", func(): pass)
+	home_rank_tile.disabled = true
 	add_home_tile(tiles, "Налаштування", "Звук та графіка", func(): settings_button.pressed.emit())
 	add_home_tile(tiles, "Збереження", "Зберегти та завантажити", func(): home_save_dialog.popup_centered())
 	var version := Label.new()
-	version.text = "GODOT LAB · " + lab_updater.current_name
+	version.text = "PENGUIN GAMES · GODOT LAB · " + lab_updater.current_name
 	version.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	version.add_theme_font_size_override("font_size", 11)
 	stack.add_child(version)
 	lab_home_update = Button.new()
 	lab_home_update.text = "Доступне оновлення"
-	lab_home_update.custom_minimum_size.y = 42
+	style_primary_action(lab_home_update)
 	lab_home_update.hide()
 	stack.add_child(lab_home_update)
 	lab_home_update.pressed.connect(open_lab_update)
+	var nav := HBoxContainer.new()
+	root.add_child(nav)
+	var current := shop_tile("Головна")
+	current.disabled = true
+	nav.add_child(current)
+	var fish := shop_tile("Ловля")
+	nav.add_child(fish)
+	fish.pressed.connect(func(): home_open = false)
+	var journal := shop_tile("Щоденник")
+	nav.add_child(journal)
+	journal.pressed.connect(func(): home_journal_dialog.popup_centered())
+	var gear := shop_tile("Снасті")
+	nav.add_child(gear)
+	gear.pressed.connect(func(): tackle_button.pressed.emit())
+	refresh_home_header()
 	home_water_dialog = AcceptDialog.new()
 	home_water_dialog.title = "Водойми"
 	home_water_dialog.ok_button_text = "Закрити"
@@ -6132,10 +6172,6 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 			home_water_dialog.hide()
 			home_open = false
 	)
-	stack.minimum_size_changed.connect(func():
-		stack.offset_top = stack.offset_bottom - stack.get_combined_minimum_size().y
-	)
-	stack.offset_top = stack.offset_bottom - stack.get_combined_minimum_size().y
 
 # Shared navigation for the main screen and the in-fishing menu.
 func setup_home_journal() -> void:
@@ -6177,41 +6213,38 @@ func add_journal_link(content: Container, caption: String, action: Callable) -> 
 		action.call()
 	)
 
-func add_home_tile(grid: GridContainer, heading: String, subtitle: String, action: Callable) -> void:
+func open_home_shop() -> void:
+	refresh_shop()
+	shop_dialog.popup_centered()
+
+func refresh_home_header() -> void:
+	var level: int = lab_level(lab_xp)
+	var base: int = lab_xp_threshold(level)
+	var goal: int = lab_xp_threshold(mini(level + 1, LAB_MAX_LEVEL))
+	home_profile.text = "Рівень %d · %d XP" % [level, lab_xp]
+	home_xp_bar.max_value = maxi(1, goal - base)
+	home_xp_bar.value = goal - base if level >= LAB_MAX_LEVEL else lab_xp - base
+	home_balance.text = "Баланс\n%.2f грн" % (float(lab_money_cents) / 100.0)
+	if home_hero.texture != photo:
+		home_hero.texture = photo
+
+func add_home_tile(grid: GridContainer, heading: String, subtitle: String, action: Callable, image: Texture2D = null) -> Button:
 	var tile := Button.new()
-	tile.text = heading
-	tile.custom_minimum_size.y = 68
+	tile.text = heading + "\n" + subtitle
+	tile.custom_minimum_size.y = 61
 	tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	tile.clip_text = true
-	tile.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	tile.add_theme_color_override("font_color", Color(1,1,1,0))
-	tile.add_theme_color_override("font_hover_color", Color(1,1,1,0))
-	tile.add_theme_color_override("font_pressed_color", Color(1,1,1,0))
-	var edge := Color(0.847,0.78,0.54,0.45)
-	tile.add_theme_stylebox_override("normal", mobile_style(Color(0.12,0.26,0.19,0.78),edge))
-	tile.add_theme_stylebox_override("hover", mobile_style(Color(0.15,0.34,0.22,0.65),edge))
-	tile.add_theme_stylebox_override("pressed", mobile_style(Color(0.20,0.40,0.25,0.8),edge))
+	tile.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	tile.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	tile.add_theme_font_size_override("font_size", 15)
+	if image != null:
+		tile.icon = image
+		tile.expand_icon = true
+		tile.add_theme_constant_override("icon_max_width", 56)
+		tile.add_theme_constant_override("h_separation", 10)
 	grid.add_child(tile)
-	var labels := VBoxContainer.new()
-	tile.add_child(labels)
-	labels.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	labels.offset_left = 9
-	labels.offset_right = -8
-	labels.offset_top = 10
-	labels.offset_bottom = -5
-	labels.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	labels.add_theme_constant_override("separation", 2)
-	for pair in [[heading,17],[subtitle,12]]:
-		var line := Label.new()
-		line.text = pair[0]
-		line.add_theme_font_size_override("font_size",pair[1])
-		line.add_theme_color_override("font_shadow_color",Color(0.02,0.08,0.04,0.95))
-		line.add_theme_constant_override("shadow_offset_y",1)
-		line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		line.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		labels.add_child(line)
 	tile.pressed.connect(action)
 	home_buttons.append(tile)
+	return tile
 
 func open_home_waters() -> void:
 	refresh_location_unlocks()
@@ -6412,14 +6445,14 @@ func build_original_interior_theme() -> Theme:
 	result.default_font_size = 15
 	var cream := Color("#f6f3e5")
 	var soft := Color("#d5dece")
-	var gold := Color("#b9aa71")
+	var gold := Color("#b49a56")
 	var edge := Color(167.0/255.0,159.0/255.0,102.0/255.0,0.49)
-	var panel: StyleBoxFlat = mobile_style(Color("#15382b"),gold,12)
+	var panel: StyleBoxFlat = mobile_style(Color("#171a1c"),gold,12)
 	panel.set_corner_radius_all(24)
 	panel.content_margin_top = 12
 	panel.content_margin_bottom = 14
 	result.set_stylebox("panel","AcceptDialog",panel)
-	var frame: StyleBoxFlat = mobile_style(Color("#15382b"),gold,12)
+	var frame: StyleBoxFlat = mobile_style(Color("#171a1c"),gold,12)
 	frame.set_corner_radius_all(24)
 	frame.expand_margin_top = 34
 	result.set_stylebox("embedded_border","Window",frame)
@@ -6432,16 +6465,17 @@ func build_original_interior_theme() -> Theme:
 	result.set_constant("separation","VBoxContainer",8)
 	result.set_constant("separation","HBoxContainer",6)
 	for kind in ["Button","OptionButton","CheckButton"]:
-		var normal: StyleBoxFlat = mobile_style(Color("#254632"),edge,9)
+		var normal: StyleBoxFlat = mobile_style(Color("#25292c"),edge,9)
 		normal.set_corner_radius_all(12)
 		normal.content_margin_top = 13
 		normal.content_margin_bottom = 13
 		var hover: StyleBoxFlat = normal.duplicate()
-		hover.bg_color = Color("#2b4d38")
+		hover.bg_color = Color("#343a3c")
 		var pressed: StyleBoxFlat = normal.duplicate()
-		pressed.bg_color = Color("#173325")
+		pressed.bg_color = Color("#305e35")
+		pressed.border_color = gold
 		var disabled: StyleBoxFlat = normal.duplicate()
-		disabled.bg_color = Color("#20372b")
+		disabled.bg_color = Color("#202326")
 		disabled.border_color = Color(0.45,0.47,0.34,0.4)
 		var focus: StyleBoxFlat = normal.duplicate()
 		focus.bg_color = Color.TRANSPARENT
@@ -6456,31 +6490,31 @@ func build_original_interior_theme() -> Theme:
 		result.set_color("font_hover_color",kind,cream)
 		result.set_color("font_pressed_color",kind,cream)
 		result.set_color("font_disabled_color",kind,Color(soft.r,soft.g,soft.b,0.55))
-	var inset: StyleBoxFlat = mobile_style(Color("#173325"),edge,8)
+	var inset: StyleBoxFlat = mobile_style(Color("#1c2022"),edge,8)
 	inset.set_corner_radius_all(13)
 	result.set_stylebox("panel","ItemList",inset)
-	result.set_stylebox("selected","ItemList",mobile_style(Color("#426544"),gold,6))
-	result.set_stylebox("selected_focus","ItemList",mobile_style(Color("#426544"),gold,6))
+	result.set_stylebox("selected","ItemList",mobile_style(Color("#305e35"),gold,6))
+	result.set_stylebox("selected_focus","ItemList",mobile_style(Color("#305e35"),gold,6))
 	result.set_color("font_color","ItemList",cream)
 	result.set_color("font_selected_color","ItemList",cream)
 	result.set_constant("v_separation","ItemList",10)
 	result.set_stylebox("panel","PopupMenu",inset.duplicate())
-	result.set_stylebox("hover","PopupMenu",mobile_style(Color("#426544"),gold,6))
+	result.set_stylebox("hover","PopupMenu",mobile_style(Color("#305e35"),gold,6))
 	result.set_color("font_color","PopupMenu",cream)
-	result.set_stylebox("scroll","VScrollBar",mobile_style(Color("#163124"),Color.TRANSPARENT,3))
-	result.set_stylebox("grabber","VScrollBar",mobile_style(Color("#a6ad77"),Color.TRANSPARENT,3))
-	result.set_stylebox("grabber_highlight","VScrollBar",mobile_style(Color("#c2d59a"),Color.TRANSPARENT,3))
-	result.set_stylebox("grabber_pressed","VScrollBar",mobile_style(Color("#8bad67"),Color.TRANSPARENT,3))
+	result.set_stylebox("scroll","VScrollBar",mobile_style(Color("#1a1d1f"),Color.TRANSPARENT,3))
+	result.set_stylebox("grabber","VScrollBar",mobile_style(Color("#828c81"),Color.TRANSPARENT,3))
+	result.set_stylebox("grabber_highlight","VScrollBar",mobile_style(Color("#386b3b"),Color.TRANSPARENT,3))
+	result.set_stylebox("grabber_pressed","VScrollBar",mobile_style(Color("#28502d"),Color.TRANSPARENT,3))
 	return result
 
 func style_primary_action(button: Button) -> void:
-	var dark := Color("#142b1b")
-	var normal: StyleBoxFlat = mobile_style(Color("#c2d59a"),Color("#d9d09b"),10)
+	var dark := Color("#ffffff")
+	var normal: StyleBoxFlat = mobile_style(Color("#386b3b"),Color("#b49a56"),10)
 	normal.set_corner_radius_all(12)
 	var pressed: StyleBoxFlat = normal.duplicate()
-	pressed.bg_color = Color("#8bad67")
+	pressed.bg_color = Color("#28502d")
 	var hover: StyleBoxFlat = normal.duplicate()
-	hover.bg_color = Color("#d4e8ac")
+	hover.bg_color = Color("#487e45")
 	button.add_theme_stylebox_override("normal",normal)
 	button.add_theme_stylebox_override("hover",hover)
 	button.add_theme_stylebox_override("pressed",pressed)
@@ -6525,7 +6559,7 @@ func verify_menu_cards() -> void:
 
 func verify_interior_theme() -> void:
 	var style: StyleBoxFlat = interior_ui_theme.get_stylebox("panel","AcceptDialog") as StyleBoxFlat
-	assert(style != null and style.bg_color.is_equal_approx(Color("#15382b")) and style.border_color.is_equal_approx(Color("#b9aa71")), "Original interior palette")
+	assert(style != null and style.bg_color.is_equal_approx(Color("#171a1c")) and style.border_color.is_equal_approx(Color("#b49a56")), "Unified graphite and gold interior palette")
 	for dialog in [shop_dialog,tackle_dialog,keepnet_dialog,catch_dialog,encyclopedia_dialog,settings_dialog,home_save_dialog,home_water_dialog,home_journal_dialog]:
 		assert(dialog.theme == interior_ui_theme and dialog.get_node_or_null("OriginalMenuScroll") is ScrollContainer, "Shared scrollable original-style menu")
 	assert(buy_button.get_theme_stylebox("normal") is StyleBoxFlat, "Original primary purchase action")
