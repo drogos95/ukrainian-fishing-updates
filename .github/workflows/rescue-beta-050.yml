@@ -1,0 +1,141 @@
+name: Publish isolated emergency save recovery
+on:
+  push:
+    branches: [rescue-beta-050]
+    paths: ['.github/workflows/rescue-beta-050.yml']
+permissions:
+  contents: read
+jobs:
+  prepare:
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/rescue-beta-050'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /tools/release_universal.py
+            /tools/update-public-key.b64
+      - name: Build read-only recovery screen
+        run: |
+          mkdir -p /tmp/rescue
+          cat > /tmp/rescue/game.html <<'HTML'
+          <!doctype html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'"><title>Українська риболовля — порятунок прогресу</title><style>body{background:#11251e;color:#edf6e9;font:17px system-ui;margin:0;padding:20px}main{max-width:600px;margin:auto}button{display:block;width:100%;padding:14px;margin:12px 0;border:1px solid #89b68f;border-radius:12px;background:#29523b;color:white;font:inherit}textarea{box-sizing:border-box;width:100%;height:160px;background:#172c23;color:white;font:14px monospace}p{line-height:1.45}button:disabled{opacity:.5}</style></head><body><main><h1>Порятунок прогресу</h1><p>Аварійна версія 0.50.2. Не видаляйте гру. Цей екран лише читає збереження, нічого не скидає і не надсилає в інтернет.</p><p id="status" role="status"></p><button id="copy" disabled>Скопіювати весь прогрес</button><button id="select" disabled>Виділити весь текст вручну</button><button id="native" disabled>Експортувати JSON у файл</button><textarea id="data" readonly spellcheck="false" aria-label="JSON збереження"></textarea><p>Вставте скопійований текст у власні збережені повідомлення або надішліть розробнику приватно. Перевірте, що весь текст збережено. Якщо файл має 0 байтів, використайте копіювання.</p><button id="back">Повернути попередню версію</button><p>Повертайтеся лише після перевірки копії.</p></main><script>
+          (() => {
+            'use strict';
+            const root='https://appassets.androidplatform.net';
+            const get=id=>document.getElementById(id);
+            const status=get('status'),data=get('data'),copy=get('copy'),select=get('select'),native=get('native');
+            if(location.origin!==root){status.textContent='Відкрийте цей пакет у встановленій грі.';get('back').disabled=true;return;}
+            get('back').onclick=()=>{if(confirm('Ви вже зберегли і перевірили копію прогресу?'))location.href=root+'/native/update/rollback-confirm';};
+            let raw;
+            try{
+              raw=localStorage.getItem('uaFish036Main');
+              const parsed=JSON.parse(raw);
+              if(!parsed||typeof parsed!=='object'||Array.isArray(parsed)||!Object.keys(parsed).length)throw Error('invalid');
+            }catch(e){status.textContent='Збереження не знайдено або не читається. Не видаляйте гру. Поверніться до попередньої версії.';return;}
+            data.value=raw;
+            status.textContent='Знайдено збереження: '+new TextEncoder().encode(raw).length+' байтів.';
+            copy.disabled=select.disabled=native.disabled=false;
+            function highlight(){data.focus();data.select();data.setSelectionRange(0,raw.length);}
+            select.onclick=()=>{highlight();status.textContent='Текст виділено. Утримуйте його та оберіть Копіювати.';};
+            copy.onclick=async()=>{
+              try{if(!navigator.clipboard)throw Error('unavailable');await navigator.clipboard.writeText(raw);status.textContent='Скопійовано. Вставте текст і перевірте копію.';}
+              catch(e){highlight();try{if(document.execCommand('copy')){status.textContent='Скопійовано. Вставте текст і перевірте копію.';return;}}catch(e){}status.textContent='Скопіюйте виділений текст вручну.';}
+            };
+            native.onclick=()=>{location.href=root+'/native/export';};
+          })();
+          </script></body></html>
+          HTML
+          python - <<'PY'
+          from pathlib import Path
+          import re
+          p=Path('/tmp/rescue/game.html')
+          b=p.read_bytes()
+          assert len(b)<16384 and b.startswith(b'<!doctype html>')
+          assert b'localStorage.setItem' not in b and b'localStorage.clear' not in b and b'fetch(' not in b
+          Path('/tmp/rescue/test-script.js').write_text(re.search(r'<script>(.*?)</script>',b.decode(),re.S).group(1))
+          PY
+      - name: Test read-only extraction, invalid save, copy and origin guard
+        run: |
+          node <<'JS'
+          const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
+          const js=fs.readFileSync('/tmp/rescue/test-script.js','utf8');
+          const raw=JSON.stringify({money:123,fish:[{name:'Щука'}]});
+          function run(value,origin='https://appassets.androidplatform.net'){
+            const elements={};for(const id of ['status','data','copy','select','native','back'])elements[id]={disabled:true,focus(){},select(){},setSelectionRange(){}};
+            let copied,reads=0;
+            const ctx={location:{origin},document:{getElementById:id=>elements[id]},localStorage:{getItem(k){assert.equal(k,'uaFish036Main');reads++;return value;}},TextEncoder,navigator:{clipboard:{writeText:async v=>{copied=v;}}},confirm:()=>true};
+            vm.runInNewContext(js,ctx);
+            return {elements,ctx,get copied(){return copied},reads};
+          }
+          (async()=>{
+            const t=run(raw);assert.equal(t.elements.data.value,raw);assert.equal(t.elements.copy.disabled,false);await t.elements.copy.onclick();assert.equal(t.copied,raw);
+            t.elements.native.onclick();assert.equal(t.ctx.location.href,'https://appassets.androidplatform.net/native/export');
+            t.elements.back.onclick();assert.equal(t.ctx.location.href,'https://appassets.androidplatform.net/native/update/rollback-confirm');
+            for(const v of [null,'bad','{}','[]'])assert.equal(run(v).elements.copy.disabled,true);
+            assert.equal(run(raw,'https://example.com').reads,0);
+            console.log('Recovery checks passed');
+          })().catch(e=>{console.error(e);process.exitCode=1;});
+          JS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tested-recovery-html
+          path: /tmp/rescue/game.html
+          if-no-files-found: error
+  publish:
+    needs: prepare
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/rescue-beta-050'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /tools/release_universal.py
+            /tools/update-public-key.b64
+            /update.json
+            /game-rescue-0.50.2.html
+            /rescue-0.50.2.zip
+      - uses: actions/download-artifact@v4
+        with:
+          name: tested-recovery-html
+          path: /tmp/rescue
+      - name: Sign and verify emergency package
+        env:
+          FISH_SIGNING_KEY: ${{ secrets.FISH_SIGNING_KEY }}
+        run: |
+          python - <<'PY'
+          import base64,hashlib,json,os,sys,zipfile
+          from pathlib import Path
+          sys.path.insert(0,'tools')
+          from release_universal import sign_payload,verify_signature,public_key
+          html=Path('/tmp/rescue/game.html').read_bytes()
+          assert len(html)<16384
+          payload=json.dumps(dict(version='0.50.2',url='https://raw.githubusercontent.com/drogos95/ukrainian-fishing-updates/rescue-beta-050/game-rescue-0.50.2.html',sha256=hashlib.sha256(html).hexdigest(),notes='Аварійний екран експорту прогресу. Не видаляйте гру. Скопіюйте JSON та перевірте копію перед поверненням.',minShell=1),ensure_ascii=False,separators=(',',':')).encode()
+          key=os.environ.pop('FISH_SIGNING_KEY','').strip()
+          assert key,'Signing key unavailable'
+          sig=sign_payload(payload,key)
+          verify_signature(public_key(),payload,sig)
+          envelope=(json.dumps(dict(payload=base64.b64encode(payload).decode(),signature=base64.b64encode(sig).decode()),indent=2)+'\n').encode()
+          Path('update.json').write_bytes(envelope)
+          Path('game-rescue-0.50.2.html').write_bytes(html)
+          with zipfile.ZipFile('rescue-0.50.2.zip','w',compression=zipfile.ZIP_DEFLATED) as z:
+              z.writestr('update.json',envelope)
+              z.writestr('game.html',html)
+          print('Signed recovery HTML bytes:',len(html))
+          PY
+      - name: Publish emergency branch only
+        run: |
+          set -eu
+          test "$GITHUB_REF" = refs/heads/rescue-beta-050
+          git fetch origin rescue-beta-050
+          test "$(git rev-parse HEAD)" = "$(git rev-parse origin/rescue-beta-050)"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- update.json game-rescue-0.50.2.html rescue-0.50.2.zip
+          git commit -m 'Publish signed read-only save rescue 0.50.2'
+          git push origin HEAD:refs/heads/rescue-beta-050
