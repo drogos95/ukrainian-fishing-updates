@@ -67,6 +67,33 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('node:ass
   console.log('GROUNDBAIT_CATALOG',JSON.stringify(feedAudit.feeds));
   for(const [name,source] of Object.entries(feedAudit.functions)) console.log('GROUNDBAIT_RULE',name,JSON.stringify(source));
   console.log('GROUNDBAIT_AUDIT_PASS',Object.keys(feedAudit.functions).length);
+  // Extract original permit declarations and rules, excluding player save contents.
+  const permitNames=[...new Set([...html.matchAll(/\b(?:const|let|var|function)\s+([A-Za-z_$][\w$]*)/g)].map(m=>m[1]).filter(n=>/permit|licen[cs]e|canKeep|release|clock|dayLength/i.test(n)))].slice(0,160);
+  const permitAudit=await page.evaluate(names=>{
+   const rules={},tables={};
+   for(const name of [...new Set([...names,...Object.keys(window).filter(n=>/permit|licen[cs]e|canKeep|release|clock|dayLength/i.test(n))])]){
+    if(!/^[A-Za-z_$][\w$]*$/.test(name))continue;
+    try{
+     const value=eval(name);
+     if(typeof value==='function')rules[name]=String(value).slice(0,8000);
+     else if(value!==null&&typeof value==='object'&&/permit|licen[cs]e/i.test(name)){
+      const raw=JSON.stringify(value);
+      if(raw&&raw.length<=10000)tables[name]=value;
+     }else if(typeof value==='number'&&Number.isFinite(value)&&/^[A-Z_]+$/.test(name))tables[name]=value;
+    }catch{}
+   }
+   const species=fish.filter(f=>f.permit!=null&&f.permit!=='').map(f=>({id:f.id,n:f.n,permit:f.permit,price:f.price}));
+   return {tables,rules,species,stateKeys:Object.keys(s).filter(n=>/permit|licen[cs]e/i.test(n))};
+  },permitNames);
+  assert.ok(permitAudit.species.length>0,'Restricted species missing');
+  assert.ok(Object.keys(permitAudit.rules).length>0,'Permit rules missing');
+  fs.writeFileSync('godot-prototype/assets/permit-source-audit.json',JSON.stringify(permitAudit,null,2));
+  console.log('PERMIT_TABLES',JSON.stringify(permitAudit.tables));
+  console.log('PERMIT_SPECIES',JSON.stringify(permitAudit.species));
+  for(const [name,source] of Object.entries(permitAudit.rules))console.log('PERMIT_RULE',name,JSON.stringify(source));
+  console.log('PERMIT_STATE_KEYS',JSON.stringify(permitAudit.stateKeys));
+  console.log('PERMIT_AUDIT_PASS',Object.keys(permitAudit.rules).length);
+
 
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exit(1)});
