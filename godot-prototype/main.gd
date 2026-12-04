@@ -114,6 +114,7 @@ class FreshUI extends RefCounted:
 # A compact, swipe-only selector. Vertical gestures still reach the page scroll.
 class SwipeWaterPicker extends PanelContainer:
 	signal item_selected(index: int)
+	signal card_activated
 	var names: PackedStringArray = []
 	var selected: int = 0
 	var touch_id: int = -1
@@ -124,11 +125,12 @@ class SwipeWaterPicker extends PanelContainer:
 	var hinted: bool = false
 	var photo_paths: PackedStringArray = []
 	var photo_cache: Dictionary = {}
+	var card_info: Array[Dictionary] = []
 
 	func _ready() -> void:
 		mouse_filter = Control.MOUSE_FILTER_PASS
 		size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		custom_minimum_size.y = 68 if photo_paths.is_empty() else 288
+		custom_minimum_size.y = 68 if photo_paths.is_empty() else 406
 		clip_contents = true
 		add_theme_stylebox_override("panel", StyleBoxEmpty.new())
 		visibility_changed.connect(show_hint)
@@ -189,11 +191,22 @@ class SwipeWaterPicker extends PanelContainer:
 		photo_paths = paths
 		photo_cache.clear()
 		selected = clampi(index, 0, maxi(0, names.size() - 1))
-		custom_minimum_size.y = 288
+		custom_minimum_size.y = 406
 		queue_redraw()
 
+	func card_fraction() -> float:
+		return 0.72 if photo_paths.is_empty() else 0.84
+
+	func photo_action_rect(x: float, width: float) -> Rect2:
+		return Rect2(x + 10.0, 344.0, width - 20.0, 34.0)
+
+	func draw_centered_text(font: Font, caption: String, rect: Rect2, font_size: int, tint: Color) -> void:
+		var text_width: float = font.get_string_size(caption, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+		var baseline: float = rect.get_center().y + (font.get_ascent(font_size) - font.get_descent(font_size)) * 0.5
+		draw_string(font, Vector2(rect.position.x + maxf(0.0, (rect.size.x - text_width) * 0.5), baseline), caption, HORIZONTAL_ALIGNMENT_LEFT, rect.size.x, font_size, tint)
+
 	func draw_photo_cards() -> void:
-		var width: float = size.x * 0.72
+		var width: float = size.x * card_fraction()
 		var step: float = width + 8.0
 		var font: Font = get_theme_default_font()
 		var retained: Dictionary = {}
@@ -205,26 +218,45 @@ class SwipeWaterPicker extends PanelContainer:
 			if x > size.x or x + width < 0.0:
 				continue
 			var active: bool = offset == 0
-			var rect := Rect2(x, 4.0 if active else 13.0, width, 251.0 if active else 233.0)
+			var rect := Rect2(x, 4.0, width, 384.0)
 			draw_style_box(FreshUI.surface(Color("#1b2020"), Color("#9db16b") if active else Color("#53594b"), 10), rect)
 			var texture: Texture2D = photo_cache.get(index) as Texture2D
 			if texture == null and index < photo_paths.size():
 				texture = load(photo_paths[index]) as Texture2D
+			var target := Rect2(x + 5.0, 9.0, width - 10.0, 194.0)
+			draw_rect(target, Color("#111716"))
 			if texture != null:
 				retained[index] = texture
-				var target := Rect2(rect.position + Vector2(4, 4), Vector2(rect.size.x - 8, rect.size.y - 52))
 				var source_size: Vector2 = texture.get_size()
-				var factor: float = maxf(target.size.x / source_size.x, target.size.y / source_size.y)
-				var crop: Vector2 = target.size / factor
-				draw_texture_rect_region(texture, target, Rect2((source_size - crop) * 0.5, crop), Color.WHITE if active else Color("#9ca69a"))
-			var font_size: int = 16 if active else 13
-			var text_width: float = font.get_string_size(names[index], HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
-			var text_x: float = rect.position.x + maxf(7.0, (width - text_width) * 0.5)
-			draw_string(font, Vector2(text_x, rect.end.y - 20.0), names[index], HORIZONTAL_ALIGNMENT_LEFT, width - 14.0, font_size, Color("#f2f3ed"))
+				var factor: float = minf(target.size.x / source_size.x, target.size.y / source_size.y)
+				var fitted: Vector2 = source_size * factor
+				draw_texture_rect(texture, Rect2(target.get_center() - fitted * 0.5, fitted), false, Color.WHITE if active else Color("#a6b0a4"))
+			draw_centered_text(font, names[index], Rect2(x + 10.0, 208.0, width - 20.0, 32.0), 19, Color("#f2f3ed"))
+			draw_line(Vector2(x + 12.0, 246.0), Vector2(x + width - 12.0, 246.0), Color("#454f42"))
+			var info: Dictionary = card_info[index] if index < card_info.size() else {}
+			var rows: Array = info.get("rows", [])
+			var line_y: float = 266.0
+			for line in rows:
+				draw_string(font, Vector2(x + 12.0, line_y), str(line), HORIZONTAL_ALIGNMENT_LEFT, width - 24.0, 14, Color("#e2e4db"))
+				line_y += 19.0
+			if info.has("progress"):
+				var meter := Rect2(x + 12.0, 318.0, width - 24.0, 6.0)
+				draw_style_box(FreshUI.surface(Color("#353e34"), Color("#353e34"), 3, 0), meter)
+				var fraction: float = clampf(float(info["progress"]), 0.0, 1.0)
+				if fraction > 0.0:
+					draw_style_box(FreshUI.surface(Color("#9cbd69"), Color("#9cbd69"), 3, 0), Rect2(meter.position, Vector2(meter.size.x * fraction, meter.size.y)))
+			var enabled: bool = bool(info.get("enabled", false))
+			var action := photo_action_rect(x, width)
+			draw_style_box(FreshUI.surface(Color("#2b572c") if enabled else Color("#303432"), Color("#8da75e") if enabled else Color("#454d42"), 8), action)
+			draw_centered_text(font, str(info.get("action", "")), action.grow(-4.0), 14, Color("#f2f3ed") if enabled else Color("#959b93"))
 		photo_cache = retained
 		var spacing: float = minf(13.0, size.x / float(names.size() + 1))
 		for i in range(names.size()):
-			draw_circle(Vector2(size.x * 0.5 + (float(i) - float(names.size() - 1) * 0.5) * spacing, 273.0), 3.3 if i == selected else 2.3, Color("#a4c66e") if i == selected else Color("#474f46"))
+			var center := Vector2(size.x * 0.5 + (float(i) - float(names.size() - 1) * 0.5) * spacing, 398.0)
+			if i == selected:
+				draw_style_box(FreshUI.surface(Color("#a4c66e"), Color("#a4c66e"), 3, 0), Rect2(center - Vector2(5, 2.5), Vector2(10, 5)))
+			else:
+				draw_circle(center, 2.3, Color("#474f46"))
 
 	func select(index: int) -> void:
 		if names.is_empty():
@@ -248,17 +280,25 @@ class SwipeWaterPicker extends PanelContainer:
 	func track_swipe(point: Vector2) -> void:
 		var delta: Vector2 = point - start_position
 		if absf(delta.x) > absf(delta.y) * 1.4:
-			set_carousel_drag_offset(clampf(delta.x, -size.x * 0.72, size.x * 0.72))
+			set_carousel_drag_offset(clampf(delta.x, -size.x * card_fraction(), size.x * card_fraction()))
 		else:
 			set_carousel_drag_offset(0.0)
 
 	func finish_swipe(point: Vector2) -> void:
 		var delta: Vector2 = point - start_position
 		stop_motion()
+		if not photo_paths.is_empty() and delta.length() < 10.0 and selected < card_info.size():
+			var transform: Transform2D = get_global_transform_with_canvas().affine_inverse()
+			var width: float = size.x * card_fraction()
+			var action := photo_action_rect((size.x - width) * 0.5, width)
+			if action.has_point(transform * start_position) and action.has_point(transform * point) and bool(card_info[selected].get("enabled", false)):
+				set_carousel_drag_offset(0.0)
+				card_activated.emit()
+				return
 		if absf(delta.x) >= 38.0 and absf(delta.x) > absf(delta.y) * 1.4:
 			var direction: int = 1 if delta.x < 0.0 else -1
 			select(selected + direction)
-			set_carousel_drag_offset(drag_offset + float(direction) * (size.x * 0.72 + 8.0))
+			set_carousel_drag_offset(drag_offset + float(direction) * (size.x * card_fraction() + 8.0))
 		motion = create_tween()
 		motion.tween_method(set_carousel_drag_offset, drag_offset, 0.0, 0.22).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 
@@ -839,8 +879,6 @@ var home_hero: TextureRect
 var home_rank_tile: Button
 var home_water_dialog: MenuPage
 var home_water_carousel: SwipeWaterPicker
-var home_water_action: Button
-var home_water_details: Label
 var home_water_stage: bool = false
 var home_water_group: int = 0
 var home_water_ids: Array[int] = []
@@ -1051,9 +1089,16 @@ func capture_home_preview(path: String) -> void:
 	await RenderingServer.frame_post_draw
 	assert(home_water_ids.size() == catalog.data.waterNames.size(), "All original waters visible")
 	assert(home_water_carousel.photo_paths.size() == home_water_ids.size(), "Original water photographs")
+	assert(home_water_carousel.card_info.size() == home_water_ids.size(), "Complete swipe cards")
 	get_viewport().get_texture().get_image().save_png(path.get_base_dir().path_join("waters.png"))
 	var previous_location: int = active_location_id
 	var previous_money: int = lab_money_cents
+	var tap_width: float = home_water_carousel.size.x * home_water_carousel.card_fraction()
+	var tap_local: Vector2 = home_water_carousel.photo_action_rect((home_water_carousel.size.x - tap_width) * 0.5, tap_width).get_center()
+	var tap_point: Vector2 = home_water_carousel.get_global_transform_with_canvas() * tap_local
+	home_water_carousel.begin_swipe(tap_point)
+	home_water_carousel.finish_swipe(tap_point)
+	assert(home_water_stage and active_location_id == previous_location and lab_money_cents == previous_money, "Card action opens spots without travel")
 	var covered: int = 0
 	for water in range(catalog.data.waterNames.size()):
 		show_home_water_spots(water)
@@ -7051,6 +7096,16 @@ func prepare_menu_page(page: MenuPage, overlay: CanvasLayer) -> void:
 		shop_balance.reparent(wallet, false)
 		shop_balance.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		# Categories remain part of the swipeable body.
+	elif page == home_water_dialog:
+		var wallet := HBoxContainer.new()
+		wallet.alignment = BoxContainer.ALIGNMENT_END
+		header.add_child(wallet)
+		var coin := HomeGlyph.new()
+		coin.kind = "coin"
+		coin.custom_minimum_size = Vector2(18,18)
+		wallet.add_child(coin)
+		home_water_notice.reparent(wallet, false)
+		home_water_notice.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	page.body_scroll = ScrollContainer.new()
 	page.body_scroll.name = "PageScroll"
 	page.body_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -7290,13 +7345,7 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	home_water_carousel = SwipeWaterPicker.new()
 	water_column.add_child(home_water_carousel)
 	home_water_carousel.item_selected.connect(func(_index: int): refresh_home_water_card())
-	var information := FreshUI.panel()
-	water_column.add_child(information)
-	home_water_details = FreshUI.label("", 15)
-	information.add_child(home_water_details)
-	home_water_action = FreshUI.button("Обрати водойму", true, 48)
-	water_column.add_child(home_water_action)
-	home_water_action.pressed.connect(confirm_home_water_card)
+	home_water_carousel.card_activated.connect(confirm_home_water_card)
 
 # Shared navigation for the main screen and the in-fishing menu.
 func setup_home_journal() -> void:
@@ -7550,40 +7599,39 @@ func show_home_water_spots(water: int) -> void:
 	refresh_home_water_card()
 
 func refresh_home_water_card() -> void:
+	home_water_notice.text = "%.2f грн" % (float(lab_money_cents) / 100.0)
+	home_water_carousel.card_info.clear()
 	if home_water_ids.is_empty():
-		home_water_action.disabled = true
+		home_water_carousel.queue_redraw()
 		return
-	var id: int = home_water_ids[home_water_carousel.selected]
-	home_water_notice.text = "Баланс: %.2f грн" % (float(lab_money_cents) / 100.0)
 	if not home_water_stage:
-		home_water_group = id
-		var total: int = 0
-		var caught: int = 0
-		var spots: int = 0
-		for entry in catalog.data.fish:
-			if entry.get("permit") != "trash" and fish_matches_water(entry, id):
-				total += 1
-				if catch_records.has(int(entry["id"])):
-					caught += 1
-		for location in catalog.data.locations:
-			if int(location["water"]) == id:
-				spots += 1
-		home_water_details.text = "Відкрито видів риб: %d/%d\nМісця риболовлі: %d" % [caught, total, spots]
-		home_water_action.text = "Обрати водойму"
-		home_water_action.disabled = false
-		return
-	var allowed: bool = location_allowed(id, lab_xp, active_location_id, level_location_pass)
-	var cost: int = 0 if id == active_location_id else travel_price(active_location_id, id)
-	var status: String = "Ви зараз тут" if id == active_location_id else "Доступно" if allowed else "Заблоковано"
-	home_water_details.text = "%s\n%s\nНеобхідний рівень: %d\nВартість поїздки: %s" % [
-		str(catalog.data.waterNames[home_water_group]), status, LOCATION_LEVELS[id],
-		"Безкоштовно" if cost == 0 else "%.2f грн" % (float(cost) / 100.0)]
-	if is_release_water(id):
-		home_water_details.text += "\nРибу потрібно відпускати"
-	home_water_action.text = "Рибалити" if allowed else "Недоступно"
-	if allowed and cost > lab_money_cents:
-		home_water_action.text = "Недостатньо коштів"
-	home_water_action.disabled = not allowed or cost < 0 or cost > lab_money_cents
+		home_water_group = home_water_ids[home_water_carousel.selected]
+	for id in home_water_ids:
+		if not home_water_stage:
+			var total: int = 0
+			var caught: int = 0
+			var spots: int = 0
+			for entry in catalog.data.fish:
+				if entry.get("permit") != "trash" and fish_matches_water(entry, id):
+					total += 1
+					if catch_records.has(int(entry["id"])):
+						caught += 1
+			for location in catalog.data.locations:
+				if int(location["water"]) == id:
+					spots += 1
+			home_water_carousel.card_info.append({"rows": ["Відкрито видів риб: %d/%d" % [caught,total], "Місця риболовлі: %d" % spots], "progress": float(caught) / maxf(1.0, float(total)), "action": "Обрати водойму", "enabled": true})
+			continue
+		var allowed: bool = location_allowed(id, lab_xp, active_location_id, level_location_pass)
+		var cost: int = 0 if id == active_location_id else travel_price(active_location_id, id)
+		var status: String = "Ви зараз тут" if id == active_location_id else "Доступно" if allowed else "Заблоковано"
+		var rows: Array = [status, "Необхідний рівень: %d" % LOCATION_LEVELS[id], "Поїздка: %s" % ("Безкоштовно" if cost == 0 else "%.2f грн" % (float(cost) / 100.0))]
+		if is_release_water(id):
+			rows.append("Рибу потрібно відпускати")
+		var action: String = "Рибалити" if allowed else "Недоступно"
+		if allowed and cost > lab_money_cents:
+			action = "Недостатньо коштів"
+		home_water_carousel.card_info.append({"rows": rows, "action": action, "enabled": allowed and cost >= 0 and cost <= lab_money_cents})
+	home_water_carousel.queue_redraw()
 
 func confirm_home_water_card() -> void:
 	if home_water_ids.is_empty() or cast_state != CastState.IDLE:
