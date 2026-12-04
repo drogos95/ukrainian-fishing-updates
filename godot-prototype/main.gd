@@ -186,6 +186,11 @@ var shop_group_picker: OptionButton
 var shop_sonar_link: Button
 var shop_search_link: Button
 var shop_detail: Label
+var shop_navigation: VBoxContainer
+var shop_products: VBoxContainer
+var shop_group_buttons: Array[Button] = []
+var shop_category_grid: GridContainer
+var shop_category_title: Label
 const SHOP_CATEGORY_KEYS: Array[String] = ["rod", "reel", "line", "hook", "float", "spinRod", "spinLure", "feederRod", "basket", "bait", "feed", "keepnet", "permit"]
 const SHOP_CATEGORY_LABELS: Array[String] = ["Вудилища", "Котушки", "Волосінь", "Гачки", "Поплавці", "Спінінги", "Приманки", "Фідерні вудилища", "Годівниці", "Наживки", "Прикормка", "Садки", "Ліцензії"]
 var shop_items: Array[Dictionary] = []
@@ -2114,51 +2119,111 @@ func setup_shop() -> void:
 	shop_dialog.add_child(column)
 	shop_balance = Label.new()
 	column.add_child(shop_balance)
+	# Keep the original category IDs as the model, not as visible dropdowns.
 	shop_group_picker = OptionButton.new()
-	shop_group_picker.custom_minimum_size.y = 48
-	for title in ["Вудочка", "Спінінг", "Фідер", "Загальне"]:
-		shop_group_picker.add_item(title)
-	column.add_child(shop_group_picker)
 	shop_category = OptionButton.new()
-	shop_category.custom_minimum_size.y = 48
+	column.add_child(shop_group_picker)
 	column.add_child(shop_category)
-	shop_group_picker.item_selected.connect(func(_index: int):
-		refresh_shop_categories()
-		refresh_shop()
-	)
-	shop_category.item_selected.connect(func(_index: int): refresh_shop())
-	shop_list = ItemList.new()
-	configure_menu_icon_list(shop_list)
-	shop_list.custom_minimum_size = Vector2(280, 220)
-	column.add_child(shop_list)
-	shop_detail = Label.new()
-	shop_detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	shop_detail.text = "Обери товар"
-	column.add_child(shop_detail)
-	buy_button = Button.new()
-	buy_button.text = "Придбати"
-	style_primary_action(buy_button)
-	buy_button.disabled = true
-	column.add_child(buy_button)
-	shop_list.item_selected.connect(func(_index: int): refresh_buy_button())
-	buy_button.pressed.connect(buy_selected_tackle)
-	shop_sonar_link = Button.new()
-	shop_sonar_link.text = "Ехолоти"
-	column.add_child(shop_sonar_link)
+	shop_group_picker.hide()
+	shop_category.hide()
+	shop_navigation = VBoxContainer.new()
+	column.add_child(shop_navigation)
+	var groups := GridContainer.new()
+	groups.columns = 2
+	groups.add_theme_constant_override("h_separation", 6)
+	groups.add_theme_constant_override("v_separation", 6)
+	shop_navigation.add_child(groups)
+	var group_labels := ["Вудочка", "Спінінг", "Фідер", "Загальне"]
+	for i in range(group_labels.size()):
+		shop_group_picker.add_item(group_labels[i])
+		var button := shop_tile(group_labels[i])
+		button.toggle_mode = true
+		groups.add_child(button)
+		shop_group_buttons.append(button)
+		button.pressed.connect(select_shop_group.bind(i))
+	var hint := Label.new()
+	hint.text = "Оберіть категорію товарів"
+	shop_navigation.add_child(hint)
+	shop_category_grid = GridContainer.new()
+	shop_category_grid.columns = 2
+	shop_category_grid.add_theme_constant_override("h_separation", 6)
+	shop_category_grid.add_theme_constant_override("v_separation", 6)
+	shop_navigation.add_child(shop_category_grid)
+	shop_sonar_link = shop_tile("Ехолоти")
+	shop_category_grid.add_child(shop_sonar_link)
 	shop_sonar_link.pressed.connect(func():
 		shop_dialog.hide()
 		refresh_sonar_shop()
 		sonar_dialog.popup_centered()
 	)
-	shop_search_link = Button.new()
-	shop_search_link.text = "Пошукове спорядження"
-	column.add_child(shop_search_link)
+	shop_search_link = shop_tile("Пошукове спорядження")
+	shop_category_grid.add_child(shop_search_link)
 	shop_search_link.pressed.connect(func():
 		shop_dialog.hide()
 		refresh_artifact_shop()
 		artifact_shop.popup_centered()
 	)
+	shop_products = VBoxContainer.new()
+	column.add_child(shop_products)
+	var back := Button.new()
+	back.text = "← Назад до категорій"
+	back.custom_minimum_size.y = 44
+	shop_products.add_child(back)
+	back.pressed.connect(func(): show_shop_products(false))
+	shop_category_title = Label.new()
+	shop_products.add_child(shop_category_title)
+	shop_list = ItemList.new()
+	configure_menu_icon_list(shop_list)
+	shop_list.custom_minimum_size = Vector2(280, 280)
+	shop_products.add_child(shop_list)
+	shop_detail = Label.new()
+	shop_detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	shop_detail.text = "Обери товар"
+	shop_products.add_child(shop_detail)
+	buy_button = Button.new()
+	buy_button.text = "Придбати"
+	style_primary_action(buy_button)
+	buy_button.disabled = true
+	shop_products.add_child(buy_button)
+	shop_list.item_selected.connect(func(_index: int): refresh_buy_button())
+	buy_button.pressed.connect(buy_selected_tackle)
+	shop_dialog.about_to_popup.connect(func(): show_shop_products(false))
+	select_shop_group(0)
+	show_shop_products(false)
+
+func shop_tile(caption: String) -> Button:
+	var button := Button.new()
+	button.text = caption
+	button.custom_minimum_size.y = 48
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	button.clip_text = true
+	button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	return button
+
+func select_shop_group(index: int) -> void:
+	shop_group_picker.select(index)
+	for i in range(shop_group_buttons.size()):
+		shop_group_buttons[i].set_pressed_no_signal(i == index)
 	refresh_shop_categories()
+	refresh_shop()
+	show_shop_products(false)
+
+func open_shop_category(index: int) -> void:
+	shop_category.select(index)
+	shop_category_title.text = shop_group_picker.get_item_text(shop_group_picker.selected) + " / " + shop_category.get_item_text(index)
+	refresh_shop()
+	show_shop_products(true)
+
+func show_shop_products(active: bool) -> void:
+	shop_navigation.visible = not active
+	shop_products.visible = active
+	if not active:
+		shop_list.deselect_all()
+		refresh_buy_button()
+	var scroll := shop_dialog.get_node_or_null("OriginalMenuScroll") as ScrollContainer
+	if scroll != null:
+		scroll.set_deferred("scroll_vertical", 0)
+		layout_original_dialog.call_deferred(shop_dialog, scroll)
 
 # Product groups from stable 0.42.7 shopGroups; special shops use their own panels.
 static func shop_group_categories(group: int) -> Array[int]:
@@ -2171,8 +2236,20 @@ static func shop_group_categories(group: int) -> Array[int]:
 
 func refresh_shop_categories() -> void:
 	shop_category.clear()
+	for child in shop_category_grid.get_children():
+		if child != shop_sonar_link and child != shop_search_link:
+			shop_category_grid.remove_child(child)
+			child.queue_free()
 	for id in shop_group_categories(shop_group_picker.selected):
+		var index: int = shop_category.item_count
 		shop_category.add_item(SHOP_CATEGORY_LABELS[id], id)
+		var caption: String = SHOP_CATEGORY_LABELS[id]
+		if id == 7:
+			caption = "Фідерні вудки"
+		var button := shop_tile(caption)
+		shop_category_grid.add_child(button)
+		shop_category_grid.move_child(button, index)
+		button.pressed.connect(open_shop_category.bind(index))
 	shop_category.select(0)
 	shop_sonar_link.visible = shop_group_picker.selected == 3
 	shop_search_link.visible = shop_group_picker.selected == 3
