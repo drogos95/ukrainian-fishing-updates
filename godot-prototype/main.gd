@@ -16,6 +16,9 @@ var tackle_selection: Dictionary = {"rod": 0, "reel": 0, "line": 0, "hook": 0}
 var tackle_button: Button
 var tackle_dialog: AcceptDialog
 var tackle_summary: Label
+# LAB condition values are per owned item, independent of scene rendering.
+var tackle_condition: Dictionary = {"rod": {0: 100}, "reel": {0: 100}, "line": {0: 100}, "hook": {0: 100}}
+var repair_button: Button
 # Session-only keepnet tier; original IDs and capacities from the legacy catalog.
 var keepnet_tier: int = 0
 var keepnet: Array[Dictionary] = []
@@ -93,6 +96,7 @@ func _ready():
 	verify_level_model()
 	verify_shop_model()
 	verify_resale_model()
+	verify_wear_model()
 	verify_bait_stock_model()
 	verify_keepnet_upgrades()
 	for entry in catalog.data.baits:
@@ -164,7 +168,14 @@ func get_photo_rect(viewport_size: Vector2) -> Rect2:
 	return Rect2((viewport_size - dims) * 0.5, dims)
 
 func set_cast_state(next_state: CastState) -> void:
+	if cast_state == CastState.HOOKED and next_state == CastState.IDLE:
+		var damage: int = clampi(ceili(fight_elapsed / 8.0), 1, 5)
+		damage_equipped(damage)
+		if fight_tension >= 1.0:
+			wear_item(tackle_condition["line"], int(tackle_selection["line"]), 8)
+		update_tackle_summary()
 	cast_state = next_state
+	refresh_repair_button()
 	bite_time_left = 0.0
 	reeling = false
 	fight_panel.visible = cast_state == CastState.HOOKED
@@ -391,7 +402,7 @@ func advance_fight(delta: float) -> void:
 	if cast_state != CastState.HOOKED:
 		return
 	fight_elapsed += delta
-	var load_factor: float = tackle_load(hooked_weight, tackle_strength(tackle_selection))
+	var load_factor: float = tackle_load(hooked_weight, effective_tackle_strength())
 	var base_pull: float = catch_resistance(hooked_fish, hooked_weight) * (0.6 + 0.8 * load_factor)
 	var pull: float = base_pull * (1.0 + 0.4 * sin(fight_elapsed * 2.4))
 	var result: Vector2 = fight_step(fight_distance, fight_tension, reeling, delta, pull)
@@ -441,6 +452,9 @@ func _notification(what: int) -> void:
 
 func toggle_cast() -> void:
 	if cast_state == CastState.IDLE:
+		if lowest_condition() <= 0:
+			cast_button.text = "Спорядження потребує ремонту"
+			return
 		if int(bait_stock.get(selected_bait, 0)) <= 0:
 			cast_button.text = "Наживка закінчилась / Відкрий магазин"
 			return
@@ -480,6 +494,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		cast_button.text = "Наживка закінчилась"
 		get_viewport().set_input_as_handled()
 		return
+	damage_equipped(1)
+	update_tackle_summary()
 	refresh_bait_picker()
 	cast_uv = uv
 	set_cast_state(CastState.IN_WATER)
@@ -622,6 +638,10 @@ func setup_tackle_picker(column: Control) -> void:
 		choices_column.add_child(picker)
 	tackle_summary = Label.new()
 	choices_column.add_child(tackle_summary)
+	repair_button = Button.new()
+	repair_button.custom_minimum_size.y = 44
+	choices_column.add_child(repair_button)
+	repair_button.pressed.connect(repair_equipped)
 	var open_shop := Button.new()
 	open_shop.text = "Магазин спорядження"
 	choices_column.add_child(open_shop)
@@ -661,8 +681,78 @@ func select_tackle(index: int, key: String) -> void:
 	update_tackle_summary()
 
 func update_tackle_summary() -> void:
-	tackle_summary.text = "Рівень %d · Міцність комплекту: %.0f" % [lab_level(lab_xp), tackle_strength(tackle_selection)]
-	tackle_button.text = "Спорядження · міцність %.0f" % tackle_strength(tackle_selection)
+	tackle_summary.text = "Рів. %d · Міцність %.1f · Стан %d%%" % [lab_level(lab_xp), effective_tackle_strength(), lowest_condition()]
+	tackle_button.text = "Спорядження · %d%%" % lowest_condition()
+	refresh_repair_button()
+
+# Provisional wear/repair coefficients, not the original game's balance.
+static func wear_item(conditions: Dictionary, index: int, amount: int) -> void:
+	if conditions.has(index) and amount > 0:
+		conditions[index] = maxi(0, int(conditions[index]) - amount)
+
+static func condition_factor(value: int) -> float:
+	return float(clampi(value, 0, 100)) / 100.0
+
+static func item_repair_cost(price: int, condition: int) -> int:
+	# Full restoration costs 25% of base price at zero condition.
+	return ceili(float(maxi(price, 0)) * (1.0 - condition_factor(condition)) * 0.25)
+
+func lowest_condition() -> int:
+	var result: int = 100
+	for key in TACKLE_KEYS:
+		result = mini(result, int(tackle_condition[key].get(int(tackle_selection[key]), 0)))
+	return result
+
+func effective_tackle_strength() -> float:
+	var result: float = INF
+	for key in TACKLE_KEYS:
+		var index: int = int(tackle_selection[key])
+		var condition: int = int(tackle_condition[key].get(index, 0))
+		result = minf(result, float(catalog.data.gear[key][index][2]) * condition_factor(condition))
+	return result
+
+func damage_equipped(amount: int) -> void:
+	for key in TACKLE_KEYS:
+		wear_item(tackle_condition[key], int(tackle_selection[key]), amount)
+
+func equipped_repair_cost() -> int:
+	var total: int = 0
+	for key in TACKLE_KEYS:
+		var index: int = int(tackle_selection[key])
+		total += item_repair_cost(gear_price_cents(key, index), int(tackle_condition[key].get(index, 0)))
+	return total
+
+func refresh_repair_button() -> void:
+	var cost: int = equipped_repair_cost()
+	repair_button.text = "Ремонт комплекту · %.2f грн" % (float(cost) / 100.0)
+	repair_button.disabled = lowest_condition() >= 100 or lab_money_cents < cost or cast_state != CastState.IDLE
+
+func repair_equipped() -> void:
+	if cast_state != CastState.IDLE or lowest_condition() >= 100:
+		return
+	var cost: int = equipped_repair_cost()
+	if lab_money_cents < cost:
+		return
+	lab_money_cents -= cost
+	for key in TACKLE_KEYS:
+		tackle_condition[key][int(tackle_selection[key])] = 100
+	refresh_tackle_unlocks()
+	update_tackle_summary()
+	update_keepnet()
+
+func verify_wear_model() -> void:
+	var sample: Dictionary = {0: 100, 1: 50}
+	wear_item(sample, 1, 8)
+	assert(int(sample[1]) == 42 and int(sample[0]) == 100, "Independent condition")
+	wear_item(sample, 1, 100)
+	assert(int(sample[1]) == 0, "Wear floor")
+	wear_item(sample, 0, -5)
+	wear_item(sample, 2, 5)
+	assert(int(sample[0]) == 100 and not sample.has(2), "Invalid wear")
+	assert(is_equal_approx(condition_factor(50), 0.5), "Strength factor")
+	assert(item_repair_cost(40000, 0) == 10000 and item_repair_cost(40000, 50) == 5000, "Repair price")
+	assert(item_repair_cost(40000, 100) == 0 and item_repair_cost(0, 0) == 0, "Free starter repair")
+	print("WEAR_MODEL_PASS")
 
 static func lab_xp_threshold(level: int) -> int:
 	var bounded: int = clampi(level, 1, LAB_MAX_LEVEL)
@@ -683,7 +773,7 @@ func refresh_tackle_unlocks() -> void:
 		for i in range(picker.item_count):
 			var owned: bool = owned_tackle[key].has(i)
 			var entry: Array = catalog.data.gear[key][i]
-			var status: String = "" if owned else " · Не придбано"
+			var status: String = " · %d%%" % int(tackle_condition[key].get(i, 0)) if owned else " · Не придбано"
 			picker.set_item_text(i, "%s · рів. %d%s" % [str(entry[0]), TACKLE_UNLOCK_LEVELS[i], status])
 			picker.set_item_disabled(i, not tackle_unlocked(i, lab_xp) or not owned)
 
@@ -793,6 +883,7 @@ func sell_selected_tackle() -> void:
 	var value: int = sell_tackle(owned_tackle, tackle_selection, key, index, gear_price_cents(key, index))
 	if value < 0:
 		return
+	tackle_condition[key].erase(index)
 	lab_money_cents += value
 	refresh_resale()
 	refresh_tackle_unlocks()
@@ -934,6 +1025,8 @@ func buy_selected_tackle() -> void:
 		remaining = purchase_tackle(owned_tackle, key, index, lab_xp, lab_money_cents, gear_price_cents(key, index))
 	if remaining < 0:
 		return
+	if TACKLE_KEYS.has(key):
+		tackle_condition[key][index] = 100
 	lab_money_cents = remaining
 	refresh_bait_picker()
 	var selected_row: int = selected[0]
