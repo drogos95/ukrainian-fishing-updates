@@ -7,6 +7,7 @@ class MenuCards extends VBoxContainer:
 	signal selection_cleared
 	const PAGE_SIZE: int = 4
 	var rows: Array[Dictionary] = []
+	var wide_cards: bool = true
 	var item_count: int:
 		get: return rows.size()
 	var selected_index: int = -1
@@ -24,7 +25,7 @@ class MenuCards extends VBoxContainer:
 		size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		add_theme_constant_override("separation", 6)
 		grid = GridContainer.new()
-		grid.columns = 2
+		grid.columns = 1 if wide_cards else 2
 		grid.add_theme_constant_override("h_separation", 6)
 		grid.add_theme_constant_override("v_separation", 6)
 		add_child(grid)
@@ -69,6 +70,10 @@ class MenuCards extends VBoxContainer:
 			selected_index = -1
 		elif selected_index > index:
 			selected_index -= 1
+		request_render()
+
+	func set_item_image_path(index: int, path: String) -> void:
+		rows[index]["image_path"] = path
 		request_render()
 
 	func set_item_metadata(index: int, value: Variant) -> void:
@@ -143,24 +148,48 @@ class MenuCards extends VBoxContainer:
 			child.queue_free()
 		tiles.clear()
 		page = clampi(page, 0, page_count() - 1)
+		grid.columns = 1 if wide_cards else 2
 		for index in range(page * PAGE_SIZE, mini(rows.size(), (page + 1) * PAGE_SIZE)):
 			var row: Dictionary = rows[index]
 			var tile := Button.new()
-			tile.text = str(row["text"])
 			tile.tooltip_text = str(row["tooltip"])
 			tile.toggle_mode = true
 			tile.disabled = bool(row["disabled"])
 			tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			tile.custom_minimum_size.y = 132
-			tile.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			tile.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
-			tile.add_theme_font_size_override("font_size", 13)
-			tile.add_theme_constant_override("icon_max_width", 54)
-			tile.icon = row["image"] as Texture2D
-			tile.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			tile.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
-			tile.expand_icon = true
+			tile.custom_minimum_size.y = 96 if wide_cards else 156
 			grid.add_child(tile)
+			var content: BoxContainer = HBoxContainer.new() if wide_cards else VBoxContainer.new()
+			tile.add_child(content)
+			content.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			content.offset_left = 9
+			content.offset_right = -9
+			content.offset_top = 7
+			content.offset_bottom = -7
+			content.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			content.add_theme_constant_override("separation", 8)
+			var artwork: Texture2D = row["image"] as Texture2D
+			var image_path: String = str(row.get("image_path", ""))
+			if artwork == null and not image_path.is_empty():
+				artwork = load(image_path) as Texture2D
+			if artwork != null:
+				var picture := TextureRect.new()
+				picture.texture = artwork
+				picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+				picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+				picture.custom_minimum_size = Vector2(90, 0) if wide_cards else Vector2(0, 66)
+				picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				content.add_child(picture)
+			var caption := Label.new()
+			caption.text = str(row["text"]).replace(" · ", "\n")
+			caption.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			caption.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			caption.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			caption.add_theme_font_size_override("font_size", 14 if wide_cards else 13)
+			if tile.disabled:
+				caption.modulate.a = 0.55
+			caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			content.add_child(caption)
 			tiles[index] = tile
 			tile.pressed.connect(choose.bind(index))
 		sync_selection()
@@ -1990,6 +2019,8 @@ func open_equipment_items(key: String) -> void:
 		button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		button.disabled = picker.is_item_disabled(i)
 		button.custom_minimum_size.y = 56
+		var art_key: String = ("g" + key + "-" if TACKLE_KEYS.has(key) else key + "-") + str(i)
+		style_illustrated_tile(button, menu_icon(art_key))
 		equipment_item_list.add_child(button)
 		button.pressed.connect(apply_equipment_item.bind(key, i))
 	show_equipment_items(true)
@@ -2417,9 +2448,11 @@ func setup_shop() -> void:
 	groups.add_theme_constant_override("v_separation", 6)
 	shop_navigation.add_child(groups)
 	var group_labels := ["Вудочка", "Спінінг", "Фідер", "Загальне"]
+	var group_art := ["grod-0", "spinRod-0", "feederRod-0", "k0"]
 	for i in range(group_labels.size()):
 		shop_group_picker.add_item(group_labels[i])
 		var button := shop_tile(group_labels[i])
+		style_illustrated_tile(button, menu_icon(group_art[i]))
 		button.toggle_mode = true
 		groups.add_child(button)
 		shop_group_buttons.append(button)
@@ -2433,6 +2466,7 @@ func setup_shop() -> void:
 	shop_category_grid.add_theme_constant_override("v_separation", 6)
 	shop_navigation.add_child(shop_category_grid)
 	shop_sonar_link = shop_tile("Ехолоти")
+	style_illustrated_tile(shop_sonar_link, menu_icon("sonar-0"))
 	shop_category_grid.add_child(shop_sonar_link)
 	shop_sonar_link.pressed.connect(func():
 		shop_dialog.hide()
@@ -2440,6 +2474,7 @@ func setup_shop() -> void:
 		sonar_dialog.popup_centered()
 	)
 	shop_search_link = shop_tile("Пошукове спорядження")
+	style_illustrated_tile(shop_search_link, menu_icon("search-0"))
 	shop_category_grid.add_child(shop_search_link)
 	shop_search_link.pressed.connect(func():
 		shop_dialog.hide()
@@ -2456,6 +2491,7 @@ func setup_shop() -> void:
 	shop_category_title = Label.new()
 	shop_products.add_child(shop_category_title)
 	shop_list = MenuCards.new()
+	shop_list.wide_cards = false
 	configure_menu_icon_list(shop_list)
 	shop_list.custom_minimum_size = Vector2(280, 280)
 	shop_products.add_child(shop_list)
@@ -2496,6 +2532,16 @@ func select_mobile_filter(picker: OptionButton, index: int, buttons: Array[Butto
 	for i in range(buttons.size()):
 		buttons[i].set_pressed_no_signal(i == index)
 	picker.item_selected.emit(index)
+
+func style_illustrated_tile(button: Button, artwork: Texture2D) -> void:
+	if artwork == null:
+		return
+	button.icon = artwork
+	button.expand_icon = true
+	button.add_theme_constant_override("icon_max_width", 46)
+	button.custom_minimum_size.y = 64
+	button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	button.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 
 func shop_tile(caption: String) -> Button:
 	var button := Button.new()
@@ -2553,6 +2599,9 @@ func refresh_shop_categories() -> void:
 		if id == 7:
 			caption = "Фідерні вудки"
 		var button := shop_tile(caption)
+		var keys := ["grod-0","greel-0","gline-0","ghook-0","gfloat-0","spinRod-0","spinLure-0","feederRod-0","basket-0","b0","feed-0","k0",""]
+		if not str(keys[id]).is_empty():
+			style_illustrated_tile(button, menu_icon(str(keys[id])))
 		shop_category_grid.add_child(button)
 		shop_category_grid.move_child(button, index)
 		button.pressed.connect(open_shop_category.bind(index))
@@ -5010,6 +5059,7 @@ func setup_artifact_journal(column: VBoxContainer) -> void:
 	artifact_pull_button.button_down.connect(func(): artifact_search_held = true)
 	artifact_pull_button.button_up.connect(func(): artifact_search_held = false)
 	artifact_album = MenuCards.new()
+	artifact_album.wide_cards = false
 	configure_menu_icon_list(artifact_album)
 	artifact_album.custom_minimum_size = Vector2(300, 120)
 	content.add_child(artifact_album)
@@ -6002,6 +6052,24 @@ func prepare_mobile_dialog(dialog: AcceptDialog) -> void:
 		return
 	for child in dialog.get_children():
 		if child is VBoxContainer:
+			if dialog != catch_dialog and dialog != lab_update_dialog and dialog != fishing_setup_dialog:
+				dialog.set_meta("full_menu_page", true)
+				dialog.borderless = true
+				dialog.ok_button_text = "Назад"
+				var header := HBoxContainer.new()
+				child.add_child(header)
+				child.move_child(header, 0)
+				var back := Button.new()
+				back.text = "‹"
+				back.custom_minimum_size = Vector2(48, 44)
+				header.add_child(back)
+				back.pressed.connect(dialog.hide)
+				var title := Label.new()
+				title.text = dialog.title
+				title.add_theme_font_size_override("font_size", 21)
+				title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				header.add_child(title)
 			compact_mobile_controls(child)
 			var scroll := ScrollContainer.new()
 			scroll.name = "OriginalMenuScroll"
@@ -6251,6 +6319,7 @@ func open_home_waters() -> void:
 	home_water_list.clear()
 	for id in range(location_picker.item_count):
 		home_water_list.add_item(location_picker.get_item_text(id))
+		home_water_list.set_item_image_path(id, str(catalog.scenes[id]["image"]))
 		home_water_list.set_item_disabled(id, location_picker.is_item_disabled(id))
 	home_water_list.select(active_location_id)
 	home_water_notice.text = "Баланс: %.0f грн" % (float(lab_money_cents)/100.0)
@@ -6531,6 +6600,11 @@ func layout_original_dialog(dialog: AcceptDialog,scroll: ScrollContainer) -> voi
 	var content: Control = scroll.get_child(0) as Control
 	if content == null:
 		return
+	if bool(dialog.get_meta("full_menu_page", false)):
+		scroll.custom_minimum_size = Vector2(maxf(220.0,available.x-40.0),maxf(100.0,available.y-110.0))
+		dialog.size = Vector2i(roundi(available.x),roundi(available.y))
+		dialog.position = Vector2i.ZERO
+		return
 	scroll.custom_minimum_size = Vector2(maxf(220.0,available.x-62.0),clampf(content.get_combined_minimum_size().y,100.0,maxf(100.0,available.y*0.91-110.0)))
 	dialog.size = Vector2i(roundi(available.x-24.0),0)
 	dialog.reset_size()
@@ -6562,6 +6636,8 @@ func verify_interior_theme() -> void:
 	assert(style != null and style.bg_color.is_equal_approx(Color("#171a1c")) and style.border_color.is_equal_approx(Color("#b49a56")), "Unified graphite and gold interior palette")
 	for dialog in [shop_dialog,tackle_dialog,keepnet_dialog,catch_dialog,encyclopedia_dialog,settings_dialog,home_save_dialog,home_water_dialog,home_journal_dialog]:
 		assert(dialog.theme == interior_ui_theme and dialog.get_node_or_null("OriginalMenuScroll") is ScrollContainer, "Shared scrollable original-style menu")
+		if dialog != catch_dialog:
+			assert(bool(dialog.get_meta("full_menu_page", false)), "Main menus use full screen pages")
 	assert(buy_button.get_theme_stylebox("normal") is StyleBoxFlat, "Original primary purchase action")
 	print("ORIGINAL_INTERIOR_THEME_PASS")
 
