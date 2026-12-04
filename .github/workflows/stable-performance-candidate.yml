@@ -51,10 +51,11 @@ jobs:
           sys.path.insert(0,'tools')
           from stable_render_idle import patch
           s=patch(s)
-          # Rain sprites all share the same angle for this frame. Retain the
-          # original path if the canvas ever has a non-identity base transform.
-          edit("const wind=rainWindMotion(t,s.loc);", "const wind=rainWindMotion(t,s.loc),rainMatrixFast=rc.getTransform().isIdentity,rainCos=Math.cos(wind.angle),rainSin=Math.sin(wind.angle);")
-          edit("   rc.save();rc.translate(x,y);rc.rotate(wind.angle);\n   rc.drawImage(rainSprites[j],-ww/2,-length,ww,length);rc.restore();", "   if(rainMatrixFast){\n    rc.setTransform(rainCos,rainSin,-rainSin,rainCos,x,y);\n    rc.drawImage(rainSprites[j],-ww/2,-length,ww,length);\n    rc.resetTransform();\n   }else{\n    rc.save();rc.translate(x,y);rc.rotate(wind.angle);\n    rc.drawImage(rainSprites[j],-ww/2,-length,ww,length);rc.restore();\n   }")
+          # Cache immutable particle geometry at the current raster scale.
+          edit("function rainDraw(dt,w){", "let rainGeometryRatio=NaN,rainGeometryCache=null;\nfunction rainParticleGeometry(p,d,scale){\n return {speed:p.speed*d.v*scale,length:p.length*d.size*scale,ww:Math.max(1.0,p.width*d.size*scale*3.8)};\n}\nfunction rainDraw(dt,w){")
+          edit(" for(let j=0;j<3;j++){\n  const p=rainPlanes[j],particles=rainParticles[j],baseCount=", " if(rainGeometryRatio!==ratio||!rainGeometryCache){\n  rainGeometryCache=rainPlanes.map((p,j)=>rainParticles[j].map(d=>rainParticleGeometry(p,d,ratio)));\n  rainGeometryRatio=ratio;\n }\n const margin=48*ratio,spanX=W+2*margin,spanY=H+2*margin;\n for(let j=0;j<3;j++){\n  const p=rainPlanes[j],particles=rainParticles[j],baseCount=")
+          edit("  const margin=48*ratio,spanX=W+2*margin,spanY=H+2*margin;\n  for(let i=0;i<count;i++){\n   const d=particles[i],speed=p.speed*d.v*ratio;", "  const geometry=rainGeometryCache[j];\n  for(let i=0;i<count;i++){\n   const d=particles[i],{speed,length,ww}=geometry[i];")
+          edit("   const length=p.length*d.size*ratio,ww=Math.max(1.0,p.width*d.size*ratio*3.8);\n   rc.globalAlpha=p.alpha*d.alpha*rainLevel*(1-dark*.26);\n   const pad=length+ww;\n   if(x+pad>=0&&x-pad<=W&&y+pad>=0&&y-pad<=H){", "   const pad=length+ww;\n   if(x+pad>=0&&x-pad<=W&&y+pad>=0&&y-pad<=H){\n    rc.globalAlpha=p.alpha*d.alpha*rainLevel*(1-dark*.26);")
           # Never alter or recompress art. Audit exact data URI equality and report duplicates.
           pat=re.compile(r'data:[^,\s"\x27]{1,120};base64,[A-Za-z0-9+/=]+')
           before=collections.Counter(pat.findall(raw.decode('utf-8')))
@@ -121,38 +122,24 @@ jobs:
           node tools/test_render_idle.cjs
           node tools/test_keepnet_performance.cjs
           node - <<'JS'
-          const assert=require('node:assert/strict');
-          const {chromium}=require('/tmp/fish-tests/node_modules/playwright');
-          const {execFileSync}=require('node:child_process');
-          (async()=>{
-            const browser=await chromium.launch({executablePath:execFileSync('which',['google-chrome']).toString().trim(),headless:true,args:['--no-sandbox']});
-            try {
-              const page=await browser.newPage();
-              const result=await page.evaluate(()=>{
-                const canvas=()=>Object.assign(document.createElement('canvas'),{width:320,height:400});
-                const sprite=Object.assign(document.createElement('canvas'),{width:24,height:64});
-                const g=sprite.getContext('2d'),fade=g.createLinearGradient(0,0,0,64);
-                fade.addColorStop(0,'rgba(208,226,240,0)');fade.addColorStop(.9,'rgba(208,226,240,.9)');fade.addColorStop(1,'rgba(208,226,240,0)');
-                g.fillStyle=fade;g.fillRect(9,0,6,64);
-                const a=canvas().getContext('2d'),b=canvas().getContext('2d');
-                for(const angle of [-.04,-.07,-.1]){
-                  for(let i=0;i<200;i++){
-                    const x=(i*53.31)%360-20,y=(i*79.17)%440-20,ww=2+i%5,length=8+i%23;
-                    a.globalAlpha=b.globalAlpha=.1+(i%7)*.09;
-                    a.save();a.translate(x,y);a.rotate(angle);a.drawImage(sprite,-ww/2,-length,ww,length);a.restore();
-                    b.setTransform(Math.cos(angle),Math.sin(angle),-Math.sin(angle),Math.cos(angle),x,y);
-                    b.drawImage(sprite,-ww/2,-length,ww,length);b.resetTransform();
-                  }
-                }
-                const p=a.getImageData(0,0,320,400).data,q=b.getImageData(0,0,320,400).data;
-                let different=0,max=0;for(let i=0;i<p.length;i++){const d=Math.abs(p[i]-q[i]);if(d)different++;max=Math.max(max,d)}
-                return {different,max,channels:p.length,identity:b.getTransform().isIdentity};
-              });
-              console.log('RAIN_MATRIX_PIXEL_COMPARISON',JSON.stringify(result));
-              assert.equal(result.different,0,'Rain matrix changed rendered pixels');
-              assert.ok(result.identity,'Canvas transform must be restored');
-            }finally{await browser.close()}
-          })().catch(e=>{console.error(e);process.exit(1)});
+          const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+          const source=fs.readFileSync('/tmp/fish-candidate/game.html','utf8');
+          const match=source.match(/function rainParticleGeometry\(p,d,scale\)\{[\s\S]*?\n\}/);
+          assert.ok(match,'Particle geometry helper missing');
+          const geometry=vm.runInNewContext('('+match[0]+')');
+          let samples=0;
+          for(const scale of [.52,.88,1,1.188,1.3161273805001121,2,3]){
+            for(let i=0;i<900;i++){
+              const p={speed:145+i%240,length:8+i%23,width:.7+(i%7)*.2};
+              const d={v:.7+(i%65)/100,size:.65+(i%68)/100};
+              const actual=geometry(p,d,scale);
+              assert.equal(actual.speed,p.speed*d.v*scale);
+              assert.equal(actual.length,p.length*d.size*scale);
+              assert.equal(actual.ww,Math.max(1.0,p.width*d.size*scale*3.8));
+              samples++;
+            }
+          }
+          console.log('RAIN_GEOMETRY_EXACT',samples);
           JS
           node tools/test_frame_pacing.cjs
       - if: matrix.suite == 'tackle'
