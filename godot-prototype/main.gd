@@ -130,7 +130,7 @@ class SwipeWaterPicker extends PanelContainer:
 	func _ready() -> void:
 		mouse_filter = Control.MOUSE_FILTER_PASS
 		size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		custom_minimum_size.y = 68 if photo_paths.is_empty() else 406
+		custom_minimum_size.y = 68 if photo_paths.is_empty() else 480
 		clip_contents = true
 		add_theme_stylebox_override("panel", StyleBoxEmpty.new())
 		visibility_changed.connect(show_hint)
@@ -191,25 +191,39 @@ class SwipeWaterPicker extends PanelContainer:
 		photo_paths = paths
 		photo_cache.clear()
 		selected = clampi(index, 0, maxi(0, names.size() - 1))
-		custom_minimum_size.y = 406
+		custom_minimum_size.y = maxf(480.0, custom_minimum_size.y)
 		queue_redraw()
 
 	func card_fraction() -> float:
-		return 0.72 if photo_paths.is_empty() else 0.84
+		return 0.72 if photo_paths.is_empty() else 0.98
 
 	func photo_action_rect(x: float, width: float) -> Rect2:
-		return Rect2(x + 10.0, 344.0, width - 20.0, 34.0)
+		return Rect2(x + 16.0, size.y - 82.0, width - 32.0, 48.0)
 
 	func draw_centered_text(font: Font, caption: String, rect: Rect2, font_size: int, tint: Color) -> void:
 		var text_width: float = font.get_string_size(caption, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
 		var baseline: float = rect.get_center().y + (font.get_ascent(font_size) - font.get_descent(font_size)) * 0.5
 		draw_string(font, Vector2(rect.position.x + maxf(0.0, (rect.size.x - text_width) * 0.5), baseline), caption, HORIZONTAL_ALIGNMENT_LEFT, rect.size.x, font_size, tint)
 
+	func draw_water_icon(center: Vector2, fish: bool) -> void:
+		var gold := Color("#d5bb75")
+		if fish:
+			draw_arc(center, 8, -0.8, 0.8, 12, gold, 1.7, true)
+			draw_arc(center, 8, 2.34, 3.94, 12, gold, 1.7, true)
+			draw_polyline(PackedVector2Array([center + Vector2(-6,-5), center + Vector2(0,-8), center + Vector2(6,-5), center + Vector2(11,-8), center + Vector2(11,8), center + Vector2(6,5), center + Vector2(0,8), center + Vector2(-6,5)]), gold, 1.6, true)
+			draw_circle(center + Vector2(-4,-1), 1.4, gold)
+		else:
+			draw_arc(center + Vector2(0,-3), 7, PI, TAU, 18, gold, 1.7, true)
+			draw_polyline(PackedVector2Array([center + Vector2(-7,-3), center + Vector2(0,9), center + Vector2(7,-3)]), gold, 1.7, true)
+			draw_circle(center + Vector2(0,-3), 2.3, gold)
+
 	func draw_photo_cards() -> void:
 		var width: float = size.x * card_fraction()
 		var step: float = width + 8.0
 		var font: Font = get_theme_default_font()
 		var retained: Dictionary = {}
+		var picture_height: float = maxf(168.0, size.y * 0.46)
+		var content_y: float = 9.0 + picture_height
 		for offset in [-2, -1, 0, 1, 2]:
 			if names.size() == 1 and offset != 0:
 				continue
@@ -217,46 +231,58 @@ class SwipeWaterPicker extends PanelContainer:
 			var x: float = (size.x - width) * 0.5 + float(offset) * step + drag_offset
 			if x > size.x or x + width < 0.0:
 				continue
-			var active: bool = offset == 0
-			var rect := Rect2(x, 4.0, width, 384.0)
-			draw_style_box(FreshUI.surface(Color("#1b2020"), Color("#9db16b") if active else Color("#53594b"), 10), rect)
+			var rect := Rect2(x, 3.0, width, size.y - 29.0)
+			draw_style_box(FreshUI.surface(Color("#1b2020"), Color("#87976a"), 14), rect)
 			var texture: Texture2D = photo_cache.get(index) as Texture2D
 			if texture == null and index < photo_paths.size():
 				texture = load(photo_paths[index]) as Texture2D
-			var target := Rect2(x + 5.0, 9.0, width - 10.0, 194.0)
-			draw_rect(target, Color("#111716"))
+			var target := Rect2(x + 3.0, 7.0, width - 6.0, picture_height)
 			if texture != null:
 				retained[index] = texture
 				var source_size: Vector2 = texture.get_size()
-				var factor: float = minf(target.size.x / source_size.x, target.size.y / source_size.y)
-				var fitted: Vector2 = source_size * factor
-				draw_texture_rect(texture, Rect2(target.get_center() - fitted * 0.5, fitted), false, Color.WHITE if active else Color("#a6b0a4"))
-			draw_centered_text(font, names[index], Rect2(x + 10.0, 208.0, width - 20.0, 32.0), 19, Color("#f2f3ed"))
-			draw_line(Vector2(x + 12.0, 246.0), Vector2(x + width - 12.0, 246.0), Color("#454f42"))
+				var factor: float = maxf(target.size.x / source_size.x, target.size.y / source_size.y)
+				var crop: Vector2 = target.size / factor
+				# Original portrait scenes: keep the shore and horizon in the landscape crop.
+				var crop_origin := Vector2((source_size.x - crop.x) * 0.5, (source_size.y - crop.y) * 0.18)
+				draw_texture_rect_region(texture, target, Rect2(crop_origin, crop))
 			var info: Dictionary = card_info[index] if index < card_info.size() else {}
+			draw_string(font, Vector2(x + 16.0, content_y + 30.0), names[index], HORIZONTAL_ALIGNMENT_LEFT, width - 32.0, 25, Color("#f2f3ed"))
+			draw_string(font, Vector2(x + 16.0, content_y + 58.0), str(info.get("subtitle", "")), HORIZONTAL_ALIGNMENT_LEFT, width - 32.0, 14, Color("#aab2ab"))
+			draw_line(Vector2(x + 16.0, content_y + 77.0), Vector2(x + width - 16.0, content_y + 77.0), Color("#454f42"))
 			var rows: Array = info.get("rows", [])
-			var line_y: float = 266.0
-			for line in rows:
-				draw_string(font, Vector2(x + 12.0, line_y), str(line), HORIZONTAL_ALIGNMENT_LEFT, width - 24.0, 14, Color("#e2e4db"))
-				line_y += 19.0
 			if info.has("progress"):
-				var meter := Rect2(x + 12.0, 318.0, width - 24.0, 6.0)
+				var fish_y: float = content_y + 108.0
+				var spot_y: float = content_y + 152.0
+				draw_water_icon(Vector2(x + 25.0, fish_y - 4.0), true)
+				draw_water_icon(Vector2(x + 25.0, spot_y - 4.0), false)
+				draw_string(font, Vector2(x + 43.0, fish_y), "Відкрито видів риб", HORIZONTAL_ALIGNMENT_LEFT, width - 104.0, 14, Color("#f2f3ed"))
+				draw_string(font, Vector2(x + 43.0, spot_y), "Місця риболовлі", HORIZONTAL_ALIGNMENT_LEFT, width - 100.0, 15, Color("#f2f3ed"))
+				var fish_count: String = str(info.get("fish_count", ""))
+				var spot_count: String = str(info.get("spot_count", ""))
+				draw_string(font, Vector2(x + width - 16.0 - font.get_string_size(fish_count, HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x, fish_y), fish_count, HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color("#f2f3ed"))
+				draw_string(font, Vector2(x + width - 16.0 - font.get_string_size(spot_count, HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x, spot_y), spot_count, HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color("#f2f3ed"))
+				var meter := Rect2(x + 43.0, fish_y + 8.0, width - 111.0, 6.0)
 				draw_style_box(FreshUI.surface(Color("#353e34"), Color("#353e34"), 3, 0), meter)
 				var fraction: float = clampf(float(info["progress"]), 0.0, 1.0)
 				if fraction > 0.0:
 					draw_style_box(FreshUI.surface(Color("#9cbd69"), Color("#9cbd69"), 3, 0), Rect2(meter.position, Vector2(meter.size.x * fraction, meter.size.y)))
+			else:
+				var line_y: float = content_y + 99.0
+				for line in rows:
+					draw_string(font, Vector2(x + 16.0, line_y), str(line), HORIZONTAL_ALIGNMENT_LEFT, width - 32.0, 14, Color("#e2e4db"))
+					line_y += 19.0
 			var enabled: bool = bool(info.get("enabled", false))
 			var action := photo_action_rect(x, width)
-			draw_style_box(FreshUI.surface(Color("#2b572c") if enabled else Color("#303432"), Color("#8da75e") if enabled else Color("#454d42"), 8), action)
-			draw_centered_text(font, str(info.get("action", "")), action.grow(-4.0), 14, Color("#f2f3ed") if enabled else Color("#959b93"))
+			draw_style_box(FreshUI.surface(Color("#2b572c") if enabled else Color("#303432"), Color("#8da75e") if enabled else Color("#454d42"), 9), action)
+			draw_centered_text(font, str(info.get("action", "")), action.grow(-4.0), 17, Color("#f2f3ed") if enabled else Color("#959b93"))
 		photo_cache = retained
-		var spacing: float = minf(13.0, size.x / float(names.size() + 1))
+		var spacing: float = minf(15.0, size.x / float(names.size() + 1))
 		for i in range(names.size()):
-			var center := Vector2(size.x * 0.5 + (float(i) - float(names.size() - 1) * 0.5) * spacing, 398.0)
+			var center := Vector2(size.x * 0.5 + (float(i) - float(names.size() - 1) * 0.5) * spacing, size.y - 12.0)
 			if i == selected:
-				draw_style_box(FreshUI.surface(Color("#a4c66e"), Color("#a4c66e"), 3, 0), Rect2(center - Vector2(5, 2.5), Vector2(10, 5)))
+				draw_style_box(FreshUI.surface(Color("#a4c66e"), Color("#a4c66e"), 3, 0), Rect2(center - Vector2(6, 2.5), Vector2(12, 5)))
 			else:
-				draw_circle(center, 2.3, Color("#474f46"))
+				draw_circle(center, 2.6, Color("#474f46"))
 
 	func select(index: int) -> void:
 		if names.is_empty():
@@ -1090,6 +1116,9 @@ func capture_home_preview(path: String) -> void:
 	assert(home_water_ids.size() == catalog.data.waterNames.size(), "All original waters visible")
 	assert(home_water_carousel.photo_paths.size() == home_water_ids.size(), "Original water photographs")
 	assert(home_water_carousel.card_info.size() == home_water_ids.size(), "Complete swipe cards")
+	assert(home_water_notice.size.y <= 42 and home_water_notice.size.x >= 40, "Water balance remains on one line")
+	assert(home_water_carousel.card_fraction() >= 0.97, "Full width water card")
+	assert(home_water_carousel.get_global_rect().position.y < 110, "Compact water page header")
 	get_viewport().get_texture().get_image().save_png(path.get_base_dir().path_join("waters.png"))
 	var previous_location: int = active_location_id
 	var previous_money: int = lab_money_cents
@@ -7105,7 +7134,10 @@ func prepare_menu_page(page: MenuPage, overlay: CanvasLayer) -> void:
 		coin.custom_minimum_size = Vector2(18,18)
 		wallet.add_child(coin)
 		home_water_notice.reparent(wallet, false)
+		home_water_notice.autowrap_mode = TextServer.AUTOWRAP_OFF
 		home_water_notice.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		title.autowrap_mode = TextServer.AUTOWRAP_OFF
+		back.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	page.body_scroll = ScrollContainer.new()
 	page.body_scroll.name = "PageScroll"
 	page.body_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -7115,6 +7147,9 @@ func prepare_menu_page(page: MenuPage, overlay: CanvasLayer) -> void:
 	root.add_child(page.body_scroll)
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	page.body_scroll.add_child(body)
+	if page == home_water_dialog:
+		page.body_scroll.resized.connect(fit_home_water_carousel)
+		fit_home_water_carousel.call_deferred()
 	allow_menu_drag(body)
 	# Keep selection actions accessible while scrolling long journal lists.
 	if page == achievement_dialog:
@@ -7550,12 +7585,18 @@ func home_fade(horizontal: bool) -> GradientTexture2D:
 	texture.fill_to = Vector2(1, 0) if horizontal else Vector2(0, 1)
 	return texture
 
+func fit_home_water_carousel() -> void:
+	if is_instance_valid(home_water_carousel) and is_instance_valid(home_water_dialog.body_scroll):
+		home_water_carousel.custom_minimum_size.y = maxf(480.0, home_water_dialog.body_scroll.size.y - 2.0)
+		home_water_carousel.queue_redraw()
+
 func open_home_waters() -> void:
 	refresh_location_unlocks()
 	home_water_stage = false
 	home_water_group = int(catalog.data.locations[active_location_id]["water"])
 	show_home_water_groups()
 	home_water_dialog.popup_centered()
+	fit_home_water_carousel.call_deferred()
 
 func show_home_water_groups() -> void:
 	home_water_stage = false
@@ -7574,7 +7615,9 @@ func show_home_water_groups() -> void:
 		if water == home_water_group:
 			selected_index = titles.size()
 		home_water_ids.append(water)
-		titles.append(str(catalog.data.waterNames[water]))
+		var water_title: String = str(catalog.data.waterNames[water])
+		var display_titles: Dictionary = {"Рось":"Річка Рось", "Світязь":"Озеро Світязь", "Дніпро":"Річка Дніпро", "Прут":"Річка Прут", "Одеса":"Одеса"}
+		titles.append(str(display_titles.get(water_title, water_title)))
 		paths.append(str(catalog.scenes[first]["image"]))
 	home_water_carousel.set_cards(titles, paths, selected_index)
 	refresh_home_water_card()
@@ -7619,7 +7662,7 @@ func refresh_home_water_card() -> void:
 			for location in catalog.data.locations:
 				if int(location["water"]) == id:
 					spots += 1
-			home_water_carousel.card_info.append({"rows": ["Відкрито видів риб: %d/%d" % [caught,total], "Місця риболовлі: %d" % spots], "progress": float(caught) / maxf(1.0, float(total)), "action": "Обрати водойму", "enabled": true})
+			home_water_carousel.card_info.append({"subtitle": "Морська риболовля" if str(catalog.data.waterNames[id]) == "Одеса" else "Прісноводна риболовля", "fish_count": "%d/%d" % [caught,total], "spot_count": str(spots), "progress": float(caught) / maxf(1.0, float(total)), "action": "Обрати водойму", "enabled": true})
 			continue
 		var allowed: bool = location_allowed(id, lab_xp, active_location_id, level_location_pass)
 		var cost: int = 0 if id == active_location_id else travel_price(active_location_id, id)
@@ -7630,7 +7673,7 @@ func refresh_home_water_card() -> void:
 		var action: String = "Рибалити" if allowed else "Недоступно"
 		if allowed and cost > lab_money_cents:
 			action = "Недостатньо коштів"
-		home_water_carousel.card_info.append({"rows": rows, "action": action, "enabled": allowed and cost >= 0 and cost <= lab_money_cents})
+		home_water_carousel.card_info.append({"subtitle": str(catalog.data.waterNames[home_water_group]), "rows": rows, "action": action, "enabled": allowed and cost >= 0 and cost <= lab_money_cents})
 	home_water_carousel.queue_redraw()
 
 func confirm_home_water_card() -> void:
