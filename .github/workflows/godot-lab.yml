@@ -143,6 +143,7 @@ jobs:
           test -s "$RUNNER_TEMP/lab-apk/fishing-godot-lab.apk"
           sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK not found}}"
           "$sdk/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$RUNNER_TEMP/lab-apk/fishing-godot-lab.apk" | tee "$RUNNER_TEMP/lab-apk/signature.txt"
+          grep -Fx "Signer #1 certificate SHA-256 digest: 93d236d993ac1cbc074b21d4fd48220bf2030615611182692c7506631a98d856" "$RUNNER_TEMP/lab-apk/signature.txt"
           "$sdk/build-tools/35.0.0/aapt" dump badging "$RUNNER_TEMP/lab-apk/fishing-godot-lab.apk" > "$RUNNER_TEMP/lab-apk/manifest.txt"
           grep -F "package: name='ua.penguingames.fishing.godotlab'" "$RUNNER_TEMP/lab-apk/manifest.txt"
           grep -F "native-code: 'arm64-v8a'" "$RUNNER_TEMP/lab-apk/manifest.txt"
@@ -174,3 +175,60 @@ jobs:
             godot-prototype/migration_state.gd
             godot-prototype/game_catalog.gd
             godot-prototype/assets/
+
+  publish-lab-update:
+    if: github.ref == 'refs/heads/lab-godot-prototype'
+    needs: prototype
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: godot-lab-update-publication
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      LAB_TAG: godot-lab-channel
+      LAB_CERT: 93d236d993ac1cbc074b21d4fd48220bf2030615611182692c7506631a98d856
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: fishing-godot-lab-android-arm64
+          path: lab-apk
+      - name: Publish tested APK to isolated LAB update channel
+        run: |
+          set -euo pipefail
+          cd lab-apk
+          sha256sum -c SHA256SUMS.txt
+          grep -Fx "Signing: persistent" build-info.txt
+          grep -Fx "Commit: $GITHUB_SHA" build-info.txt
+          grep -Fx "Version code: $GITHUB_RUN_NUMBER" build-info.txt
+          grep -Fx "Signer #1 certificate SHA-256 digest: $LAB_CERT" signature.txt
+          grep -F "package: name='ua.penguingames.fishing.godotlab' versionCode='$GITHUB_RUN_NUMBER'" manifest.txt
+          if ! gh release view "$LAB_TAG" --json isPrerelease,isDraft,assets > release.json; then
+            gh release create "$LAB_TAG" --target "$GITHUB_SHA" --prerelease --latest=false --title "Риболовля LAB — канал оновлень" --notes "Окремий тестовий канал Godot LAB. Не є оновленням основної гри."
+            gh release view "$LAB_TAG" --json isPrerelease,isDraft,assets > release.json
+          fi
+          jq -e '.isPrerelease == true and .isDraft == false' release.json >/dev/null
+          if jq -e '.assets[] | select(.name == "lab-update.json")' release.json >/dev/null; then
+            gh release download "$LAB_TAG" --pattern lab-update.json --output previous.json
+            jq -e --arg cert "$LAB_CERT" '.schema == 1 and .channel == "godot-lab" and .package == "ua.penguingames.fishing.godotlab" and .certificate_sha256 == $cert and (.version_code | type == "number")' previous.json >/dev/null
+            previous="$(jq -r '.version_code' previous.json)"
+            if [ "$previous" -ge "$GITHUB_RUN_NUMBER" ]; then
+              echo "LAB channel already has version $previous; no downgrade or overwrite."
+              exit 0
+            fi
+          fi
+          apk="fishing-godot-lab-$GITHUB_RUN_NUMBER.apk"
+          mv fishing-godot-lab.apk "$apk"
+          digest="$(sha256sum "$apk" | cut -d ' ' -f1)"
+          bytes="$(stat -c %s "$apk")"
+          url="https://github.com/$GH_REPO/releases/download/$LAB_TAG/$apk"
+          jq -n --arg channel godot-lab --arg package ua.penguingames.fishing.godotlab --arg version "0.1.$GITHUB_RUN_NUMBER-lab" --argjson code "$GITHUB_RUN_NUMBER" --arg url "$url" --arg hash "$digest" --arg cert "$LAB_CERT" --arg commit "$GITHUB_SHA" --argjson size "$bytes" '{schema:1,channel:$channel,package:$package,version_name:$version,version_code:$code,apk_url:$url,sha256:$hash,certificate_sha256:$cert,commit:$commit,size_bytes:$size}' > lab-update.json
+          # A versioned APK is uploaded first. Only then advertise the new version.
+          gh release upload "$LAB_TAG" "$apk" --clobber
+          gh release upload "$LAB_TAG" lab-update.json --clobber
+          gh release download "$LAB_TAG" --pattern lab-update.json --output published.json
+          cmp lab-update.json published.json
+          echo "LAB_UPDATE_PUBLISH_PASS $GITHUB_RUN_NUMBER $digest"
