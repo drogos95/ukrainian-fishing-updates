@@ -7883,21 +7883,16 @@ func confirm_home_exit() -> void:
 		return
 	get_tree().quit()
 
+const HOME_MENU_ATLAS = preload("res://assets/home-menu.webp")
+
 func home_banner_texture(key: String) -> Texture2D:
-	var artwork: Dictionary = {
-		"shop": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"512\" height=\"116\" viewBox=\"0 0 512 116\"><defs><linearGradient id=\"bg\"><stop stop-color=\"#55402c\"/><stop offset=\"1\" stop-color=\"#9b7750\"/></linearGradient></defs><rect width=\"512\" height=\"116\" fill=\"url(#bg)\"/><path fill=\"#39281f\" d=\"M300 5h210v22H300zm0 52h210v8H300zm0 53h210v10H300z\"/><g stroke=\"#d3b078\" stroke-width=\"3\" fill=\"none\"><path d=\"M320 100L345 9m-6 91 30-92m-9 92 34-91m-10 91 37-88\"/><path d=\"M343 30q18 9 0 23m23-24q17 10 0 22m24-21q15 10 0 20\"/></g><g fill=\"#b49259\" stroke=\"#483723\" stroke-width=\"2\"><rect x=\"426\" y=\"67\" width=\"41\" height=\"29\" rx=\"4\"/><rect x=\"471\" y=\"65\" width=\"31\" height=\"31\" rx=\"4\"/><circle cx=\"439\" cy=\"42\" r=\"11\"/><circle cx=\"480\" cy=\"42\" r=\"13\"/></g><path fill=\"#483124\" d=\"M280 101h232v15H280z\"/></svg>",
-		"gear": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"512\" height=\"116\" viewBox=\"0 0 512 116\"><defs><linearGradient id=\"bg\"><stop stop-color=\"#233b31\"/><stop offset=\"1\" stop-color=\"#71805a\"/></linearGradient></defs><rect width=\"512\" height=\"116\" fill=\"url(#bg)\"/><path fill=\"#25382d\" d=\"M283 101h229v15H283z\"/><path fill=\"#596449\" stroke=\"#a6a879\" stroke-width=\"2\" d=\"M423 34q0-14 17-14h22q18 0 19 15l12 68h-83z\"/><path fill=\"#3a4836\" stroke=\"#a6a879\" stroke-width=\"2\" d=\"M423 53h57v26h-57z\"/><path fill=\"none\" stroke=\"#c8b991\" stroke-width=\"4\" d=\"M307 103 418 8M325 110 462 7\"/><g fill=\"#b7ac85\" stroke=\"#4a4c3a\" stroke-width=\"3\"><circle cx=\"335\" cy=\"81\" r=\"12\"/><circle cx=\"359\" cy=\"77\" r=\"13\"/></g><path stroke=\"#d5cdb0\" fill=\"none\" d=\"M370 44q34 0 42-15m-13 38q29 0 35-20\"/></svg>",
-		"journal": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"512\" height=\"116\" viewBox=\"0 0 512 116\"><defs><linearGradient id=\"bg\"><stop stop-color=\"#483a28\"/><stop offset=\"1\" stop-color=\"#937b50\"/></linearGradient></defs><rect width=\"512\" height=\"116\" fill=\"url(#bg)\"/><path fill=\"#32281f\" d=\"m307 19 94 7 96-7v81l-96 8-94-8z\"/><path fill=\"#e0cba0\" d=\"m313 14 87 11v76l-87-10zm88 11 89-11v77l-89 10z\"/><g stroke=\"#a59170\" stroke-width=\"2\"><path d=\"m326 35 60 8m-60 2 60 8m-60 2 60 8m-60 2 60 8m-60 2 48 6m40-42 61-9m-61 19 61-9m-61 19 61-9m-61 19 45-6\"/></g><path stroke=\"#463723\" stroke-width=\"5\" d=\"m464 93 34-76\"/><path stroke=\"#b99852\" stroke-width=\"2\" d=\"m464 93 34-76\"/></svg>",
-		"book": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"512\" height=\"116\" viewBox=\"0 0 512 116\"><defs><linearGradient id=\"bg\"><stop stop-color=\"#123c3e\"/><stop offset=\"1\" stop-color=\"#438384\"/></linearGradient></defs><rect width=\"512\" height=\"116\" fill=\"url(#bg)\"/><g fill=\"none\" stroke=\"#9ec7bb\" stroke-opacity=\".3\" stroke-width=\"2\"><path d=\"M250 18q50 8 100 0t100 0 80 0M280 90q50-10 100 0t132 0\"/></g><g fill=\"#b2b78a\" stroke=\"#365d54\" stroke-width=\"2\"><path d=\"M327 53q44-34 93 0-48 31-93 0l-28 18 5-36z\"/><path d=\"M419 83q29-24 65 0-34 23-65 0l-18 10 2-22z\"/></g><path fill=\"#7d967c\" d=\"m354 37 23-13 15 13m-24 25 17 14 8-15\"/><g fill=\"#263b37\"><circle cx=\"406\" cy=\"49\" r=\"3\"/><circle cx=\"474\" cy=\"79\" r=\"2\"/></g><g fill=\"#80a990\" opacity=\".65\"><path d=\"M475 116q-15-40 6-68-6 39 8 68zM497 116q-2-47 15-59-12 35-8 59z\"/></g></svg>",
-		"water": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"512\" height=\"116\" viewBox=\"0 0 512 116\"><defs><linearGradient id=\"bg\"><stop stop-color=\"#344c4b\"/><stop offset=\"1\" stop-color=\"#8ca48a\"/></linearGradient></defs><rect width=\"512\" height=\"116\" fill=\"url(#bg)\"/><path fill=\"#6b8a78\" d=\"M255 52 330 11l45 24 43-29 94 51v14H255z\"/><path fill=\"#375749\" d=\"m253 63 56-30 46 24 36-23 121 32v12H253z\"/><path fill=\"#557e79\" d=\"M250 65h262v51H250z\"/><g stroke=\"#b3c7ae\" opacity=\".5\"><path d=\"M301 78h120m-71 10h141m-200 12h85m28 8h108\"/></g><path fill=\"#263f32\" d=\"M267 116V67l-18 20h10l-15 14h16v15zm224 0V40l-19 26h12l-23 28h19v22z\"/></svg>",
-		"lock": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"512\" height=\"116\" viewBox=\"0 0 512 116\"><defs><linearGradient id=\"bg\"><stop stop-color=\"#453e2b\"/><stop offset=\"1\" stop-color=\"#9a8351\"/></linearGradient></defs><rect width=\"512\" height=\"116\" fill=\"url(#bg)\"/><path fill=\"#6d5734\" d=\"M385 99h76v9h-76z\"/><path fill=\"#bda063\" stroke=\"#e0c687\" stroke-width=\"2\" d=\"M397 18h50v33q0 16-20 22v15h15v10h-40V88h15V73q-20-6-20-22z\"/><path fill=\"none\" stroke=\"#cbb078\" stroke-width=\"5\" d=\"M396 25h-17v10q0 15 18 19m51-29h17v10q0 15-18 19\"/><path fill=\"#a6b49a\" stroke=\"#4e645b\" stroke-width=\"2\" d=\"M306 69q27-25 66 0-36 24-66 0l-18 13 3-26z\"/><circle cx=\"362\" cy=\"66\" r=\"2\" fill=\"#293c34\"/><path stroke=\"#beaf79\" stroke-width=\"2\" d=\"M479 23v69m-5-58h10m-10 14h10m-10 14h10m-10 14h10\"/></svg>",
-		"settings": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"512\" height=\"116\" viewBox=\"0 0 512 116\"><defs><linearGradient id=\"bg\"><stop stop-color=\"#394442\"/><stop offset=\"1\" stop-color=\"#7e8981\"/></linearGradient></defs><rect width=\"512\" height=\"116\" fill=\"url(#bg)\"/><path fill=\"#46524c\" d=\"M290 93h222v23H290z\"/><path fill=\"#c4ba9f\" stroke=\"#55584c\" stroke-width=\"2\" d=\"m343 23 10 10 12-1 9 11-7 10 2 12-11 8-12-5-12 5-10-9 2-12-7-10 8-11 12 2z\"/><circle cx=\"347\" cy=\"48\" r=\"12\" fill=\"#51635d\"/><g stroke=\"#d0c6ad\" stroke-width=\"8\" stroke-linecap=\"round\" fill=\"none\"><path d=\"m402 84 52-57m-7 1 14-9-3 14M433 91l47-55\"/></g><path fill=\"#96734b\" d=\"m392 90 15-18 7 6-14 20zm33 4 16-21 7 6-15 21z\"/></svg>",
-		"exit": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"512\" height=\"116\" viewBox=\"0 0 512 116\"><defs><linearGradient id=\"bg\"><stop stop-color=\"#473b39\"/><stop offset=\"1\" stop-color=\"#a47c59\"/></linearGradient></defs><rect width=\"512\" height=\"116\" fill=\"url(#bg)\"/><circle cx=\"453\" cy=\"30\" r=\"21\" fill=\"#dfb77b\" opacity=\".85\"/><path fill=\"#645b51\" d=\"M250 66 328 27l49 27 35-13 100 30v45H250z\"/><path fill=\"#394d43\" d=\"m250 75 69-18 57 19 65-23 71 24v39H250z\"/><path fill=\"#b59b73\" d=\"m342 116 76-40-7 2-96 38z\"/><path fill=\"#263a32\" d=\"M308 116V30l-16 28h10l-22 29h19v29zm172 0V20l-20 34h11l-25 30h25v32zm26 0V43l-17 28h12l-19 22h18v23z\"/></svg>",
-	}
-	var banner_image := Image.new()
-	if banner_image.load_svg_from_string(str(artwork.get(key, artwork["water"]))) != OK:
-		return null
-	return ImageTexture.create_from_image(banner_image)
+	var index: int = ["shop", "gear", "journal", "book", "water", "lock", "settings", "exit"].find(key)
+	assert(index >= 0, "Known home menu artwork")
+	var slice := AtlasTexture.new()
+	slice.atlas = HOME_MENU_ATLAS
+	slice.region = Rect2(0, index * 124, 720, 124)
+	slice.filter_clip = true
+	return slice
 
 func add_home_tile(grid: GridContainer, heading: String, subtitle: String, action: Callable, _image: Texture2D = null, glyph: String = "book") -> Button:
 	var tile := FreshUI.button("", false, 56)
@@ -7909,49 +7904,8 @@ func add_home_tile(grid: GridContainer, heading: String, subtitle: String, actio
 	art.stretch_mode = TextureRect.STRETCH_SCALE
 	tile.add_child(art)
 	art.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	art.offset_left = 2
-	art.offset_top = 2
-	art.offset_right = -2
-	art.offset_bottom = -2
 	home_banners.append(art)
-	var shade := TextureRect.new()
-	shade.texture = home_fade(true)
-	shade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	tile.add_child(shade)
-	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var outline := Panel.new()
-	outline.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var edge := FreshUI.surface(Color.TRANSPARENT, Color("#d4b45f") if glyph == "shop" else Color("#777153"), 8, 0)
-	edge.draw_center = false
-	outline.add_theme_stylebox_override("panel", edge)
-	tile.add_child(outline)
-	outline.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 8)
-	tile.add_child(row)
-	row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	row.offset_left = 9
-	row.offset_right = -9
-	row.offset_top = 4
-	row.offset_bottom = -4
-	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var labels := VBoxContainer.new()
-	labels.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	labels.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	labels.alignment = BoxContainer.ALIGNMENT_CENTER
-	labels.add_theme_constant_override("separation", 0)
-	row.add_child(labels)
-	var heading_label := FreshUI.label(heading, 15)
-	heading_label.add_theme_font_override("font", home_bold_font())
-	heading_label.autowrap_mode = TextServer.AUTOWRAP_OFF
-	heading_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	labels.add_child(heading_label)
-	var subtitle_label := FreshUI.label(subtitle, 11, Color("#e0e0d4"))
-	subtitle_label.autowrap_mode = TextServer.AUTOWRAP_OFF
-	subtitle_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	labels.add_child(subtitle_label)
-	tile.tooltip_text = heading
+	tile.tooltip_text = heading + " — " + subtitle
 	tile.pressed.connect(action)
 	home_buttons.append(tile)
 	return tile
@@ -8429,11 +8383,12 @@ func verify_interior_theme() -> void:
 			assert(fresh_shop_actions.size() == fresh_shop_products.size(), "No products hidden by pagination")
 	select_shop_group(0)
 	assert(home_banners.size() == 8, "Eight independent home banners")
-	var unique_banners: Dictionary = {}
-	for banner in home_banners:
-		assert(banner.texture != null and banner.texture != home_hero.texture, "Independent banner artwork")
-		unique_banners[banner.texture.get_rid()] = true
-	assert(unique_banners.size() == 8, "Each home banner has its own artwork")
+	assert(HOME_MENU_ATLAS.get_size() == Vector2(720, 992), "Approved menu atlas dimensions")
+	for index in range(home_banners.size()):
+		var slice := home_banners[index].texture as AtlasTexture
+		assert(slice != null and slice.atlas == HOME_MENU_ATLAS, "Realistic menu atlas is required")
+		assert(slice.region == Rect2(0, index * 124, 720, 124), "Correct artwork for each menu button")
+	assert(home_rank_tile.disabled, "Online leaderboard remains unavailable")
 	assert(catalog.data.themedMedals.size() == 21, "Original medal series count")
 	for medal in catalog.data.themedMedals:
 		var test_claims: Dictionary = {}
