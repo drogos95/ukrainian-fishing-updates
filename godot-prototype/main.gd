@@ -188,6 +188,12 @@ var fight_tension: float = 0.0
 var fight_elapsed: float = 0.0
 var reeling: bool = false
 var controls_panel: PanelContainer
+var fishing_setup_dialog: AcceptDialog
+var fishing_setup_button: Button
+var mobile_ui_theme: Theme
+var settings_content: VBoxContainer
+var fishing_status: Label
+var last_fishing_status: String = ""
 var fight_panel: VBoxContainer
 var fight_label: Label
 var tension_bar: ProgressBar
@@ -294,6 +300,9 @@ func _ready():
 	add_child(fps_label)
 	apply_game_settings()
 	setup_legacy_import()
+	if run_model_tests:
+		assert(controls_panel.get_combined_minimum_size().x <= 369.0, "Mobile HUD must fit 393px portrait viewport")
+		print("MOBILE_HUD_WIDTH_PASS")
 	native_save_schema = native_snapshot()
 	if run_model_tests:
 		verify_native_gameplay_save()
@@ -306,8 +315,15 @@ func _ready():
 	queue_redraw()
 func _process(delta: float):
 	fight_ui_elapsed += maxf(delta, 0.0)
-	if not permit_clock_paused():
+	var menu_open: bool = permit_clock_paused()
+	if is_instance_valid(controls_panel):
+		controls_panel.visible = not menu_open
+	if not menu_open:
 		permit_clock += maxf(delta, 0.0) * 0.25
+	if is_instance_valid(fishing_status) and cast_button.text != last_fishing_status:
+		last_fishing_status = cast_button.text
+		fishing_status.text = last_fishing_status
+		fishing_status.visible = last_fishing_status.length() > 28
 	advance_bite(delta)
 	advance_fight(delta)
 	advance_artifact_search(delta)
@@ -383,7 +399,7 @@ func set_cast_state(next_state: CastState) -> void:
 	bite_time_left = 0.0
 	reeling = false
 	fight_panel.visible = cast_state == CastState.HOOKED or (spin_mode and cast_state == CastState.IN_WATER)
-	controls_panel.offset_top = -505 if fight_panel.visible else -390
+	refresh_hud_height.call_deferred()
 	method_picker.disabled = cast_state != CastState.IDLE
 	spin_rod_picker.disabled = cast_state != CastState.IDLE
 	spin_lure_picker.disabled = cast_state != CastState.IDLE
@@ -398,6 +414,7 @@ func set_cast_state(next_state: CastState) -> void:
 	keepnet_button.disabled = cast_state != CastState.IDLE
 	encyclopedia_button.disabled = cast_state != CastState.IDLE
 	settings_button.disabled = cast_state != CastState.IDLE
+	fishing_setup_button.disabled = cast_state != CastState.IDLE
 	match cast_state:
 		CastState.IDLE:
 			hooked_fish = {}
@@ -1070,10 +1087,19 @@ func setup_legacy_import():
 	panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	panel.offset_left = 12
 	panel.offset_right = -12
-	panel.offset_top = -390
+	panel.offset_top = -230
 	panel.offset_bottom = -12
+	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	mobile_ui_theme = build_mobile_theme()
+	panel.theme = mobile_ui_theme
+	var hud := VBoxContainer.new()
+	panel.add_child(hud)
+	fishing_setup_dialog = AcceptDialog.new()
+	fishing_setup_dialog.title = "Налаштування ловлі"
+	fishing_setup_dialog.ok_button_text = "Готово"
+	add_child(fishing_setup_dialog)
 	var column := VBoxContainer.new()
-	panel.add_child(column)
+	fishing_setup_dialog.add_child(column)
 	location_picker = OptionButton.new()
 	location_picker.custom_minimum_size.y = 44
 	location_picker.tooltip_text = "Водойми · доступ за рівнем гравця"
@@ -1083,11 +1109,13 @@ func setup_legacy_import():
 	var location_row := HBoxContainer.new()
 	column.add_child(location_row)
 	location_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	location_row.add_child(location_picker)
+	# The location selector gets its own full-width row.
+	hud.add_child(location_picker)
 	method_picker = OptionButton.new()
 	method_picker.add_item("Поплавець")
 	method_picker.add_item("Спінінг")
 	method_picker.add_item("Фідер")
+	method_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	location_row.add_child(method_picker)
 	method_picker.select(0)
 	method_picker.item_selected.connect(select_method)
@@ -1112,7 +1140,7 @@ func setup_legacy_import():
 	depth_picker = SpinBox.new()
 	depth_picker.min_value = 0.2
 	depth_picker.step = 0.05
-	depth_picker.custom_minimum_size.x = 100
+	depth_picker.custom_minimum_size.x = 85
 	depth_picker.suffix = "м"
 	depth_picker.tooltip_text = "Глибина ловлі"
 	refresh_depth_limit()
@@ -1171,19 +1199,35 @@ func setup_legacy_import():
 	refresh_feed_picker()
 	feeder_row.hide()
 	var equipment_row := HBoxContainer.new()
-	column.add_child(equipment_row)
+	hud.add_child(equipment_row)
+	fishing_setup_button = Button.new()
+	fishing_setup_button.text = "Ловля"
+	fishing_setup_button.custom_minimum_size.y = 42
+	fishing_setup_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	equipment_row.add_child(fishing_setup_button)
+	fishing_setup_button.pressed.connect(func():
+		if cast_state == CastState.IDLE:
+			fishing_setup_dialog.popup_centered()
+	)
 	setup_tackle_picker(equipment_row)
-	setup_keepnet(equipment_row)
-	setup_encyclopedia(equipment_row)
-	setup_game_settings(equipment_row)
+	var nav := HBoxContainer.new()
+	hud.add_child(nav)
+	setup_keepnet(nav)
+	setup_encyclopedia(nav)
+	setup_game_settings(nav)
 	cast_button = Button.new()
 	cast_button.text = "Закинути вудочку"
 	cast_button.custom_minimum_size.y = 48
 	cast_button.pressed.connect(toggle_cast)
-	column.add_child(cast_button)
+	hud.add_child(cast_button)
+	fishing_status = Label.new()
+	fishing_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	fishing_status.add_theme_font_size_override("font_size", 12)
+	fishing_status.hide()
+	hud.add_child(fishing_status)
 	fight_panel = VBoxContainer.new()
 	fight_panel.hide()
-	column.add_child(fight_panel)
+	hud.add_child(fight_panel)
 	fight_label = Label.new()
 	fight_panel.add_child(fight_label)
 	tension_bar = ProgressBar.new()
@@ -1200,17 +1244,17 @@ func setup_legacy_import():
 	import_button = button
 	button.text = "Перенести прогрес старої гри"
 	button.custom_minimum_size.y = 48
-	column.add_child(button)
+	settings_content.add_child(button)
 	import_status = Label.new()
 	import_status.text = "Обери ua-fishing-save.json. Стара гра не змінюється."
 	import_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	column.add_child(import_status)
+	settings_content.add_child(import_status)
 	progress_status = Label.new()
 	progress_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	column.add_child(progress_status)
+	settings_content.add_child(progress_status)
 	native_save_label = Label.new()
 	native_save_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	column.add_child(native_save_label)
+	settings_content.add_child(native_save_label)
 	migration.restore()
 	refresh_progress_status()
 	import_picker = FileDialog.new()
@@ -1226,6 +1270,12 @@ func setup_legacy_import():
 	import_confirm.ok_button_text = "Перенести прогрес"
 	add_child(import_confirm)
 	import_confirm.confirmed.connect(archive_legacy_import)
+	compact_mobile_controls(hud)
+	for child in get_children():
+		if child is AcceptDialog and not child is FileDialog and not child is ConfirmationDialog:
+			prepare_mobile_dialog(child)
+	panel.minimum_size_changed.connect(func(): refresh_hud_height.call_deferred())
+	refresh_hud_height.call_deferred()
 
 func select_method(index: int) -> void:
 	if cast_state != CastState.IDLE:
@@ -1330,7 +1380,7 @@ func select_tackle(index: int, key: String) -> void:
 
 func update_tackle_summary() -> void:
 	tackle_summary.text = "Рів. %d · Міцність %.1f · Стан %d%%" % [lab_level(lab_xp), effective_tackle_strength(), active_lowest_condition()]
-	tackle_button.text = "Спорядження · %d%%" % active_lowest_condition()
+	tackle_button.text = "Снасті · %d%%" % active_lowest_condition()
 	refresh_repair_button()
 
 # Provisional wear/repair coefficients, not the original game's balance.
@@ -1895,7 +1945,7 @@ func can_keep_current_catch(entry: Dictionary) -> bool:
 func permit_clock_paused() -> bool:
 	if not is_instance_valid(shop_dialog):
 		return true
-	return shop_dialog.visible or tackle_dialog.visible or resale_dialog.visible or keepnet_dialog.visible or encyclopedia_dialog.visible or stats_dialog.visible or achievement_dialog.visible or order_dialog.visible or order_confirm.visible or artifact_shop.visible or artifact_journal.visible or research_dialog.visible or sonar_dialog.visible or settings_dialog.visible or import_picker.visible or import_confirm.visible
+	return shop_dialog.visible or tackle_dialog.visible or resale_dialog.visible or keepnet_dialog.visible or encyclopedia_dialog.visible or stats_dialog.visible or achievement_dialog.visible or order_dialog.visible or order_confirm.visible or artifact_shop.visible or artifact_journal.visible or research_dialog.visible or sonar_dialog.visible or settings_dialog.visible or fishing_setup_dialog.visible or import_picker.visible or import_confirm.visible
 
 func permit_status(index: int) -> String:
 	var name: String = PERMIT_NAMES[index]
@@ -2791,7 +2841,7 @@ func setup_keepnet(row: HBoxContainer) -> void:
 func update_keepnet() -> void:
 	var kg: float = float(keepnet_mass(keepnet)) / 1000.0
 	var capacity_kg: float = float(keepnet_capacity_g()) / 1000.0
-	keepnet_button.text = "Садок %.2f/%.0f кг" % [kg, capacity_kg]
+	keepnet_button.text = "Садок %.1f/%.0f" % [kg, capacity_kg]
 	var level: int = lab_level(lab_xp)
 	var progress: String = "%d / %d XP" % [lab_xp, lab_xp_threshold(level + 1)] if level < LAB_MAX_LEVEL else "%d XP · MAX" % lab_xp
 	keepnet_summary.text = "%s · %d риб · %.3f / %.0f кг\nLAB: %.2f грн · Рів. %d · %s" % [str(catalog.data.keepnets[keepnet_tier][0]), keepnet.size(), kg, capacity_kg, float(lab_money_cents) / 100.0, level, progress]
@@ -4495,6 +4545,7 @@ func setup_game_settings(row: HBoxContainer) -> void:
 	add_child(settings_dialog)
 	var column := VBoxContainer.new()
 	settings_dialog.add_child(column)
+	settings_content = column
 	var label := Label.new()
 	label.text = "Обмеження частоти кадрів"
 	column.add_child(label)
@@ -4682,3 +4733,68 @@ func verify_pool_index() -> void:
 	for entry in catalog.data.fish:
 		assert(is_equal_approx(school_factor(entry, schools, Vector2(0.5,0.5), 1.4), school_factor(entry, grouped.get(int(entry["id"]), []), Vector2(0.5,0.5), 1.4)), "Grouped schools preserve catch probabilities")
 	print("POOL_INDEX_OPTIMIZATION_PASS")
+
+# Temporary mobile HUD styling, shared independently of the scene renderer.
+func mobile_style(color: Color, edge: Color, margin: int = 8) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = color
+	style.border_color = edge
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(9)
+	style.content_margin_left = margin
+	style.content_margin_right = margin
+	style.content_margin_top = 5
+	style.content_margin_bottom = 5
+	return style
+
+func build_mobile_theme() -> Theme:
+	var result := Theme.new()
+	result.default_font_size = 14
+	result.set_constant("separation", "VBoxContainer", 5)
+	result.set_constant("separation", "HBoxContainer", 5)
+	var edge := Color(0.28, 0.47, 0.36, 0.8)
+	result.set_stylebox("panel", "PanelContainer", mobile_style(Color(0.045, 0.11, 0.09, 0.88), edge, 8))
+	for control_type in ["Button", "OptionButton"]:
+		result.set_stylebox("normal", control_type, mobile_style(Color(0.11, 0.24, 0.19, 0.94), edge))
+		result.set_stylebox("hover", control_type, mobile_style(Color(0.17, 0.32, 0.24), edge))
+		result.set_stylebox("pressed", control_type, mobile_style(Color(0.23, 0.43, 0.29), edge))
+		result.set_stylebox("disabled", control_type, mobile_style(Color(0.08, 0.15, 0.12, 0.85), Color(0.22, 0.31, 0.26)))
+		result.set_color("font_color", control_type, Color(0.94, 0.97, 0.93))
+		result.set_color("font_disabled_color", control_type, Color(0.63, 0.71, 0.66))
+	result.set_stylebox("panel", "PopupMenu", mobile_style(Color(0.055, 0.13, 0.10), edge))
+	result.set_stylebox("hover", "PopupMenu", mobile_style(Color(0.20, 0.34, 0.25), edge))
+	return result
+
+func compact_mobile_controls(node: Node) -> void:
+	if node is OptionButton:
+		node.fit_to_longest_item = false
+		node.clip_text = true
+		node.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		node.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	elif node is Button:
+		node.clip_text = true
+		node.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	elif node is Label:
+		node.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	if node is Control and node.custom_minimum_size.x > 280:
+		node.custom_minimum_size.x = 280
+	for child in node.get_children():
+		compact_mobile_controls(child)
+
+func prepare_mobile_dialog(dialog: AcceptDialog) -> void:
+	dialog.theme = mobile_ui_theme
+	for child in dialog.get_children():
+		if child is VBoxContainer:
+			compact_mobile_controls(child)
+			var scroll := ScrollContainer.new()
+			scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+			scroll.custom_minimum_size = Vector2(300, minf(540.0, maxf(100.0, child.get_combined_minimum_size().y)))
+			dialog.remove_child(child)
+			dialog.add_child(scroll)
+			scroll.add_child(child)
+			child.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			break
+
+func refresh_hud_height() -> void:
+	if is_instance_valid(controls_panel):
+		controls_panel.offset_top = controls_panel.offset_bottom - controls_panel.get_combined_minimum_size().y
