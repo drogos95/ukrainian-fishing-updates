@@ -226,6 +226,7 @@ var hud_depth_minus: Button
 var hud_depth_plus: Button
 var hud_bait: OptionButton
 var hud_feed: Button
+var hud_dig: Button
 var hud_refresh_elapsed: float = 0.0
 var home_open: bool = true
 var home_panel: Control
@@ -1140,7 +1141,7 @@ func toggle_cast() -> void:
 			cast_button.text = "Вага приманки поза тестом спінінга"
 			return
 		if not spin_mode and int(bait_stock.get(selected_bait, 0)) <= 0:
-			cast_button.text = "Наживка закінчилась / Відкрий магазин"
+			cast_button.text = "Наживка закінчилась / Накопай хробаків" if selected_bait == WORM_BAIT else "Наживка закінчилась / Відкрий магазин"
 			return
 		if keepnet_mass(keepnet) >= keepnet_capacity_g():
 			cast_button.text = "Садок повний / Звільни місце"
@@ -1899,14 +1900,45 @@ static func consume_bait(stock: Dictionary, name: String) -> bool:
 	stock[name] = count - 1
 	return true
 
+# Original 0.42.7 buyBait/dig: bait packs of ten, free worms in batches of five.
+const WORM_BAIT: String = "Хробак"
+const WORM_LIMIT: int = 50
+const BAIT_PACK_SIZE: int = 10
+
 static func purchase_bait(stock: Dictionary, name: String, balance: int, price: int) -> int:
-	if not stock.has(name) or price <= 0 or balance < price or int(stock[name]) >= 9999:
+	if name == WORM_BAIT or not stock.has(name) or price <= 0 or balance < price or int(stock[name]) > 9999 - BAIT_PACK_SIZE:
 		return -1
-	stock[name] = int(stock[name]) + 1
+	stock[name] = int(stock[name]) + BAIT_PACK_SIZE
 	return balance - price
+
+static func dig_worms(stock: Dictionary, stats: Dictionary) -> int:
+	var count: int = clampi(int(stock.get(WORM_BAIT, 0)), 0, WORM_LIMIT)
+	var added: int = mini(5, WORM_LIMIT - count)
+	stock[WORM_BAIT] = count + added
+	if added > 0:
+		stat_add(stats, "worms", added)
+	return added
+
+func dig_at_water() -> void:
+	if home_open or permit_clock_paused() or cast_state != CastState.IDLE:
+		return
+	var added: int = dig_worms(bait_stock, player_stats)
+	var count: int = int(bait_stock[WORM_BAIT])
+	if added > 0:
+		cast_button.text = "Накопано хробаків: +%d шт. · у запасі %d / 50" % [added, count]
+	else:
+		cast_button.text = "Запас хробаків: %d / 50 шт. · інвентар повний" % count
+	unlock_ready_achievements()
+	refresh_bait_picker()
+	refresh_original_fishing_hud()
+	save_native_progress()
 
 func bait_price_cents(index: int) -> int:
 	return roundi(float(catalog.data.baits[index][1]) * 100.0)
+
+func bait_pack_price_cents(index: int) -> int:
+	# The original discounts the total pack, then rounds once.
+	return discounted_price(bait_price_cents(index) * BAIT_PACK_SIZE)
 
 func refresh_bait_picker() -> void:
 	for i in range(bait_picker.item_count):
@@ -1923,11 +1955,23 @@ func verify_bait_stock_model() -> void:
 	assert(not consume_bait(sample, "test"), "Empty stock")
 	assert(not consume_bait(sample, "unknown"), "Unknown bait")
 	assert(purchase_bait(sample, "test", 199, 200) == -1 and int(sample["test"]) == 0, "Insufficient funds")
-	assert(purchase_bait(sample, "test", 200, 200) == 0 and int(sample["test"]) == 1, "Purchase")
+	assert(purchase_bait(sample, "test", 200, 200) == 0 and int(sample["test"]) == 10, "Original pack purchase")
 	assert(purchase_bait(sample, "unknown", 200, 200) == -1, "Unknown purchase")
 	assert(purchase_bait(sample, "test", 200, -1) == -1, "Negative price")
 	assert(purchase_bait({"test": 9999}, "test", 200, 200) == -1, "Stock cap")
+	assert(purchase_bait({"test": 9990}, "test", 200, 200) == -1, "No partial packs")
+	var worms: Dictionary = {WORM_BAIT: 0}
+	var counters: Dictionary = {}
+	assert(purchase_bait(worms, WORM_BAIT, 5000, 2000) == -1 and worms[WORM_BAIT] == 0, "Worms are not sold")
+	assert(dig_worms(worms, counters) == 5 and counters["worms"] == 5, "Free five worms")
+	worms[WORM_BAIT] = 47
+	assert(dig_worms(worms, counters) == 3 and worms[WORM_BAIT] == 50, "Partial dig at cap")
+	assert(dig_worms(worms, counters) == 0 and counters["worms"] == 8, "Full inventory does not award progress")
+	worms[WORM_BAIT] = 60
+	assert(dig_worms(worms, counters) == 0 and worms[WORM_BAIT] == 50, "Legacy worm cap on digging")
+	assert(shop_price_at_level(300 * BAIT_PACK_SIZE, lab_xp_threshold(100)) == 2700, "Round discount on whole pack")
 	print("BAIT_STOCK_PASS")
+	print("ORIGINAL_WORM_DIG_PASS")
 
 func setup_shop() -> void:
 	shop_dialog = AcceptDialog.new()
@@ -1964,8 +2008,10 @@ func refresh_shop() -> void:
 			shop_list.add_item("%s: %s · %.2f грн%s" % [labels[key], str(entry[0]), float(price) / 100.0, status], menu_icon("g"+key+"-"+str(i)))
 	for i in range(catalog.data.baits.size()):
 		var bait_name: String = str(catalog.data.baits[i][0])
+		if bait_name == WORM_BAIT:
+			continue
 		shop_items.append({"key": "bait", "index": i})
-		shop_list.add_item("Наживка: %s · %.2f грн/шт. · Є %d" % [bait_name, float(discounted_price(bait_price_cents(i))) / 100.0, int(bait_stock[bait_name])], menu_icon("b"+str(i)))
+		shop_list.add_item("Наживка: %s · %.2f грн/10 шт. · Є %d" % [bait_name, float(bait_pack_price_cents(i)) / 100.0, int(bait_stock[bait_name])], menu_icon("b"+str(i)))
 	for key in SPIN_KEYS:
 		for i in range(spin_items(key).size()):
 			var entry: Array = spin_items(key)[i]
@@ -2013,7 +2059,7 @@ func refresh_buy_button() -> void:
 		buy_button.disabled = cast_state != CastState.IDLE or not can_upgrade_keepnet(index)
 	elif key == "bait":
 		var bait_name: String = str(catalog.data.baits[index][0])
-		buy_button.disabled = cast_state != CastState.IDLE or int(bait_stock[bait_name]) >= 9999 or lab_money_cents < discounted_price(bait_price_cents(index))
+		buy_button.disabled = cast_state != CastState.IDLE or bait_name == WORM_BAIT or int(bait_stock[bait_name]) > 9999 - BAIT_PACK_SIZE or lab_money_cents < bait_pack_price_cents(index)
 	else:
 		buy_button.disabled = cast_state != CastState.IDLE or owned_tackle[key].has(index) or not tackle_unlocked(index, lab_xp, key) or lab_money_cents < discounted_price(gear_price_cents(key, index))
 
@@ -2050,7 +2096,7 @@ func buy_selected_tackle() -> void:
 		keepnet_tier = index
 	elif key == "bait":
 		var bait_name: String = str(catalog.data.baits[index][0])
-		remaining = purchase_bait(bait_stock, bait_name, lab_money_cents, discounted_price(bait_price_cents(index)))
+		remaining = purchase_bait(bait_stock, bait_name, lab_money_cents, bait_pack_price_cents(index))
 	else:
 		remaining = purchase_tackle(owned_tackle, key, index, lab_xp, lab_money_cents, discounted_price(gear_price_cents(key, index)))
 	if remaining < 0:
@@ -5300,7 +5346,7 @@ func draw_original_rig(size: Vector2) -> Vector2:
 	return tip
 
 # Original r247 screen arrangement: two translucent upper cards and a narrow
-# bottom row. Unported worm digging/weather/manual feed are not simulated here.
+# bottom row. Weather and manual feed zones remain to be ported.
 func build_fishing_hud_theme() -> Theme:
 	var result: Theme = mobile_ui_theme.duplicate()
 	var serif := SystemFont.new()
@@ -5366,6 +5412,12 @@ func setup_original_bottom_controls(bottom: VBoxContainer) -> void:
 			fishing_setup_dialog.popup_centered()
 	)
 
+	hud_dig = Button.new()
+	hud_dig.text = "Накопати хробаків"
+	hud_dig.custom_minimum_size.y = 40
+	bottom.add_child(hud_dig)
+	hud_dig.pressed.connect(dig_at_water)
+
 func nudge_depth(change: float) -> void:
 	if cast_state == CastState.IDLE and not spin_mode and not feeder_mode:
 		depth_picker.value = clampf(selected_depth+change,depth_picker.min_value,depth_picker.max_value)
@@ -5398,6 +5450,10 @@ func refresh_original_fishing_hud() -> void:
 			hud_bait.set_item_text(i,caption)
 		if selected_bait == name and hud_bait.selected != i:
 			hud_bait.select(i)
+	hud_dig.disabled = not idle
+	var dig_caption: String = "Накопати хробаків · %d/50" % int(bait_stock.get(WORM_BAIT, 0))
+	if hud_dig.text != dig_caption:
+		hud_dig.text = dig_caption
 	hud_feed.visible = feeder_mode
 	hud_feed.disabled = not idle
 	if feeder_mode:
