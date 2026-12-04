@@ -422,6 +422,7 @@ class MenuCards extends VBoxContainer:
 	var rows: Array[Dictionary] = []
 	var wide_cards: bool = true
 	var custom_card_height: int = 0
+	var fit_card_content: bool = false
 	var item_count: int:
 		get: return rows.size()
 	var selected_index: int = -1
@@ -627,10 +628,17 @@ class MenuCards extends VBoxContainer:
 				action.add_theme_stylebox_override("normal", active_style)
 				content.add_child(action)
 				action.pressed.connect(request_item_action.bind(index))
+			if fit_card_content:
+				content.minimum_size_changed.connect(fit_tile_height.bind(tile, content))
+				fit_tile_height.call_deferred(tile, content)
 			tiles[index] = tile
 			tile.pressed.connect(choose.bind(index))
 		sync_selection()
 		empty_label.visible = rows.is_empty()
+
+	func fit_tile_height(tile: Button, content: BoxContainer) -> void:
+		if is_instance_valid(tile) and is_instance_valid(content):
+			tile.custom_minimum_size.y = maxf(float(custom_card_height), content.get_combined_minimum_size().y + 14.0)
 
 
 # Roadmap: finish gameplay first. Photo rendering is temporary; do not animate
@@ -1326,11 +1334,25 @@ func capture_home_preview(path: String) -> void:
 	await RenderingServer.frame_post_draw
 	assert(profile_tabs.size() == 2 and profile_balance.size.y <= 42, "Profile tabs and compact balance")
 	get_viewport().get_texture().get_image().save_png(path.get_base_dir().path_join("profile.png"))
+	var previous_records: Dictionary = catch_records.duplicate(true)
+	for entry in catalog.data.fish:
+		if entry.get("permit") != "trash" and not catch_records.has(int(entry["id"])):
+			record_catch(catch_records, entry, 1200)
+			if catch_records.size() >= 6:
+				break
+	refresh_profile_content()
 	select_profile_tab(1)
 	await get_tree().create_timer(0.2).timeout
 	await RenderingServer.frame_post_draw
 	assert(profile_records_page.visible and not profile_stats_page.visible, "Profile records tab")
+	assert(profile_records_list.tiles.size() > 0, "Record cards present")
+	for tile in profile_records_list.tiles.values():
+		var content: Control = tile.get_child(0)
+		assert(content.get_global_rect().end.y <= tile.get_global_rect().end.y + 0.5, "Record text fits within card")
+		assert(content.get_combined_minimum_size().y <= tile.size.y - 13.0, "Record card reserves text height")
 	get_viewport().get_texture().get_image().save_png(path.get_base_dir().path_join("profile-records.png"))
+	catch_records = previous_records
+	refresh_profile_content()
 	select_profile_tab(0)
 	open_profile_avatars()
 	await get_tree().create_timer(0.2).timeout
@@ -4328,7 +4350,8 @@ func setup_player_profile() -> void:
 	profile_records_page.add_child(FreshUI.label("Найбільші улови за видами", 18, Color("#e8cb74")))
 	profile_records_list = MenuCards.new()
 	profile_records_list.wide_cards = true
-	profile_records_list.custom_card_height = 80
+	profile_records_list.custom_card_height = 96
+	profile_records_list.fit_card_content = true
 	profile_records_page.add_child(profile_records_list)
 	profile_medal_heading = FreshUI.label("Мої медалі", 18, Color("#e8cb74"))
 	body.add_child(profile_medal_heading)
@@ -4441,7 +4464,7 @@ func refresh_profile_content() -> void:
 	for id in ids:
 		var entry: Dictionary = catalog.data.fish[int(id)]
 		var record: Dictionary = catch_records[id]
-		var title: String = "%s · %.3f кг\nСпіймано: %d · Трофеїв: %d" % [str(entry["n"]),float(record["max_grams"])/1000.0,int(record["count"]),int(record["trophies"])]
+		var title: String = "%s · %.3f кг · Спіймано: %d  |  Трофеїв: %d" % [str(entry["n"]),float(record["max_grams"])/1000.0,int(record["count"]),int(record["trophies"])]
 		profile_records_list.add_item(title, menu_icon("f" + str(id)))
 	if is_instance_valid(home_avatar_picture):
 		home_avatar_picture.texture = avatar_texture(player_avatar)
