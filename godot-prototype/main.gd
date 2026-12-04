@@ -103,6 +103,9 @@ var repair_button: Button
 var keepnet_tier: int = 0
 var keepnet: Array[Dictionary] = []
 var keepnet_button: Button
+var catch_dialog: AcceptDialog
+var catch_summary: Label
+var catch_picture: TextureRect
 var keepnet_dialog: AcceptDialog
 var keepnet_list: ItemList
 var keepnet_summary: Label
@@ -1099,6 +1102,7 @@ func advance_fight(delta: float) -> void:
 			refresh_spin_inventory()
 			refresh_feeder_inventory()
 			cast_button.text += " · Рівень %d!" % lab_level(lab_xp)
+		show_landed_catch(hooked_fish, cast_button.text)
 	elif fight_ui_elapsed >= FIGHT_UI_INTERVAL:
 		update_fight_display()
 
@@ -1411,6 +1415,7 @@ func setup_legacy_import():
 	setup_game_settings(nav)
 	nav.hide()
 	setup_keepnet(quick)
+	setup_catch_dialog()
 	hud_menu_button = Button.new()
 	hud_menu_button.text = "☰"
 	hud_menu_button.custom_minimum_size = Vector2(42,44)
@@ -2230,7 +2235,7 @@ func can_keep_current_catch(entry: Dictionary) -> bool:
 func permit_clock_paused() -> bool:
 	if not is_instance_valid(shop_dialog):
 		return true
-	return shop_dialog.visible or tackle_dialog.visible or resale_dialog.visible or keepnet_dialog.visible or encyclopedia_dialog.visible or stats_dialog.visible or achievement_dialog.visible or order_dialog.visible or order_confirm.visible or artifact_shop.visible or artifact_journal.visible or research_dialog.visible or sonar_dialog.visible or settings_dialog.visible or fishing_setup_dialog.visible or home_save_dialog.visible or home_water_dialog.visible or import_picker.visible or import_confirm.visible or (is_instance_valid(lab_update_dialog) and lab_update_dialog.visible)
+	return (is_instance_valid(catch_dialog) and catch_dialog.visible) or shop_dialog.visible or tackle_dialog.visible or resale_dialog.visible or keepnet_dialog.visible or encyclopedia_dialog.visible or stats_dialog.visible or achievement_dialog.visible or order_dialog.visible or order_confirm.visible or artifact_shop.visible or artifact_journal.visible or research_dialog.visible or sonar_dialog.visible or settings_dialog.visible or fishing_setup_dialog.visible or home_save_dialog.visible or home_water_dialog.visible or import_picker.visible or import_confirm.visible or (is_instance_valid(lab_update_dialog) and lab_update_dialog.visible)
 
 func permit_status(index: int) -> String:
 	var name: String = PERMIT_NAMES[index]
@@ -3085,6 +3090,32 @@ func verify_order_model() -> void:
 	assert(bool(order_selection(sample, {"mix": [[0, 2], [1, 1]]})["ready"]), "Mixed order")
 	assert(not bool(order_selection(sample, {"mix": [[0, 2], [1, 2]]})["ready"]), "Missing species count")
 	print("ORDER_MODEL_PASS")
+
+# First UI step: display the landed fish and existing resolved outcome.
+# Manual dispositions will be connected separately.
+func setup_catch_dialog() -> void:
+	catch_dialog = AcceptDialog.new()
+	catch_dialog.title = "Улов"
+	catch_dialog.ok_button_text = "Продовжити"
+	add_child(catch_dialog)
+	var column := VBoxContainer.new()
+	catch_dialog.add_child(column)
+	catch_picture = TextureRect.new()
+	catch_picture.custom_minimum_size = Vector2(120, 100)
+	catch_picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	catch_picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	column.add_child(catch_picture)
+	catch_summary = Label.new()
+	catch_summary.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	catch_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	catch_summary.custom_minimum_size.x = 240
+	column.add_child(catch_summary)
+
+func show_landed_catch(entry: Dictionary, result_text: String) -> void:
+	catch_picture.texture = menu_icon("f" + str(int(entry["id"])))
+	catch_picture.visible = catch_picture.texture != null
+	catch_summary.text = result_text
+	catch_dialog.popup_centered()
 
 func setup_keepnet(row: Container) -> void:
 	keepnet_button = Button.new()
@@ -5568,7 +5599,7 @@ func layout_original_dialog(dialog: AcceptDialog,scroll: ScrollContainer) -> voi
 func verify_interior_theme() -> void:
 	var style: StyleBoxFlat = interior_ui_theme.get_stylebox("panel","AcceptDialog") as StyleBoxFlat
 	assert(style != null and style.bg_color.is_equal_approx(Color("#294c38")) and style.border_color.is_equal_approx(Color("#b9aa71")), "Original interior palette")
-	for dialog in [shop_dialog,tackle_dialog,keepnet_dialog,encyclopedia_dialog,settings_dialog,home_save_dialog,home_water_dialog]:
+	for dialog in [shop_dialog,tackle_dialog,keepnet_dialog,catch_dialog,encyclopedia_dialog,settings_dialog,home_save_dialog,home_water_dialog]:
 		assert(dialog.theme == interior_ui_theme and dialog.get_node_or_null("OriginalMenuScroll") is ScrollContainer, "Shared scrollable original-style menu")
 	assert(buy_button.get_theme_stylebox("normal") is StyleBoxFlat, "Original primary purchase action")
 	print("ORIGINAL_INTERIOR_THEME_PASS")
