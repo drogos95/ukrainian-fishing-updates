@@ -564,7 +564,12 @@ var shop_dialog: MenuPage
 var shop_balance: Label
 var fresh_shop_tabs: Array[Button] = []
 var fresh_shop_filter: int = 0
-var fresh_shop_rows: VBoxContainer
+var fresh_shop_rows: GridContainer
+var fresh_shop_tab_bar: HBoxContainer
+var fresh_shop_special_bar: HBoxContainer
+var fresh_shop_discount: Label
+var fresh_shop_products: Array[Dictionary] = []
+var fresh_shop_actions: Array[Button] = []
 var fresh_fps_buttons: Dictionary = {}
 var shop_sonar_link: Button
 var shop_search_link: Button
@@ -844,6 +849,20 @@ func capture_home_preview(path: String) -> void:
 		get_tree().quit(1)
 		return
 	print("HOME_VISUAL_CAPTURE_PASS ", screenshot.get_size())
+	open_home_shop()
+	await get_tree().create_timer(0.5).timeout
+	await RenderingServer.frame_post_draw
+	assert(shop_balance.size.y <= 38, "Shop balance stays on one line")
+	assert(fresh_shop_rows.columns == 2 and fresh_shop_actions.size() == fresh_shop_products.size(), "Each product has its own action")
+	assert(fresh_shop_rows.get_global_rect().end.x <= view_size.x, "Shop fits portrait width")
+	for tab in fresh_shop_tabs:
+		assert(tab.size.x >= 48, "Readable category tab")
+	var shop_shot: Image = get_viewport().get_texture().get_image()
+	if shop_shot.save_png(path.get_base_dir().path_join("shop.png")) != OK:
+		push_error("Shop preview capture failed")
+		get_tree().quit(1)
+		return
+	print("SHOP_VISUAL_CAPTURE_PASS ", shop_shot.get_size())
 	get_tree().quit()
 
 func _process(delta: float):
@@ -2670,50 +2689,77 @@ func setup_shop() -> void:
 	shop_dialog.title = "Магазин"
 	add_child(shop_dialog)
 	var column := VBoxContainer.new()
-	column.add_theme_constant_override("separation", 6)
+	column.add_theme_constant_override("separation", 5)
 	shop_dialog.add_child(column)
-	shop_balance = FreshUI.label("", 13, Color("#e7c875"))
+	shop_balance = FreshUI.label("", 15, Color("#f4d76b"))
+	shop_balance.autowrap_mode = TextServer.AUTOWRAP_OFF
+	shop_balance.add_theme_font_override("font", home_bold_font())
 	column.add_child(shop_balance)
-	var tabs := HBoxContainer.new()
-	tabs.add_theme_constant_override("separation", 4)
-	column.add_child(tabs)
+	fresh_shop_tab_bar = HBoxContainer.new()
+	fresh_shop_tab_bar.add_theme_constant_override("separation", 4)
+	column.add_child(fresh_shop_tab_bar)
 	for i in range(5):
-		var tab := FreshUI.button(["Усі", "Вудки", "Котушки", "Снасті", "Наживки"][i], false, 37)
+		var tab := FreshUI.button(["Усі", "Вудки", "Котушки", "Снасті", "Наживки"][i], false, 36)
 		tab.toggle_mode = true
 		tab.custom_minimum_size.x = 48
 		tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tab.autowrap_mode = TextServer.AUTOWRAP_OFF
 		tab.add_theme_font_size_override("font_size", 11)
-		tabs.add_child(tab)
+		fresh_shop_tab_bar.add_child(tab)
 		fresh_shop_tabs.append(tab)
 		tab.pressed.connect(open_shop_category.bind(i))
-	var special := HBoxContainer.new()
-	column.add_child(special)
-	shop_sonar_link = FreshUI.button("Ехолоти", false, 54)
-	shop_sonar_link.icon = menu_icon("sonar-0")
-	shop_sonar_link.expand_icon = true
-	shop_sonar_link.add_theme_constant_override("icon_max_width", 42)
-	shop_sonar_link.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	special.add_child(shop_sonar_link)
+	fresh_shop_discount = FreshUI.label("", 11, Color("#c0c9ad"))
+	column.add_child(fresh_shop_discount)
+	fresh_shop_rows = GridContainer.new()
+	fresh_shop_rows.columns = 2
+	fresh_shop_rows.add_theme_constant_override("h_separation", 5)
+	fresh_shop_rows.add_theme_constant_override("v_separation", 5)
+	column.add_child(fresh_shop_rows)
+	fresh_shop_special_bar = HBoxContainer.new()
+	fresh_shop_special_bar.add_theme_constant_override("separation", 5)
+	column.add_child(fresh_shop_special_bar)
+	shop_sonar_link = fresh_shop_special("Ехолоти", "Пошук риби", menu_icon("sonar-0"))
+	fresh_shop_special_bar.add_child(shop_sonar_link)
 	shop_sonar_link.pressed.connect(func():
 		shop_dialog.hide()
 		refresh_sonar_shop()
 		sonar_dialog.popup_centered()
 	)
-	shop_search_link = FreshUI.button("Пошукове\nспорядження", false, 54)
-	shop_search_link.icon = menu_icon("search-0")
-	shop_search_link.expand_icon = true
-	shop_search_link.add_theme_constant_override("icon_max_width", 38)
-	shop_search_link.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	special.add_child(shop_search_link)
+	shop_search_link = fresh_shop_special("Пошукове", "Спорядження", menu_icon("search-0"))
+	fresh_shop_special_bar.add_child(shop_search_link)
 	shop_search_link.pressed.connect(func():
 		shop_dialog.hide()
 		refresh_artifact_shop()
 		artifact_shop.popup_centered()
 	)
-	fresh_shop_rows = VBoxContainer.new()
-	fresh_shop_rows.add_theme_constant_override("separation", 5)
-	column.add_child(fresh_shop_rows)
 	open_shop_category(0)
+
+func fresh_shop_special(title: String, subtitle: String, art: Texture2D) -> Button:
+	var tile := FreshUI.button("", false, 67)
+	tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tile.custom_minimum_size.x = 145
+	tile.add_theme_stylebox_override("normal", FreshUI.surface(Color("#22231b"), Color("#b49a56"), 9, 5))
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tile.add_child(row)
+	row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	row.offset_left = 5
+	row.offset_right = -5
+	row.offset_top = 5
+	row.offset_bottom = -5
+	row.add_child(FreshUI.picture(art, 47, 48))
+	var text_column := VBoxContainer.new()
+	text_column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	text_column.alignment = BoxContainer.ALIGNMENT_CENTER
+	text_column.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	text_column.add_theme_constant_override("separation", 1)
+	row.add_child(text_column)
+	var heading := FreshUI.label(title, 13)
+	heading.add_theme_font_override("font", home_bold_font())
+	text_column.add_child(heading)
+	text_column.add_child(FreshUI.label(subtitle, 11, Color("#c7c8b9")))
+	tile.tooltip_text = title
+	return tile
 
 func add_mobile_filter_tabs(parent: Container, picker: OptionButton, captions: Array) -> void:
 	picker.hide()
@@ -2781,7 +2827,10 @@ static func shop_group_categories(group: int) -> Array[int]:
 func refresh_shop() -> void:
 	if not is_instance_valid(fresh_shop_rows):
 		return
-	shop_balance.text = "Баланс: %.2f грн  ·  Знижка %d%%" % [float(lab_money_cents) / 100.0, discount_percent(lab_xp)]
+	shop_balance.text = "%.2f грн" % (float(lab_money_cents) / 100.0)
+	fresh_shop_discount.text = "Рівень %d  ·  Знижка %d%%" % [lab_level(lab_xp), discount_percent(lab_xp)]
+	fresh_shop_products.clear()
+	fresh_shop_actions.clear()
 	for child in fresh_shop_rows.get_children():
 		fresh_shop_rows.remove_child(child)
 		child.queue_free()
@@ -2817,6 +2866,16 @@ func refresh_shop() -> void:
 	for i in range(keepnet_tier + 1, catalog.data.keepnets.size()):
 		var entry: Array = catalog.data.keepnets[i]
 		add_fresh_shop_product("keepnet", i, "Садок: %s · %d кг · %.2f грн · Рів. %d" % [str(entry[0]), int(entry[1]), float(discounted_price(keepnet_price_cents(i))) / 100.0, int(catalog.data.keepnetLevels[i])], menu_icon("k"+str(i)))
+	# All products show a cross-category selection first, then higher-tier items.
+	# No invented inventory or prices; the catalog IDs are unchanged.
+	if fresh_shop_filter == 0:
+		fresh_shop_products.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			if int(a["index"]) != int(b["index"]):
+				return int(a["index"]) < int(b["index"])
+			return SHOP_CATEGORY_KEYS.find(str(a["key"])) < SHOP_CATEGORY_KEYS.find(str(b["key"]))
+		)
+	for product in fresh_shop_products:
+		render_fresh_shop_product(product)
 	if fresh_shop_rows.get_child_count() == 0:
 		fresh_shop_rows.add_child(FreshUI.label("У цій категорії немає товарів", 14))
 
@@ -2830,29 +2889,59 @@ func fresh_shop_matches(key: String) -> bool:
 	return false
 
 func add_fresh_shop_product(key: String, index: int, caption: String, texture: Texture2D = null) -> void:
-	if not fresh_shop_matches(key):
-		return
-	var row_data := {"key": key, "index": index}
-	var card := FreshUI.panel()
+	if fresh_shop_matches(key):
+		fresh_shop_products.append({"key":key, "index":index, "caption":caption, "art":texture})
+
+func render_fresh_shop_product(product: Dictionary) -> void:
+	var row_data := {"key":str(product["key"]), "index":int(product["index"])}
+	var card := FreshUI.panel(Color("#66624c"))
+	card.add_theme_stylebox_override("panel", FreshUI.surface(Color("#191e1e"), Color("#66624c"), 9, 6))
+	card.custom_minimum_size = Vector2(160, 103)
 	fresh_shop_rows.add_child(card)
+	var content := VBoxContainer.new()
+	content.add_theme_constant_override("separation", 3)
+	card.add_child(content)
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 7)
-	card.add_child(row)
-	row.add_child(FreshUI.picture(texture, 65, 64))
-	var description := VBoxContainer.new()
-	description.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	description.alignment = BoxContainer.ALIGNMENT_CENTER
-	description.add_theme_constant_override("separation", 2)
-	row.add_child(description)
-	var parts: PackedStringArray = caption.split(" · ")
-	description.add_child(FreshUI.label(parts[0], 13))
+	row.add_theme_constant_override("separation", 5)
+	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	content.add_child(row)
+	var art: Texture2D = product["art"] as Texture2D
+	var picture := FreshUI.picture(art, 47, 52)
+	row.add_child(picture)
+	if art == null:
+		var glyph := HomeGlyph.new()
+		glyph.kind = "book"
+		picture.add_child(glyph)
+		glyph.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var details := VBoxContainer.new()
+	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	details.alignment = BoxContainer.ALIGNMENT_CENTER
+	details.add_theme_constant_override("separation", 1)
+	row.add_child(details)
+	var parts: PackedStringArray = str(product["caption"]).split(" · ")
+	var title := FreshUI.label(parts[0], 12)
+	title.add_theme_font_override("font", home_bold_font())
+	details.add_child(title)
+	var price_text: String = ""
 	for i in range(1, parts.size()):
-		description.add_child(FreshUI.label(parts[i], 11, Color("#e8cb74") if parts[i].contains("грн") else Color("#bfc4c1")))
-	var buy := FreshUI.button("Купити", true, 40)
-	buy.custom_minimum_size.x = 73
-	buy.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		if parts[i].contains("грн"):
+			price_text = parts[i]
+		else:
+			details.add_child(FreshUI.label(parts[i], 10, Color("#bdc4be")))
+	var bottom := HBoxContainer.new()
+	bottom.add_theme_constant_override("separation", 3)
+	content.add_child(bottom)
+	var price := FreshUI.label(price_text, 11, Color("#f4d76b"))
+	price.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	price.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	bottom.add_child(price)
+	var buy := FreshUI.button("Купити", true, 30)
+	buy.autowrap_mode = TextServer.AUTOWRAP_OFF
+	buy.custom_minimum_size.x = 60
+	buy.add_theme_font_size_override("font_size", 11)
 	buy.disabled = not can_buy_shop_row(row_data)
-	row.add_child(buy)
+	bottom.add_child(buy)
+	fresh_shop_actions.append(buy)
 	buy.pressed.connect(buy_shop_product.bind(row_data))
 
 
@@ -6314,18 +6403,30 @@ func prepare_menu_page(page: MenuPage, overlay: CanvasLayer) -> void:
 	page.add_child(root)
 	var header := HBoxContainer.new()
 	root.add_child(header)
-	var back := Button.new()
-	back.text = "‹"
-	back.custom_minimum_size = Vector2(42, 42)
+	var back := FreshUI.button("‹", false, 42)
+	back.custom_minimum_size.x = 42
 	header.add_child(back)
 	back.pressed.connect(back_from_menu.bind(page))
 	var title := Label.new()
 	title.text = page.title
+	title.add_theme_font_override("font", home_bold_font())
 	title.add_theme_font_size_override("font_size", 19)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	header.add_child(title)
+	if page == shop_dialog:
+		var wallet := HBoxContainer.new()
+		wallet.alignment = BoxContainer.ALIGNMENT_END
+		header.add_child(wallet)
+		var coin := HomeGlyph.new()
+		coin.kind = "coin"
+		coin.custom_minimum_size = Vector2(18,18)
+		wallet.add_child(coin)
+		shop_balance.reparent(wallet, false)
+		shop_balance.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		fresh_shop_tab_bar.reparent(root, false)
+		fresh_shop_discount.reparent(root, false)
 	page.body_scroll = ScrollContainer.new()
 	page.body_scroll.name = "PageScroll"
 	page.body_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -6333,16 +6434,34 @@ func prepare_menu_page(page: MenuPage, overlay: CanvasLayer) -> void:
 	root.add_child(page.body_scroll)
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	page.body_scroll.add_child(body)
+	if page == shop_dialog:
+		fresh_shop_special_bar.reparent(root, false)
+	var nav_frame := FreshUI.panel(Color("#404a3c"))
+	nav_frame.add_theme_stylebox_override("panel", FreshUI.surface(Color("#111716"), Color("#3c453b"), 13, 3))
+	root.add_child(nav_frame)
 	var footer := HBoxContainer.new()
-	footer.add_theme_constant_override("separation", 4)
-	root.add_child(footer)
+	footer.add_theme_constant_override("separation", 0)
+	nav_frame.add_child(footer)
 	for i in range(4):
-		var nav := Button.new()
-		nav.text = ["Головна", "Ловля", "Завдання", "Профіль"][i]
+		var nav := FreshUI.button("", false, 48)
 		nav.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		nav.custom_minimum_size.y = 44
-		nav.add_theme_font_size_override("font_size", 12)
+		nav.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
 		footer.add_child(nav)
+		var nav_column := VBoxContainer.new()
+		nav_column.alignment = BoxContainer.ALIGNMENT_CENTER
+		nav_column.add_theme_constant_override("separation", 0)
+		nav_column.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		nav.add_child(nav_column)
+		nav_column.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		var icon := HomeGlyph.new()
+		icon.kind = ["home","fish","trophy","profile"][i]
+		icon.tint = Color("#91c955") if i == 0 else Color("#d3d8d1")
+		icon.custom_minimum_size = Vector2(22,22)
+		nav_column.add_child(icon)
+		var caption := FreshUI.label(["Головна","Риболовля","Завдання","Профіль"][i], 11, icon.tint)
+		caption.autowrap_mode = TextServer.AUTOWRAP_OFF
+		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		nav_column.add_child(caption)
 		nav.pressed.connect(open_page_navigation.bind(page, i))
 
 func open_page_navigation(page: MenuPage, index: int) -> void:
