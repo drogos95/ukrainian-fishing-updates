@@ -5,7 +5,7 @@ extends Node2D
 # Keep economy, inventory, fish IDs and gameplay rules independent of scene geometry.
 const GameCatalog = preload("res://game_catalog.gd")
 const NativeSave = preload("res://native_save.gd")
-const NATIVE_FIELDS: Array[String] = ["lab_money_cents","lab_xp","active_location_id","selected_bait","selected_depth","bait_stock","feed_stock","feed_index","spin_mode","feeder_mode","spin_rod_index","spin_lure_index","feeder_rod_index","feeder_basket_index","owned_tackle","tackle_selection","tackle_condition","spin_owned","spin_condition","feeder_owned","feeder_condition","keepnet_tier","keepnet","catch_records","player_stats","permit_clock","permit_until","order_active","order_counts","achievement_unlocked","achievement_claimed","artifact_state","research_days","prut_quest","sonar_owned","sonar_active","fish_population"]
+const NATIVE_FIELDS: Array[String] = ["lab_money_cents","lab_xp","active_location_id","selected_bait","selected_depth","bait_stock","feed_stock","feed_index","spin_mode","feeder_mode","spin_rod_index","spin_lure_index","feeder_rod_index","feeder_basket_index","owned_tackle","tackle_selection","tackle_condition","spin_owned","spin_condition","feeder_owned","feeder_condition","keepnet_tier","keepnet","catch_records","player_stats","permit_clock","permit_until","order_active","order_counts","achievement_unlocked","achievement_claimed","artifact_state","research_days","prut_quest","sonar_owned","sonar_active","fish_population","level_location_pass"]
 var native_save_enabled: bool = false
 var native_save_elapsed: float = 0.0
 var native_save_label: Label
@@ -181,7 +181,9 @@ var tension_bar: ProgressBar
 var reel_button: Button
 var cast_state := CastState.IDLE
 var cast_uv := Vector2.ZERO
-var active_location_id: int = 5
+var active_location_id: int = 0
+const LOCATION_LEVELS: Array[int] = [1,5,12,20,35,2,4,6,7,10,15,15,20,25,23,28,32,40,45,50]
+var level_location_pass: Array[int] = [0]
 var water_outline: PackedVector2Array = PackedVector2Array()
 var cast_button: Button
 var import_button: Button
@@ -196,7 +198,7 @@ func _ready():
 	var f = FileAccess.open("res://assets/scene.json", FileAccess.READ)
 	assert(f != null)
 	info = JSON.parse_string(f.get_as_text())
-	photo = load(info.image)
+	photo = catalog.location_texture(active_location_id)
 	assert(photo != null)
 	water_outline = read_water_outline(catalog.scenes[active_location_id])
 	for i in range(catalog.scenes.size()):
@@ -216,6 +218,7 @@ func _ready():
 	verify_achievement_model()
 	verify_order_model()
 	verify_level_model()
+	verify_location_levels()
 	verify_shop_model()
 	verify_resale_model()
 	verify_wear_model()
@@ -1011,10 +1014,10 @@ func setup_legacy_import():
 	panel.add_child(column)
 	location_picker = OptionButton.new()
 	location_picker.custom_minimum_size.y = 44
-	location_picker.tooltip_text = "Огляд локацій (не змінює прогрес і не списує гроші)"
+	location_picker.tooltip_text = "Водойми · доступ за рівнем гравця"
 	for i in range(catalog.scenes.size()):
 		location_picker.add_item(catalog.location_name(i), i)
-	location_picker.item_selected.connect(show_location_preview)
+	location_picker.item_selected.connect(select_fishing_location)
 	var location_row := HBoxContainer.new()
 	column.add_child(location_row)
 	location_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1026,7 +1029,8 @@ func setup_legacy_import():
 	location_row.add_child(method_picker)
 	method_picker.select(0)
 	method_picker.item_selected.connect(select_method)
-	location_picker.select(5)
+	location_picker.select(active_location_id)
+	refresh_location_unlocks()
 	bait_picker = OptionButton.new()
 	bait_picker.custom_minimum_size.y = 44
 	for entry in catalog.data.baits:
@@ -1400,6 +1404,7 @@ static func tackle_unlocked(index: int, xp: int, key: String = "rod") -> bool:
 	return TACKLE_KEYS.has(key) and lab_level(xp) >= tackle_required_level(key, index)
 
 func refresh_tackle_unlocks() -> void:
+	refresh_location_unlocks()
 	for key in TACKLE_KEYS:
 		var picker: OptionButton = tackle_pickers[key]
 		for i in range(picker.item_count):
@@ -2802,6 +2807,11 @@ func validate_native_state(state: Dictionary) -> bool:
 		return false
 	if not valid_native_int(state["active_location_id"], 0, catalog.data.locations.size() - 1):
 		return false
+	var seen_locations: Dictionary = {}
+	for id in state["level_location_pass"]:
+		if not valid_native_int(id, 0, catalog.data.locations.size() - 1) or seen_locations.has(id):
+			return false
+		seen_locations[id] = true
 	if not valid_native_int(state["keepnet_tier"], 0, catalog.data.keepnets.size() - 1) or not valid_native_number(state["selected_depth"], 0.2, 100.0):
 		return false
 	if state["spin_mode"] and state["feeder_mode"]:
@@ -2881,6 +2891,9 @@ func apply_native_state(state: Dictionary) -> bool:
 		if not state.has(key):
 			var default_value: Variant = native_save_schema[key]
 			state[key] = default_value.duplicate(true) if default_value is Dictionary or default_value is Array else default_value
+	# Pre-level-gating LAB saves retain their current location, even below its new unlock.
+	if not state.has("level_location_pass"):
+		state["level_location_pass"] = [state.get("active_location_id", 0)]
 	# Existing LAB saves predate float inventory; upgrade only missing entries.
 	for key in ["owned_tackle", "tackle_selection", "tackle_condition"]:
 		if state.get(key) is Dictionary and not state[key].has("float"):
@@ -2970,6 +2983,12 @@ func verify_native_gameplay_save() -> void:
 	broken["lab_money_cents"] = -1
 	assert(not apply_native_state(broken) and lab_money_cents == 12345, "Rejected state is non-mutating")
 	assert(apply_native_state(initial), "Restore clean test state")
+	var old_schema: Dictionary = initial.duplicate(true)
+	old_schema.erase("level_location_pass")
+	old_schema["active_location_id"] = 19
+	assert(apply_native_state(old_schema), "Upgrade old native location access")
+	assert(level_location_pass.has(19) and location_allowed(19, 0, 0, level_location_pass), "Preserve old current location")
+	assert(apply_native_state(initial), "Restore after location upgrade")
 	print("NATIVE_GAMEPLAY_SAVE_PASS")
 
 # Legacy saves contain maximum weights, not per-species lifetime counts.
@@ -2995,6 +3014,15 @@ func convert_legacy_progress(old: Dictionary) -> Dictionary:
 	var state: Dictionary = native_save_schema.duplicate(true)
 	state["lab_money_cents"] = legacy_amount(old.get("money"), 100.0)
 	state["active_location_id"] = int(old["loc"])
+	state["level_location_pass"] = []
+	var passes: Variant = old.get("levelLocationPass", [old["loc"]])
+	if passes is Array:
+		for value in passes:
+			if LegacySave.index_in(value, LOCATION_LEVELS.size()) and not state["level_location_pass"].has(int(value)):
+				state["level_location_pass"].append(int(value))
+	# Preserve the imported current location even after travelling away.
+	if not state["level_location_pass"].has(int(old["loc"])):
+		state["level_location_pass"].append(int(old["loc"]))
 	state["selected_depth"] = clampf(float(old.get("depth", 1.5)), 0.3, 6.0) if LegacySave.number(old.get("depth")) else 1.5
 	state["keepnet_tier"] = int(old.get("keepnet", 0)) if LegacySave.index_in(old.get("keepnet", 0), catalog.data.keepnets.size()) else 0
 	if state["bait_stock"].has(old.get("selected", "")):
@@ -3190,6 +3218,7 @@ func verify_legacy_conversion() -> void:
 		old["owned"][key] = [0.0]
 	var state: Dictionary = convert_legacy_progress(old)
 	assert(validate_native_state(state), "Converted state validation")
+	assert(state["level_location_pass"].has(5), "Imported current location pass")
 	assert(state["lab_money_cents"] == 12345600 and state["lab_xp"] == 1200, "Preserve money and XP")
 	assert(state["tackle_condition"]["rod"][0] == 75, "Preserve wear")
 	assert(state["keepnet"][0]["grams"] == 1250 and state["catch_records"][0]["max_grams"] == 1250, "Preserve bag and record")
@@ -4101,3 +4130,33 @@ func verify_sonar_population() -> void:
 	assert(near > far and school_factor(entry, schools, Vector2(0.5, 0.5), 1.0) < near, "Population affects catch weights")
 	assert(validate_sonar_population([], -1, {}) and not validate_sonar_population([0], 2, {}), "Sonar state validation")
 	print("SONAR_POPULATION_MODEL_PASS")
+
+static func location_allowed(id: int, xp: int, current: int, passes: Array) -> bool:
+	return id >= 0 and id < LOCATION_LEVELS.size() and (lab_level(xp) >= LOCATION_LEVELS[id] or id == current or passes.has(id))
+
+func refresh_location_unlocks() -> void:
+	if not is_instance_valid(location_picker):
+		return
+	for id in range(location_picker.item_count):
+		var allowed: bool = location_allowed(id, lab_xp, active_location_id, level_location_pass)
+		location_picker.set_item_text(id, "%s · рів. %d%s" % [catalog.location_name(id), LOCATION_LEVELS[id], "" if allowed else " · Закрито"])
+		location_picker.set_item_disabled(id, not allowed)
+	location_picker.select(active_location_id)
+
+func select_fishing_location(id: int) -> void:
+	if cast_state != CastState.IDLE or not location_allowed(id, lab_xp, active_location_id, level_location_pass):
+		location_picker.select(active_location_id)
+		return
+	show_location_preview(id)
+	refresh_location_unlocks()
+
+func verify_location_levels() -> void:
+	assert(LOCATION_LEVELS.size() == catalog.data.locations.size(), "Original location count")
+	for id in range(LOCATION_LEVELS.size()):
+		var required: int = LOCATION_LEVELS[id]
+		assert(location_allowed(id, lab_xp_threshold(required), -1, []), "Location unlock threshold")
+		if required > 1:
+			assert(not location_allowed(id, lab_xp_threshold(required) - 1, -1, []), "Location level guard")
+		assert(location_allowed(id, 0, -1, [id]), "Legacy location pass")
+	assert(not location_allowed(-1, 495000, -1, []) and not location_allowed(20, 495000, 20, [20]), "Invalid location rejection")
+	print("LOCATION_LEVEL_MODEL_PASS")
