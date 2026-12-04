@@ -4,6 +4,13 @@ extends Node2D
 # weather and lighting; benchmark on Android before converting the other 19 spots.
 # Keep economy, inventory, fish IDs and gameplay rules independent of scene geometry.
 const GameCatalog = preload("res://game_catalog.gd")
+const NativeSave = preload("res://native_save.gd")
+const NATIVE_FIELDS: Array[String] = ["lab_money_cents","lab_xp","active_location_id","selected_bait","selected_depth","bait_stock","feed_stock","feed_index","spin_mode","feeder_mode","spin_rod_index","spin_lure_index","feeder_rod_index","feeder_basket_index","owned_tackle","tackle_selection","tackle_condition","spin_owned","spin_condition","feeder_owned","feeder_condition","keepnet_tier","keepnet","catch_records","player_stats","permit_clock","permit_until","order_active","order_counts","achievement_unlocked","achievement_claimed"]
+var native_save_enabled: bool = false
+var native_save_elapsed: float = 0.0
+var native_save_label: Label
+var native_save_schema: Dictionary = {}
+
 var catalog = GameCatalog.new()
 var location_picker: OptionButton
 var bait_picker: OptionButton
@@ -191,6 +198,9 @@ func _ready():
 	fps_label.add_theme_constant_override("shadow_offset_y", 2)
 	add_child(fps_label)
 	setup_legacy_import()
+	native_save_schema = native_snapshot()
+	verify_native_gameplay_save()
+	restore_native_progress()
 	get_viewport().size_changed.connect(queue_redraw)
 	queue_redraw()
 func _process(delta: float):
@@ -198,6 +208,10 @@ func _process(delta: float):
 		permit_clock += maxf(delta, 0.0) * 0.25
 	advance_bite(delta)
 	advance_fight(delta)
+	if native_save_enabled:
+		native_save_elapsed += delta
+		if native_save_elapsed >= 15.0:
+			save_native_progress()
 	elapsed += delta
 	frames += 1
 	if elapsed >= 1.0:
@@ -315,6 +329,8 @@ func set_cast_state(next_state: CastState) -> void:
 			cast_button.text = "Відпустити рибу"
 			reel_button.text = "Підмотувати (утримуй)"
 			update_fight_display()
+	if cast_state == CastState.IDLE or cast_state == CastState.IN_WATER:
+		save_native_progress()
 	queue_redraw()
 
 # Original fish.loc references parent water IDs, not individual fishing spots.
@@ -420,6 +436,7 @@ func select_spin_item(index: int, key: String) -> void:
 	else:
 		spin_lure_index = index
 	update_tackle_summary()
+	save_native_progress()
 
 func verify_spin_inventory() -> void:
 	var rod_prices: Array[int] = [850, 2200, 6500, 15000, 35000, 85000]
@@ -491,6 +508,7 @@ func select_feeder_item(index: int, key: String) -> void:
 	else:
 		feeder_basket_index = index
 	update_tackle_summary()
+	save_native_progress()
 
 func verify_feeder_inventory() -> void:
 	var prices: Dictionary = {"feederRod": [950, 3200, 11500, 36000], "basket": [80, 120, 260, 450, 750]}
@@ -828,8 +846,11 @@ func update_fight_display() -> void:
 	tension_bar.value = fight_tension * 100.0
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_APPLICATION_PAUSED:
 		reeling = false
+		save_native_progress()
+	elif what == NOTIFICATION_WM_CLOSE_REQUEST:
+		save_native_progress()
 
 func toggle_cast() -> void:
 	if cast_state == CastState.IDLE:
@@ -965,6 +986,7 @@ func setup_legacy_import():
 	bait_picker.item_selected.connect(func(index: int):
 		selected_bait = str(catalog.data.baits[index][0])
 		cast_button.text = "Закинути вудочку"
+		save_native_progress()
 	)
 	bait_depth_row = HBoxContainer.new()
 	column.add_child(bait_depth_row)
@@ -977,7 +999,10 @@ func setup_legacy_import():
 	depth_picker.suffix = "м"
 	depth_picker.tooltip_text = "Глибина ловлі"
 	refresh_depth_limit()
-	depth_picker.value_changed.connect(func(value: float): selected_depth = value)
+	depth_picker.value_changed.connect(func(value: float):
+		selected_depth = value
+		save_native_progress()
+	)
 	bait_depth_row.add_child(depth_picker)
 	spin_row = HBoxContainer.new()
 	column.add_child(spin_row)
@@ -1022,6 +1047,7 @@ func setup_legacy_import():
 	feed_picker.item_selected.connect(func(index: int):
 		if cast_state == CastState.IDLE:
 			feed_index = index
+			save_native_progress()
 	)
 	bait_depth_row.add_child(feed_picker)
 	feed_picker.hide()
@@ -1054,7 +1080,7 @@ func setup_legacy_import():
 	fight_panel.add_child(reel_button)
 	var button := Button.new()
 	import_button = button
-	button.text = "Перенести прогрес зі старої гри"
+	button.text = "Архівувати прогрес старої гри"
 	button.custom_minimum_size.y = 48
 	column.add_child(button)
 	import_status = Label.new()
@@ -1064,6 +1090,9 @@ func setup_legacy_import():
 	progress_status = Label.new()
 	progress_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	column.add_child(progress_status)
+	native_save_label = Label.new()
+	native_save_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(native_save_label)
 	migration.restore()
 	refresh_progress_status()
 	import_picker = FileDialog.new()
@@ -1096,6 +1125,7 @@ func select_method(index: int) -> void:
 	refresh_spin_inventory()
 	update_tackle_summary()
 	cast_button.text = cast_prompt()
+	save_native_progress()
 
 func setup_tackle_picker(column: Control) -> void:
 	tackle_button = Button.new()
@@ -1166,6 +1196,7 @@ func select_tackle(index: int, key: String) -> void:
 		return
 	tackle_selection[key] = index
 	update_tackle_summary()
+	save_native_progress()
 
 func update_tackle_summary() -> void:
 	tackle_summary.text = "Рів. %d · Міцність %.1f · Стан %d%%" % [lab_level(lab_xp), effective_tackle_strength(), active_lowest_condition()]
@@ -2381,12 +2412,14 @@ func setup_orders(column: VBoxContainer) -> void:
 		if cast_state == CastState.IDLE and order_valid(id):
 			if accept_order_id(order_active, id, true, lab_level(lab_xp), int(catalog.data.orders[id]["level"])):
 				refresh_orders(id)
+				save_native_progress()
 	)
 	order_cancel_button.pressed.connect(func():
 		var id: int = selected_order_id()
 		if cast_state == CastState.IDLE and order_active.has(id):
 			order_active.erase(id)
 			refresh_orders(id)
+			save_native_progress()
 	)
 	order_deliver_button.pressed.connect(func(): deliver_order(selected_order_id()))
 	open_button.pressed.connect(func():
@@ -2563,6 +2596,8 @@ func update_keepnet() -> void:
 	for entry in keepnet:
 		var trophy_text: String = " · Трофей" if bool(entry["trophy"]) else ""
 		keepnet_list.add_item("%s · %.3f кг%s" % [str(entry["name"]), float(entry["grams"]) / 1000.0, trophy_text])
+	if cast_state == CastState.IDLE:
+		save_native_progress()
 
 func release_selected_fish() -> void:
 	if cast_state != CastState.IDLE:
@@ -2588,7 +2623,7 @@ func preview_legacy_import(path: String):
 		return
 	selected_save_path = path
 	selected_save_hash = result.sha256
-	import_confirm.dialog_text = LegacySave.summary(result.data) + "\n\nБуде створено окремий архів, а активний прогрес Godot замінено. Стара гра та її файл залишаться без змін."
+	import_confirm.dialog_text = LegacySave.summary(result.data) + "\n\nБуде створено окремий архів старого прогресу. Поточний ігровий прогрес Godot поки не замінюється. Стара гра та її файл залишаться без змін."
 	import_confirm.popup_centered()
 
 func archive_legacy_import():
@@ -2600,7 +2635,7 @@ func archive_legacy_import():
 	if not result.ok:
 		import_status.text = result.error
 		return
-	import_status.text = "Прогрес перенесено. Оригінальний файл не змінено."
+	import_status.text = "Архів старого прогресу збережено. Ігрові дані Godot не замінено."
 	refresh_progress_status()
 
 func show_location_preview(id: int):
@@ -2614,12 +2649,206 @@ func show_location_preview(id: int):
 		if cast_state == CastState.IDLE and cast_button != null:
 			cast_button.text = "Закинути вудочку"
 		queue_redraw()
+		save_native_progress()
 
 func refresh_progress_status():
 	var state: Dictionary = migration.snapshot()
-	progress_status.text = "Активний прогрес: ще не перенесено." if state.is_empty() else "Активний прогрес: " + LegacySave.summary(state)
-	if not state.is_empty():
-		var id := int(state.loc)
-		location_picker.select(id)
-		show_location_preview(id)
+	progress_status.text = "Архів старої гри: відсутній." if state.is_empty() else "Архів старої гри: " + LegacySave.summary(state)
 
+
+# Native gameplay state is independent of immutable imported legacy archives.
+func native_snapshot() -> Dictionary:
+	var state: Dictionary = {}
+	for key in NATIVE_FIELDS:
+		var value: Variant = get(key)
+		state[key] = value.duplicate(true) if value is Dictionary or value is Array else value
+	return state
+
+static func valid_native_int(value: Variant, low: int, high: int) -> bool:
+	return value is int and value >= low and value <= high
+
+static func valid_native_number(value: Variant, low: float, high: float) -> bool:
+	return (value is int or value is float) and is_finite(float(value)) and float(value) >= low and float(value) <= high
+
+func validate_native_inventory(owned: Dictionary, condition: Dictionary, selections: Dictionary, sizes: Dictionary) -> bool:
+	for key in sizes:
+		if not owned.get(key) is Array or not condition.get(key) is Dictionary:
+			return false
+		var items: Array = owned[key]
+		var wear: Dictionary = condition[key]
+		var count: int = int(sizes[key])
+		if items.is_empty() or items.size() > count or wear.size() != items.size() or not items.has(selections.get(key)):
+			return false
+		var seen: Dictionary = {}
+		for id in items:
+			if not valid_native_int(id, 0, count - 1) or seen.has(id) or not valid_native_int(wear.get(id), 0, 100):
+				return false
+			seen[id] = true
+	return true
+
+func validate_native_state(state: Dictionary) -> bool:
+	for key in NATIVE_FIELDS:
+		if not state.has(key) or typeof(state[key]) != typeof(native_save_schema[key]):
+			return false
+	if not valid_native_int(state["lab_money_cents"], 0, 1000000000000000) or not valid_native_int(state["lab_xp"], 0, lab_xp_threshold(100)):
+		return false
+	if not valid_native_int(state["active_location_id"], 0, catalog.data.locations.size() - 1):
+		return false
+	if not valid_native_int(state["keepnet_tier"], 0, catalog.data.keepnets.size() - 1) or not valid_native_number(state["selected_depth"], 0.2, 100.0):
+		return false
+	if state["spin_mode"] and state["feeder_mode"]:
+		return false
+	if not valid_native_number(state["permit_clock"], 0.0, 1.0e12):
+		return false
+	for key in state["permit_until"]:
+		if not PERMIT_NAMES.has(key) or not valid_native_number(state["permit_until"][key], 0.0, 1.0e12):
+			return false
+	if state["bait_stock"].size() != catalog.data.baits.size() or not state["bait_stock"].has(state["selected_bait"]):
+		return false
+	for bait in catalog.data.baits:
+		if not valid_native_int(state["bait_stock"].get(str(bait[0])), 0, 9999):
+			return false
+	if state["feed_stock"].size() != catalog.data.feeds.size() or not valid_native_int(state["feed_index"], 0, catalog.data.feeds.size() - 1):
+		return false
+	for amount in state["feed_stock"]:
+		if not valid_native_int(amount, 0, 9999):
+			return false
+	var sizes: Dictionary = {}
+	for key in TACKLE_KEYS:
+		sizes[key] = catalog.data.gear[key].size()
+	if not validate_native_inventory(state["owned_tackle"], state["tackle_condition"], state["tackle_selection"], sizes):
+		return false
+	if not validate_native_inventory(state["spin_owned"], state["spin_condition"], {"spinRod": state["spin_rod_index"], "spinLure": state["spin_lure_index"]}, {"spinRod": catalog.data.spinRods.size(), "spinLure": catalog.data.spinLures.size()}):
+		return false
+	if not validate_native_inventory(state["feeder_owned"], state["feeder_condition"], {"feederRod": state["feeder_rod_index"], "basket": state["feeder_basket_index"]}, {"feederRod": catalog.data.feederRods.size(), "basket": catalog.data.baskets.size()}):
+		return false
+	var mass: int = 0
+	for item in state["keepnet"]:
+		if not item is Dictionary or not valid_native_int(item.get("id"), 0, catalog.data.fish.size() - 1) or not valid_native_int(item.get("grams"), 1, 500000):
+			return false
+		if not item.get("name") is String or not item.get("trophy") is bool:
+			return false
+		if sale_value_cents(catalog.data.fish[int(item["id"])], int(item["grams"]), bool(item.get("lawful_at_capture", false))) <= 0:
+			return false
+		mass += int(item["grams"])
+	if mass > roundi(float(catalog.data.keepnets[int(state["keepnet_tier"])][1]) * 1000.0):
+		return false
+	for id in state["catch_records"]:
+		var item: Variant = state["catch_records"][id]
+		if not valid_native_int(id, 0, catalog.data.fish.size() - 1) or not item is Dictionary:
+			return false
+		if catalog.data.fish[id].get("permit") == "trash":
+			return false
+		for key in ["count", "max_grams", "total_grams", "trophies"]:
+			if not valid_native_int(item.get(key), 0, 1000000000000000):
+				return false
+		if item["count"] < 1 or item["max_grams"] < 1 or item["total_grams"] < item["max_grams"] or item["trophies"] > item["count"]:
+			return false
+	for key in state["player_stats"]:
+		if not key is String or not valid_native_int(state["player_stats"][key], 0, 1000000000000000):
+			return false
+	if state["order_active"].size() > 3:
+		return false
+	var active: Dictionary = {}
+	for id in state["order_active"]:
+		if not valid_native_int(id, 0, catalog.data.orders.size() - 1) or active.has(id):
+			return false
+		active[id] = true
+	for id in state["order_counts"]:
+		if not valid_native_int(id, 0, catalog.data.orders.size() - 1) or not valid_native_int(state["order_counts"][id], 1, 1000000000):
+			return false
+	for key in ["achievement_unlocked", "achievement_claimed"]:
+		for id in state[key]:
+			if not valid_native_int(id, 0, catalog.data.achievements.size() - 1) or state[key][id] != true:
+				return false
+	for id in state["achievement_claimed"]:
+		if not state["achievement_unlocked"].has(id):
+			return false
+	return true
+
+func apply_native_state(state: Dictionary) -> bool:
+	if not validate_native_state(state):
+		return false
+	for key in NATIVE_FIELDS:
+		var value: Variant = state[key]
+		# Retain the target typed arrays even if an older decoder returns plain arrays.
+		if value is Array:
+			var target: Array = get(key)
+			target.assign(value)
+		elif value is Dictionary:
+			set(key, value.duplicate(true))
+		else:
+			set(key, value)
+	location_picker.select(active_location_id)
+	show_location_preview(active_location_id)
+	for i in range(catalog.data.baits.size()):
+		if str(catalog.data.baits[i][0]) == selected_bait:
+			bait_picker.select(i)
+			break
+	for key in TACKLE_KEYS:
+		var picker: OptionButton = tackle_pickers[key]
+		picker.select(int(tackle_selection[key]))
+	spin_rod_picker.select(spin_rod_index)
+	spin_lure_picker.select(spin_lure_index)
+	feeder_rod_picker.select(feeder_rod_index)
+	feeder_basket_picker.select(feeder_basket_index)
+	feed_picker.select(feed_index)
+	var method: int = 1 if spin_mode else 2 if feeder_mode else 0
+	method_picker.select(method)
+	select_method(method)
+	refresh_bait_picker()
+	refresh_tackle_unlocks()
+	refresh_spin_inventory()
+	refresh_feeder_inventory()
+	refresh_feed_picker()
+	refresh_depth_limit()
+	update_tackle_summary()
+	update_keepnet()
+	return true
+
+func restore_native_progress() -> void:
+	var result: Dictionary = NativeSave.load()
+	var status: String = str(result["status"])
+	if status == "missing":
+		native_save_enabled = true
+		save_native_progress()
+	elif status in ["primary", "backup"] and apply_native_state(result["state"]):
+		native_save_enabled = true
+		native_save_label.text = "Прогрес відновлено з резервної копії." if status == "backup" else "Прогрес Godot завантажено."
+	else:
+		native_save_enabled = false
+		native_save_label.text = "Збереження несумісне або пошкоджене. Автозапис заблоковано."
+
+func save_native_progress() -> void:
+	if not native_save_enabled:
+		return
+	native_save_elapsed = 0.0
+	var state: Dictionary = native_snapshot()
+	if validate_native_state(state) and NativeSave.save(state):
+		native_save_label.text = "Прогрес Godot збережено."
+	else:
+		native_save_label.text = "Не вдалося записати прогрес Godot."
+
+func verify_native_gameplay_save() -> void:
+	var initial: Dictionary = native_snapshot()
+	assert(validate_native_state(initial), "Initial native state")
+	var sample: Dictionary = initial.duplicate(true)
+	sample["lab_money_cents"] = 12345
+	sample["lab_xp"] = 1000
+	sample["bait_stock"][selected_bait] = 17
+	sample["feed_stock"][0] = 8
+	sample["permit_until"]["Сом"] = 4320.0
+	sample["order_active"].append(0)
+	sample["achievement_unlocked"][0] = true
+	sample["achievement_claimed"][0] = true
+	record_catch(sample["catch_records"], catalog.data.fish[0], 500)
+	assert(append_keepnet(sample["keepnet"], catalog.data.fish[0], 500, 30000), "Test catch")
+	var decoded: Dictionary = NativeSave.decode(NativeSave.encode(sample))
+	assert(validate_native_state(decoded), "Encoded gameplay state")
+	assert(apply_native_state(decoded), "Restore gameplay state")
+	assert(native_snapshot() == sample, "Complete state round trip")
+	var broken: Dictionary = sample.duplicate(true)
+	broken["lab_money_cents"] = -1
+	assert(not apply_native_state(broken) and lab_money_cents == 12345, "Rejected state is non-mutating")
+	assert(apply_native_state(initial), "Restore clean test state")
+	print("NATIVE_GAMEPLAY_SAVE_PASS")
