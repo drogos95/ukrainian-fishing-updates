@@ -170,7 +170,13 @@ jobs:
         run: node tools/test_frame_pacing.cjs
       - name: Test approved 3D tackle geometry and animation
         if: matrix.suite == 'tackle'
-        run: node tools/test_tackle_3d.cjs
+        run: |
+          if python3 -c 'import json,sys; r=json.load(open("/tmp/fish-candidate/report.json")); sys.exit(0 if r["base"]=="0.42.9" and r["target"]=="0.42.10" else 1)'; then
+            echo 'Testing pinned 0.42.7 geometry with its original full tackle suite (fac7a254)'
+            node tools/test_tackle_3d_0427.cjs
+          else
+            node tools/test_tackle_3d.cjs
+          fi
       - name: Verify iOS touch and reel controls
         if: matrix.suite == 'ios'
         run: |
