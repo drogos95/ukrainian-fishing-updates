@@ -7578,7 +7578,7 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	home_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	home_panel.theme = interior_ui_theme
 	var background := ColorRect.new()
-	background.color = Color("#090d0e")
+	background.color = Color("#101914")
 	home_panel.add_child(background)
 	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	background.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -7591,12 +7591,12 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	root.offset_top = 8
 	root.offset_bottom = -8
 	var hero := Panel.new()
-	hero.custom_minimum_size.y = 254
+	hero.custom_minimum_size.y = 214
 	hero.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hero.add_theme_stylebox_override("panel", FreshUI.surface(Color("#101b16"), Color("#b49a56"), 15, 0))
 	hero.clip_children = CanvasItem.CLIP_CHILDREN_AND_DRAW
 	root.add_child(hero)
-	home_hero = FreshUI.picture(photo, 0, 0)
+	home_hero = FreshUI.picture(home_landscape_texture(photo), 0, 0)
 	hero.add_child(home_hero)
 	home_hero.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	home_hero.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
@@ -7611,15 +7611,15 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	brand.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hero.add_child(brand)
 	brand.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	brand.offset_top = -70
+	brand.offset_top = -60
 	brand.offset_bottom = -12
-	var title := FreshUI.label("Українська риболовля", 25)
+	var title := FreshUI.label("Українська риболовля", 25, Color("#f4dfb1"))
 	title.add_theme_font_override("font", home_bold_font())
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.add_theme_color_override("font_shadow_color", Color.BLACK)
 	title.add_theme_constant_override("shadow_offset_y", 2)
 	brand.add_child(title)
-	var sub := FreshUI.label("— Симулятор —", 14, Color("#f1ce68"))
+	var sub := FreshUI.label("— Симулятор —", 13, Color("#d9bd77"))
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	brand.add_child(sub)
 	var header := HBoxContainer.new()
@@ -7644,7 +7644,7 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	player.alignment = BoxContainer.ALIGNMENT_CENTER
 	player.add_theme_constant_override("separation", 2)
 	header.add_child(player)
-	home_profile = FreshUI.label("", 15)
+	home_profile = FreshUI.label("", 15, Color("#f4dfb1"))
 	home_profile.autowrap_mode = TextServer.AUTOWRAP_OFF
 	home_profile.add_theme_font_override("font", home_bold_font())
 	player.add_child(home_profile)
@@ -7657,15 +7657,13 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	home_xp_text = FreshUI.label("", 10, Color("#d0d2ca"))
 	home_xp_text.autowrap_mode = TextServer.AUTOWRAP_OFF
 	player.add_child(home_xp_text)
-	var balance_box := FreshUI.panel(Color("#6e6240"))
-	balance_box.add_theme_stylebox_override("panel", FreshUI.surface(Color("#18251b"), Color("#aa9250"), 12, 6))
-	balance_box.custom_minimum_size = Vector2(120,48)
-	balance_box.size_flags_horizontal = Control.SIZE_SHRINK_END
-	balance_box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	header.add_child(balance_box)
 	var money := VBoxContainer.new()
-	money.add_theme_constant_override("separation", 1)
-	balance_box.add_child(money)
+	money.custom_minimum_size.x = 98
+	money.size_flags_horizontal = Control.SIZE_SHRINK_END
+	money.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	money.alignment = BoxContainer.ALIGNMENT_CENTER
+	money.add_theme_constant_override("separation", 2)
+	header.add_child(money)
 	var balance_title := FreshUI.label("Баланс", 11, Color("#dec773"))
 	balance_title.autowrap_mode = TextServer.AUTOWRAP_OFF
 	balance_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -7710,7 +7708,7 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	add_home_tile(tiles, "Водойми", "Озера, річки та ставки", open_home_waters, null, "water")
 	home_rank_tile = add_home_tile(tiles, "Рекорди та рейтинг", "Таблиці гравців · незабаром", func(): pass, null, "lock")
 	home_rank_tile.disabled = true
-	home_rank_tile.modulate = Color(0.66, 0.66, 0.66)
+	home_rank_tile.modulate = Color(0.78, 0.78, 0.78)
 	add_home_tile(tiles, "Налаштування", "Графіка, збереження, оновлення", func(): settings_button.pressed.emit(), null, "settings")
 	home_exit_confirm = ConfirmationDialog.new()
 	home_exit_confirm.title = "Вихід із гри"
@@ -7729,7 +7727,7 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	version.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	stack.add_child(version)
 	var nav_frame := FreshUI.panel(Color("#404a3c"))
-	nav_frame.add_theme_stylebox_override("panel", FreshUI.surface(Color("#101b16"), Color("#887747"), 13, 3))
+	nav_frame.add_theme_stylebox_override("panel", FreshUI.surface(Color("#142119"), Color("#b49a56"), 13, 3))
 	root.add_child(nav_frame)
 	home_nav = HBoxContainer.new()
 	home_nav.add_theme_constant_override("separation", 0)
@@ -7752,7 +7750,7 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 		column.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		var icon := HomeGlyph.new()
 		icon.kind = ["home", "fish", "trophy", "profile"][i]
-		icon.tint = Color("#91c955") if i == 0 else Color("#d3d8d1")
+		icon.tint = Color("#91c955") if i == 0 else Color("#d9bd77")
 		icon.custom_minimum_size = Vector2(22, 22)
 		column.add_child(icon)
 		var caption := FreshUI.label(["Головна", "Риболовля", "Завдання", "Профіль"][i], 11, icon.tint)
@@ -7885,8 +7883,8 @@ func refresh_home_header() -> void:
 	home_xp_bar.max_value = maxi(1, goal - base)
 	home_xp_bar.value = goal - base if level >= LAB_MAX_LEVEL else lab_xp - base
 	home_balance.text = "%.2f грн" % (float(lab_money_cents) / 100.0)
-	if home_hero.texture != photo:
-		home_hero.texture = photo
+	if home_landscape_source != photo:
+		home_hero.texture = home_landscape_texture(photo)
 
 func open_home_exit() -> void:
 	home_exit_confirm.dialog_text = "Зберегти прогрес і вийти з гри?"
@@ -7913,16 +7911,26 @@ func home_banner_texture(key: String) -> Texture2D:
 	return slice
 
 func add_home_tile(grid: GridContainer, heading: String, subtitle: String, action: Callable, _image: Texture2D = null, glyph: String = "book") -> Button:
-	var tile := FreshUI.button("", false, 56)
+	var tile := FreshUI.button("", false, 60)
 	tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tile.custom_minimum_size.x = 260
 	tile.clip_contents = true
+	for state in ["normal", "hover", "pressed", "disabled"]:
+		tile.add_theme_stylebox_override(state, FreshUI.surface(Color("#142119"), Color("#b49a56"), 10, 0))
+	tile.clip_children = CanvasItem.CLIP_CHILDREN_AND_DRAW
 	grid.add_child(tile)
 	var art := FreshUI.picture(home_banner_texture(glyph), 0, 0)
 	art.stretch_mode = TextureRect.STRETCH_SCALE
 	tile.add_child(art)
 	art.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	home_banners.append(art)
+	var rim := Panel.new()
+	var rim_style := FreshUI.surface(Color.TRANSPARENT, Color("#b49a56"), 10, 0)
+	rim_style.draw_center = false
+	rim.add_theme_stylebox_override("panel", rim_style)
+	rim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tile.add_child(rim)
+	rim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	tile.tooltip_text = heading
 	tile.pressed.connect(action)
 	home_buttons.append(tile)
@@ -7933,6 +7941,21 @@ func home_bold_font() -> SystemFont:
 	font.font_names = PackedStringArray(["Noto Sans", "Roboto", "sans-serif"])
 	font.font_weight = 700
 	return font
+
+var home_landscape_source: Texture2D
+
+func home_landscape_texture(source: Texture2D) -> Texture2D:
+	home_landscape_source = source
+	if source == null:
+		return null
+	var size: Vector2 = source.get_size()
+	var crop_height: float = minf(size.y, size.x / 1.74)
+	var crop_width: float = minf(size.x, crop_height * 1.74)
+	var landscape := AtlasTexture.new()
+	landscape.atlas = source
+	landscape.region = Rect2((size.x - crop_width) * 0.5, 0.0, crop_width, crop_height)
+	landscape.filter_clip = true
+	return landscape
 
 func home_header_fade() -> GradientTexture2D:
 	var ramp := Gradient.new()
