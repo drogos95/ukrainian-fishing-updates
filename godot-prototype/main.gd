@@ -837,6 +837,7 @@ var profile_name_dialog: ConfirmationDialog
 var profile_name_input: LineEdit
 var profile_avatar_choices: Array[Button] = []
 var avatar_textures: Dictionary = {}
+var round_avatar_textures: Dictionary = {}
 var encyclopedia_search: LineEdit
 var encyclopedia_water: SwipeWaterPicker
 var encyclopedia_progress: ProgressBar
@@ -1172,6 +1173,9 @@ func capture_home_preview(path: String) -> void:
 	var nav_top: float = home_nav.get_global_rect().position.y
 	print("HOME_LAYOUT_BOUNDS ", {"balance":home_balance.get_global_rect(), "last_card":last_card.get_global_rect(), "nav_top":nav_top,"viewport":view_size})
 	assert(home_balance.size.x >= 40 and home_balance.size.y <= 28, "Balance is one readable line")
+	var avatar_image: Image = home_avatar_picture.texture.get_image()
+	assert(avatar_image.get_pixel(0, 0).a == 0.0 and avatar_image.get_pixel(72, 72).a > 0.99, "Circular home avatar mask")
+	assert(avatar_texture(player_avatar).get_image().get_pixel(0, 0).a > 0.99, "Full profile portrait stays square")
 	assert(home_buttons[0].get_global_rect().position.y < 320, "Profile header remains compact")
 	assert(last_card.get_global_rect().end.y <= nav_top, "All eight home sections fit above navigation")
 	var screenshot: Image = get_viewport().get_texture().get_image()
@@ -4255,6 +4259,30 @@ func avatar_texture(index: int) -> Texture2D:
 	avatar_textures[index] = texture
 	return texture
 
+# Cache circular alpha masks only for the compact home header.
+# Keep square portraits in the full profile and avatar picker.
+func round_avatar_texture(index: int) -> Texture2D:
+	if round_avatar_textures.has(index):
+		return round_avatar_textures[index] as Texture2D
+	var original: Texture2D = avatar_texture(index)
+	if original == null:
+		return null
+	var image: Image = original.get_image()
+	if image == null or image.is_empty():
+		return original
+	image.convert(Image.FORMAT_RGBA8)
+	var center := Vector2(float(image.get_width()), float(image.get_height())) * 0.5
+	var radius: float = minf(center.x, center.y) - 0.5
+	for y in range(image.get_height()):
+		for x in range(image.get_width()):
+			var pixel: Color = image.get_pixel(x, y)
+			var distance: float = (Vector2(x + 0.5, y + 0.5) - center).length()
+			pixel.a *= clampf(radius + 0.5 - distance, 0.0, 1.0)
+			image.set_pixel(x, y, pixel)
+	var texture := ImageTexture.create_from_image(image)
+	round_avatar_textures[index] = texture
+	return texture
+
 func setup_player_profile() -> void:
 	stats_dialog = MenuPage.new()
 	stats_dialog.title = "Профіль"
@@ -4467,7 +4495,7 @@ func refresh_profile_content() -> void:
 		var title: String = "%s · %.3f кг · Спіймано: %d  |  Трофеїв: %d" % [str(entry["n"]),float(record["max_grams"])/1000.0,int(record["count"]),int(record["trophies"])]
 		profile_records_list.add_item(title, menu_icon("f" + str(id)))
 	if is_instance_valid(home_avatar_picture):
-		home_avatar_picture.texture = avatar_texture(player_avatar)
+		home_avatar_picture.texture = round_avatar_texture(player_avatar)
 
 func refresh_profile_medals() -> void:
 	unlock_ready_achievements()
@@ -7571,7 +7599,7 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	avatar.custom_minimum_size = Vector2(54,54)
 	avatar.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	avatar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	home_avatar_picture = FreshUI.picture(avatar_texture(player_avatar), 42, 42)
+	home_avatar_picture = FreshUI.picture(round_avatar_texture(player_avatar), 42, 42)
 	avatar.add_child(home_avatar_picture)
 	var player := VBoxContainer.new()
 	player.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -7834,7 +7862,7 @@ func refresh_home_header() -> void:
 	var goal: int = lab_xp_threshold(mini(level + 1, LAB_MAX_LEVEL))
 	home_profile.text = "%s · Рів. %d" % [player_name, level]
 	home_profile.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	home_avatar_picture.texture = avatar_texture(player_avatar)
+	home_avatar_picture.texture = round_avatar_texture(player_avatar)
 	home_xp_text.text = "%d / %d XP" % [lab_xp, goal]
 	home_xp_bar.max_value = maxi(1, goal - base)
 	home_xp_bar.value = goal - base if level >= LAB_MAX_LEVEL else lab_xp - base
