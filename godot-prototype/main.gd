@@ -7905,7 +7905,7 @@ func add_home_tile(grid: GridContainer, heading: String, subtitle: String, actio
 	tile.add_child(art)
 	art.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	home_banners.append(art)
-	tile.tooltip_text = heading + " — " + subtitle
+	tile.tooltip_text = heading
 	tile.pressed.connect(action)
 	home_buttons.append(tile)
 	return tile
