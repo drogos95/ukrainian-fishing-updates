@@ -83,6 +83,7 @@ class FreshUI extends RefCounted:
 		var item := Button.new()
 		item.text = caption
 		item.clip_text = false
+		item.mouse_filter = Control.MOUSE_FILTER_PASS
 		item.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		item.custom_minimum_size.y = height
 		item.add_theme_font_size_override("font_size", 13)
@@ -137,19 +138,13 @@ class MenuCards extends VBoxContainer:
 	signal item_selected(index: int)
 	signal selection_cleared
 	signal action_requested(index: int)
-	const PAGE_SIZE: int = 4
 	var rows: Array[Dictionary] = []
 	var wide_cards: bool = true
 	var item_count: int:
 		get: return rows.size()
 	var selected_index: int = -1
-	var page: int = 0
 	var pending_render: bool = false
 	var grid: GridContainer
-	var page_bar: HBoxContainer
-	var page_label: Label
-	var prev_button: Button
-	var next_button: Button
 	var tiles: Dictionary = {}
 	var empty_label: Label
 
@@ -165,28 +160,11 @@ class MenuCards extends VBoxContainer:
 		empty_label.text = "Поки немає записів"
 		empty_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		add_child(empty_label)
-		page_bar = HBoxContainer.new()
-		add_child(page_bar)
-		prev_button = Button.new()
-		prev_button.text = "‹"
-		prev_button.custom_minimum_size = Vector2(48, 44)
-		page_bar.add_child(prev_button)
-		prev_button.pressed.connect(change_page.bind(-1))
-		page_label = Label.new()
-		page_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		page_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		page_bar.add_child(page_label)
-		next_button = Button.new()
-		next_button.text = "›"
-		next_button.custom_minimum_size = Vector2(48, 44)
-		page_bar.add_child(next_button)
-		next_button.pressed.connect(change_page.bind(1))
 		request_render()
 
 	func clear() -> void:
 		rows.clear()
 		selected_index = -1
-		page = 0
 		request_render()
 
 	func add_item(caption: String, image: Texture2D = null, selectable: bool = true) -> int:
@@ -239,8 +217,7 @@ class MenuCards extends VBoxContainer:
 		if index < 0 or index >= rows.size() or bool(rows[index]["disabled"]):
 			return
 		selected_index = index
-		page = floori(float(index) / PAGE_SIZE)
-		request_render()
+		sync_selection()
 
 	func deselect_all() -> void:
 		selected_index = -1
@@ -250,18 +227,6 @@ class MenuCards extends VBoxContainer:
 		for index in tiles:
 			var tile: Button = tiles[index]
 			tile.set_pressed_no_signal(int(index) == selected_index)
-
-	func page_count() -> int:
-		return maxi(1, ceili(float(rows.size()) / PAGE_SIZE))
-
-	func change_page(delta: int) -> void:
-		var target: int = clampi(page + delta, 0, page_count() - 1)
-		if target == page:
-			return
-		selected_index = -1
-		page = target
-		selection_cleared.emit()
-		request_render()
 
 	func choose(index: int) -> void:
 		if index < 0 or index >= rows.size() or bool(rows[index]["disabled"]):
@@ -289,12 +254,12 @@ class MenuCards extends VBoxContainer:
 			grid.remove_child(child)
 			child.queue_free()
 		tiles.clear()
-		page = clampi(page, 0, page_count() - 1)
 		grid.columns = 1 if wide_cards else 2
-		for index in range(page * PAGE_SIZE, mini(rows.size(), (page + 1) * PAGE_SIZE)):
+		for index in range(rows.size()):
 			var row: Dictionary = rows[index]
 			var tile := Button.new()
 			tile.tooltip_text = str(row["tooltip"])
+			tile.mouse_filter = Control.MOUSE_FILTER_PASS
 			tile.toggle_mode = true
 			tile.disabled = bool(row["disabled"])
 			tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -349,6 +314,7 @@ class MenuCards extends VBoxContainer:
 			if row.has("action"):
 				var action := Button.new()
 				action.text = str(row["action"])
+				action.mouse_filter = Control.MOUSE_FILTER_PASS
 				action.disabled = not bool(row["action_enabled"])
 				action.custom_minimum_size = Vector2(76, 44)
 				action.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -365,10 +331,7 @@ class MenuCards extends VBoxContainer:
 			tile.pressed.connect(choose.bind(index))
 		sync_selection()
 		empty_label.visible = rows.is_empty()
-		page_bar.visible = page_count() > 1
-		page_label.text = "%d / %d" % [page + 1, page_count()]
-		prev_button.disabled = page <= 0
-		next_button.disabled = page >= page_count() - 1
+
 
 # Roadmap: finish gameplay first. Photo rendering is temporary; do not animate
 # photo masks further. Prototype Ros in 3D with shared water, wind, vegetation,
@@ -567,13 +530,6 @@ var shop_dialog: MenuPage
 var shop_balance: Label
 var fresh_shop_tabs: Array[Button] = []
 var fresh_shop_filter: int = 0
-const SHOP_PAGE_SIZE: int = 6
-const EQUIPMENT_PAGE_SIZE: int = 4
-var shop_page_index: int = 0
-var shop_pager: HBoxContainer
-var equipment_page_index: int = 0
-var equipment_pager: HBoxContainer
-var equipment_keys: Array[String] = []
 var equipment_active_key: String = ""
 var fresh_shop_group: int = 0
 var fresh_shop_subtabs: GridContainer
@@ -873,9 +829,8 @@ func capture_home_preview(path: String) -> void:
 	await get_tree().create_timer(0.5).timeout
 	await RenderingServer.frame_post_draw
 	assert(shop_balance.size.y <= 38, "Shop balance stays on one line")
-	assert(fresh_shop_rows.columns == 2 and fresh_shop_actions.size() == mini(SHOP_PAGE_SIZE, fresh_shop_products.size()), "Each visible product has its own action")
-	assert(shop_dialog.body_scroll.vertical_scroll_mode == ScrollContainer.SCROLL_MODE_DISABLED, "No shop scrollbar")
-	assert(fresh_shop_rows.get_global_rect().end.y <= shop_dialog.body_scroll.get_global_rect().end.y, "All page products fit")
+	assert(fresh_shop_rows.columns == 2 and fresh_shop_actions.size() == fresh_shop_products.size(), "Each product has its own action")
+	assert(shop_dialog.body_scroll.vertical_scroll_mode == ScrollContainer.SCROLL_MODE_SHOW_NEVER, "Hidden scroll indicator with swipe enabled")
 	assert(not fresh_shop_subtab_buttons.has(-1), "No all category")
 	assert(fresh_shop_rows.get_global_rect().end.x <= view_size.x, "Shop fits portrait width")
 	for tab in fresh_shop_tabs:
@@ -891,6 +846,7 @@ func capture_home_preview(path: String) -> void:
 	await get_tree().create_timer(0.5).timeout
 	await RenderingServer.frame_post_draw
 	assert(tackle_dialog.visible and equipment_main_page.visible, "Equipment page visible")
+	assert(tackle_dialog.body_scroll.vertical_scroll_mode == ScrollContainer.SCROLL_MODE_SHOW_NEVER, "Equipment uses hidden scrollbar")
 	for key in equipment_tiles:
 		var action: Button = equipment_tiles[key]
 		if action.is_visible_in_tree():
@@ -2149,8 +2105,6 @@ func setup_tackle_picker(column: Control) -> void:
 	repair_button.pressed.connect(repair_equipped)
 	fresh_equipment_actions = HBoxContainer.new()
 	choices_column.add_child(fresh_equipment_actions)
-	equipment_pager = make_catalog_pager(change_equipment_page)
-	choices_column.add_child(equipment_pager)
 	setup_shop()
 	setup_artifact_shop()
 	setup_sonar_shop(choices_column)
@@ -2225,12 +2179,6 @@ func refresh_equipment_mode() -> void:
 	for i in range(sequence.size()):
 		var group: Control = equipment_groups[sequence[i]]
 		group.get_parent().move_child(group, 2 + i)
-	equipment_keys.assign(sequence)
-	if mode != 1:
-		equipment_keys.append("bait")
-	if mode == 2:
-		equipment_keys.append("feed")
-	refresh_equipment_page()
 	for key in equipment_special_pickers:
 		var picker: OptionButton = equipment_special_pickers[key]["picker"]
 		var source: OptionButton = equipment_special_pickers[key]["source"]
@@ -2242,7 +2190,6 @@ func refresh_equipment_mode() -> void:
 	refresh_equipment_tiles()
 
 func choose_equipment_mode(index: int) -> void:
-	equipment_page_index = 0
 	equipment_mode_picker.select(index)
 	equipment_mode_picker.item_selected.emit(index)
 
@@ -2352,8 +2299,7 @@ func show_equipment_items(active: bool) -> void:
 	equipment_item_page.visible = active
 	if not active:
 		equipment_active_key = ""
-		equipment_page_index = 0
-		refresh_equipment_page()
+		refresh_equipment_mode()
 	if is_instance_valid(tackle_dialog.body_scroll):
 		tackle_dialog.body_scroll.set_deferred("scroll_vertical", 0)
 
@@ -2361,43 +2307,17 @@ func open_equipment_items(key: String) -> void:
 	if cast_state != CastState.IDLE:
 		return
 	equipment_active_key = key
-	equipment_page_index = 0
 	show_equipment_items(true)
 	render_equipment_items()
-
-func refresh_equipment_page() -> void:
-	if not equipment_active_key.is_empty():
-		return
-	var pages: int = catalog_page_count(equipment_keys.size(), EQUIPMENT_PAGE_SIZE)
-	equipment_page_index = clampi(equipment_page_index, 0, pages - 1)
-	var first: int = equipment_page_index * EQUIPMENT_PAGE_SIZE
-	var shown: Array[String] = []
-	for i in range(first, mini(first + EQUIPMENT_PAGE_SIZE, equipment_keys.size())):
-		shown.append(equipment_keys[i])
-	for key in equipment_groups:
-		(equipment_groups[key] as Control).visible = shown.has(key)
-	for key in equipment_consumable_groups:
-		(equipment_consumable_groups[key] as Control).visible = shown.has(key)
-	update_catalog_pager(equipment_pager, equipment_page_index, pages)
-
-func change_equipment_page(delta: int) -> void:
-	equipment_page_index += delta
-	if equipment_active_key.is_empty():
-		refresh_equipment_page()
-	else:
-		render_equipment_items()
 
 func render_equipment_items() -> void:
 	var key: String = equipment_active_key
 	var picker := equipment_item_picker(key)
-	var pages: int = catalog_page_count(picker.item_count, EQUIPMENT_PAGE_SIZE)
-	equipment_page_index = clampi(equipment_page_index, 0, pages - 1)
 	equipment_item_title.text = str(equipment_titles[key])
 	for child in equipment_item_list.get_children():
 		equipment_item_list.remove_child(child)
 		child.queue_free()
-	var first: int = equipment_page_index * EQUIPMENT_PAGE_SIZE
-	for i in range(first, mini(first + EQUIPMENT_PAGE_SIZE, picker.item_count)):
+	for i in range(picker.item_count):
 		var card := FreshUI.panel(Color("#91a95b") if i == picker.selected else Color("#66624c"))
 		equipment_item_list.add_child(card)
 		var row := HBoxContainer.new()
@@ -2415,7 +2335,7 @@ func render_equipment_items() -> void:
 		button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		row.add_child(button)
 		button.pressed.connect(apply_equipment_item.bind(key, i))
-	update_catalog_pager(equipment_pager, equipment_page_index, pages)
+	allow_menu_drag(equipment_item_list)
 
 func apply_equipment_item(key: String, index: int) -> void:
 	var picker := equipment_item_picker(key)
@@ -2852,8 +2772,6 @@ func setup_shop() -> void:
 	fresh_shop_rows.add_theme_constant_override("h_separation", 5)
 	fresh_shop_rows.add_theme_constant_override("v_separation", 5)
 	column.add_child(fresh_shop_rows)
-	shop_pager = make_catalog_pager(change_shop_page)
-	column.add_child(shop_pager)
 	fresh_shop_special_bar = HBoxContainer.new()
 	fresh_shop_special_bar.add_theme_constant_override("separation", 5)
 	column.add_child(fresh_shop_special_bar)
@@ -2963,13 +2881,13 @@ func select_shop_group(index: int) -> void:
 		fresh_shop_subtab_buttons[id] = tab
 		tab.pressed.connect(open_shop_category.bind(id))
 	fresh_shop_special_bar.visible = index == 3
+	allow_menu_drag(fresh_shop_subtabs)
 	open_shop_category(categories[0])
 
 func open_shop_category(index: int) -> void:
 	if not shop_group_categories(fresh_shop_group).has(index):
 		return
 	fresh_shop_filter = index
-	shop_page_index = 0
 	for id in fresh_shop_subtab_buttons:
 		var tab: Button = fresh_shop_subtab_buttons[id]
 		tab.set_pressed_no_signal(id == index)
@@ -3029,53 +2947,11 @@ func refresh_shop() -> void:
 	for i in range(keepnet_tier + 1, catalog.data.keepnets.size()):
 		var entry: Array = catalog.data.keepnets[i]
 		add_fresh_shop_product("keepnet", i, "Садок: %s · %d кг · %.2f грн · Рів. %d" % [str(entry[0]), int(entry[1]), float(discounted_price(keepnet_price_cents(i))) / 100.0, int(catalog.data.keepnetLevels[i])], menu_icon("k"+str(i)))
-	render_shop_page()
-
-func render_shop_page() -> void:
-	fresh_shop_actions.clear()
-	for child in fresh_shop_rows.get_children():
-		fresh_shop_rows.remove_child(child)
-		child.queue_free()
-	var pages: int = catalog_page_count(fresh_shop_products.size(), SHOP_PAGE_SIZE)
-	shop_page_index = clampi(shop_page_index, 0, pages - 1)
-	var first: int = shop_page_index * SHOP_PAGE_SIZE
-	for i in range(first, mini(first + SHOP_PAGE_SIZE, fresh_shop_products.size())):
-		render_fresh_shop_product(fresh_shop_products[i])
+	for product in fresh_shop_products:
+		render_fresh_shop_product(product)
 	if fresh_shop_rows.get_child_count() == 0:
 		fresh_shop_rows.add_child(FreshUI.label("У цій категорії немає товарів", 14))
-	update_catalog_pager(shop_pager, shop_page_index, pages)
-
-func change_shop_page(delta: int) -> void:
-	shop_page_index += delta
-	render_shop_page()
-
-static func catalog_page_count(count: int, page_size: int) -> int:
-	return maxi(1, ceili(float(count) / float(page_size)))
-
-func make_catalog_pager(action: Callable) -> HBoxContainer:
-	var bar := HBoxContainer.new()
-	var prev := FreshUI.button("‹", false, 40)
-	prev.custom_minimum_size.x = 64
-	bar.add_child(prev)
-	prev.pressed.connect(action.bind(-1))
-	var label := FreshUI.label("", 13)
-	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	bar.add_child(label)
-	var next := FreshUI.button("›", false, 40)
-	next.custom_minimum_size.x = 64
-	bar.add_child(next)
-	next.pressed.connect(action.bind(1))
-	return bar
-
-func update_catalog_pager(bar: HBoxContainer, index: int, pages: int) -> void:
-	if not is_instance_valid(bar):
-		return
-	(bar.get_child(0) as Button).disabled = index <= 0
-	(bar.get_child(1) as Label).text = "Сторінка %d / %d" % [index + 1, pages]
-	(bar.get_child(2) as Button).disabled = index >= pages - 1
-	bar.visible = pages > 1
+	allow_menu_drag(fresh_shop_rows)
 
 func fresh_shop_matches(key: String) -> bool:
 	var id: int = SHOP_CATEGORY_KEYS.find(key)
@@ -6608,6 +6484,16 @@ func prepare_mobile_dialog(dialog: AcceptDialog) -> void:
 			dialog.about_to_popup.connect(func(): layout_original_dialog.call_deferred(dialog, scroll))
 			break
 
+# PASS lets a drag beginning on a card or button reach the native ScrollContainer.
+# Godot cancels pending button presses when a scroll gesture begins.
+func allow_menu_drag(node: Node) -> void:
+	if node is Control and not (node is Slider or node is ScrollContainer):
+		var control := node as Control
+		if control.mouse_filter == Control.MOUSE_FILTER_STOP:
+			control.mouse_filter = Control.MOUSE_FILTER_PASS
+	for child in node.get_children():
+		allow_menu_drag(child)
+
 func prepare_menu_page(page: MenuPage, overlay: CanvasLayer) -> void:
 	var body: VBoxContainer
 	for child in page.get_children():
@@ -6658,22 +6544,17 @@ func prepare_menu_page(page: MenuPage, overlay: CanvasLayer) -> void:
 		wallet.add_child(coin)
 		shop_balance.reparent(wallet, false)
 		shop_balance.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		fresh_shop_tab_bar.reparent(root, false)
-		fresh_shop_subtabs.reparent(root, false)
-		fresh_shop_discount.reparent(root, false)
+		# Categories remain part of the swipeable body.
 	page.body_scroll = ScrollContainer.new()
 	page.body_scroll.name = "PageScroll"
 	page.body_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	page.body_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED if page in [shop_dialog, tackle_dialog] else ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	page.body_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	page.body_scroll.scroll_deadzone = 12
 	page.body_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root.add_child(page.body_scroll)
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	page.body_scroll.add_child(body)
-	if page == shop_dialog:
-		fresh_shop_special_bar.reparent(root, false)
-		shop_pager.reparent(root, false)
-	elif page == tackle_dialog:
-		equipment_pager.reparent(root, false)
+	allow_menu_drag(body)
 	var nav_frame := FreshUI.panel(Color("#404a3c"))
 	nav_frame.add_theme_stylebox_override("panel", FreshUI.surface(Color("#111716"), Color("#3c453b"), 13, 3))
 	root.add_child(nav_frame)
@@ -7399,11 +7280,12 @@ func verify_menu_cards() -> void:
 	for i in range(9):
 		sample.add_item("Тест %d" % i)
 		sample.set_item_metadata(i, i + 100)
-	assert(sample.item_count == 9 and sample.page_count() == 3, "Card pagination")
+	sample.rebuild()
+	assert(sample.item_count == 9 and sample.tiles.size() == 9, "Continuous scroll contains every card")
 	sample.select(5)
-	assert(sample.page == 1 and sample.get_selected_items()[0] == 5 and sample.get_item_metadata(5) == 105, "Card identity")
-	sample.change_page(1)
-	assert(sample.get_selected_items().is_empty() and sample.page == 2, "No stale selection across pages")
+	assert(sample.get_selected_items()[0] == 5 and sample.get_item_metadata(5) == 105, "Card identity")
+	sample.deselect_all()
+	assert(sample.get_selected_items().is_empty(), "Selection clears")
 	sample.set_item_disabled(8, true)
 	sample.choose(8)
 	assert(sample.get_selected_items().is_empty(), "Disabled cards cannot be selected")
@@ -7428,13 +7310,7 @@ func verify_interior_theme() -> void:
 			open_shop_category(category)
 			for product in fresh_shop_products:
 				assert(shop_category_matches(category, str(product["key"])), "Exact product subcategory")
-			var count: int = fresh_shop_products.size()
-			var pages: int = catalog_page_count(count, SHOP_PAGE_SIZE)
-			for page in range(pages):
-				assert(shop_page_index == page, "Sequential product pages")
-				assert(fresh_shop_actions.size() == mini(SHOP_PAGE_SIZE, maxi(0, count - page * SHOP_PAGE_SIZE)), "No missing page products")
-				change_shop_page(1)
-			assert(shop_page_index == pages - 1, "Last page clamp")
+			assert(fresh_shop_actions.size() == fresh_shop_products.size(), "No products hidden by pagination")
 	select_shop_group(0)
 	print("ORIGINAL_INTERIOR_THEME_PASS")
 
