@@ -84,6 +84,76 @@ jobs:
           grep -q MIGRATION_ACTIVE_PASS /tmp/save-roundtrip.log
           grep -q SAVE_BRIDGE_PASS /tmp/save-roundtrip.log
           grep -q HTML_GODOT_HTML_ROUNDTRIP_PASS /tmp/save-roundtrip.log
+      - name: Capture exact stable 0.42.7 menu reference
+        env:
+          STABLE_UI_DIR: ${{ runner.temp }}/stable-0427-ui
+        run: |
+          set -euo pipefail
+          cat > /tmp/godot-save-test/stable-ui.cjs <<'JS'
+          const { chromium } = require('playwright');
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const {execFileSync} = require('node:child_process');
+          (async () => {
+            const out = process.env.STABLE_UI_DIR;
+            fs.mkdirSync(out, {recursive:true});
+            const browser = await chromium.launch({executablePath:execFileSync('which',['google-chrome']).toString().trim(),args:['--no-sandbox'],headless:true});
+            try {
+              const page = await browser.newPage({viewport:{width:393,height:852},deviceScaleFactor:1,isMobile:true,hasTouch:true});
+              const report = {source:'0.42.7',viewport:[393,852],screens:{},errors:[]};
+              async function snapshot(name) {
+                await page.waitForTimeout(180);
+                await page.screenshot({path:path.join(out,name+'.png')});
+                report.screens[name] = await page.evaluate(() => {
+                  return Array.from(document.querySelectorAll('button,input,select,a,[role="button"],[data-action],[id]')).map(el => {
+                    const r=el.getBoundingClientRect(), s=getComputedStyle(el);
+                    return {id:el.id,tag:el.tagName,cls:typeof el.className==='string'?el.className:'',text:(el.innerText||el.getAttribute('aria-label')||'').trim().slice(0,160),action:el.getAttribute('data-action')||el.getAttribute('onclick'),rect:[r.x,r.y,r.width,r.height],style:{display:s.display,visibility:s.visibility,background:s.backgroundColor,color:s.color,font:s.font,border:s.border,borderRadius:s.borderRadius,opacity:s.opacity,padding:s.padding},disabled:!!el.disabled};
+                  }).filter(el=>el.rect[2]>0&&el.rect[3]>0&&el.style.visibility!=='hidden'&&el.style.display!=='none');
+                });
+              }
+              async function load(fishing) {
+                await page.goto('file:///tmp/stable.html',{waitUntil:'load',timeout:90000});
+                await page.waitForFunction(()=>typeof autoSaveReady!=='undefined'&&autoSaveReady);
+                if(fishing) await page.evaluate(()=>{
+                  s.started=true;s.loc=0;
+                  if(typeof closePanel==='function')closePanel();
+                  if(typeof refreshScene==='function')refreshScene();
+                  const intro=document.getElementById('intro');
+                  if(intro)intro.style.display='none';
+                  if(typeof render==='function')render();
+                });
+              }
+              await load(false);
+              await snapshot('01-launch');
+              report.styles = await page.evaluate(()=>Array.from(document.styleSheets).flatMap(sheet=>{
+                try{return Array.from(sheet.cssRules,r=>r.cssText.replace(/data:[^)"'\s]+/g,'[embedded asset]'))}catch{return []}
+              }));
+              await load(true);
+              await snapshot('02-fishing');
+              report.actions = await page.evaluate(()=>typeof actions==='object'?Object.keys(actions):[]);
+              const menuNames=/^(shop|gear|equipment|keepnet|fish|fishes|encyclopedia|settings|map|menu|stats|statistics|achievements|orders|permits|licenses|tasks|quests|research|artifacts|journal|sonar|inventory|location|locations|water|waters|save|help|about|home|profile|tackle)(Menu|Panel|Dialog)?$/i;
+              for(const name of report.actions.filter(n=>menuNames.test(n)&&!/^(save|home)$/i.test(n))){
+                try {
+                  await load(true);
+                  const opened=await page.evaluate(n=>{
+                    if(typeof actions[n]!=='function')return false;
+                    actions[n]();return true;
+                  },name);
+                  if(opened)await snapshot('menu-'+name);
+                }catch(e){report.errors.push({name,error:String(e).slice(0,240)});}
+              }
+              fs.writeFileSync(path.join(out,'menu-reference.json'),JSON.stringify(report,null,2));
+              if(!report.screens['01-launch']||!report.screens['02-fishing'])throw Error('Missing required stable UI references');
+              console.log('STABLE_UI_REFERENCE_PASS',JSON.stringify({actions:report.actions,screens:Object.keys(report.screens),errors:report.errors}));
+            } finally { await browser.close(); }
+          })().catch(e=>{console.error(e);process.exit(1)});
+          JS
+          node /tmp/godot-save-test/stable-ui.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stable-0427-menu-reference
+          path: ${{ runner.temp }}/stable-0427-ui/
+          if-no-files-found: error
       - name: Verify native save integrity and backup recovery
         run: |
           set -euo pipefail
