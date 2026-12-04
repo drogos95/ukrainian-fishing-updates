@@ -9,6 +9,16 @@ var location_picker: OptionButton
 var bait_picker: OptionButton
 var selected_bait: String = ""
 var bait_stock: Dictionary = {}
+# Spin preview: catalog tackle is available for testing; ownership comes next.
+var spin_mode: bool = false
+var method_picker: OptionButton
+var spin_row: HBoxContainer
+var bait_depth_row: HBoxContainer
+var spin_rod_picker: OptionButton
+var spin_lure_picker: OptionButton
+var spin_rod_index: int = 0
+var spin_lure_index: int = 0
+var spin_distance: float = 1.0
 var depth_picker: SpinBox
 var selected_depth: float = 1.5
 const TACKLE_KEYS: Array[String] = ["rod", "reel", "line", "hook"]
@@ -97,6 +107,7 @@ func _ready():
 	verify_shop_model()
 	verify_resale_model()
 	verify_wear_model()
+	verify_spin_model()
 	verify_bait_stock_model()
 	verify_keepnet_upgrades()
 	for entry in catalog.data.baits:
@@ -178,8 +189,11 @@ func set_cast_state(next_state: CastState) -> void:
 	refresh_repair_button()
 	bite_time_left = 0.0
 	reeling = false
-	fight_panel.visible = cast_state == CastState.HOOKED
+	fight_panel.visible = cast_state == CastState.HOOKED or (spin_mode and cast_state == CastState.IN_WATER)
 	controls_panel.offset_top = -505 if fight_panel.visible else -390
+	method_picker.disabled = cast_state != CastState.IDLE
+	spin_rod_picker.disabled = cast_state != CastState.IDLE
+	spin_lure_picker.disabled = cast_state != CastState.IDLE
 	location_picker.disabled = cast_state != CastState.IDLE
 	bait_picker.disabled = cast_state != CastState.IDLE
 	depth_picker.editable = cast_state == CastState.IDLE
@@ -198,13 +212,17 @@ func set_cast_state(next_state: CastState) -> void:
 			hooked_weight = 0.0
 			bite_time_left = randf_range(3.0, 7.0)
 			cast_button.text = "Очікуємо клювання / Витягнути снасть"
+			if spin_mode:
+				spin_distance = 1.0
+				cast_button.text = "Спінінг / Скасувати проводку"
+				update_spin_display()
 		CastState.BITE:
-			var pool: Array[Dictionary] = bait_pool(active_location_id, selected_bait)
+			var pool: Array[Dictionary] = active_catch_pool()
 			if pool.is_empty():
 				set_cast_state(CastState.IDLE)
 				cast_button.text = "На цю наживку тут не клює"
 				return
-			hooked_fish = choose_catch(pool, selected_depth)
+			hooked_fish = choose_catch(pool, minf(1.5, depth_limit(active_location_id)) if spin_mode else selected_depth)
 			hooked_weight = sample_weight(hooked_fish, randf())
 			bite_time_left = BITE_WINDOW
 			cast_button.text = "Клює! Підсікти"
@@ -213,6 +231,7 @@ func set_cast_state(next_state: CastState) -> void:
 			fight_tension = 0.2
 			fight_elapsed = 0.0
 			cast_button.text = "Відпустити рибу"
+			reel_button.text = "Підмотувати (утримуй)"
 			update_fight_display()
 	queue_redraw()
 
@@ -239,6 +258,58 @@ func bait_pool(location_id: int, bait: String) -> Array[Dictionary]:
 		if allowed is Array and allowed.has(bait):
 			result.append(entry)
 	return result
+
+# Pure catalog compatibility and normalized retrieve mechanics.
+static func spin_compatible(rod: Array, lure: Array) -> bool:
+	return float(lure[1]) >= float(rod[1]) and float(lure[1]) <= float(rod[2])
+
+func spin_pool(location_id: int, lure_index: int) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	if lure_index < 0 or lure_index >= catalog.data.spinLures.size():
+		return result
+	var ids: Array = catalog.data.spinLures[lure_index][4]
+	for entry in fish_pool(location_id):
+		if ids.has(entry["id"]):
+			result.append(entry)
+	return result
+
+func active_catch_pool() -> Array[Dictionary]:
+	return spin_pool(active_location_id, spin_lure_index) if spin_mode else bait_pool(active_location_id, selected_bait)
+
+static func retrieve_step(distance: float, held: bool, delta: float) -> float:
+	return maxf(0.0, distance - maxf(delta, 0.0) * 0.12) if held else distance
+
+func update_spin_display() -> void:
+	fight_label.text = "Приманка до берега: %d%%" % roundi(spin_distance * 100.0)
+	tension_bar.value = (1.0 - spin_distance) * 100.0
+	reel_button.text = "Проводка (утримуй)"
+
+func advance_spin(delta: float) -> void:
+	if not reeling:
+		return
+	spin_distance = retrieve_step(spin_distance, true, delta)
+	bite_time_left = maxf(0.0, bite_time_left - delta)
+	if spin_distance <= 0.0:
+		set_cast_state(CastState.IDLE)
+		cast_button.text = "Приманку витягнуто / Закинути знову"
+	elif bite_time_left <= 0.0:
+		set_cast_state(CastState.BITE)
+	else:
+		update_spin_display()
+
+func verify_spin_model() -> void:
+	assert(catalog.data.spinRods.size() == 6 and catalog.data.spinLures.size() == 8, "Original spin catalog")
+	assert(spin_compatible(catalog.data.spinRods[0], catalog.data.spinLures[0]), "Starter compatibility")
+	assert(not spin_compatible(catalog.data.spinRods[0], catalog.data.spinLures[2]), "Overweight lure")
+	assert(not spin_compatible(catalog.data.spinRods[5], catalog.data.spinLures[0]), "Underweight lure")
+	assert(is_equal_approx(retrieve_step(1.0, false, 3.0), 1.0), "No retrieve while released")
+	assert(retrieve_step(1.0, true, 1.0) < 1.0 and is_zero_approx(retrieve_step(0.05, true, 1.0)), "Retrieve distance")
+	for i in range(catalog.data.locations.size()):
+		for j in range(catalog.data.spinLures.size()):
+			for entry in spin_pool(i, j):
+				assert(catalog.data.spinLures[j][4].has(entry["id"]), "Lure species compatibility")
+	assert(spin_pool(0, -1).is_empty(), "Invalid lure")
+	print("SPIN_MODEL_PASS")
 
 func verify_bait_pools() -> void:
 	var expected: Array = [
@@ -339,6 +410,9 @@ func verify_catch_parameters() -> void:
 
 func advance_bite(delta: float) -> void:
 	if cast_state != CastState.IN_WATER and cast_state != CastState.BITE:
+		return
+	if spin_mode and cast_state == CastState.IN_WATER:
+		advance_spin(delta)
 		return
 	bite_time_left = maxf(0.0, bite_time_left - delta)
 	if bite_time_left <= 0.0:
@@ -452,16 +526,19 @@ func _notification(what: int) -> void:
 
 func toggle_cast() -> void:
 	if cast_state == CastState.IDLE:
-		if lowest_condition() <= 0:
+		if active_lowest_condition() <= 0:
 			cast_button.text = "Спорядження потребує ремонту"
 			return
-		if int(bait_stock.get(selected_bait, 0)) <= 0:
+		if spin_mode and not spin_compatible(catalog.data.spinRods[spin_rod_index], catalog.data.spinLures[spin_lure_index]):
+			cast_button.text = "Вага приманки поза тестом спінінга"
+			return
+		if not spin_mode and int(bait_stock.get(selected_bait, 0)) <= 0:
 			cast_button.text = "Наживка закінчилась / Відкрий магазин"
 			return
 		if keepnet_mass(keepnet) >= keepnet_capacity_g():
 			cast_button.text = "Садок повний / Звільни місце"
 			return
-		if bait_pool(active_location_id, selected_bait).is_empty():
+		if active_catch_pool().is_empty():
 			cast_button.text = "На цю наживку тут не клює / Зміни наживку"
 			return
 		set_cast_state(CastState.AIMING)
@@ -489,7 +566,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		cast_button.text = "Потрібно закинути у воду / Скасувати"
 		get_viewport().set_input_as_handled()
 		return
-	if not consume_bait(bait_stock, selected_bait):
+	if not spin_mode and not consume_bait(bait_stock, selected_bait):
 		set_cast_state(CastState.IDLE)
 		cast_button.text = "Наживка закінчилась"
 		get_viewport().set_input_as_handled()
@@ -532,7 +609,16 @@ func setup_legacy_import():
 	for i in range(catalog.scenes.size()):
 		location_picker.add_item(catalog.location_name(i), i)
 	location_picker.item_selected.connect(show_location_preview)
-	column.add_child(location_picker)
+	var location_row := HBoxContainer.new()
+	column.add_child(location_row)
+	location_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	location_row.add_child(location_picker)
+	method_picker = OptionButton.new()
+	method_picker.add_item("Поплавець")
+	method_picker.add_item("Спінінг")
+	location_row.add_child(method_picker)
+	method_picker.select(0)
+	method_picker.item_selected.connect(select_method)
 	location_picker.select(5)
 	bait_picker = OptionButton.new()
 	bait_picker.custom_minimum_size.y = 44
@@ -545,7 +631,7 @@ func setup_legacy_import():
 		selected_bait = str(catalog.data.baits[index][0])
 		cast_button.text = "Закинути вудочку"
 	)
-	var bait_depth_row := HBoxContainer.new()
+	bait_depth_row = HBoxContainer.new()
 	column.add_child(bait_depth_row)
 	bait_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bait_depth_row.add_child(bait_picker)
@@ -558,6 +644,23 @@ func setup_legacy_import():
 	refresh_depth_limit()
 	depth_picker.value_changed.connect(func(value: float): selected_depth = value)
 	bait_depth_row.add_child(depth_picker)
+	spin_row = HBoxContainer.new()
+	column.add_child(spin_row)
+	spin_rod_picker = OptionButton.new()
+	spin_lure_picker = OptionButton.new()
+	for entry in catalog.data.spinRods:
+		spin_rod_picker.add_item("%s · %d–%d г" % [str(entry[0]), int(entry[1]), int(entry[2])])
+	for entry in catalog.data.spinLures:
+		spin_lure_picker.add_item("%s · %d г" % [str(entry[0]), int(entry[1])])
+	spin_rod_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	spin_lure_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	spin_row.add_child(spin_rod_picker)
+	spin_row.add_child(spin_lure_picker)
+	spin_rod_picker.select(0)
+	spin_lure_picker.select(0)
+	spin_rod_picker.item_selected.connect(func(index: int): spin_rod_index = index)
+	spin_lure_picker.item_selected.connect(func(index: int): spin_lure_index = index)
+	spin_row.hide()
 	var equipment_row := HBoxContainer.new()
 	column.add_child(equipment_row)
 	setup_tackle_picker(equipment_row)
@@ -609,6 +712,14 @@ func setup_legacy_import():
 	import_confirm.ok_button_text = "Перенести прогрес"
 	add_child(import_confirm)
 	import_confirm.confirmed.connect(archive_legacy_import)
+
+func select_method(index: int) -> void:
+	if cast_state != CastState.IDLE:
+		return
+	spin_mode = index == 1
+	bait_depth_row.visible = not spin_mode
+	spin_row.visible = spin_mode
+	cast_button.text = "Закинути спінінг" if spin_mode else "Закинути вудочку"
 
 func setup_tackle_picker(column: Control) -> void:
 	tackle_button = Button.new()
@@ -703,9 +814,16 @@ func lowest_condition() -> int:
 		result = mini(result, int(tackle_condition[key].get(int(tackle_selection[key]), 0)))
 	return result
 
+func active_lowest_condition() -> int:
+	if not spin_mode:
+		return lowest_condition()
+	return mini(int(tackle_condition["reel"].get(int(tackle_selection["reel"]), 0)), int(tackle_condition["line"].get(int(tackle_selection["line"]), 0)))
+
 func effective_tackle_strength() -> float:
-	var result: float = INF
+	var result: float = float(catalog.data.spinRods[spin_rod_index][4]) if spin_mode else INF
 	for key in TACKLE_KEYS:
+		if spin_mode and (key == "rod" or key == "hook"):
+			continue
 		var index: int = int(tackle_selection[key])
 		var condition: int = int(tackle_condition[key].get(index, 0))
 		result = minf(result, float(catalog.data.gear[key][index][2]) * condition_factor(condition))
@@ -713,6 +831,8 @@ func effective_tackle_strength() -> float:
 
 func damage_equipped(amount: int) -> void:
 	for key in TACKLE_KEYS:
+		if spin_mode and (key == "rod" or key == "hook"):
+			continue
 		wear_item(tackle_condition[key], int(tackle_selection[key]), amount)
 
 func equipped_repair_cost() -> int:
