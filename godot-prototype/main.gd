@@ -18,6 +18,10 @@ var feeder_rod_picker: OptionButton
 var feeder_basket_picker: OptionButton
 var feeder_rod_index: int = 0
 var feeder_basket_index: int = 0
+var feed_picker: OptionButton
+var feed_index: int = 0
+var feed_stock: Array[int] = [10, 0, 0, 0, 0, 0]
+var feed_age: float = 0.0
 const FEEDER_KEYS: Array[String] = ["feederRod", "basket"]
 var feeder_owned: Dictionary = {"feederRod": [0], "basket": [0]}
 var feeder_condition: Dictionary = {"feederRod": {0: 100}, "basket": {0: 100}}
@@ -124,6 +128,7 @@ func _ready():
 	verify_spin_inventory()
 	verify_feeder_model()
 	verify_feeder_inventory()
+	verify_groundbait_model()
 	verify_bait_stock_model()
 	verify_keepnet_upgrades()
 	for entry in catalog.data.baits:
@@ -214,6 +219,7 @@ func set_cast_state(next_state: CastState) -> void:
 	spin_lure_picker.disabled = cast_state != CastState.IDLE
 	feeder_rod_picker.disabled = cast_state != CastState.IDLE
 	feeder_basket_picker.disabled = cast_state != CastState.IDLE
+	feed_picker.disabled = cast_state != CastState.IDLE
 	location_picker.disabled = cast_state != CastState.IDLE
 	bait_picker.disabled = cast_state != CastState.IDLE
 	depth_picker.editable = cast_state == CastState.IDLE and not feeder_mode
@@ -233,6 +239,7 @@ func set_cast_state(next_state: CastState) -> void:
 			bite_time_left = randf_range(3.0, 7.0)
 			cast_button.text = "Очікуємо клювання / Витягнути снасть"
 			if feeder_mode:
+				feed_age = 0.0
 				bite_time_left = randf_range(5.0, 10.0)
 				cast_button.text = "Фідер на дні / Очікуємо клювання"
 			elif spin_mode:
@@ -447,6 +454,58 @@ func verify_feeder_inventory() -> void:
 	assert(int(conditions[0]) == 100 and int(conditions[1]) == 92, "Independent feeder wear")
 	print("FEEDER_INVENTORY_PASS")
 
+# Original portion counts, pack size, prices and species attraction.
+# This first pass models only the current cast. Persistent, drifting feed zones
+# and in-game clock integration are intentionally deferred until scene work.
+func feed_portions() -> int:
+	return maxi(1, int(catalog.data.baskets[feeder_basket_index][2]))
+
+func feed_price_cents(index: int) -> int:
+	return roundi(float(catalog.data.feeds[index]["cost"]) * 100.0)
+
+static func buy_feed_pack(stock: Array[int], index: int, balance: int, price: int) -> int:
+	if index < 0 or index >= stock.size() or price <= 0 or balance < price or stock[index] > 9994:
+		return -1
+	stock[index] += 5
+	return balance - price
+
+static func feed_species_effect(feed: Dictionary, fish_entry: Dictionary, age: float) -> float:
+	if fish_entry.get("permit") == "trash" or not feed["ids"].has(fish_entry["id"]):
+		return 1.0
+	var boost: float = 1.10 if bool(feed.get("premium", false)) else 0.85
+	return 1.0 + boost * clampf(age / 12.0, 0.0, 1.0)
+
+func active_feed_effect(entry: Dictionary) -> float:
+	if not feeder_mode:
+		return 1.0
+	return feed_species_effect(catalog.data.feeds[feed_index], entry, feed_age)
+
+func refresh_feed_picker() -> void:
+	for i in range(feed_picker.item_count):
+		feed_picker.set_item_text(i, "%s · %d порц." % [str(catalog.data.feeds[i]["n"]), feed_stock[i]])
+
+func verify_groundbait_model() -> void:
+	var prices: Array[int] = [18, 30, 24, 55, 90, 72]
+	assert(catalog.data.feeds.size() == prices.size(), "Original feeds count")
+	for i in range(prices.size()):
+		assert(feed_price_cents(i) == prices[i] * 100, "Original feed price")
+		for id in catalog.data.feeds[i]["ids"]:
+			assert(int(id) >= 0 and int(id) < catalog.data.fish.size(), "Valid feed species")
+	for basket in catalog.data.baskets:
+		assert(int(basket[2]) > 0, "Positive basket portion count")
+	var stock: Array[int] = [0]
+	assert(buy_feed_pack(stock, 0, 1799, 1800) == -1 and stock[0] == 0, "Insufficient funds")
+	assert(buy_feed_pack(stock, 0, 1800, 1800) == 0 and stock[0] == 5, "Five portions")
+	assert(buy_feed_pack(stock, -1, 1800, 1800) == -1, "Invalid feed")
+	var regular: Dictionary = {"ids": [0]}
+	var premium: Dictionary = {"ids": [0], "premium": true}
+	assert(is_equal_approx(feed_species_effect(regular, {"id": 0}, 12.0), 1.85), "Regular attraction")
+	assert(is_equal_approx(feed_species_effect(premium, {"id": 0}, 12.0), 2.10), "Premium attraction")
+	assert(is_equal_approx(feed_species_effect(regular, {"id": 1}, 12.0), 1.0), "Unrelated species")
+	assert(is_equal_approx(feed_species_effect(regular, {"id": 0}, 0.0), 1.0), "Attraction ramp")
+	assert(is_equal_approx(feed_species_effect(regular, {"id": 0, "permit": "trash"}, 12.0), 1.0), "Trash exclusion")
+	print("GROUNDBAIT_MODEL_PASS")
+
 func verify_feeder_model() -> void:
 	assert(catalog.data.feederRods.size() == 4 and catalog.data.baskets.size() == 5, "Original feeder catalog")
 	var weights: Array[int] = [30, 50, 80, 120, 160]
@@ -543,10 +602,10 @@ func verify_depth_model() -> void:
 func choose_catch(pool: Array[Dictionary], depth: float) -> Dictionary:
 	var total: float = 0.0
 	for entry in pool:
-		total += rarity_weight(entry) * depth_weight(entry, depth)
+		total += rarity_weight(entry) * depth_weight(entry, depth) * active_feed_effect(entry)
 	var roll: float = randf() * total
 	for entry in pool:
-		roll -= rarity_weight(entry) * depth_weight(entry, depth)
+		roll -= rarity_weight(entry) * depth_weight(entry, depth) * active_feed_effect(entry)
 		if roll <= 0.0:
 			return entry
 	return pool.back()
@@ -579,6 +638,8 @@ func advance_bite(delta: float) -> void:
 	if spin_mode and cast_state == CastState.IN_WATER:
 		advance_spin(delta)
 		return
+	if feeder_mode and cast_state == CastState.IN_WATER:
+		feed_age += maxf(delta, 0.0)
 	bite_time_left = maxf(0.0, bite_time_left - delta)
 	if bite_time_left <= 0.0:
 		if cast_state == CastState.IN_WATER:
@@ -697,6 +758,9 @@ func toggle_cast() -> void:
 		if feeder_mode and (not feeder_owned["feederRod"].has(feeder_rod_index) or not feeder_owned["basket"].has(feeder_basket_index)):
 			cast_button.text = "Придбай фідерне спорядження"
 			return
+		if feeder_mode and feed_stock[feed_index] < feed_portions():
+			cast_button.text = "Не вистачає прикормки / Відкрий магазин"
+			return
 		if feeder_mode and not feeder_compatible(catalog.data.feederRods[feeder_rod_index], catalog.data.baskets[feeder_basket_index]):
 			cast_button.text = "Вага годівниці поза тестом фідера"
 			return
@@ -740,11 +804,20 @@ func _unhandled_input(event: InputEvent) -> void:
 		cast_button.text = "Потрібно закинути у воду / Скасувати"
 		get_viewport().set_input_as_handled()
 		return
+	# Check both stocks before mutating either.
+	if feeder_mode and feed_stock[feed_index] < feed_portions():
+		set_cast_state(CastState.IDLE)
+		cast_button.text = "Не вистачає прикормки"
+		get_viewport().set_input_as_handled()
+		return
 	if not spin_mode and not consume_bait(bait_stock, selected_bait):
 		set_cast_state(CastState.IDLE)
 		cast_button.text = "Наживка закінчилась"
 		get_viewport().set_input_as_handled()
 		return
+	if feeder_mode:
+		feed_stock[feed_index] -= feed_portions()
+		refresh_feed_picker()
 	damage_equipped(1)
 	update_tackle_summary()
 	refresh_spin_inventory()
@@ -856,6 +929,18 @@ func setup_legacy_import():
 	feeder_rod_picker.item_selected.connect(select_feeder_item.bind("feederRod"))
 	feeder_basket_picker.item_selected.connect(select_feeder_item.bind("basket"))
 	refresh_feeder_inventory()
+	feed_picker = OptionButton.new()
+	feed_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for entry in catalog.data.feeds:
+		feed_picker.add_item(str(entry["n"]))
+	feed_picker.select(0)
+	feed_picker.item_selected.connect(func(index: int):
+		if cast_state == CastState.IDLE:
+			feed_index = index
+	)
+	bait_depth_row.add_child(feed_picker)
+	feed_picker.hide()
+	refresh_feed_picker()
 	feeder_row.hide()
 	var equipment_row := HBoxContainer.new()
 	column.add_child(equipment_row)
@@ -919,6 +1004,8 @@ func select_method(index: int) -> void:
 	depth_picker.editable = not feeder_mode
 	spin_row.visible = spin_mode
 	feeder_row.visible = feeder_mode
+	feed_picker.visible = feeder_mode
+	refresh_feed_picker()
 	refresh_feeder_inventory()
 	refresh_spin_inventory()
 	update_tackle_summary()
@@ -1349,6 +1436,9 @@ func refresh_shop() -> void:
 			var status: String = " · Є" if feeder_owned[key].has(i) else " · Рів. %d" % feeder_required_level(key, i)
 			shop_items.append({"key": key, "index": i})
 			shop_list.add_item("%s: %s · %.2f грн%s" % [label, str(entry[0]), float(feeder_price_cents(key, i)) / 100.0, status])
+	for i in range(catalog.data.feeds.size()):
+		shop_items.append({"key": "feed", "index": i})
+		shop_list.add_item("Прикормка: %s · %.2f грн/5 порц. · Є %d" % [str(catalog.data.feeds[i]["n"]), float(feed_price_cents(i)) / 100.0, feed_stock[i]])
 	# The starter keepnet is already equipped and never listed for purchase.
 	for i in range(keepnet_tier + 1, catalog.data.keepnets.size()):
 		var entry: Array = catalog.data.keepnets[i]
@@ -1364,7 +1454,9 @@ func refresh_buy_button() -> void:
 	var row: Dictionary = shop_items[selected[0]]
 	var key: String = str(row["key"])
 	var index: int = int(row["index"])
-	if FEEDER_KEYS.has(key):
+	if key == "feed":
+		buy_button.disabled = cast_state != CastState.IDLE or lab_money_cents < feed_price_cents(index) or feed_stock[index] > 9994
+	elif FEEDER_KEYS.has(key):
 		buy_button.disabled = cast_state != CastState.IDLE or feeder_owned[key].has(index) or lab_level(lab_xp) < feeder_required_level(key, index) or lab_money_cents < feeder_price_cents(key, index)
 	elif SPIN_KEYS.has(key):
 		buy_button.disabled = cast_state != CastState.IDLE or spin_owned[key].has(index) or lab_level(lab_xp) < spin_required_level(key, index) or lab_money_cents < spin_price_cents(key, index)
@@ -1386,7 +1478,9 @@ func buy_selected_tackle() -> void:
 	var key: String = str(row["key"])
 	var index: int = int(row["index"])
 	var remaining: int
-	if FEEDER_KEYS.has(key):
+	if key == "feed":
+		remaining = buy_feed_pack(feed_stock, index, lab_money_cents, feed_price_cents(index))
+	elif FEEDER_KEYS.has(key):
 		remaining = purchase_special_tackle(feeder_owned, key, index, feeder_items(key).size(), lab_level(lab_xp), feeder_required_level(key, index), lab_money_cents, feeder_price_cents(key, index))
 		if remaining >= 0:
 			feeder_condition[key][index] = 100
@@ -1409,6 +1503,7 @@ func buy_selected_tackle() -> void:
 	if TACKLE_KEYS.has(key):
 		tackle_condition[key][index] = 100
 	lab_money_cents = remaining
+	refresh_feed_picker()
 	refresh_feeder_inventory()
 	refresh_spin_inventory()
 	refresh_bait_picker()
