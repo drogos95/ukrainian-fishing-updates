@@ -1091,6 +1091,7 @@ func advance_fight(delta: float) -> void:
 		var disposition: Dictionary = resolve_landed_catch(hooked_fish, hooked_weight, allowed, is_trash)
 		var stored: bool = bool(disposition["stored"])
 		var research_message: String = str(disposition["research_message"])
+		var overflow: Dictionary = disposition["overflow"]
 		unlock_ready_achievements()
 		set_cast_state(CastState.IDLE)
 		if stored:
@@ -1099,6 +1100,8 @@ func advance_fight(delta: float) -> void:
 			cast_button.text = "%s / Не зараховано" % caught_name
 		elif not allowed:
 			cast_button.text = "%s — %s / Випущено · +%d XP" % [caught_name, weight_text, earned_xp]
+		elif not overflow.is_empty():
+			cast_button.text = "%s — %s%s / Садок заповнений · +%d XP" % [caught_name, weight_text, trophy_text, earned_xp]
 		else:
 			cast_button.text = "%s — %s / Не вмістилась, випущено · +%d XP" % [caught_name, weight_text, earned_xp]
 		if not research_message.is_empty():
@@ -1110,22 +1113,25 @@ func advance_fight(delta: float) -> void:
 			refresh_spin_inventory()
 			refresh_feeder_inventory()
 			cast_button.text += " · Рівень %d!" % lab_level(lab_xp)
-		show_landed_catch(hooked_fish, cast_button.text, stored)
+		show_landed_catch(hooked_fish, cast_button.text, stored, overflow)
 	elif fight_ui_elapsed >= FIGHT_UI_INTERVAL:
 		update_fight_display()
 
 # Keep landing rewards separate from the final catch action.
-# Until the original catch window is ported, preserve the existing automatic action.
+# Preserve durable storage for fish that fit; hold overflow only until a choice.
 func resolve_landed_catch(entry: Dictionary, weight: float, allowed: bool, is_trash: bool) -> Dictionary:
 	var stored: bool = false
+	var overflow: Dictionary = {}
 	if allowed:
 		stored = store_catch(entry, weight)
+		if not stored and not is_trash:
+			overflow = {"id": int(entry["id"]), "grams": maxi(1, roundi(weight * 1000.0)), "lawful_at_capture": true, "location": active_location_id}
 	else:
 		update_keepnet()
 	var research_message: String = ""
-	if not stored and not is_trash:
+	if not stored and overflow.is_empty() and not is_trash:
 		research_message = track_release(entry, maxi(1, roundi(weight * 1000.0)), active_location_id, true)
-	return {"stored": stored, "research_message": research_message}
+	return {"stored": stored, "research_message": research_message, "overflow": overflow}
 
 func update_fight_display() -> void:
 	fight_ui_elapsed = 0.0
@@ -1138,6 +1144,8 @@ func _notification(what: int) -> void:
 		reeling = false
 		save_native_progress()
 	elif what == NOTIFICATION_WM_CLOSE_REQUEST:
+		if catch_pending_index == -2:
+			finish_landed_choice()
 		save_native_progress()
 
 func toggle_cast() -> void:
@@ -3165,8 +3173,14 @@ func setup_catch_dialog() -> void:
 	catch_sale_confirm.cancel_button_text = "Скасувати"
 	catch_dialog.add_child(catch_sale_confirm)
 	catch_sale_confirm.confirmed.connect(sell_landed_catch)
-	catch_dialog.confirmed.connect(clear_landed_choice)
-	catch_dialog.close_requested.connect(clear_landed_choice)
+	catch_dialog.confirmed.connect(finish_landed_choice)
+	catch_dialog.close_requested.connect(finish_landed_choice)
+
+func finish_landed_choice() -> void:
+	if catch_pending_index == -2:
+		release_landed_catch()
+	else:
+		clear_landed_choice()
 
 func clear_landed_choice() -> void:
 	catch_sale_is_trophy = false
@@ -3190,7 +3204,9 @@ static func take_landed_sale(entries: Array[Dictionary], index: int, expected: D
 
 func landed_sale_value() -> int:
 	var id: int = int(catch_pending_entry.get("id", -1))
-	if catch_pending_index < 0 or catch_pending_index >= keepnet.size() or keepnet[catch_pending_index] != catch_pending_entry or id < 0 or id >= catalog.data.fish.size():
+	if id < 0 or id >= catalog.data.fish.size():
+		return 0
+	if catch_pending_index != -2 and (catch_pending_index < 0 or catch_pending_index >= keepnet.size() or keepnet[catch_pending_index] != catch_pending_entry):
 		return 0
 	return sale_value_cents(catalog.data.fish[id], int(catch_pending_entry["grams"]), bool(catch_pending_entry.get("lawful_at_capture", false)))
 
@@ -3221,7 +3237,11 @@ func sell_landed_catch() -> void:
 	if not catch_dialog.visible or landed_sale_value() <= 0:
 		return
 	var entry: Dictionary = catalog.data.fish[int(catch_pending_entry["id"])]
-	var value: int = take_landed_sale(keepnet, catch_pending_index, catch_pending_entry, entry, catch_sale_is_trophy)
+	var value: int = 0
+	if catch_pending_index == -2:
+		value = landed_trophy_value() if catch_sale_is_trophy else landed_sale_value()
+	else:
+		value = take_landed_sale(keepnet, catch_pending_index, catch_pending_entry, entry, catch_sale_is_trophy)
 	if value <= 0:
 		return
 	clear_landed_choice()
@@ -3239,7 +3259,7 @@ func sell_landed_catch() -> void:
 	save_native_progress()
 
 func release_landed_catch() -> void:
-	var item := take_landed_choice(keepnet, catch_pending_index, catch_pending_entry)
+	var item: Dictionary = catch_pending_entry.duplicate(true) if catch_pending_index == -2 else take_landed_choice(keepnet, catch_pending_index, catch_pending_entry)
 	clear_landed_choice()
 	catch_release_button.hide()
 	catch_sale_button.hide()
@@ -3257,19 +3277,24 @@ func release_landed_catch() -> void:
 	catch_summary.text = cast_button.text
 	save_native_progress()
 
-func show_landed_catch(entry: Dictionary, result_text: String, stored: bool) -> void:
+func show_landed_catch(entry: Dictionary, result_text: String, stored: bool, overflow: Dictionary = {}) -> void:
 	clear_landed_choice()
 	if stored and entry.get("permit") != "trash" and not keepnet.is_empty():
 		catch_pending_index = keepnet.size() - 1
 		catch_pending_entry = keepnet.back().duplicate(true)
-	catch_release_button.visible = catch_pending_index >= 0
+	elif not overflow.is_empty():
+		catch_pending_index = -2 # Legal catch outside the full keepnet, never persisted as stored.
+		catch_pending_entry = overflow.duplicate(true)
+	catch_release_button.visible = not catch_pending_entry.is_empty()
 	var sale_value: int = landed_sale_value()
 	catch_sale_button.visible = sale_value > 0
 	catch_sale_button.text = "Продати · %.0f грн" % (float(sale_value) / 100.0)
 	var appraisal: int = landed_trophy_value()
 	catch_trophy_button.visible = appraisal > 0
 	catch_trophy_button.text = "Оцінка трофея · %.0f грн" % (float(appraisal) / 100.0)
-	catch_dialog.ok_button_text = "Залишити в садку" if catch_release_button.visible else "Продовжити"
+	catch_dialog.ok_button_text = "Залишити в садку" if catch_pending_index >= 0 else ("Випустити" if catch_pending_index == -2 else "Продовжити")
+	if catch_pending_index == -2:
+		catch_release_button.hide()
 	catch_picture.texture = menu_icon("f" + str(int(entry["id"])))
 	catch_picture.visible = catch_picture.texture != null
 	catch_summary.text = result_text
