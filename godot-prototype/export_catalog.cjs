@@ -224,7 +224,7 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('node:ass
      }else if(typeof value==='number'&&Number.isFinite(value)&&/price|cost|level|limit|chance|duration/i.test(name))tables[name]=value;
     }catch{}
    }
-   return {tables,rules,artifacts:artifactCatalog,magnets:artifactMagnets,chapters:carpathianChapters,initialState:JSON.parse(JSON.stringify(s.artifacts))};
+   return {tables,rules,artifacts:artifactCatalog,magnets:artifactMagnets,chapters:carpathianChapters,initialState:JSON.parse(JSON.stringify(s.artifacts)),museum:{first:museumFirstPay,repeat:museumRepeatPay,reduced:museumRepeatReduced,limit:museumRepeatLimit},collectionPay:artifactCollectionPay,dayRule:String(researchDay)};
   },artifactNames);
   assert.equal(artifactAudit.artifacts.length,30,'Original artifact count');
   assert.equal(artifactAudit.chapters.length,5,'Original story chapters');
@@ -235,6 +235,9 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('node:ass
   console.log('ARTIFACT_MAGNETS',JSON.stringify(artifactAudit.magnets));
   console.log('ARTIFACT_CHAPTERS',JSON.stringify(artifactAudit.chapters));
   console.log('ARTIFACT_INITIAL_STATE',JSON.stringify(artifactAudit.initialState));
+  console.log('ARTIFACT_MUSEUM',JSON.stringify(artifactAudit.museum));
+  console.log('ARTIFACT_COLLECTION_PAY',JSON.stringify(artifactAudit.collectionPay));
+  console.log('ARTIFACT_DAY_RULE',artifactAudit.dayRule);
   for(const [name,value] of Object.entries(artifactAudit.tables))if(!['artifactCatalog','artifactMagnets','carpathianChapters'].includes(name))console.log('ARTIFACT_TABLE',name,JSON.stringify(value));
   for(const [name,source] of Object.entries(artifactAudit.rules))console.log('ARTIFACT_RULE',name,JSON.stringify(source));
   console.log('ARTIFACT_AUDIT_PASS',Object.keys(artifactAudit.rules).length);

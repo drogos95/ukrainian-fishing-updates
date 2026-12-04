@@ -20,6 +20,18 @@ var artifact_shop_list: ItemList
 var artifact_shop_summary: Label
 var artifact_buy_button: Button
 var artifact_repair_button: Button
+var artifact_journal: AcceptDialog
+var artifact_sector_picker: OptionButton
+var artifact_tool_picker: OptionButton
+var artifact_search_status: Label
+var artifact_search_bar: ProgressBar
+var artifact_pull_button: Button
+var artifact_album: ItemList
+var artifact_chapter_button: Button
+var artifact_collection_button: Button
+var artifact_search_held: bool = false
+var artifact_search_progress: float = 0.0
+var artifact_search_depth: SpinBox
 var location_picker: OptionButton
 var bait_picker: OptionButton
 var selected_bait: String = ""
@@ -219,6 +231,7 @@ func _process(delta: float):
 		permit_clock += maxf(delta, 0.0) * 0.25
 	advance_bite(delta)
 	advance_fight(delta)
+	advance_artifact_search(delta)
 	if native_save_enabled:
 		native_save_elapsed += delta
 		if native_save_elapsed >= 15.0:
@@ -1782,7 +1795,7 @@ func can_keep_current_catch(entry: Dictionary) -> bool:
 func permit_clock_paused() -> bool:
 	if not is_instance_valid(shop_dialog):
 		return true
-	return shop_dialog.visible or tackle_dialog.visible or resale_dialog.visible or keepnet_dialog.visible or encyclopedia_dialog.visible or stats_dialog.visible or achievement_dialog.visible or order_dialog.visible or order_confirm.visible or artifact_shop.visible or import_picker.visible or import_confirm.visible
+	return shop_dialog.visible or tackle_dialog.visible or resale_dialog.visible or keepnet_dialog.visible or encyclopedia_dialog.visible or stats_dialog.visible or achievement_dialog.visible or order_dialog.visible or order_confirm.visible or artifact_shop.visible or artifact_journal.visible or import_picker.visible or import_confirm.visible
 
 func permit_status(index: int) -> String:
 	var name: String = PERMIT_NAMES[index]
@@ -2058,7 +2071,7 @@ func achievement_progress(id: int, totals: Dictionary) -> float:
 		8, 9, 75, 76:
 			return float(totals["grams"]) / 1000.0
 		10, 83:
-			return float(int(player_stats.get("legacy_income_cents", 0)) + int(player_stats.get("fish_income_cents", 0)) + int(player_stats.get("order_income_cents", 0))) / 100.0
+			return float(int(player_stats.get("legacy_income_cents", 0)) + int(player_stats.get("fish_income_cents", 0)) + int(player_stats.get("order_income_cents", 0)) + int(player_stats.get("artifact_income_cents", 0))) / 100.0
 		11, 12, 84:
 			return float(player_stats.get("orders_completed", 0))
 		85:
@@ -2265,6 +2278,7 @@ func setup_encyclopedia(row: HBoxContainer) -> void:
 		stats_dialog.popup_centered()
 	)
 	setup_achievements(column)
+	setup_artifact_journal(column)
 	encyclopedia_list.item_selected.connect(show_encyclopedia_entry)
 	encyclopedia_filter.item_selected.connect(func(_index: int): refresh_encyclopedia())
 	encyclopedia_button.pressed.connect(func():
@@ -3263,4 +3277,238 @@ func verify_artifact_search_model() -> void:
 	assert(artifact_roll(items, {3: 1}, 0, 1, 0, 1.12, 7, 0.99, 0.0) == -1, "No guarantee after collection complete")
 	assert(artifact_roll(items, {5: 1, 0: 1, 1: 1, 2: 1}, 0, 0, 0, 1.0, 7, 0.99, 0.0) == 4, "Force missing rare artifact")
 	assert(validate_artifact_state(artifact_state), "Native artifact state")
+	assert(artifact_data["museum"]["first"].size() == 5 and artifact_data["museum"]["repeat"].size() == 5 and artifact_data["museum"]["reduced"].size() == 5, "Museum rewards")
+	var sample: Dictionary = artifact_state.duplicate(true)
+	assert(museum_award(sample, 0, true, 0, artifact_data["museum"]) == int(artifact_data["museum"]["first"][0]), "First find reward")
+	sample["museumRepeats"] = int(artifact_data["museum"]["limit"])
+	assert(museum_award(sample, 0, false, 0, artifact_data["museum"]) == int(artifact_data["museum"]["reduced"][0]), "Repeat limit")
+	assert(museum_award(sample, 0, false, 1, artifact_data["museum"]) == int(artifact_data["museum"]["repeat"][0]), "Daily reset")
+	assert(not artifact_chapter_ready(0, {0: 1, 1: 1, 2: 1}), "Story item required")
+	assert(artifact_chapter_ready(0, {0: 1, 1: 1, 5: 1}), "Chapter ready")
 	print("ARTIFACT_SEARCH_MODEL_PASS")
+
+# Temporary journal-based pull control; actual cast geometry will be supplied
+# by the 3D water scene. All economic and collection rules are independent.
+func artifact_sector_unlocked(sector: int) -> bool:
+	return sector >= 0 and sector < 5 and int(artifact_state["chapter"]) >= sector and lab_level(lab_xp) >= int(artifact_data["chapters"][sector]["level"])
+
+func artifact_tool_ready(method: int) -> bool:
+	if not artifact_state["rope"]:
+		return false
+	if method == 1:
+		return bool(artifact_state["survey"])
+	var id: int = int(artifact_state["equip"])
+	return method == 0 and id >= 0 and artifact_state["magnets"].has(id) and lab_level(lab_xp) >= int(artifact_data["magnets"][id]["level"])
+
+func artifact_search_allowed(sector: int, method: int) -> bool:
+	return cast_state == CastState.IDLE and artifact_sector_unlocked(sector) and int(artifact_data["chapters"][sector]["spot"]) == active_location_id and int(artifact_state["wear"]) >= 2 and artifact_tool_ready(method)
+
+static func museum_award(state: Dictionary, rarity: int, first: bool, day: int, prices: Dictionary) -> int:
+	if int(state["museumDay"]) != day:
+		state["museumDay"] = day
+		state["museumRepeats"] = 0
+	var pay: int = 0
+	if first:
+		pay = int(prices["first"][rarity])
+	else:
+		var values: Array = prices["repeat"] if int(state["museumRepeats"]) < int(prices["limit"]) else prices["reduced"]
+		pay = int(values[rarity]) if int(values[rarity]) > 0 else int(prices["reduced"][0])
+		state["museumRepeats"] = int(state["museumRepeats"]) + 1
+	state["museumPaid"] = int(state["museumPaid"]) + pay
+	return pay
+
+func artifact_chapter_ready(sector: int, found: Dictionary) -> bool:
+	var count: int = 0
+	for item in artifact_data["artifacts"]:
+		if int(item["c"]) != sector:
+			continue
+		var has_item: bool = found.has(int(item["id"]))
+		if bool(item["story"]) and not has_item:
+			return false
+		if has_item:
+			count += 1
+	return count >= 3
+
+func artifact_collection_ready(sector: int) -> bool:
+	for item in artifact_data["artifacts"]:
+		if int(item["c"]) == sector and not artifact_state["found"].has(int(item["id"])):
+			return false
+	return true
+
+func grant_artifact_reward(pay: int, xp: int) -> void:
+	lab_money_cents += pay * 100
+	lab_xp = mini(lab_xp_threshold(100), lab_xp + xp)
+	stat_add(player_stats, "artifact_income_cents", pay * 100)
+	unlock_ready_achievements()
+	refresh_tackle_unlocks()
+	refresh_spin_inventory()
+	refresh_feeder_inventory()
+	update_tackle_summary()
+	update_keepnet()
+	save_native_progress()
+
+func artifact_selected_sector() -> int:
+	return artifact_sector_picker.get_selected_id()
+
+func refresh_artifact_journal() -> void:
+	var sector: int = artifact_selected_sector()
+	artifact_album.clear()
+	for item in artifact_data["artifacts"]:
+		if int(item["c"]) != sector:
+			continue
+		var id: int = int(item["id"])
+		var n: int = int(artifact_state["found"].get(id, 0))
+		artifact_album.add_item(("%s × %d" % [str(item["n"]), n]) if n > 0 else ("? · Металева" if item["metal"] else "? · Неметалева"))
+	var chapter: Dictionary = artifact_data["chapters"][sector]
+	var here: bool = active_location_id == int(chapter["spot"])
+	artifact_search_status.text = "%s · Рівень %d\n%s · Стан %d%%" % [str(chapter["n"]), int(chapter["level"]), catalog.location_name(int(chapter["spot"])), int(artifact_state["wear"])]
+	if not here:
+		artifact_search_status.text += "\nОбери потрібну локацію"
+	elif not artifact_sector_unlocked(sector):
+		artifact_search_status.text += "\nРозділ ще заблоковано"
+	elif not artifact_tool_ready(artifact_tool_picker.selected):
+		artifact_search_status.text += "\nПотрібен готовий пошуковий комплект"
+	artifact_pull_button.disabled = not artifact_search_allowed(sector, artifact_tool_picker.selected)
+	artifact_chapter_button.disabled = not artifact_sector_unlocked(sector) or int(artifact_state["chapter"]) != sector or not artifact_chapter_ready(sector, artifact_state["found"]) or not here
+	artifact_chapter_button.text = "Завершити розділ · %d грн" % int(chapter["pay"])
+	artifact_collection_button.disabled = not here or not artifact_sector_unlocked(sector) or not artifact_collection_ready(sector) or artifact_state["collections"].has(sector)
+	artifact_collection_button.text = "Нагорода колекції · %d грн" % int(artifact_data["collectionPay"][sector])
+
+func reset_artifact_search() -> void:
+	artifact_search_held = false
+	artifact_search_progress = 0.0
+	artifact_search_bar.value = 0.0
+
+func setup_artifact_journal(column: VBoxContainer) -> void:
+	var open_button := Button.new()
+	open_button.text = "Таємниці Карпат"
+	column.add_child(open_button)
+	artifact_journal = AcceptDialog.new()
+	artifact_journal.title = "Таємниці Карпат · пошук"
+	artifact_journal.ok_button_text = "Закрити"
+	add_child(artifact_journal)
+	var content := VBoxContainer.new()
+	artifact_journal.add_child(content)
+	artifact_sector_picker = OptionButton.new()
+	for i in range(5):
+		artifact_sector_picker.add_item(str(artifact_data["chapters"][i]["sector"]), i)
+	content.add_child(artifact_sector_picker)
+	artifact_tool_picker = OptionButton.new()
+	artifact_tool_picker.add_item("Магніт")
+	artifact_tool_picker.add_item("Пошуковий гак")
+	content.add_child(artifact_tool_picker)
+	artifact_search_depth = SpinBox.new()
+	artifact_search_depth.min_value = 0.3
+	artifact_search_depth.max_value = 6.0
+	artifact_search_depth.step = 0.1
+	artifact_search_depth.value = 1.5
+	artifact_search_depth.suffix = "м"
+	content.add_child(artifact_search_depth)
+	artifact_search_status = Label.new()
+	artifact_search_status.custom_minimum_size.x = 300
+	artifact_search_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	content.add_child(artifact_search_status)
+	artifact_search_bar = ProgressBar.new()
+	artifact_search_bar.max_value = 1.0
+	artifact_search_bar.show_percentage = true
+	content.add_child(artifact_search_bar)
+	artifact_pull_button = Button.new()
+	artifact_pull_button.text = "Утримуй · тягнути комплект"
+	content.add_child(artifact_pull_button)
+	artifact_pull_button.button_down.connect(func(): artifact_search_held = true)
+	artifact_pull_button.button_up.connect(func(): artifact_search_held = false)
+	artifact_album = ItemList.new()
+	artifact_album.custom_minimum_size = Vector2(300, 120)
+	content.add_child(artifact_album)
+	artifact_chapter_button = Button.new()
+	content.add_child(artifact_chapter_button)
+	artifact_chapter_button.pressed.connect(claim_artifact_chapter)
+	artifact_collection_button = Button.new()
+	content.add_child(artifact_collection_button)
+	artifact_collection_button.pressed.connect(claim_artifact_collection)
+	artifact_sector_picker.item_selected.connect(func(_i: int):
+		reset_artifact_search()
+		refresh_artifact_journal()
+	)
+	artifact_tool_picker.item_selected.connect(func(_i: int):
+		reset_artifact_search()
+		refresh_artifact_journal()
+	)
+	artifact_search_depth.value_changed.connect(func(_v: float): reset_artifact_search())
+	artifact_journal.visibility_changed.connect(func():
+		if not artifact_journal.visible:
+			reset_artifact_search()
+	)
+	open_button.pressed.connect(func():
+		if cast_state != CastState.IDLE:
+			return
+		encyclopedia_dialog.hide()
+		reset_artifact_search()
+		refresh_artifact_journal()
+		artifact_journal.popup_centered()
+	)
+
+func advance_artifact_search(delta: float) -> void:
+	if not is_instance_valid(artifact_journal) or not artifact_journal.visible or not artifact_search_held:
+		return
+	var sector: int = artifact_selected_sector()
+	var method: int = artifact_tool_picker.selected
+	if not artifact_search_allowed(sector, method):
+		reset_artifact_search()
+		return
+	# LAB duration: water scene will provide cast distance and bottom depth.
+	artifact_search_progress = minf(1.0, artifact_search_progress + maxf(0.0, delta) / clampf(5.0 + artifact_search_depth.value * 0.35, 4.0, 13.0))
+	artifact_search_bar.value = artifact_search_progress
+	if artifact_search_progress >= 1.0:
+		complete_artifact_search(sector, method)
+
+func complete_artifact_search(sector: int, method: int) -> void:
+	if not artifact_search_allowed(sector, method) or artifact_search_progress < 1.0:
+		return
+	var depth: float = artifact_search_depth.value
+	var band: int = 0 if depth < 1.1 else 1 if depth < 2.5 else 2
+	var power: float = float(artifact_data["magnets"][int(artifact_state["equip"])]["power"]) if method == 0 else 1.12
+	var key: int = sector * 2 + method
+	var id: int = artifact_roll(artifact_data["artifacts"], artifact_state["found"], sector, method, band, power, int(artifact_state["misses"][key]), randf(), randf())
+	artifact_state["attempts"] = int(artifact_state["attempts"]) + 1
+	artifact_state["wear"] = int(artifact_state["wear"]) - 2
+	permit_clock += 12.0
+	var message: String = "Нічого не знайдено"
+	if id >= 0:
+		var item: Dictionary = artifact_data["artifacts"][id]
+		var first: bool = not artifact_state["found"].has(id)
+		artifact_state["found"][id] = mini(999, int(artifact_state["found"].get(id, 0)) + 1)
+		artifact_state["misses"][key] = 0 if first else mini(8, int(artifact_state["misses"][key]) + 1)
+		var pay: int = museum_award(artifact_state, int(item["rarity"]), first, floori(permit_clock / 1440.0), artifact_data["museum"])
+		var xp: int = 45 + int(item["rarity"]) * 35 if first else 0
+		grant_artifact_reward(pay, xp)
+		message = "%s · +%d грн · +%d XP" % [str(item["n"]), pay, xp]
+	else:
+		artifact_state["misses"][key] = mini(8, int(artifact_state["misses"][key]) + 1)
+		save_native_progress()
+	reset_artifact_search()
+	refresh_artifact_journal()
+	artifact_search_status.text += "\n" + message
+
+func claim_artifact_chapter() -> void:
+	var sector: int = artifact_selected_sector()
+	if cast_state != CastState.IDLE or not artifact_sector_unlocked(sector) or int(artifact_state["chapter"]) != sector or int(artifact_data["chapters"][sector]["spot"]) != active_location_id or not artifact_chapter_ready(sector, artifact_state["found"]):
+		return
+	reset_artifact_search()
+	artifact_state["chapter"] = sector + 1
+	if sector == 4:
+		artifact_state["magnets"].append(4)
+		artifact_state["equip"] = 4
+		artifact_state["wear"] = 100
+	var chapter: Dictionary = artifact_data["chapters"][sector]
+	grant_artifact_reward(int(chapter["pay"]), int(chapter["xp"]))
+	refresh_artifact_journal()
+
+func claim_artifact_collection() -> void:
+	var sector: int = artifact_selected_sector()
+	if cast_state != CastState.IDLE or not artifact_sector_unlocked(sector) or int(artifact_data["chapters"][sector]["spot"]) != active_location_id or not artifact_collection_ready(sector) or artifact_state["collections"].has(sector):
+		return
+	reset_artifact_search()
+	artifact_state["collections"].append(sector)
+	grant_artifact_reward(int(artifact_data["collectionPay"][sector]), 200 + sector * 200)
+	refresh_artifact_journal()
