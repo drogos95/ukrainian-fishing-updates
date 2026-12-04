@@ -22,12 +22,14 @@ def build(out):
     heads = list(re.finditer(br"<head(?:\s[^>]*)?>", source, re.I))
     assert len(heads) == 1, "Expected a single HTML head"
     at = heads[0].end()
-    injection = b'\n<script src="https://telegram.org/js/telegram-web-app.js" defer></script>\n<script src="./bridge.js" defer></script>\n'
+    injection = b'\n<script src="https://telegram.org/js/telegram-web-app.js" defer></script>\n<script src="./bridge.js" defer></script>\n<script src="./player-ui.js" defer></script>\n'
     html = source[:at] + injection + source[at:]
     assert html[:at] + html[at+len(injection):] == source
     out.mkdir(parents=True, exist_ok=False)
     (out / "index.html").write_bytes(html)
     (out / "bridge.js").write_bytes((ROOT / "telegram/bridge.js").read_bytes())
+    (out / "player-ui.js").write_bytes((ROOT / "telegram/player-ui.js").read_bytes())
+    assert b'class="homegrid"' in source, "Expected main menu grid"
     print("Telegram preview:", len(html), "bytes; unchanged original game and assets")
 
 if __name__ == "__main__":
