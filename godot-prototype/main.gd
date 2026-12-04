@@ -971,6 +971,8 @@ var home_profile: Label
 var home_balance: Label
 var home_xp_bar: ProgressBar
 var home_hero: TextureRect
+var menu_backdrops: Array[TextureRect] = []
+var shared_menu_fade: GradientTexture2D
 var home_rank_tile: Button
 var home_water_dialog: MenuPage
 var home_water_carousel: SwipeWaterPicker
@@ -5402,6 +5404,9 @@ func show_location_preview(id: int):
 	var texture: Texture2D = catalog.location_texture(id)
 	if texture != null:
 		photo = texture
+		for backdrop in menu_backdrops:
+			if is_instance_valid(backdrop):
+				backdrop.texture = photo
 		active_location_id = id
 		if depth_picker != null:
 			refresh_depth_limit()
@@ -7451,14 +7456,31 @@ func prepare_menu_page(page: MenuPage, overlay: CanvasLayer) -> void:
 	page.theme = interior_ui_theme
 	var background := StyleBoxFlat.new()
 	background.bg_color = Color("#101914")
-	background.content_margin_left = 10
-	background.content_margin_right = 10
-	background.content_margin_top = 10
-	background.content_margin_bottom = 10
+	background.content_margin_left = 0
+	background.content_margin_right = 0
+	background.content_margin_top = 0
+	background.content_margin_bottom = 0
 	page.add_theme_stylebox_override("panel", background)
+	# PanelContainer lays out these three layers over the same full screen rect.
+	var backdrop := FreshUI.picture(photo, 0, 0)
+	backdrop.name = "MenuBackdrop"
+	backdrop.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	page.add_child(backdrop)
+	menu_backdrops.append(backdrop)
+	page.about_to_popup.connect(func(): backdrop.texture = photo)
+	var shade := FreshUI.picture(home_header_fade(), 0, 0)
+	shade.name = "MenuBackdropShade"
+	shade.stretch_mode = TextureRect.STRETCH_SCALE
+	page.add_child(shade)
+	# Retain the original content margins without insetting the backdrop.
+	var inset := MarginContainer.new()
+	inset.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for side in ["left", "right", "top", "bottom"]:
+		inset.add_theme_constant_override("margin_" + side, 10)
+	page.add_child(inset)
 	var root := VBoxContainer.new()
 	root.add_theme_constant_override("separation", 8)
-	page.add_child(root)
+	inset.add_child(root)
 	var header := HBoxContainer.new()
 	root.add_child(header)
 	var back := FreshUI.button("‹", false, 42)
@@ -7939,6 +7961,8 @@ func home_bold_font() -> SystemFont:
 	return font
 
 func home_header_fade() -> GradientTexture2D:
+	if shared_menu_fade != null:
+		return shared_menu_fade
 	var ramp := Gradient.new()
 	ramp.offsets = PackedFloat32Array([0.0, 0.09, 0.20, 0.30, 0.48, 1.0])
 	ramp.colors = PackedColorArray([Color(0.025, 0.06, 0.04, 0.83), Color(0.025, 0.05, 0.04, 0.46), Color(0.01, 0.02, 0.02, 0.10), Color(0.01, 0.03, 0.02, 0.55), Color(0.025, 0.06, 0.04, 0.70), Color(0.025, 0.06, 0.04, 0.84)])
@@ -7948,6 +7972,7 @@ func home_header_fade() -> GradientTexture2D:
 	texture.height = 256
 	texture.fill_from = Vector2.ZERO
 	texture.fill_to = Vector2(0, 1)
+	shared_menu_fade = texture
 	return texture
 
 func home_fade(horizontal: bool) -> GradientTexture2D:
@@ -8418,7 +8443,11 @@ func verify_interior_theme() -> void:
 	for page in [shop_dialog,tackle_dialog,keepnet_dialog,encyclopedia_dialog,settings_dialog,home_save_dialog,home_water_dialog,home_journal_dialog,stats_dialog,research_dialog]:
 		assert(page is MenuPage and page.theme == interior_ui_theme and is_instance_valid(page.body_scroll), "Independent full screen menu pages")
 		var page_style := page.get_theme_stylebox("panel") as StyleBoxFlat
-		assert(page_style != null and page_style.bg_color.is_equal_approx(Color("#101914")), "Shared forest green page background")
+		assert(page_style != null and page_style.bg_color.is_equal_approx(Color("#101914")), "Shared forest green fallback background")
+		var backdrop := page.get_node_or_null("MenuBackdrop") as TextureRect
+		var shade := page.get_node_or_null("MenuBackdropShade") as TextureRect
+		assert(backdrop != null and backdrop.texture == photo and backdrop.mouse_filter == Control.MOUSE_FILTER_IGNORE, "Shared passive location backdrop")
+		assert(shade != null and shade.texture == home_header_fade() and shade.mouse_filter == Control.MOUSE_FILTER_IGNORE, "Shared home gradient")
 	assert(catch_dialog is AcceptDialog, "Catch remains a modal decision")
 	assert(fresh_shop_tabs.size() == 4 and fresh_shop_rows.get_child_count() > 0, "New direct purchase cards")
 	for group in range(4):
