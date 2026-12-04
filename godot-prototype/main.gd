@@ -96,6 +96,13 @@ var tackle_selection: Dictionary = {"rod": 0, "reel": 0, "line": 0, "hook": 0, "
 var tackle_button: Button
 var tackle_dialog: AcceptDialog
 var equipment_mode_picker: OptionButton
+var equipment_mode_buttons: Array[Button] = []
+var equipment_main_page: VBoxContainer
+var equipment_item_page: VBoxContainer
+var equipment_item_title: Label
+var equipment_item_list: VBoxContainer
+var equipment_tiles: Dictionary = {}
+var equipment_titles: Dictionary = {}
 var equipment_groups: Dictionary = {}
 var equipment_special_pickers: Dictionary = {}
 var tackle_summary: Label
@@ -1581,8 +1588,23 @@ func setup_tackle_picker(column: Control) -> void:
 	tackle_dialog.title = "Спорядження"
 	tackle_dialog.ok_button_text = "Готово"
 	add_child(tackle_dialog)
+	var equipment_root := VBoxContainer.new()
+	tackle_dialog.add_child(equipment_root)
 	var choices_column := VBoxContainer.new()
-	tackle_dialog.add_child(choices_column)
+	equipment_root.add_child(choices_column)
+	equipment_main_page = choices_column
+	equipment_item_page = VBoxContainer.new()
+	equipment_root.add_child(equipment_item_page)
+	var back := Button.new()
+	back.text = "← Назад до спорядження"
+	back.custom_minimum_size.y = 44
+	equipment_item_page.add_child(back)
+	back.pressed.connect(func(): show_equipment_items(false))
+	equipment_item_title = Label.new()
+	equipment_item_page.add_child(equipment_item_title)
+	equipment_item_list = VBoxContainer.new()
+	equipment_item_page.add_child(equipment_item_list)
+	equipment_item_page.hide()
 	var mode_caption := Label.new()
 	mode_caption.text = "Спосіб ловлі"
 	choices_column.add_child(mode_caption)
@@ -1591,6 +1613,15 @@ func setup_tackle_picker(column: Control) -> void:
 	for title in ["Поплавець", "Спінінг", "Фідер"]:
 		equipment_mode_picker.add_item(title)
 	choices_column.add_child(equipment_mode_picker)
+	equipment_mode_picker.hide()
+	var modes := HBoxContainer.new()
+	choices_column.add_child(modes)
+	for i in range(equipment_mode_picker.item_count):
+		var button := shop_tile(equipment_mode_picker.get_item_text(i))
+		button.toggle_mode = true
+		modes.add_child(button)
+		equipment_mode_buttons.append(button)
+		button.pressed.connect(choose_equipment_mode.bind(i))
 	equipment_mode_picker.item_selected.connect(func(index: int):
 		if cast_state == CastState.IDLE:
 			method_picker.select(index)
@@ -1628,6 +1659,8 @@ func setup_tackle_picker(column: Control) -> void:
 		equipment_thumbnails[key] = thumb
 		picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		gear_row.add_child(picker)
+		picker.hide()
+		add_equipment_tile(gear_row, key, str(labels[key]))
 	tackle_summary = Label.new()
 	choices_column.add_child(tackle_summary)
 	repair_button = Button.new()
@@ -1667,6 +1700,7 @@ func setup_tackle_picker(column: Control) -> void:
 		shop_dialog.popup_centered()
 	)
 	update_tackle_summary()
+	tackle_dialog.about_to_popup.connect(func(): show_equipment_items(false))
 	tackle_button.pressed.connect(func():
 		if cast_state != CastState.IDLE:
 			return
@@ -1691,6 +1725,8 @@ func add_equipment_special(column: VBoxContainer, key: String, title: String, so
 	picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	group.add_child(picker)
 	equipment_special_pickers[key] = {"picker": picker, "source": source}
+	picker.hide()
+	add_equipment_tile(group, key, title)
 	picker.item_selected.connect(func(index: int):
 		if cast_state == CastState.IDLE:
 			source.select(index)
@@ -1710,6 +1746,8 @@ func refresh_equipment_mode() -> void:
 		return
 	var mode: int = 1 if spin_mode else 2 if feeder_mode else 0
 	equipment_mode_picker.select(mode)
+	for i in range(equipment_mode_buttons.size()):
+		equipment_mode_buttons[i].set_pressed_no_signal(i == mode)
 	for key in equipment_groups:
 		var group: Control = equipment_groups[key]
 		group.visible = equipment_visible_for_mode(str(key), mode)
@@ -1721,6 +1759,65 @@ func refresh_equipment_mode() -> void:
 			picker.add_item(source.get_item_text(i), source.get_item_id(i))
 			picker.set_item_disabled(i, source.is_item_disabled(i))
 		picker.select(source.selected)
+	refresh_equipment_tiles()
+
+func choose_equipment_mode(index: int) -> void:
+	equipment_mode_picker.select(index)
+	equipment_mode_picker.item_selected.emit(index)
+
+func add_equipment_tile(parent: Container, key: String, title: String) -> void:
+	var button := shop_tile("Обрати")
+	parent.add_child(button)
+	equipment_tiles[key] = button
+	equipment_titles[key] = title
+	button.pressed.connect(open_equipment_items.bind(key))
+
+func equipment_item_picker(key: String) -> OptionButton:
+	if tackle_pickers.has(key):
+		return tackle_pickers[key] as OptionButton
+	return equipment_special_pickers[key]["picker"] as OptionButton
+
+func refresh_equipment_tiles() -> void:
+	for key in equipment_tiles:
+		var picker := equipment_item_picker(str(key))
+		var button: Button = equipment_tiles[key]
+		button.text = picker.get_item_text(picker.selected) if picker.selected >= 0 else "Обрати"
+		button.tooltip_text = button.text
+
+func show_equipment_items(active: bool) -> void:
+	equipment_main_page.visible = not active
+	equipment_item_page.visible = active
+	var scroll := tackle_dialog.get_node_or_null("OriginalMenuScroll") as ScrollContainer
+	if scroll != null:
+		scroll.set_deferred("scroll_vertical", 0)
+		layout_original_dialog.call_deferred(tackle_dialog, scroll)
+
+func open_equipment_items(key: String) -> void:
+	if cast_state != CastState.IDLE:
+		return
+	var picker := equipment_item_picker(key)
+	equipment_item_title.text = str(equipment_titles[key])
+	for child in equipment_item_list.get_children():
+		equipment_item_list.remove_child(child)
+		child.queue_free()
+	for i in range(picker.item_count):
+		var button := shop_tile(("✓ " if i == picker.selected else "") + picker.get_item_text(i))
+		button.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+		button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		button.disabled = picker.is_item_disabled(i)
+		button.custom_minimum_size.y = 56
+		equipment_item_list.add_child(button)
+		button.pressed.connect(apply_equipment_item.bind(key, i))
+	show_equipment_items(true)
+
+func apply_equipment_item(key: String, index: int) -> void:
+	var picker := equipment_item_picker(key)
+	if cast_state != CastState.IDLE or index < 0 or index >= picker.item_count or picker.is_item_disabled(index):
+		return
+	picker.select(index)
+	picker.item_selected.emit(index)
+	refresh_equipment_tiles()
+	show_equipment_items(false)
 
 func select_tackle(index: int, key: String) -> void:
 	if cast_state != CastState.IDLE or not TACKLE_KEYS.has(key):
@@ -1886,6 +1983,7 @@ func refresh_tackle_unlocks() -> void:
 			var status: String = " · %d%%" % int(tackle_condition[key].get(i, 0)) if owned else " · Не придбано"
 			picker.set_item_text(i, "%s · рів. %d%s" % [str(entry[0]), tackle_required_level(key, i), status])
 			picker.set_item_disabled(i, not tackle_unlocked(i, lab_xp, key) or not owned)
+	refresh_equipment_tiles()
 
 # Pure purchase transaction: no dependency on camera, scene or UI.
 # Wallet is stored in integer cents. Returns -1 on rejection without mutation.
@@ -5803,20 +5901,25 @@ func setup_home_journal() -> void:
 	intro.text = "Твій улов, прогрес і завдання"
 	intro.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	content.add_child(intro)
-	add_journal_link(content, "Енциклопедія риб", func(): encyclopedia_button.pressed.emit())
+	var tiles := GridContainer.new()
+	tiles.columns = 2
+	tiles.add_theme_constant_override("h_separation", 6)
+	tiles.add_theme_constant_override("v_separation", 6)
+	content.add_child(tiles)
+	add_journal_link(tiles, "Енциклопедія риб", func(): encyclopedia_button.pressed.emit())
+	add_journal_link(tiles, "Садок та улов", func(): keepnet_button.pressed.emit())
 	for key in ["Статистика", "Досягнення", "Артефакти", "Дослідницькі завдання"]:
 		var route: Button = journal_routes[key]
-		add_journal_link(content, key, func(): route.pressed.emit())
-	add_journal_link(content, "Замовлення", func():
+		add_journal_link(tiles, "Дослідження" if key == "Дослідницькі завдання" else key, func(): route.pressed.emit())
+	add_journal_link(tiles, "Замовлення", func():
 		refresh_orders()
 		order_dialog.popup_centered()
 	)
-	add_journal_link(content, "Садок та улов", func(): keepnet_button.pressed.emit())
 
-func add_journal_link(content: VBoxContainer, caption: String, action: Callable) -> void:
-	var button := Button.new()
-	button.text = caption
-	button.custom_minimum_size = Vector2(260, 48)
+func add_journal_link(content: Container, caption: String, action: Callable) -> void:
+	var button := shop_tile(caption)
+	button.custom_minimum_size.y = 64
+	button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	content.add_child(button)
 	button.pressed.connect(func():
 		if cast_state != CastState.IDLE:
