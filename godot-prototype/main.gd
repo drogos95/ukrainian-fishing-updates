@@ -174,6 +174,7 @@ var shop_dialog: AcceptDialog
 var shop_list: ItemList
 var shop_balance: Label
 var buy_button: Button
+var shop_category: OptionButton
 var shop_items: Array[Dictionary] = []
 var resale_dialog: AcceptDialog
 var resale_list: ItemList
@@ -1912,6 +1913,11 @@ func sell_selected_tackle() -> void:
 	update_keepnet()
 
 func verify_shop_model() -> void:
+	assert(shop_category_matches(0, "permit") and shop_category_matches(6, "permit"), "Shop permit category")
+	assert(shop_category_matches(2, "spinRod") and shop_category_matches(3, "feederRod"), "Fishing mode categories")
+	assert(shop_category_matches(2, "reel") and shop_category_matches(3, "reel"), "Shared equipment categories")
+	assert(shop_category_matches(4, "bait") and shop_category_matches(4, "feed") and not shop_category_matches(4, "rod"), "Consumables category")
+	assert(shop_category_matches(5, "keepnet") and not shop_category_matches(5, "permit"), "Keepnet category")
 	for key in TACKLE_KEYS:
 		assert(gear_price_cents(key, 0) == 0, "Free starter gear")
 		for i in range(1, catalog.data.gear[key].size()):
@@ -2022,6 +2028,12 @@ func setup_shop() -> void:
 	shop_dialog.add_child(column)
 	shop_balance = Label.new()
 	column.add_child(shop_balance)
+	shop_category = OptionButton.new()
+	shop_category.custom_minimum_size.y = 48
+	for title in ["Усі товари", "Поплавцеві снасті", "Спінінг", "Фідер", "Наживки та прикормка", "Садки", "Дозволи"]:
+		shop_category.add_item(title)
+	column.add_child(shop_category)
+	shop_category.item_selected.connect(func(_index: int): refresh_shop())
 	shop_list = ItemList.new()
 	configure_menu_icon_list(shop_list)
 	shop_list.custom_minimum_size = Vector2(320, 220)
@@ -2077,7 +2089,23 @@ func refresh_shop() -> void:
 		var entry: Array = catalog.data.keepnets[i]
 		shop_items.append({"key": "keepnet", "index": i})
 		shop_list.add_item("Садок: %s · %d кг · %.2f грн · Рів. %d" % [str(entry[0]), int(entry[1]), float(discounted_price(keepnet_price_cents(i))) / 100.0, int(catalog.data.keepnetLevels[i])], menu_icon("k"+str(i)))
+	# Keep the displayed list and transaction indices in the same order.
+	for i in range(shop_items.size() - 1, -1, -1):
+		if not shop_category_matches(shop_category.selected, str(shop_items[i]["key"])):
+			shop_items.remove_at(i)
+			shop_list.remove_item(i)
 	refresh_buy_button()
+
+static func shop_category_matches(category: int, key: String) -> bool:
+	match category:
+		0: return true
+		1: return key in ["rod", "reel", "line", "hook", "float"]
+		2: return key in SPIN_KEYS or key in ["reel", "line"]
+		3: return key in FEEDER_KEYS or key in ["reel", "line", "hook"]
+		4: return key in ["bait", "feed"]
+		5: return key == "keepnet"
+		6: return key == "permit"
+	return false
 
 func refresh_buy_button() -> void:
 	buy_button.disabled = true
@@ -5767,16 +5795,20 @@ func refresh_original_fishing_hud() -> void:
 # Gradients and textured card art are not yet ported; retain the original palette.
 func build_original_interior_theme() -> Theme:
 	var result: Theme = mobile_ui_theme.duplicate()
+	var sans := SystemFont.new()
+	sans.font_names = PackedStringArray(["Noto Sans", "Roboto", "sans-serif"])
+	result.default_font = sans
+	result.default_font_size = 15
 	var cream := Color("#f6f3e5")
 	var soft := Color("#d5dece")
 	var gold := Color("#b9aa71")
 	var edge := Color(167.0/255.0,159.0/255.0,102.0/255.0,0.49)
-	var panel: StyleBoxFlat = mobile_style(Color("#294c38"),gold,12)
+	var panel: StyleBoxFlat = mobile_style(Color("#15382b"),gold,12)
 	panel.set_corner_radius_all(24)
 	panel.content_margin_top = 12
 	panel.content_margin_bottom = 14
 	result.set_stylebox("panel","AcceptDialog",panel)
-	var frame: StyleBoxFlat = mobile_style(Color("#294c38"),gold,12)
+	var frame: StyleBoxFlat = mobile_style(Color("#15382b"),gold,12)
 	frame.set_corner_radius_all(24)
 	frame.expand_margin_top = 34
 	result.set_stylebox("embedded_border","Window",frame)
@@ -5791,8 +5823,8 @@ func build_original_interior_theme() -> Theme:
 	for kind in ["Button","OptionButton","CheckButton"]:
 		var normal: StyleBoxFlat = mobile_style(Color("#254632"),edge,9)
 		normal.set_corner_radius_all(12)
-		normal.content_margin_top = 9
-		normal.content_margin_bottom = 9
+		normal.content_margin_top = 13
+		normal.content_margin_bottom = 13
 		var hover: StyleBoxFlat = normal.duplicate()
 		hover.bg_color = Color("#2b4d38")
 		var pressed: StyleBoxFlat = normal.duplicate()
@@ -5862,7 +5894,7 @@ func layout_original_dialog(dialog: AcceptDialog,scroll: ScrollContainer) -> voi
 
 func verify_interior_theme() -> void:
 	var style: StyleBoxFlat = interior_ui_theme.get_stylebox("panel","AcceptDialog") as StyleBoxFlat
-	assert(style != null and style.bg_color.is_equal_approx(Color("#294c38")) and style.border_color.is_equal_approx(Color("#b9aa71")), "Original interior palette")
+	assert(style != null and style.bg_color.is_equal_approx(Color("#15382b")) and style.border_color.is_equal_approx(Color("#b9aa71")), "Original interior palette")
 	for dialog in [shop_dialog,tackle_dialog,keepnet_dialog,catch_dialog,encyclopedia_dialog,settings_dialog,home_save_dialog,home_water_dialog,home_journal_dialog]:
 		assert(dialog.theme == interior_ui_theme and dialog.get_node_or_null("OriginalMenuScroll") is ScrollContainer, "Shared scrollable original-style menu")
 	assert(buy_button.get_theme_stylebox("normal") is StyleBoxFlat, "Original primary purchase action")
