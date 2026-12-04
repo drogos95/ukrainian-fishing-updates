@@ -7883,19 +7883,7 @@ func confirm_home_exit() -> void:
 		return
 	get_tree().quit()
 
-var home_menu_atlas: Texture2D
-
 func home_banner_texture(key: String) -> Texture2D:
-	var atlas_path := "res://assets/home-menu.webp"
-	if home_menu_atlas == null and ResourceLoader.exists(atlas_path):
-		home_menu_atlas = load(atlas_path) as Texture2D
-	var index: int = ["shop", "gear", "journal", "book", "water", "lock", "settings", "exit"].find(key)
-	if home_menu_atlas != null and index >= 0:
-		var slice := AtlasTexture.new()
-		slice.atlas = home_menu_atlas
-		slice.region = Rect2(0, index * 124, 720, 124)
-		slice.filter_clip = true
-		return slice
 	var artwork: Dictionary = {
 		"shop": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"512\" height=\"116\" viewBox=\"0 0 512 116\"><defs><linearGradient id=\"bg\"><stop stop-color=\"#55402c\"/><stop offset=\"1\" stop-color=\"#9b7750\"/></linearGradient></defs><rect width=\"512\" height=\"116\" fill=\"url(#bg)\"/><path fill=\"#39281f\" d=\"M300 5h210v22H300zm0 52h210v8H300zm0 53h210v10H300z\"/><g stroke=\"#d3b078\" stroke-width=\"3\" fill=\"none\"><path d=\"M320 100L345 9m-6 91 30-92m-9 92 34-91m-10 91 37-88\"/><path d=\"M343 30q18 9 0 23m23-24q17 10 0 22m24-21q15 10 0 20\"/></g><g fill=\"#b49259\" stroke=\"#483723\" stroke-width=\"2\"><rect x=\"426\" y=\"67\" width=\"41\" height=\"29\" rx=\"4\"/><rect x=\"471\" y=\"65\" width=\"31\" height=\"31\" rx=\"4\"/><circle cx=\"439\" cy=\"42\" r=\"11\"/><circle cx=\"480\" cy=\"42\" r=\"13\"/></g><path fill=\"#483124\" d=\"M280 101h232v15H280z\"/></svg>",
 		"gear": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"512\" height=\"116\" viewBox=\"0 0 512 116\"><defs><linearGradient id=\"bg\"><stop stop-color=\"#233b31\"/><stop offset=\"1\" stop-color=\"#71805a\"/></linearGradient></defs><rect width=\"512\" height=\"116\" fill=\"url(#bg)\"/><path fill=\"#25382d\" d=\"M283 101h229v15H283z\"/><path fill=\"#596449\" stroke=\"#a6a879\" stroke-width=\"2\" d=\"M423 34q0-14 17-14h22q18 0 19 15l12 68h-83z\"/><path fill=\"#3a4836\" stroke=\"#a6a879\" stroke-width=\"2\" d=\"M423 53h57v26h-57z\"/><path fill=\"none\" stroke=\"#c8b991\" stroke-width=\"4\" d=\"M307 103 418 8M325 110 462 7\"/><g fill=\"#b7ac85\" stroke=\"#4a4c3a\" stroke-width=\"3\"><circle cx=\"335\" cy=\"81\" r=\"12\"/><circle cx=\"359\" cy=\"77\" r=\"13\"/></g><path stroke=\"#d5cdb0\" fill=\"none\" d=\"M370 44q34 0 42-15m-13 38q29 0 35-20\"/></svg>",
@@ -7917,8 +7905,7 @@ func add_home_tile(grid: GridContainer, heading: String, subtitle: String, actio
 	tile.custom_minimum_size.x = 260
 	tile.clip_contents = true
 	grid.add_child(tile)
-	var artwork := home_banner_texture(glyph)
-	var art := FreshUI.picture(artwork, 0, 0)
+	var art := FreshUI.picture(home_banner_texture(glyph), 0, 0)
 	art.stretch_mode = TextureRect.STRETCH_SCALE
 	tile.add_child(art)
 	art.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -7927,12 +7914,6 @@ func add_home_tile(grid: GridContainer, heading: String, subtitle: String, actio
 	art.offset_right = -2
 	art.offset_bottom = -2
 	home_banners.append(art)
-	if artwork is AtlasTexture:
-		art.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		tile.tooltip_text = heading + " — " + subtitle
-		tile.pressed.connect(action)
-		home_buttons.append(tile)
-		return tile
 	var shade := TextureRect.new()
 	shade.texture = home_fade(true)
 	shade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -7961,7 +7942,7 @@ func add_home_tile(grid: GridContainer, heading: String, subtitle: String, actio
 	labels.alignment = BoxContainer.ALIGNMENT_CENTER
 	labels.add_theme_constant_override("separation", 0)
 	row.add_child(labels)
-	var heading_label := FreshUI.label(heading.to_upper(), 15, Color("#f4dfb1"))
+	var heading_label := FreshUI.label(heading, 15)
 	heading_label.add_theme_font_override("font", home_bold_font())
 	heading_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	heading_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -8451,7 +8432,7 @@ func verify_interior_theme() -> void:
 	var unique_banners: Dictionary = {}
 	for banner in home_banners:
 		assert(banner.texture != null and banner.texture != home_hero.texture, "Independent banner artwork")
-		unique_banners[banner.texture.get_instance_id()] = true
+		unique_banners[banner.texture.get_rid()] = true
 	assert(unique_banners.size() == 8, "Each home banner has its own artwork")
 	assert(catalog.data.themedMedals.size() == 21, "Original medal series count")
 	for medal in catalog.data.themedMedals:
