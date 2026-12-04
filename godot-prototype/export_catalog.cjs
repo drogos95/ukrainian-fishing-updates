@@ -146,6 +146,42 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('node:ass
   for(const [name,source] of Object.entries(orderAudit.rules))console.log('ORDER_RULE',name,JSON.stringify(source));
   console.log('ORDER_STATE_KEYS',JSON.stringify(orderAudit.stateKeys));
   console.log('ORDER_AUDIT_PASS',Object.keys(orderAudit.rules).length);
+  // Read the original progression and economy without mutating legacy state.
+  const economyNames=[...new Set([...html.matchAll(/\b(?:const|let|var|function)\s+([A-Za-z_$][\w$]*)/g)].map(m=>m[1]).filter(n=>/xp|level|marketValue|appraisal|shopPrice|repairCost|resale|sellPrice|catchReward|catchValue/i.test(n)))].slice(0,200);
+  const economyAudit=await page.evaluate(names=>{
+   const rules={},tables={};
+   for(const name of [...new Set([...names,...Object.keys(window).filter(n=>/xp|level|marketValue|appraisal|shopPrice|repairCost|resale|sellPrice|catchReward|catchValue/i.test(n))])]){
+    if(!/^[A-Za-z_$][\w$]*$/.test(name))continue;
+    try{
+     const value=eval(name);
+     if(typeof value==='function')rules[name]=String(value).slice(0,16000);
+     else if(value!==null&&typeof value==='object'&&/threshold|level|unlock|price|economy/i.test(name)){
+      const raw=JSON.stringify(value);
+      if(raw&&raw.length<=30000)tables[name]=value;
+     }else if(typeof value==='number'&&Number.isFinite(value)&&/^[A-Z_]+$/.test(name))tables[name]=value;
+    }catch{}
+   }
+   const thresholds=Array.from({length:100},(_,i)=>xpThreshold(i+1));
+   const groups={...gear,spin:spinRods,lure:spinLures,feeder:feederRods,basket:baskets,keepnet:keepnets};
+   const unlocks=Object.fromEntries(Object.entries(groups).map(([k,v])=>[k,v.map((_,i)=>requiredLevel(k,i))]));
+   const weights=[0.01,0.1,0.25,1,2,5,10,50];
+   const marketSamples=fish.map(f=>({id:f.id,values:weights.map(w=>marketValue(f,w)),appraisals:weights.map(w=>appraisal(f,w))}));
+   const priceSamples=[0,1,2,18,35,100,700,1000,45000].map(v=>[v,shopPrice(v)]);
+   return {rules,tables,thresholds,unlocks,weights,marketSamples,priceSamples};
+  },economyNames);
+  assert.equal(economyAudit.thresholds.length,100);
+  assert.ok(economyAudit.thresholds.every((v,i,a)=>Number.isFinite(v)&&v>=0&&(i===0||v>a[i-1])),'Invalid original XP thresholds');
+  assert.ok(economyAudit.marketSamples.length===103);
+  fs.writeFileSync('godot-prototype/assets/economy-source-audit.json',JSON.stringify(economyAudit,null,2));
+  console.log('ECONOMY_XP_THRESHOLDS',JSON.stringify(economyAudit.thresholds));
+  console.log('ECONOMY_UNLOCKS',JSON.stringify(economyAudit.unlocks));
+  console.log('ECONOMY_SHOP_SAMPLES',JSON.stringify(economyAudit.priceSamples));
+  console.log('ECONOMY_MARKET_WEIGHTS',JSON.stringify(economyAudit.weights));
+  console.log('ECONOMY_MARKET_SAMPLES',JSON.stringify(economyAudit.marketSamples));
+  for(const [name,value] of Object.entries(economyAudit.tables))console.log('ECONOMY_TABLE',name,JSON.stringify(value));
+  for(const [name,source] of Object.entries(economyAudit.rules))console.log('ECONOMY_RULE',name,JSON.stringify(source));
+  console.log('ECONOMY_AUDIT_PASS',Object.keys(economyAudit.rules).length);
+
 
 
 
