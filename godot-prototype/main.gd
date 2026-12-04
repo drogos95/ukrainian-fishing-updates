@@ -171,6 +171,10 @@ var resale_balance: Label
 var resale_sell_button: Button
 var resale_items: Array[Dictionary] = []
 var photo: Texture2D
+var rig_assets: Dictionary = {}
+var rig_textures: Dictionary = {}
+var rig_visible_last: bool = false
+var reel_visual_angle: float = 0.0
 var info: Dictionary
 var fps_label: Label
 var elapsed := 0.0
@@ -220,6 +224,10 @@ func _ready():
 		return
 	var run_model_tests: bool = DisplayServer.get_name() == "headless" or OS.has_feature("editor")
 	build_fish_pool_index()
+	if not load_original_rig():
+		push_error("Original rig assets missing")
+		get_tree().quit(1)
+		return
 	artifact_data = JSON.parse_string(FileAccess.get_file_as_string("res://assets/artifact-source-audit.json"))
 	if run_model_tests:
 		verify_artifact_search_model()
@@ -326,6 +334,13 @@ func _ready():
 func _process(delta: float):
 	fight_ui_elapsed += maxf(delta, 0.0)
 	var menu_open: bool = permit_clock_paused()
+	var rig_visible: bool = not home_open and not menu_open
+	if rig_visible != rig_visible_last:
+		rig_visible_last = rig_visible
+		queue_redraw()
+	if rig_visible and reeling and (cast_state == CastState.HOOKED or (spin_mode and cast_state == CastState.IN_WATER)):
+		reel_visual_angle = fposmod(reel_visual_angle + deg_to_rad(520.0 + 65.0 * int(tackle_selection["reel"])) * delta, TAU)
+		queue_redraw()
 	if is_instance_valid(home_panel):
 		home_panel.visible = home_open and not menu_open
 	if is_instance_valid(controls_panel):
@@ -356,11 +371,14 @@ func _draw():
 	var size: Vector2 = get_viewport_rect().size
 	var photo_rect: Rect2 = get_photo_rect(size)
 	draw_texture_rect(photo, photo_rect, false)
+	if not rig_visible_last:
+		return
+	var tip: Vector2 = draw_original_rig(size)
 	if cast_state == CastState.IN_WATER or cast_state == CastState.BITE or cast_state == CastState.HOOKED:
 		var point: Vector2 = photo_rect.position + cast_uv * photo_rect.size
 		if cast_state == CastState.BITE:
 			point.y += 4.0 + 3.0 * sin(bite_time_left * 16.0)
-		draw_line(Vector2(size.x * 0.5, size.y), point, Color(0.9, 0.9, 0.9, 0.65), 1.0, true)
+		draw_line(tip, point, Color(0.9, 0.9, 0.9, 0.65), 0.7, true)
 		draw_circle(point, 6.0, Color.BLACK, true, -1.0, true)
 		draw_circle(point, 4.5, Color.WHITE, true, -1.0, true)
 		draw_circle(point - Vector2(0, 3), 3.0, Color.RED, true, -1.0, true)
@@ -1096,12 +1114,12 @@ func setup_legacy_import():
 	var panel := PanelContainer.new()
 	controls_panel = panel
 	overlay.add_child(panel)
-	panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	panel.offset_left = 12
 	panel.offset_right = -12
-	panel.offset_top = -230
-	panel.offset_bottom = -12
-	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	panel.offset_top = 12
+	panel.offset_bottom = 242
+	panel.grow_vertical = Control.GROW_DIRECTION_END
 	mobile_ui_theme = build_mobile_theme()
 	panel.theme = mobile_ui_theme
 	var hud := VBoxContainer.new()
@@ -1415,6 +1433,7 @@ func update_tackle_summary() -> void:
 	tackle_summary.text = "Рів. %d · Міцність %.1f · Стан %d%%" % [lab_level(lab_xp), effective_tackle_strength(), active_lowest_condition()]
 	tackle_button.text = "Снасті · %d%%" % active_lowest_condition()
 	refresh_repair_button()
+	queue_redraw()
 
 # Provisional wear/repair coefficients, not the original game's balance.
 static func wear_item(conditions: Dictionary, index: int, amount: int) -> void:
@@ -4830,7 +4849,7 @@ func prepare_mobile_dialog(dialog: AcceptDialog) -> void:
 
 func refresh_hud_height() -> void:
 	if is_instance_valid(controls_panel):
-		controls_panel.offset_top = controls_panel.offset_bottom - controls_panel.get_combined_minimum_size().y
+		controls_panel.offset_bottom = controls_panel.offset_top + controls_panel.get_combined_minimum_size().y
 
 # Reconstructed from the original r247 393x852 mobile reference, not a new menu.
 # Keep this navigation layer independent of the fishing scene renderer.
@@ -4993,3 +5012,67 @@ func open_home_waters() -> void:
 	home_water_list.select(active_location_id)
 	home_water_notice.text = "Баланс: %.0f грн" % (float(lab_money_cents)/100.0)
 	home_water_dialog.popup_centered()
+
+# Original SVG rig textures, extracted from r247. Native 2D fallback until the
+# original procedural 3D tackle geometry and bending are ported.
+func load_original_rig() -> bool:
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://assets/rig-assets.json"))
+	if not parsed is Dictionary:
+		return false
+	rig_assets = parsed
+	if rig_assets.get("rods", []).size() != 6 or rig_assets.get("reels", []).size() != 6 or rig_assets.get("feeder", {}).size() != 4:
+		return false
+	var paths: Array = rig_assets["rods"].duplicate()
+	paths.append_array(rig_assets["feeder"].values())
+	for entry in rig_assets["reels"]:
+		paths.append(entry["body"])
+		paths.append(entry["handle"])
+	for path in paths:
+		var texture: Texture2D = load(str(path)) as Texture2D
+		if texture == null:
+			return false
+		rig_textures[path] = texture
+	print("ORIGINAL_RIG_ASSETS_PASS ", rig_textures.size())
+	return true
+
+func draw_original_rig(size: Vector2) -> Vector2:
+	var rod_id: int = int(tackle_selection["rod"])
+	if feeder_mode:
+		rod_id = int(catalog.data.feederRods[feeder_rod_index][5])
+	elif spin_mode:
+		rod_id = int(catalog.data.spinRods[spin_rod_index][5])
+	rod_id = clampi(rod_id, 0, 5)
+	var reel_id: int = int(tackle_selection["reel"])
+	var base := size * Vector2(1.015, 1.005)
+	var target := size * Vector2(0.66, 0.60)
+	var length: float = base.distance_to(target)
+	if cast_state != CastState.IDLE and cast_state != CastState.AIMING:
+		target = size * Vector2(clampf(0.66 + (cast_uv.x - 0.5) * 0.20, 0.54, 0.78), 0.59 if cast_state == CastState.HOOKED else 0.57)
+	var direction: Vector2 = (target - base).normalized()
+	var angle: float = direction.angle() + PI / 2.0
+	var tip: Vector2 = base + direction * length
+	var width: float = length * 100.0 / 500.0 * 1.08
+	var rod_path: String = str(rig_assets["rods"][rod_id])
+	if feeder_mode:
+		rod_path = str(rig_assets["feeder"].get(str(rod_id), rod_path))
+	draw_set_transform(base, angle)
+	draw_texture_rect(rig_textures[rod_path], Rect2(-width / 2.0, -length * 510.0 / 500.0, width, length * 520.0 / 500.0), false)
+	var mount_y: Array = [386,380,367,370,370,365]
+	var mount_edge: Array = [51,53,45,48,48,48]
+	var foot_angle: Array = [96,96,98,98,98,98]
+	var foot_top: Array = [7,7,7,7,8,7]
+	var entry: Dictionary = rig_assets["reels"][reel_id]
+	var trim: Dictionary = entry["trim"]
+	var anchor := Vector2(float(entry["anchor"][0]), float(entry["anchor"][1]))
+	var pivot := Vector2(float(entry["pivot"][0]), float(entry["pivot"][1]))
+	var mount := Vector2((float(mount_edge[rod_id])-50.0)*width/100.0+1.1-2.1+float(trim["offset"]), -length*(510.0-float(mount_y[rod_id]))/500.0+float(trim["drop"]))
+	var scale_factor: float = clampf(size.x/362.0*0.145,0.11,0.22)*(1.0+reel_id*0.025)*1.12
+	var reel_rotation: float = angle + deg_to_rad(float(foot_angle[reel_id]))
+	var reel_origin: Vector2 = base + mount.rotated(angle) + (Vector2(-anchor.x,-anchor.y+float(foot_top[reel_id]))*scale_factor).rotated(reel_rotation)
+	draw_set_transform(reel_origin, reel_rotation, Vector2.ONE * scale_factor)
+	draw_texture_rect(rig_textures[entry["body"]], Rect2(0,0,362,362), false)
+	var handle_origin: Vector2 = reel_origin + (pivot*scale_factor).rotated(reel_rotation)
+	draw_set_transform(handle_origin, reel_rotation + reel_visual_angle, Vector2.ONE * scale_factor)
+	draw_texture_rect(rig_textures[entry["handle"]], Rect2(-pivot,Vector2(362,362)), false)
+	draw_set_transform(Vector2.ZERO)
+	return tip

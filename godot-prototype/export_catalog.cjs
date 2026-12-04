@@ -354,6 +354,37 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('node:ass
   console.log('SETTINGS_DEFAULTS',JSON.stringify(settingAudit.defaults));
   for(const [name,source] of Object.entries(settingAudit.rules))console.log('SETTINGS_RULE',name,JSON.stringify(source));
   console.log('SETTINGS_AUDIT_PASS',Object.keys(settingAudit.rules).length);
+  // Extract original in-scene rig art, not the shop thumbnails.
+  const rig=await page.evaluate(async()=>{
+   async function raster(uri){
+    const image=new Image();
+    image.src=uri;
+    await image.decode();
+    const canvas=document.createElement('canvas');
+    canvas.width=image.naturalWidth;canvas.height=image.naturalHeight;
+    canvas.getContext('2d').drawImage(image,0,0);
+    return canvas.toDataURL('image/png').split(',')[1];
+   }
+   const rods=await Promise.all(rigRodTextures.map(raster));
+   const feeder={};
+   for(const [key,uri] of Object.entries(feederRodTextures))feeder[key]=await raster(uri);
+   const reels=await Promise.all(rigReelTextures.map(async (r,i)=>({body:await raster(r.body),handle:await raster(r.handle),anchor:r.anchor,pivot:r.pivot,trim:reelTrim[i]})));
+   return {rods,feeder,reels};
+  });
+  assert.equal(rig.rods.length,6);
+  assert.equal(Object.keys(rig.feeder).length,4);
+  assert.equal(rig.reels.length,6);
+  function saveRig(name,bytes){
+   const filename='rig-'+name+'.png';
+   const raw=Buffer.from(bytes,'base64');
+   assert.equal(raw.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+   fs.writeFileSync('godot-prototype/assets/'+filename,raw);
+   return 'res://assets/'+filename;
+  }
+  const rigManifest={rods:rig.rods.map((x,i)=>saveRig('rod-'+i,x)),feeder:Object.fromEntries(Object.entries(rig.feeder).map(([k,x])=>[k,saveRig('feeder-'+k,x)])),reels:rig.reels.map((r,i)=>({...r,body:saveRig('reel-'+i,r.body),handle:saveRig('handle-'+i,r.handle)}))};
+  fs.writeFileSync('godot-prototype/assets/rig-assets.json',JSON.stringify(rigManifest));
+  console.log('ORIGINAL_RIG_EXPORT_PASS',rigManifest.rods.length,Object.keys(rigManifest.feeder).length,rigManifest.reels.length);
+
 
 
 
