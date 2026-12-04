@@ -77,13 +77,14 @@ var spin_condition: Dictionary = {"spinRod": {0: 100}, "spinLure": {0: 100}}
 const SPIN_KEYS: Array[String] = ["spinRod", "spinLure"]
 var depth_picker: SpinBox
 var selected_depth: float = 1.5
-const TACKLE_KEYS: Array[String] = ["rod", "reel", "line", "hook"]
-var tackle_selection: Dictionary = {"rod": 0, "reel": 0, "line": 0, "hook": 0}
+const TACKLE_KEYS: Array[String] = ["rod", "reel", "line", "hook", "float"]
+const FLOAT_UNLOCK_LEVELS: Array[int] = [1, 1, 8, 18, 35, 60, 1]
+var tackle_selection: Dictionary = {"rod": 0, "reel": 0, "line": 0, "hook": 0, "float": 0}
 var tackle_button: Button
 var tackle_dialog: AcceptDialog
 var tackle_summary: Label
 # LAB condition values are per owned item, independent of scene rendering.
-var tackle_condition: Dictionary = {"rod": {0: 100}, "reel": {0: 100}, "line": {0: 100}, "hook": {0: 100}}
+var tackle_condition: Dictionary = {"rod": {0: 100}, "reel": {0: 100}, "line": {0: 100}, "hook": {0: 100}, "float": {0: 100}}
 var repair_button: Button
 # Session-only keepnet tier; original IDs and capacities from the legacy catalog.
 var keepnet_tier: int = 0
@@ -145,7 +146,7 @@ const SPIN_UNLOCK_LEVELS: Array[int] = [3, 8, 18, 30, 45, 60]
 const FEEDER_UNLOCK_LEVELS: Array[int] = [5, 12, 25, 45]
 const BASKET_UNLOCK_LEVELS: Array[int] = [5, 5, 12, 25, 45]
 var tackle_pickers: Dictionary = {}
-var owned_tackle: Dictionary = {"rod": [0], "reel": [0], "line": [0], "hook": [0]}
+var owned_tackle: Dictionary = {"rod": [0], "reel": [0], "line": [0], "hook": [0], "float": [0]}
 var shop_dialog: AcceptDialog
 var shop_list: ItemList
 var shop_balance: Label
@@ -790,7 +791,7 @@ func verify_fight_model() -> void:
 # Scaling is temporary; no purchase, wear, or inventory changes.
 func tackle_strength(selection: Dictionary) -> float:
 	var strength: float = INF
-	for key in TACKLE_KEYS:
+	for key in ["rod", "reel", "line", "hook"]:
 		var index: int = int(selection.get(key, 0))
 		var choices: Array = catalog.data.gear[key]
 		if index < 0 or index >= choices.size():
@@ -802,12 +803,13 @@ static func tackle_load(weight: float, strength: float) -> float:
 	return clampf(weight / maxf(strength, 0.01), 0.05, 4.0)
 
 func verify_tackle_model() -> void:
-	for key in TACKLE_KEYS:
+	for key in ["rod", "reel", "line", "hook"]:
 		assert(catalog.data.gear[key].size() == 6, "Original tackle count")
 		var previous: float = 0.0
 		for entry in catalog.data.gear[key]:
 			assert(float(entry[2]) > previous, "Tackle strength ordering")
 			previous = float(entry[2])
+	assert(catalog.data.gear["float"].size() == FLOAT_UNLOCK_LEVELS.size(), "Original float catalog count")
 	var starter: Dictionary = {"rod": 0, "reel": 0, "line": 0, "hook": 0}
 	var best: Dictionary = {"rod": 5, "reel": 5, "line": 5, "hook": 5}
 	var mixed: Dictionary = best.duplicate()
@@ -1188,7 +1190,7 @@ func setup_tackle_picker(column: Control) -> void:
 	add_child(tackle_dialog)
 	var choices_column := VBoxContainer.new()
 	tackle_dialog.add_child(choices_column)
-	var labels: Dictionary = {"rod": "Вудочка", "reel": "Котушка", "line": "Волосінь", "hook": "Гачок"}
+	var labels: Dictionary = {"rod": "Вудочка", "reel": "Котушка", "line": "Волосінь", "hook": "Гачок", "float": "Поплавець"}
 	for key in TACKLE_KEYS:
 		var caption := Label.new()
 		caption.text = str(labels[key])
@@ -1197,7 +1199,7 @@ func setup_tackle_picker(column: Control) -> void:
 		picker.custom_minimum_size.y = 44
 		for i in range(catalog.data.gear[key].size()):
 			var entry: Array = catalog.data.gear[key][i]
-			picker.add_item("%s · рів. %d" % [str(entry[0]), TACKLE_UNLOCK_LEVELS[i]])
+			picker.add_item("%s · рів. %d" % [str(entry[0]), tackle_required_level(key, i)])
 		tackle_pickers[key] = picker
 		picker.select(int(tackle_selection[key]))
 		picker.item_selected.connect(select_tackle.bind(key))
@@ -1251,7 +1253,7 @@ func setup_tackle_picker(column: Control) -> void:
 func select_tackle(index: int, key: String) -> void:
 	if cast_state != CastState.IDLE or not TACKLE_KEYS.has(key):
 		return
-	if not tackle_unlocked(index, lab_xp) or not owned_tackle[key].has(index):
+	if not tackle_unlocked(index, lab_xp, key) or not owned_tackle[key].has(index):
 		var picker: OptionButton = tackle_pickers[key]
 		picker.select(int(tackle_selection[key]))
 		return
@@ -1302,7 +1304,7 @@ func effective_tackle_strength() -> float:
 	if feeder_mode:
 		result = float(catalog.data.feederRods[feeder_rod_index][4]) * condition_factor(int(feeder_condition["feederRod"].get(feeder_rod_index, 0)))
 	for key in TACKLE_KEYS:
-		if ((spin_mode or feeder_mode) and key == "rod") or (spin_mode and key == "hook"):
+		if key == "float" or ((spin_mode or feeder_mode) and key == "rod") or (spin_mode and key == "hook"):
 			continue
 		var index: int = int(tackle_selection[key])
 		var condition: int = int(tackle_condition[key].get(index, 0))
@@ -1317,7 +1319,7 @@ func damage_equipped(amount: int) -> void:
 		wear_item(spin_condition["spinRod"], spin_rod_index, amount)
 		wear_item(spin_condition["spinLure"], spin_lure_index, amount)
 	for key in TACKLE_KEYS:
-		if ((spin_mode or feeder_mode) and key == "rod") or (spin_mode and key == "hook"):
+		if ((spin_mode or feeder_mode) and key in ["rod", "float"]) or (spin_mode and key == "hook"):
 			continue
 		wear_item(tackle_condition[key], int(tackle_selection[key]), amount)
 
@@ -1328,7 +1330,7 @@ func equipped_repair_cost() -> int:
 	if spin_mode:
 		total += item_repair_cost(spin_price_cents("spinRod", spin_rod_index), int(spin_condition["spinRod"].get(spin_rod_index, 0)), false)
 	for key in TACKLE_KEYS:
-		if ((spin_mode or feeder_mode) and key == "rod") or (spin_mode and key == "hook"):
+		if ((spin_mode or feeder_mode) and key in ["rod", "float"]) or (spin_mode and key == "hook"):
 			continue
 		var index: int = int(tackle_selection[key])
 		total += item_repair_cost(gear_price_cents(key, index), int(tackle_condition[key].get(index, 0)))
@@ -1356,7 +1358,7 @@ func repair_equipped() -> void:
 		spin_condition["spinRod"][spin_rod_index] = 100
 		spin_condition["spinLure"][spin_lure_index] = 100
 	for key in TACKLE_KEYS:
-		if ((spin_mode or feeder_mode) and key == "rod") or (spin_mode and key == "hook"):
+		if ((spin_mode or feeder_mode) and key in ["rod", "float"]) or (spin_mode and key == "hook"):
 			continue
 		tackle_condition[key][int(tackle_selection[key])] = 100
 	refresh_spin_inventory()
@@ -1390,8 +1392,12 @@ static func lab_level(xp: int) -> int:
 		level += 1
 	return level
 
-static func tackle_unlocked(index: int, xp: int) -> bool:
-	return index >= 0 and index < TACKLE_UNLOCK_LEVELS.size() and lab_level(xp) >= TACKLE_UNLOCK_LEVELS[index]
+static func tackle_required_level(key: String, index: int) -> int:
+	var levels: Array[int] = FLOAT_UNLOCK_LEVELS if key == "float" else TACKLE_UNLOCK_LEVELS
+	return levels[index] if index >= 0 and index < levels.size() else 101
+
+static func tackle_unlocked(index: int, xp: int, key: String = "rod") -> bool:
+	return TACKLE_KEYS.has(key) and lab_level(xp) >= tackle_required_level(key, index)
 
 func refresh_tackle_unlocks() -> void:
 	for key in TACKLE_KEYS:
@@ -1400,13 +1406,13 @@ func refresh_tackle_unlocks() -> void:
 			var owned: bool = owned_tackle[key].has(i)
 			var entry: Array = catalog.data.gear[key][i]
 			var status: String = " · %d%%" % int(tackle_condition[key].get(i, 0)) if owned else " · Не придбано"
-			picker.set_item_text(i, "%s · рів. %d%s" % [str(entry[0]), TACKLE_UNLOCK_LEVELS[i], status])
-			picker.set_item_disabled(i, not tackle_unlocked(i, lab_xp) or not owned)
+			picker.set_item_text(i, "%s · рів. %d%s" % [str(entry[0]), tackle_required_level(key, i), status])
+			picker.set_item_disabled(i, not tackle_unlocked(i, lab_xp, key) or not owned)
 
 # Pure purchase transaction: no dependency on camera, scene or UI.
 # Wallet is stored in integer cents. Returns -1 on rejection without mutation.
 static func purchase_tackle(owned: Dictionary, key: String, index: int, xp: int, balance: int, price: int) -> int:
-	if not TACKLE_KEYS.has(key) or not owned.has(key) or not tackle_unlocked(index, xp):
+	if not TACKLE_KEYS.has(key) or not owned.has(key) or not tackle_unlocked(index, xp, key):
 		return -1
 	if price < 0 or balance < price or owned[key].has(index):
 		return -1
@@ -1422,7 +1428,7 @@ static func resale_value_cents(price: int) -> int:
 	return maxi(0, floori(float(price) / 200.0) * 100)
 
 static func resale_eligible(owned: Dictionary, equipped: Dictionary, key: String, index: int) -> bool:
-	return TACKLE_KEYS.has(key) and index > 0 and index < TACKLE_UNLOCK_LEVELS.size() and owned.has(key) and equipped.has(key) and owned[key].has(index) and int(equipped[key]) != index
+	return TACKLE_KEYS.has(key) and index > 0 and index < (FLOAT_UNLOCK_LEVELS.size() if key == "float" else TACKLE_UNLOCK_LEVELS.size()) and owned.has(key) and equipped.has(key) and owned[key].has(index) and int(equipped[key]) != index
 
 static func sell_tackle(owned: Dictionary, equipped: Dictionary, key: String, index: int, price: int) -> int:
 	if not resale_eligible(owned, equipped, key, index) or price <= 0:
@@ -1473,7 +1479,7 @@ func refresh_resale() -> void:
 	resale_balance.text = "Баланс: %.2f грн · Продаж за півціни" % (float(lab_money_cents) / 100.0)
 	resale_items.clear()
 	resale_list.clear()
-	var labels: Dictionary = {"rod": "Вудочка", "reel": "Котушка", "line": "Волосінь", "hook": "Гачок"}
+	var labels: Dictionary = {"rod": "Вудочка", "reel": "Котушка", "line": "Волосінь", "hook": "Гачок", "float": "Поплавець"}
 	for key in TACKLE_KEYS:
 		for i in range(catalog.data.gear[key].size()):
 			if not resale_eligible(owned_tackle, tackle_selection, key, i):
@@ -1521,7 +1527,7 @@ func verify_shop_model() -> void:
 	for key in TACKLE_KEYS:
 		assert(gear_price_cents(key, 0) == 0, "Free starter gear")
 		for i in range(1, catalog.data.gear[key].size()):
-			assert(gear_price_cents(key, i) > 0, "Invalid catalog price")
+			assert(gear_price_cents(key, i) >= 0 if key == "float" else gear_price_cents(key, i) > 0, "Invalid catalog price")
 	var sample: Dictionary = {"rod": [0], "line": [0]}
 	var xp: int = lab_xp_threshold(5)
 	assert(purchase_tackle(sample, "rod", 2, 0, 50000, 45000) == -1, "Locked purchase")
@@ -1532,6 +1538,10 @@ func verify_shop_model() -> void:
 	assert(purchase_tackle(sample, "rod", 1, xp, 50000, 45000) == -1, "Duplicate purchase")
 	assert(purchase_tackle(sample, "line", 1, xp, 50000, -1) == -1, "Negative price")
 	assert(purchase_tackle(sample, "line", 6, xp, 50000, 0) == -1, "Invalid index")
+	var float_stock: Dictionary = {"float": [0]}
+	assert(not tackle_unlocked(5, 0, "float") and tackle_unlocked(6, 0, "float"), "Original seventh float unlock")
+	assert(purchase_tackle(float_stock, "float", 6, 0, 5000, 5000) == 0, "Seventh float purchase")
+	assert(sell_tackle(float_stock, {"float": 0}, "float", 6, 5000) == 2500, "Seventh float resale")
 	print("SHOP_MODEL_PASS")
 
 # Inventory transactions are independent of scene geometry.
@@ -1595,12 +1605,12 @@ func refresh_shop() -> void:
 	shop_balance.text = "Баланс: %.2f грн · Рівень %d" % [float(lab_money_cents) / 100.0, lab_level(lab_xp)]
 	shop_items.clear()
 	shop_list.clear()
-	var labels: Dictionary = {"rod": "Вудочка", "reel": "Котушка", "line": "Волосінь", "hook": "Гачок"}
+	var labels: Dictionary = {"rod": "Вудочка", "reel": "Котушка", "line": "Волосінь", "hook": "Гачок", "float": "Поплавець"}
 	for key in TACKLE_KEYS:
 		for i in range(catalog.data.gear[key].size()):
 			var entry: Array = catalog.data.gear[key][i]
 			var price: int = gear_price_cents(key, i)
-			var status: String = " · Є" if owned_tackle[key].has(i) else " · Рів. %d" % TACKLE_UNLOCK_LEVELS[i]
+			var status: String = " · Є" if owned_tackle[key].has(i) else " · Рів. %d" % tackle_required_level(key, i)
 			shop_items.append({"key": key, "index": i})
 			shop_list.add_item("%s: %s · %.2f грн%s" % [labels[key], str(entry[0]), float(price) / 100.0, status])
 	for i in range(catalog.data.baits.size()):
@@ -1656,7 +1666,7 @@ func refresh_buy_button() -> void:
 		var bait_name: String = str(catalog.data.baits[index][0])
 		buy_button.disabled = cast_state != CastState.IDLE or int(bait_stock[bait_name]) >= 9999 or lab_money_cents < bait_price_cents(index)
 	else:
-		buy_button.disabled = cast_state != CastState.IDLE or owned_tackle[key].has(index) or not tackle_unlocked(index, lab_xp) or lab_money_cents < gear_price_cents(key, index)
+		buy_button.disabled = cast_state != CastState.IDLE or owned_tackle[key].has(index) or not tackle_unlocked(index, lab_xp, key) or lab_money_cents < gear_price_cents(key, index)
 
 func buy_selected_tackle() -> void:
 	if cast_state != CastState.IDLE:
@@ -2871,6 +2881,11 @@ func apply_native_state(state: Dictionary) -> bool:
 		if not state.has(key):
 			var default_value: Variant = native_save_schema[key]
 			state[key] = default_value.duplicate(true) if default_value is Dictionary or default_value is Array else default_value
+	# Existing LAB saves predate float inventory; upgrade only missing entries.
+	for key in ["owned_tackle", "tackle_selection", "tackle_condition"]:
+		if state.get(key) is Dictionary and not state[key].has("float"):
+			var default_float: Variant = native_save_schema[key]["float"]
+			state[key]["float"] = default_float.duplicate(true) if default_float is Dictionary or default_float is Array else default_float
 	if not validate_native_state(state):
 		return false
 	for key in NATIVE_FIELDS:
@@ -2998,6 +3013,8 @@ func convert_legacy_progress(old: Dictionary) -> Dictionary:
 	state["feed_index"] = int(old["feedMix"]) if LegacySave.index_in(old.get("feedMix"), catalog.data.feeds.size()) else 0
 	var conditions: Variant = old.get("condition", {})
 	for key in TACKLE_KEYS:
+		if key == "float" and (not old["items"].has(key) or not old["owned"].has(key) or not old["wear"].has(key)):
+			continue
 		var items: Array[int] = []
 		var wear: Dictionary = {}
 		var selected: int = int(old["items"][key])
@@ -3203,6 +3220,11 @@ func verify_legacy_conversion() -> void:
 	assert(complete["chapter"] == 5 and complete["magnets"].has(4) and complete["equip"] == 4, "Keep unique story reward")
 	assert(validate_artifact_state(complete), "Completed expedition validation")
 	assert(validate_native_state(NativeSave.decode(NativeSave.encode(converted))), "Imported expedition disk round trip")
+	old["owned"]["float"] = [0.0, 6.0]
+	old["items"]["float"] = 6.0
+	old["wear"]["float"] = 62.0
+	var float_import: Dictionary = convert_legacy_progress(old)
+	assert(validate_native_state(float_import) and float_import["tackle_selection"]["float"] == 6 and float_import["tackle_condition"]["float"][6] == 62, "Legacy float ownership and condition")
 	print("LEGACY_ARTIFACT_CONVERSION_PASS")
 	print("LEGACY_CONVERSION_PASS")
 
