@@ -566,7 +566,15 @@ var owned_tackle: Dictionary = {"rod": [0], "reel": [0], "line": [0], "hook": [0
 var shop_dialog: MenuPage
 var shop_balance: Label
 var fresh_shop_tabs: Array[Button] = []
-var fresh_shop_filter: int = -1
+var fresh_shop_filter: int = 0
+const SHOP_PAGE_SIZE: int = 6
+const EQUIPMENT_PAGE_SIZE: int = 4
+var shop_page_index: int = 0
+var shop_pager: HBoxContainer
+var equipment_page_index: int = 0
+var equipment_pager: HBoxContainer
+var equipment_keys: Array[String] = []
+var equipment_active_key: String = ""
 var fresh_shop_group: int = 0
 var fresh_shop_subtabs: GridContainer
 var fresh_shop_subtab_buttons: Dictionary = {}
@@ -865,7 +873,10 @@ func capture_home_preview(path: String) -> void:
 	await get_tree().create_timer(0.5).timeout
 	await RenderingServer.frame_post_draw
 	assert(shop_balance.size.y <= 38, "Shop balance stays on one line")
-	assert(fresh_shop_rows.columns == 2 and fresh_shop_actions.size() == fresh_shop_products.size(), "Each product has its own action")
+	assert(fresh_shop_rows.columns == 2 and fresh_shop_actions.size() == mini(SHOP_PAGE_SIZE, fresh_shop_products.size()), "Each visible product has its own action")
+	assert(shop_dialog.body_scroll.vertical_scroll_mode == ScrollContainer.SCROLL_MODE_DISABLED, "No shop scrollbar")
+	assert(fresh_shop_rows.get_global_rect().end.y <= shop_dialog.body_scroll.get_global_rect().end.y, "All page products fit")
+	assert(not fresh_shop_subtab_buttons.has(-1), "No all category")
 	assert(fresh_shop_rows.get_global_rect().end.x <= view_size.x, "Shop fits portrait width")
 	for tab in fresh_shop_tabs:
 		assert(tab.size.x >= 48, "Readable category tab")
@@ -1798,7 +1809,7 @@ func setup_legacy_import():
 	# Location changes remain accessible from the original menu.
 	column.add_child(location_picker)
 	method_picker = OptionButton.new()
-	method_picker.add_item("Поплавець")
+	method_picker.add_item("Вудочка")
 	method_picker.add_item("Спінінг")
 	method_picker.add_item("Фідер")
 	method_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -2075,14 +2086,14 @@ func setup_tackle_picker(column: Control) -> void:
 	equipment_item_page.hide()
 	equipment_mode_picker = OptionButton.new()
 	equipment_mode_picker.custom_minimum_size.y = 48
-	for title in ["Поплавець", "Спінінг", "Фідер"]:
+	for title in ["Вудочка", "Спінінг", "Фідер"]:
 		equipment_mode_picker.add_item(title)
 	choices_column.add_child(equipment_mode_picker)
 	equipment_mode_picker.hide()
 	var modes := HBoxContainer.new()
 	modes.add_theme_constant_override("separation", 5)
 	choices_column.add_child(modes)
-	var mode_art := ["gfloat-0", "spinRod-0", "basket-0"]
+	var mode_art := ["grod-0", "spinRod-0", "feederRod-0"]
 	for i in range(equipment_mode_picker.item_count):
 		var button := FreshUI.button(equipment_mode_picker.get_item_text(i), false, 59)
 		button.toggle_mode = true
@@ -2138,9 +2149,8 @@ func setup_tackle_picker(column: Control) -> void:
 	repair_button.pressed.connect(repair_equipped)
 	fresh_equipment_actions = HBoxContainer.new()
 	choices_column.add_child(fresh_equipment_actions)
-	var open_shop := FreshUI.button("Магазин", true, 44)
-	open_shop.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	fresh_equipment_actions.add_child(open_shop)
+	equipment_pager = make_catalog_pager(change_equipment_page)
+	choices_column.add_child(equipment_pager)
 	setup_shop()
 	setup_artifact_shop()
 	setup_sonar_shop(choices_column)
@@ -2154,11 +2164,6 @@ func setup_tackle_picker(column: Control) -> void:
 		tackle_dialog.hide()
 		refresh_resale()
 		resale_dialog.popup_centered()
-	)
-	open_shop.pressed.connect(func():
-		tackle_dialog.hide()
-		select_shop_group(1 if spin_mode else 2 if feeder_mode else 0)
-		shop_dialog.popup_centered()
 	)
 	update_tackle_summary()
 	tackle_dialog.about_to_popup.connect(func(): show_equipment_items(false))
@@ -2220,6 +2225,12 @@ func refresh_equipment_mode() -> void:
 	for i in range(sequence.size()):
 		var group: Control = equipment_groups[sequence[i]]
 		group.get_parent().move_child(group, 2 + i)
+	equipment_keys.assign(sequence)
+	if mode != 1:
+		equipment_keys.append("bait")
+	if mode == 2:
+		equipment_keys.append("feed")
+	refresh_equipment_page()
 	for key in equipment_special_pickers:
 		var picker: OptionButton = equipment_special_pickers[key]["picker"]
 		var source: OptionButton = equipment_special_pickers[key]["source"]
@@ -2231,6 +2242,7 @@ func refresh_equipment_mode() -> void:
 	refresh_equipment_tiles()
 
 func choose_equipment_mode(index: int) -> void:
+	equipment_page_index = 0
 	equipment_mode_picker.select(index)
 	equipment_mode_picker.item_selected.emit(index)
 
@@ -2338,18 +2350,54 @@ func add_equipment_consumable(parent: VBoxContainer, key: String, title: String)
 func show_equipment_items(active: bool) -> void:
 	equipment_main_page.visible = not active
 	equipment_item_page.visible = active
+	if not active:
+		equipment_active_key = ""
+		equipment_page_index = 0
+		refresh_equipment_page()
 	if is_instance_valid(tackle_dialog.body_scroll):
 		tackle_dialog.body_scroll.set_deferred("scroll_vertical", 0)
 
 func open_equipment_items(key: String) -> void:
 	if cast_state != CastState.IDLE:
 		return
+	equipment_active_key = key
+	equipment_page_index = 0
+	show_equipment_items(true)
+	render_equipment_items()
+
+func refresh_equipment_page() -> void:
+	if not equipment_active_key.is_empty():
+		return
+	var pages: int = catalog_page_count(equipment_keys.size(), EQUIPMENT_PAGE_SIZE)
+	equipment_page_index = clampi(equipment_page_index, 0, pages - 1)
+	var first: int = equipment_page_index * EQUIPMENT_PAGE_SIZE
+	var shown: Array[String] = []
+	for i in range(first, mini(first + EQUIPMENT_PAGE_SIZE, equipment_keys.size())):
+		shown.append(equipment_keys[i])
+	for key in equipment_groups:
+		(equipment_groups[key] as Control).visible = shown.has(key)
+	for key in equipment_consumable_groups:
+		(equipment_consumable_groups[key] as Control).visible = shown.has(key)
+	update_catalog_pager(equipment_pager, equipment_page_index, pages)
+
+func change_equipment_page(delta: int) -> void:
+	equipment_page_index += delta
+	if equipment_active_key.is_empty():
+		refresh_equipment_page()
+	else:
+		render_equipment_items()
+
+func render_equipment_items() -> void:
+	var key: String = equipment_active_key
 	var picker := equipment_item_picker(key)
+	var pages: int = catalog_page_count(picker.item_count, EQUIPMENT_PAGE_SIZE)
+	equipment_page_index = clampi(equipment_page_index, 0, pages - 1)
 	equipment_item_title.text = str(equipment_titles[key])
 	for child in equipment_item_list.get_children():
 		equipment_item_list.remove_child(child)
 		child.queue_free()
-	for i in range(picker.item_count):
+	var first: int = equipment_page_index * EQUIPMENT_PAGE_SIZE
+	for i in range(first, mini(first + EQUIPMENT_PAGE_SIZE, picker.item_count)):
 		var card := FreshUI.panel(Color("#91a95b") if i == picker.selected else Color("#66624c"))
 		equipment_item_list.add_child(card)
 		var row := HBoxContainer.new()
@@ -2367,7 +2415,7 @@ func open_equipment_items(key: String) -> void:
 		button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		row.add_child(button)
 		button.pressed.connect(apply_equipment_item.bind(key, i))
-	show_equipment_items(true)
+	update_catalog_pager(equipment_pager, equipment_page_index, pages)
 
 func apply_equipment_item(key: String, index: int) -> void:
 	var picker := equipment_item_picker(key)
@@ -2783,7 +2831,7 @@ func setup_shop() -> void:
 	fresh_shop_tab_bar.add_theme_constant_override("separation", 4)
 	column.add_child(fresh_shop_tab_bar)
 	for i in range(4):
-		var tab := FreshUI.button(["Поплавець", "Спінінг", "Фідер", "Загальне"][i], false, 44)
+		var tab := FreshUI.button(["Вудочка", "Спінінг", "Фідер", "Загальне"][i], false, 44)
 		tab.toggle_mode = true
 		tab.custom_minimum_size.x = 48
 		tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -2804,6 +2852,8 @@ func setup_shop() -> void:
 	fresh_shop_rows.add_theme_constant_override("h_separation", 5)
 	fresh_shop_rows.add_theme_constant_override("v_separation", 5)
 	column.add_child(fresh_shop_rows)
+	shop_pager = make_catalog_pager(change_shop_page)
+	column.add_child(shop_pager)
 	fresh_shop_special_bar = HBoxContainer.new()
 	fresh_shop_special_bar.add_theme_constant_override("separation", 5)
 	column.add_child(fresh_shop_special_bar)
@@ -2901,9 +2951,8 @@ func select_shop_group(index: int) -> void:
 		child.queue_free()
 	fresh_shop_subtab_buttons.clear()
 	var categories: Array[int] = shop_group_categories(index)
-	categories.push_front(-1)
 	for id in categories:
-		var caption: String = "Усі" if id == -1 else SHOP_CATEGORY_LABELS[id]
+		var caption: String = SHOP_CATEGORY_LABELS[id]
 		if id == 7:
 			caption = "Фідери"
 		var tab := FreshUI.button(caption, false, 34)
@@ -2914,12 +2963,13 @@ func select_shop_group(index: int) -> void:
 		fresh_shop_subtab_buttons[id] = tab
 		tab.pressed.connect(open_shop_category.bind(id))
 	fresh_shop_special_bar.visible = index == 3
-	open_shop_category(-1)
+	open_shop_category(categories[0])
 
 func open_shop_category(index: int) -> void:
-	if index != -1 and not shop_group_categories(fresh_shop_group).has(index):
+	if not shop_group_categories(fresh_shop_group).has(index):
 		return
 	fresh_shop_filter = index
+	shop_page_index = 0
 	for id in fresh_shop_subtab_buttons:
 		var tab: Button = fresh_shop_subtab_buttons[id]
 		tab.set_pressed_no_signal(id == index)
@@ -2979,22 +3029,57 @@ func refresh_shop() -> void:
 	for i in range(keepnet_tier + 1, catalog.data.keepnets.size()):
 		var entry: Array = catalog.data.keepnets[i]
 		add_fresh_shop_product("keepnet", i, "Садок: %s · %d кг · %.2f грн · Рів. %d" % [str(entry[0]), int(entry[1]), float(discounted_price(keepnet_price_cents(i))) / 100.0, int(catalog.data.keepnetLevels[i])], menu_icon("k"+str(i)))
-	# All products show a cross-category selection first, then higher-tier items.
-	# No invented inventory or prices; the catalog IDs are unchanged.
-	if fresh_shop_filter == -1:
-		fresh_shop_products.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-			if int(a["index"]) != int(b["index"]):
-				return int(a["index"]) < int(b["index"])
-			return SHOP_CATEGORY_KEYS.find(str(a["key"])) < SHOP_CATEGORY_KEYS.find(str(b["key"]))
-		)
-	for product in fresh_shop_products:
-		render_fresh_shop_product(product)
+	render_shop_page()
+
+func render_shop_page() -> void:
+	fresh_shop_actions.clear()
+	for child in fresh_shop_rows.get_children():
+		fresh_shop_rows.remove_child(child)
+		child.queue_free()
+	var pages: int = catalog_page_count(fresh_shop_products.size(), SHOP_PAGE_SIZE)
+	shop_page_index = clampi(shop_page_index, 0, pages - 1)
+	var first: int = shop_page_index * SHOP_PAGE_SIZE
+	for i in range(first, mini(first + SHOP_PAGE_SIZE, fresh_shop_products.size())):
+		render_fresh_shop_product(fresh_shop_products[i])
 	if fresh_shop_rows.get_child_count() == 0:
 		fresh_shop_rows.add_child(FreshUI.label("У цій категорії немає товарів", 14))
+	update_catalog_pager(shop_pager, shop_page_index, pages)
+
+func change_shop_page(delta: int) -> void:
+	shop_page_index += delta
+	render_shop_page()
+
+static func catalog_page_count(count: int, page_size: int) -> int:
+	return maxi(1, ceili(float(count) / float(page_size)))
+
+func make_catalog_pager(action: Callable) -> HBoxContainer:
+	var bar := HBoxContainer.new()
+	var prev := FreshUI.button("‹", false, 40)
+	prev.custom_minimum_size.x = 64
+	bar.add_child(prev)
+	prev.pressed.connect(action.bind(-1))
+	var label := FreshUI.label("", 13)
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	bar.add_child(label)
+	var next := FreshUI.button("›", false, 40)
+	next.custom_minimum_size.x = 64
+	bar.add_child(next)
+	next.pressed.connect(action.bind(1))
+	return bar
+
+func update_catalog_pager(bar: HBoxContainer, index: int, pages: int) -> void:
+	if not is_instance_valid(bar):
+		return
+	(bar.get_child(0) as Button).disabled = index <= 0
+	(bar.get_child(1) as Label).text = "Сторінка %d / %d" % [index + 1, pages]
+	(bar.get_child(2) as Button).disabled = index >= pages - 1
+	bar.visible = pages > 1
 
 func fresh_shop_matches(key: String) -> bool:
 	var id: int = SHOP_CATEGORY_KEYS.find(key)
-	return id >= 0 and shop_group_categories(fresh_shop_group).has(id) and (fresh_shop_filter == -1 or id == fresh_shop_filter)
+	return id >= 0 and shop_group_categories(fresh_shop_group).has(id) and id == fresh_shop_filter
 
 func add_fresh_shop_product(key: String, index: int, caption: String, texture: Texture2D = null) -> void:
 	if fresh_shop_matches(key):
@@ -3489,7 +3574,7 @@ func player_stats_text() -> String:
 		"Обривів: %d · Сміття: %d" % [int(player_stats.get("breaks", 0)), int(player_stats.get("trash", 0))],
 		"Виручка за рибу: %.2f грн" % (float(player_stats.get("fish_income_cents", 0)) / 100.0)
 	])
-	var labels: Dictionary = {"float": "Поплавець", "spin": "Спінінг", "feeder": "Фідер"}
+	var labels: Dictionary = {"float": "Вудочка", "spin": "Спінінг", "feeder": "Фідер"}
 	for key in ["float", "spin", "feeder"]:
 		output.append("%s: %d риб / %d закидань" % [labels[key], int(player_stats.get("caught_" + key, 0)), int(player_stats.get("casts_" + key, 0))])
 	return "\n".join(output)
@@ -3806,11 +3891,11 @@ func setup_encyclopedia(row: HBoxContainer) -> void:
 	encyclopedia_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	column.add_child(encyclopedia_summary)
 	encyclopedia_filter = OptionButton.new()
-	encyclopedia_filter.add_item("Усі риби")
+	encyclopedia_filter.add_item("Не спіймані")
 	encyclopedia_filter.add_item("Спіймані")
 	encyclopedia_filter.add_item("Трофеї")
 	column.add_child(encyclopedia_filter)
-	add_mobile_filter_tabs(column, encyclopedia_filter, ["Усі риби", "Спіймані", "Трофеї"])
+	add_mobile_filter_tabs(column, encyclopedia_filter, ["Не спіймані", "Спіймані", "Трофеї"])
 	encyclopedia_list = MenuCards.new()
 	configure_menu_icon_list(encyclopedia_list)
 	encyclopedia_list.custom_minimum_size = Vector2(280, 300)
@@ -3871,6 +3956,8 @@ func refresh_encyclopedia() -> void:
 		if not record.is_empty():
 			found += 1
 		trophy_count += trophies
+		if encyclopedia_filter.selected == 0 and not record.is_empty():
+			continue
 		if encyclopedia_filter.selected == 1 and record.is_empty():
 			continue
 		if encyclopedia_filter.selected == 2 and trophies == 0:
@@ -4334,10 +4421,10 @@ func setup_keepnet(row: Container) -> void:
 	column.add_child(keepnet_fill_bar)
 	keepnet_filter = OptionButton.new()
 	keepnet_filter.custom_minimum_size.y = 48
-	for title in ["Весь улов", "Звичайна риба", "Трофеї"]:
+	for title in ["Звичайна риба", "Трофеї"]:
 		keepnet_filter.add_item(title)
 	column.add_child(keepnet_filter)
-	add_mobile_filter_tabs(column, keepnet_filter, ["Усі", "Звичайні", "Трофеї"])
+	add_mobile_filter_tabs(column, keepnet_filter, ["Звичайні", "Трофеї"])
 	keepnet_filter.item_selected.connect(func(_index: int): refresh_keepnet_list())
 	keepnet_empty_label = Label.new()
 	keepnet_empty_label.text = "У цій категорії поки немає риби"
@@ -4417,7 +4504,7 @@ func selected_keepnet_index() -> int:
 
 func refresh_keepnet_list() -> void:
 	keepnet_list.clear()
-	keepnet_visible_indices = filtered_keepnet_indices(keepnet, keepnet_filter.selected)
+	keepnet_visible_indices = filtered_keepnet_indices(keepnet, keepnet_filter.selected + 1)
 	release_button.disabled = true
 	for index in keepnet_visible_indices:
 		var entry: Dictionary = keepnet[index]
@@ -6577,12 +6664,16 @@ func prepare_menu_page(page: MenuPage, overlay: CanvasLayer) -> void:
 	page.body_scroll = ScrollContainer.new()
 	page.body_scroll.name = "PageScroll"
 	page.body_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	page.body_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED if page in [shop_dialog, tackle_dialog] else ScrollContainer.SCROLL_MODE_SHOW_NEVER
 	page.body_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root.add_child(page.body_scroll)
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	page.body_scroll.add_child(body)
 	if page == shop_dialog:
 		fresh_shop_special_bar.reparent(root, false)
+		shop_pager.reparent(root, false)
+	elif page == tackle_dialog:
+		equipment_pager.reparent(root, false)
 	var nav_frame := FreshUI.panel(Color("#404a3c"))
 	nav_frame.add_theme_stylebox_override("panel", FreshUI.surface(Color("#111716"), Color("#3c453b"), 13, 3))
 	root.add_child(nav_frame)
@@ -7170,7 +7261,7 @@ func refresh_original_fishing_hud() -> void:
 		return
 	var location: Dictionary = catalog.data.locations[active_location_id]
 	set_hud_label(water_title, "%s · %s" % [str(catalog.data.waterNames[int(location["water"])]),str(location.get("spot",location["n"]))])
-	set_hud_label(water_mode, "Спінінг" if spin_mode else "Фідер" if feeder_mode else "Поплавець")
+	set_hud_label(water_mode, "Спінінг" if spin_mode else "Фідер" if feeder_mode else "Вудочка")
 	set_hud_label(water_balance, "%.0f ₴" % (float(lab_money_cents)/100.0))
 	set_hud_label(water_level, "Рівень %d" % lab_level(lab_xp))
 	var idle: bool = cast_state == CastState.IDLE
@@ -7337,6 +7428,13 @@ func verify_interior_theme() -> void:
 			open_shop_category(category)
 			for product in fresh_shop_products:
 				assert(shop_category_matches(category, str(product["key"])), "Exact product subcategory")
+			var count: int = fresh_shop_products.size()
+			var pages: int = catalog_page_count(count, SHOP_PAGE_SIZE)
+			for page in range(pages):
+				assert(shop_page_index == page, "Sequential product pages")
+				assert(fresh_shop_actions.size() == mini(SHOP_PAGE_SIZE, maxi(0, count - page * SHOP_PAGE_SIZE)), "No missing page products")
+				change_shop_page(1)
+			assert(shop_page_index == pages - 1, "Last page clamp")
 	select_shop_group(0)
 	print("ORIGINAL_INTERIOR_THEME_PASS")
 
