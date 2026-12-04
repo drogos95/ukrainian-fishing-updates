@@ -12,11 +12,15 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('node:ass
    feeds,
    achievements:achievementCatalog.map(a=>a.slice(0,5)),
    achievementMeta,
+   themedMedals:themedMedals.map(m=>[m[0],m[1],m[2]]),
    achievementFishIds:availableFish.map(f=>f.id),
    orders:orderCatalog.map(o=>({...o,waters:orderWaters(o)}))
   }));
   assert.equal(catalog.locations.length,20);
   assert.equal(catalog.fish.length,103);
+  assert.equal(catalog.themedMedals.length,20);
+  assert.ok(catalog.themedMedals.every(m=>m[1].length===5&&m[2].startsWith('data:image/svg+xml;base64,')));
+  assert.equal(new Set(catalog.themedMedals.flatMap(m=>m[1])).size,100);
   assert.deepEqual(catalog.keepnets.map(x=>x[1]),[30,60,120,250,500]);
   assert.deepEqual(catalog.keepnets.map(x=>x[2]),[0,1200,4500,15000,45000]);
   assert.ok(catalog.keepnetLevels.every(x=>Number.isInteger(x)&&x>=0));

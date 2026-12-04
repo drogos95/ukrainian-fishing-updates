@@ -140,6 +140,7 @@ class MenuCards extends VBoxContainer:
 	signal action_requested(index: int)
 	var rows: Array[Dictionary] = []
 	var wide_cards: bool = true
+	var custom_card_height: int = 0
 	var item_count: int:
 		get: return rows.size()
 	var selected_index: int = -1
@@ -180,6 +181,14 @@ class MenuCards extends VBoxContainer:
 			selected_index = -1
 		elif selected_index > index:
 			selected_index -= 1
+		request_render()
+
+	func set_item_progress(index: int, value: float, goal: float) -> void:
+		rows[index]["progress"] = clampf(value / maxf(1.0, goal), 0.0, 1.0)
+		request_render()
+
+	func set_item_dimmed(index: int, dimmed: bool) -> void:
+		rows[index]["dimmed"] = dimmed
 		request_render()
 
 	func set_item_action(index: int, caption: String, enabled: bool) -> void:
@@ -263,7 +272,7 @@ class MenuCards extends VBoxContainer:
 			tile.toggle_mode = true
 			tile.disabled = bool(row["disabled"])
 			tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			tile.custom_minimum_size.y = 96 if wide_cards else 156
+			tile.custom_minimum_size.y = custom_card_height if custom_card_height > 0 else (96 if wide_cards else 156)
 			grid.add_child(tile)
 			var content: BoxContainer = HBoxContainer.new() if wide_cards else VBoxContainer.new()
 			tile.add_child(content)
@@ -285,6 +294,8 @@ class MenuCards extends VBoxContainer:
 				picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 				picture.custom_minimum_size = Vector2(90, 0) if wide_cards else Vector2(0, 66)
 				picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				if bool(row.get("dimmed",false)):
+					picture.modulate = Color(0.25,0.25,0.25,0.9)
 				content.add_child(picture)
 			var details := VBoxContainer.new()
 			details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -311,6 +322,14 @@ class MenuCards extends VBoxContainer:
 				detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 				detail.mouse_filter = Control.MOUSE_FILTER_IGNORE
 				details.add_child(detail)
+			if row.has("progress"):
+				var meter := ProgressBar.new()
+				meter.max_value = 1.0
+				meter.value = float(row["progress"])
+				meter.show_percentage = false
+				meter.custom_minimum_size.y = 7
+				meter.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				details.add_child(meter)
 			if row.has("action"):
 				var action := Button.new()
 				action.text = str(row["action"])
@@ -502,6 +521,16 @@ var achievement_list: MenuCards
 var achievement_summary: Label
 var achievement_claim_button: Button
 var achievement_ids: Array[int] = []
+var achievement_filter: OptionButton
+var medal_dialog: MenuPage
+var medal_art: Dictionary = {}
+var encyclopedia_search: LineEdit
+var encyclopedia_water: OptionButton
+var encyclopedia_progress: ProgressBar
+var encyclopedia_saved_scroll: int = 0
+var order_filter: OptionButton
+var order_filter_buttons: Array[Button] = []
+var research_cards: VBoxContainer
 var encyclopedia_button: Button
 var encyclopedia_dialog: MenuPage
 var encyclopedia_list: MenuCards
@@ -885,6 +914,31 @@ func capture_home_preview(path: String) -> void:
 		get_tree().quit(1)
 		return
 	print("JOURNAL_VISUAL_CAPTURE_PASS ", journal_shot.get_size())
+	home_journal_dialog.hide()
+	encyclopedia_button.pressed.emit()
+	await get_tree().create_timer(0.4).timeout
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(path.get_base_dir().path_join("encyclopedia.png"))
+	encyclopedia_dialog.hide()
+	achievement_filter.select(3)
+	refresh_achievements()
+	achievement_dialog.popup_centered()
+	await get_tree().create_timer(0.4).timeout
+	await RenderingServer.frame_post_draw
+	assert(achievement_list.item_count == 20 and medal_art.size() == 20, "Original 20 medal artworks loaded")
+	get_viewport().get_texture().get_image().save_png(path.get_base_dir().path_join("medals.png"))
+	achievement_dialog.hide()
+	refresh_orders()
+	order_dialog.popup_centered()
+	await get_tree().create_timer(0.4).timeout
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(path.get_base_dir().path_join("orders.png"))
+	order_dialog.hide()
+	research_dialog.popup_centered()
+	await get_tree().create_timer(0.4).timeout
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(path.get_base_dir().path_join("research.png"))
+	print("JOURNAL_DETAIL_VISUAL_CAPTURE_PASS")
 	get_tree().quit()
 
 func _process(delta: float):
@@ -3215,7 +3269,7 @@ func can_keep_current_catch(entry: Dictionary) -> bool:
 func permit_clock_paused() -> bool:
 	if not is_instance_valid(shop_dialog):
 		return true
-	return (is_instance_valid(catch_dialog) and catch_dialog.visible) or shop_dialog.visible or tackle_dialog.visible or resale_dialog.visible or keepnet_dialog.visible or encyclopedia_dialog.visible or stats_dialog.visible or achievement_dialog.visible or order_dialog.visible or order_confirm.visible or artifact_shop.visible or artifact_journal.visible or research_dialog.visible or sonar_dialog.visible or settings_dialog.visible or fishing_setup_dialog.visible or home_save_dialog.visible or home_water_dialog.visible or (is_instance_valid(home_journal_dialog) and home_journal_dialog.visible) or import_picker.visible or import_confirm.visible or (is_instance_valid(lab_update_dialog) and lab_update_dialog.visible)
+	return (is_instance_valid(catch_dialog) and catch_dialog.visible) or shop_dialog.visible or tackle_dialog.visible or resale_dialog.visible or keepnet_dialog.visible or encyclopedia_dialog.visible or stats_dialog.visible or achievement_dialog.visible or (is_instance_valid(medal_dialog) and medal_dialog.visible) or order_dialog.visible or order_confirm.visible or artifact_shop.visible or artifact_journal.visible or research_dialog.visible or sonar_dialog.visible or settings_dialog.visible or fishing_setup_dialog.visible or home_save_dialog.visible or home_water_dialog.visible or (is_instance_valid(home_journal_dialog) and home_journal_dialog.visible) or import_picker.visible or import_confirm.visible or (is_instance_valid(lab_update_dialog) and lab_update_dialog.visible)
 
 func permit_status(index: int) -> String:
 	var name: String = PERMIT_NAMES[index]
@@ -3680,15 +3734,31 @@ func setup_achievements(column: VBoxContainer) -> void:
 	add_child(achievement_dialog)
 	var content := VBoxContainer.new()
 	achievement_dialog.add_child(content)
-	achievement_summary = Label.new()
+	achievement_summary = FreshUI.label("", 13, Color("#e8cb74"))
 	content.add_child(achievement_summary)
+	achievement_filter = OptionButton.new()
+	for title in ["Готові","У процесі","Отримані","Медалі"]:
+		achievement_filter.add_item(title)
+	achievement_filter.select(1)
+	content.add_child(achievement_filter)
+	add_mobile_filter_tabs(content, achievement_filter, ["Готові","У процесі","Отримані","Медалі"])
+	achievement_filter.item_selected.connect(func(_index: int): refresh_achievements())
+	medal_dialog = MenuPage.new()
+	medal_dialog.title = "Тематична медаль"
+	add_child(medal_dialog)
 	achievement_list = MenuCards.new()
+	achievement_list.custom_card_height = 142
 	achievement_list.custom_minimum_size = Vector2(300, 220)
 	content.add_child(achievement_list)
 	achievement_claim_button = FreshUI.button("Отримати нагороду", true, 44)
 	achievement_claim_button.disabled = true
 	content.add_child(achievement_claim_button)
-	achievement_list.item_selected.connect(func(_index: int): refresh_achievement_claim_button())
+	achievement_list.item_selected.connect(func(index: int):
+		if achievement_filter.selected == 3:
+			open_medal_detail(index)
+		else:
+			refresh_achievement_claim_button()
+	)
 	achievement_list.selection_cleared.connect(refresh_achievement_claim_button)
 	achievement_claim_button.pressed.connect(claim_selected_achievement)
 	open_button.pressed.connect(func():
@@ -3703,26 +3773,81 @@ func refresh_achievements() -> void:
 	achievement_list.clear()
 	achievement_ids.clear()
 	var ready: int = 0
-	var supported: int = 0
+	for id in achievement_unlocked:
+		if not achievement_claimed.has(id):
+			ready += 1
+	achievement_summary.text = "Отримано %d/%d · Готові %d" % [achievement_claimed.size(), catalog.data.achievements.size(), ready]
+	achievement_claim_button.visible = achievement_filter.selected == 0
+	if achievement_filter.selected == 3:
+		achievement_summary.text = "Тематичні медалі %d/%d · 5 нагород за серію" % [earned_medal_count(), catalog.data.themedMedals.size()]
+		for id in range(catalog.data.themedMedals.size()):
+			var medal: Array = catalog.data.themedMedals[id]
+			var n: int = themed_medal_progress(medal, achievement_claimed)
+			var row: int = achievement_list.add_item("%s · %d/5 · %s" % [str(medal[0]),n,"Медаль отримано" if n == 5 else "Збери 5 нагород"], themed_medal_texture(id))
+			achievement_list.set_item_progress(row,n,5)
+			achievement_list.set_item_dimmed(row,n < 5)
+		achievement_claim_button.disabled = true
+		return
 	for id in range(catalog.data.achievements.size()):
 		var entry: Array = catalog.data.achievements[id]
 		var progress: float = achievement_progress(id, totals)
-		if progress >= 0:
-			supported += 1
-		var status: String = "Ще не перенесено" if progress < 0 else "%.1f/%.1f" % [minf(progress, float(entry[2])), float(entry[2])]
-		if achievement_claimed.has(id):
-			status = "Отримано"
-		elif achievement_unlocked.has(id):
-			status = "Готово"
-			ready += 1
-		achievement_ids.append(id)
-		var title_text: String = str(entry[0])
+		var claimed: bool = achievement_claimed.has(id)
+		var done: bool = achievement_unlocked.has(id) and not claimed
+		if achievement_filter.selected == 0 and not done:
+			continue
+		if achievement_filter.selected == 1 and (claimed or done):
+			continue
+		if achievement_filter.selected == 2 and not claimed:
+			continue
 		var meta: Dictionary = catalog.data.achievementMeta[id]
-		if not str(meta.get("hint", "")).is_empty() and not achievement_unlocked.has(id):
-			title_text = str(meta["hint"])
-		achievement_list.add_item("%s · %s · %d XP / %d грн" % [title_text, status, int(entry[3]), int(entry[4])])
-	achievement_summary.text = "Отримано %d · Готові %d · Підключено %d/%d" % [achievement_claimed.size(), ready, supported, catalog.data.achievements.size()]
+		var hidden: bool = not str(meta.get("hint","")).is_empty() and not claimed and not done
+		var description: String = str(meta["hint"]) if hidden else str(entry[1])
+		var status: String = "Отримано" if claimed else "Готово" if done else "Прихована умова" if hidden else "Ще не перенесено" if progress < 0 else "%.1f/%.1f" % [minf(progress,float(entry[2])),float(entry[2])]
+		achievement_ids.append(id)
+		var row: int = achievement_list.add_item("%s · %s · %s · %d XP / %d грн" % [str(entry[0]),description,status,int(entry[3]),int(entry[4])])
+		if not hidden and progress >= 0:
+			achievement_list.set_item_progress(row, float(entry[2]) if claimed else progress, float(entry[2]))
 	refresh_achievement_claim_button()
+
+static func themed_medal_progress(medal: Array, claimed: Dictionary) -> int:
+	var count: int = 0
+	for id in medal[1]:
+		if claimed.has(int(id)):
+			count += 1
+	return count
+
+func earned_medal_count() -> int:
+	var count: int = 0
+	for medal in catalog.data.themedMedals:
+		if themed_medal_progress(medal,achievement_claimed) == 5:
+			count += 1
+	return count
+
+func themed_medal_texture(id: int) -> Texture2D:
+	if medal_art.has(id):
+		return medal_art[id] as Texture2D
+	var encoded: String = str(catalog.data.themedMedals[id][2]).get_slice(",",1)
+	var image := Image.new()
+	if image.load_svg_from_buffer(Marshalls.base64_to_raw(encoded)) != OK:
+		return null
+	var texture := ImageTexture.create_from_image(image)
+	medal_art[id] = texture
+	return texture
+
+func open_medal_detail(index: int) -> void:
+	if index < 0 or index >= catalog.data.themedMedals.size():
+		return
+	var medal: Array = catalog.data.themedMedals[index]
+	var lines := PackedStringArray([str(medal[0]),"Отримано %d/5 нагород" % themed_medal_progress(medal,achievement_claimed),""])
+	for id_value in medal[1]:
+		var id: int = int(id_value)
+		var entry: Array = catalog.data.achievements[id]
+		var meta: Dictionary = catalog.data.achievementMeta[id]
+		var hidden: bool = not str(meta.get("hint","")).is_empty() and not achievement_unlocked.has(id) and not achievement_claimed.has(id)
+		lines.append(("%s · %s\n%s\n" % [str(entry[0]),"Отримано" if achievement_claimed.has(id) else "Готово" if achievement_unlocked.has(id) else "У процесі",str(meta["hint"]) if hidden else str(entry[1])]))
+	medal_dialog.dialog_text = "\n".join(lines)
+	achievement_dialog.hide()
+	medal_dialog.popup_centered()
 
 func refresh_achievement_claim_button() -> void:
 	achievement_claim_button.disabled = true
@@ -3733,7 +3858,7 @@ func refresh_achievement_claim_button() -> void:
 	achievement_claim_button.disabled = not achievement_unlocked.has(id) or achievement_claimed.has(id) or cast_state != CastState.IDLE
 
 func claim_selected_achievement() -> void:
-	if cast_state != CastState.IDLE:
+	if cast_state != CastState.IDLE or achievement_filter.selected != 0:
 		return
 	var selected: PackedInt32Array = achievement_list.get_selected_items()
 	if selected.is_empty() or selected[0] >= achievement_ids.size():
@@ -3779,9 +3904,23 @@ func setup_encyclopedia(row: HBoxContainer) -> void:
 	encyclopedia_entry_image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	encyclopedia_entry_page.add_child(encyclopedia_entry_image)
 	encyclopedia_entry_page.hide()
-	encyclopedia_summary = Label.new()
-	encyclopedia_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	encyclopedia_summary = FreshUI.label("", 14, Color("#e8cb74"))
 	column.add_child(encyclopedia_summary)
+	encyclopedia_progress = ProgressBar.new()
+	encyclopedia_progress.custom_minimum_size.y = 10
+	encyclopedia_progress.show_percentage = false
+	column.add_child(encyclopedia_progress)
+	encyclopedia_search = LineEdit.new()
+	encyclopedia_search.placeholder_text = "Пошук за назвою риби"
+	encyclopedia_search.custom_minimum_size.y = 42
+	encyclopedia_search.clear_button_enabled = true
+	column.add_child(encyclopedia_search)
+	encyclopedia_water = OptionButton.new()
+	encyclopedia_water.custom_minimum_size.y = 42
+	encyclopedia_water.add_item("Будь-яка водойма")
+	for water in catalog.data.waterNames:
+		encyclopedia_water.add_item(str(water))
+	column.add_child(encyclopedia_water)
 	encyclopedia_filter = OptionButton.new()
 	encyclopedia_filter.add_item("Не спіймані")
 	encyclopedia_filter.add_item("Спіймані")
@@ -3789,6 +3928,8 @@ func setup_encyclopedia(row: HBoxContainer) -> void:
 	column.add_child(encyclopedia_filter)
 	add_mobile_filter_tabs(column, encyclopedia_filter, ["Не спіймані", "Спіймані", "Трофеї"])
 	encyclopedia_list = MenuCards.new()
+	encyclopedia_list.wide_cards = false
+	encyclopedia_list.custom_card_height = 152
 	configure_menu_icon_list(encyclopedia_list)
 	encyclopedia_list.custom_minimum_size = Vector2(280, 300)
 	column.add_child(encyclopedia_list)
@@ -3808,6 +3949,8 @@ func setup_encyclopedia(row: HBoxContainer) -> void:
 		route.hide()
 	encyclopedia_list.item_selected.connect(show_encyclopedia_entry)
 	encyclopedia_filter.item_selected.connect(func(_index: int): refresh_encyclopedia())
+	encyclopedia_search.text_changed.connect(func(_value: String): refresh_encyclopedia())
+	encyclopedia_water.item_selected.connect(func(_index: int): refresh_encyclopedia())
 	encyclopedia_dialog.about_to_popup.connect(func(): show_encyclopedia_page(false))
 	encyclopedia_button.pressed.connect(func():
 		if cast_state == CastState.IDLE:
@@ -3821,7 +3964,7 @@ func show_encyclopedia_page(detail: bool) -> void:
 	if not detail:
 		encyclopedia_list.deselect_all()
 	if is_instance_valid(encyclopedia_dialog.body_scroll):
-		encyclopedia_dialog.body_scroll.set_deferred("scroll_vertical", 0)
+		encyclopedia_dialog.body_scroll.set_deferred("scroll_vertical", 0 if detail else encyclopedia_saved_scroll)
 
 func refresh_encyclopedia() -> void:
 	encyclopedia_list.clear()
@@ -3839,6 +3982,10 @@ func refresh_encyclopedia() -> void:
 		if not record.is_empty():
 			found += 1
 		trophy_count += trophies
+		if not encyclopedia_search.text.strip_edges().is_empty() and not str(entry["n"]).to_lower().contains(encyclopedia_search.text.strip_edges().to_lower()):
+			continue
+		if encyclopedia_water.selected > 0 and not fish_matches_water(entry, encyclopedia_water.selected - 1):
+			continue
 		if encyclopedia_filter.selected == 0 and not record.is_empty():
 			continue
 		if encyclopedia_filter.selected == 1 and record.is_empty():
@@ -3849,8 +3996,11 @@ func refresh_encyclopedia() -> void:
 		if trophies > 0:
 			status += " · Трофей"
 		encyclopedia_ids.append(id)
-		encyclopedia_list.add_item(str(entry["n"]) + status, menu_icon("f"+str(id)))
-	encyclopedia_summary.text = "Види: %d/%d · Трофеїв: %d" % [found, species_count, trophy_count]
+		var row: int = encyclopedia_list.add_item(str(entry["n"]) + status, menu_icon("f"+str(id)))
+		encyclopedia_list.set_item_dimmed(row, record.is_empty())
+	encyclopedia_summary.text = "Відкрито видів %d/%d · Трофеїв %d" % [found, species_count, trophy_count]
+	encyclopedia_progress.max_value = maxi(1,species_count)
+	encyclopedia_progress.value = found
 	encyclopedia_detail.text = "Обери вид риби" if not encyclopedia_ids.is_empty() else "Поки немає записів."
 
 func show_encyclopedia_entry(index: int) -> void:
@@ -3868,9 +4018,17 @@ func show_encyclopedia_entry(index: int) -> void:
 		restriction = "\nОбов’язково відпустити"
 	elif PERMIT_NAMES.has(permit):
 		restriction = "\nПотрібен дозвіл"
+	var waters := PackedStringArray()
+	for water in range(catalog.data.waterNames.size()):
+		if fish_matches_water(entry, water):
+			waters.append(str(catalog.data.waterNames[water]))
 	encyclopedia_detail.text = "%s\nСередня вага %.2f кг · Макс. %.2f кг\nТрофей від %.2f кг · Глибина %.2f м\nНаживки: %s%s\nСпіймано: %d · Рекорд: %.3f кг · Трофеїв: %d" % [
 		str(entry["n"]), float(entry["avg"]), float(entry["max"]), float(entry["trophy"]), float(entry["depth"]), ", ".join(bait_names), restriction,
 		int(record.get("count", 0)), float(record.get("max_grams", 0)) / 1000.0, int(record.get("trophies", 0))]
+	encyclopedia_detail.text += "\nВодойми: " + ", ".join(waters)
+	if int(record.get("trophies",0)) > 0:
+		encyclopedia_detail.text += "\nТрофейний рекорд"
+	encyclopedia_saved_scroll = encyclopedia_dialog.body_scroll.scroll_vertical
 	encyclopedia_entry_image.texture = menu_icon("f"+str(id))
 	show_encyclopedia_page(true)
 
@@ -3952,9 +4110,16 @@ func setup_orders(column: VBoxContainer) -> void:
 	add_child(order_dialog)
 	var content := VBoxContainer.new()
 	order_dialog.add_child(content)
-	order_summary = Label.new()
+	order_summary = FreshUI.label("", 14, Color("#e8cb74"))
 	content.add_child(order_summary)
+	order_filter = OptionButton.new()
+	order_filter.add_item("Доступні")
+	order_filter.add_item("Активні")
+	content.add_child(order_filter)
+	add_mobile_filter_tabs(content, order_filter, ["Доступні","Активні"])
+	order_filter.item_selected.connect(func(_index: int): refresh_orders())
 	order_list = MenuCards.new()
+	order_list.custom_card_height = 160
 	order_list.custom_minimum_size = Vector2(300, 170)
 	content.add_child(order_list)
 	order_detail = Label.new()
@@ -4013,12 +4178,24 @@ func refresh_orders(selected_id: int = -1) -> void:
 		var id: int = int(order["id"])
 		if not order_valid(id):
 			continue
+		if (order_filter.selected == 1) != order_active.has(id):
+			continue
 		var q: Dictionary = order_selection(keepnet, order)
 		var status: String = "Рів. %d" % int(order["level"]) if lab_level(lab_xp) < int(order["level"]) else "Готове" if bool(q["ready"]) else "Доступне"
 		if order_active.has(id):
 			status = "Прийнято · " + status
 		order_ids.append(id)
-		order_list.add_item("%s · %s" % [str(order["title"]), status])
+		var names := PackedStringArray()
+		var fish_id: int = int(order.get("fish",-1))
+		if order.has("mix"):
+			for part in order["mix"]:
+				names.append("%s ×%d" % [str(catalog.data.fish[int(part[0])]["n"]),int(part[1])])
+			fish_id = int(order["mix"][0][0])
+		else:
+			names.append(str(catalog.data.fish[fish_id]["n"]))
+		var goal_text: String = "%.2f/%.2f кг" % [float(q["progress"])/1000.0,float(q["goal"])/1000.0] if order.has("kg") else "%d/%d шт." % [int(q["progress"]),int(q["goal"])]
+		var row: int = order_list.add_item("%s · %s · %s · %s · +%d грн / %d XP" % [str(order["title"]),", ".join(names),status,goal_text,int(order["bonus"]),int(order["xp"])],menu_icon("f"+str(fish_id)))
+		order_list.set_item_progress(row,float(q["progress"]),float(q["goal"]))
 		if id == selected_id:
 			order_list.select(order_ids.size() - 1)
 	order_summary.text = "Активні %d/3 · Виконано %d" % [order_active.size(), int(player_stats.get("orders_completed", 0))]
@@ -5656,25 +5833,53 @@ func setup_research_dialog(column: VBoxContainer) -> void:
 	journal_routes["Дослідницькі завдання"] = button
 	column.add_child(button)
 	research_dialog = MenuPage.new()
-	research_dialog.title = "Дослідницькі завдання"
-	research_dialog.ok_button_text = "Закрити"
+	research_dialog.title = "Дослідження"
 	add_child(research_dialog)
+	research_cards = VBoxContainer.new()
+	research_cards.add_theme_constant_override("separation",8)
+	research_dialog.add_child(research_cards)
+	research_dialog.about_to_popup.connect(refresh_research_cards)
 	button.pressed.connect(func():
-		var lines: PackedStringArray = ["Ігрова доба %d · Винагороди автоматичні" % (research_day() + 1)]
-		for key in ["1", "2", "4"]:
-			var plan: Dictionary = research_data["plans"][key]
-			var count: int = research_progress(research_days, int(key), research_day(), int(plan["goal"]))
-			lines.append("%s: %d/%d · %s" % [{"1":"Світязь", "2":"Дніпро", "4":"Чорне море"}[key], count, int(plan["goal"]), "Отримано" if count >= int(plan["goal"]) else "%d грн" % int(plan["pay"])])
-		lines.append("\nПрут · усю рибу відпускаємо")
-		var q: Dictionary = prut_today(prut_quest, research_day())
-		for task in research_data["tables"]["prutTasks"]:
-			var n: int = prut_task_value(q, str(task["key"]))
-			lines.append("%s: %d/%d · %s" % [str(task["name"]), mini(n, int(task["goal"])), int(task["goal"]), "Отримано" if n >= int(task["goal"]) else "%d грн · %d XP" % [int(task["pay"]), int(task["xp"])]])
-		lines.append("Повних виплат за відпускання: %d/8" % int(q["paidReleases"]))
-		research_dialog.dialog_text = "\n".join(lines)
 		encyclopedia_dialog.hide()
 		research_dialog.popup_centered()
 	)
+
+func refresh_research_cards() -> void:
+	for child in research_cards.get_children():
+		research_cards.remove_child(child)
+		child.queue_free()
+	research_cards.add_child(FreshUI.label("Ігрова доба %d · Винагороди автоматичні" % (research_day()+1),14,Color("#e8cb74")))
+	research_cards.add_child(FreshUI.label("Відпускай випадково спійману рибу з позначкою «Лише відпустити» на відповідній водоймі. Завдання оновлюються кожну ігрову добу.",12))
+	for key in ["1","2","4"]:
+		var plan: Dictionary = research_data["plans"][key]
+		var count: int = research_progress(research_days,int(key),research_day(),int(plan["goal"]))
+		add_research_card(str(catalog.data.waterNames[int(key)]),"Спіймай і відпусти %d риби з позначкою «Лише відпустити»" % int(plan["goal"]),count,int(plan["goal"]),"%d грн" % int(plan["pay"]))
+	research_cards.add_child(FreshUI.label("Прут · заповідна водойма",18,Color("#e8cb74")))
+	research_cards.add_child(FreshUI.label("Усю рибу на Пруті відпускаємо. За перші 8 відпускань — повна виплата, далі половина. Завдання мають окремі нагороди.",12))
+	var q: Dictionary = prut_today(prut_quest,research_day())
+	for task in research_data["tables"]["prutTasks"]:
+		var n: int = prut_task_value(q,str(task["key"]))
+		add_research_card(str(task["name"]),str(task["desc"]),n,int(task["goal"]),"%d грн · %d XP" % [int(task["pay"]),int(task["xp"])])
+	research_cards.add_child(FreshUI.label("Повних виплат: %d/8" % int(q["paidReleases"]),13))
+	allow_menu_drag(research_cards)
+
+func add_research_card(title: String, description: String, count: int, goal: int, reward: String) -> void:
+	var panel := FreshUI.panel(Color("#91a95b") if count >= goal else Color("#66624c"))
+	research_cards.add_child(panel)
+	var body := VBoxContainer.new()
+	body.add_theme_constant_override("separation",5)
+	panel.add_child(body)
+	var heading := FreshUI.label(title,16)
+	heading.add_theme_font_override("font",home_bold_font())
+	body.add_child(heading)
+	body.add_child(FreshUI.label(description,12))
+	var meter := ProgressBar.new()
+	meter.max_value = goal
+	meter.value = mini(count,goal)
+	meter.show_percentage = false
+	meter.custom_minimum_size.y = 9
+	body.add_child(meter)
+	body.add_child(FreshUI.label("%d/%d · %s" % [mini(count,goal),goal,"Нагороду отримано" if count >= goal else reward],13,Color("#e8cb74")))
 
 func verify_research_model() -> void:
 	assert(research_data["plans"].size() == 3 and research_data["spots"].size() == 20, "Original research catalog")
@@ -6464,6 +6669,9 @@ func back_from_menu(dialog: MenuPage) -> void:
 	dialog.hide()
 	if dialog == stats_dialog:
 		home_open = true
+	elif dialog == medal_dialog:
+		refresh_achievements()
+		achievement_dialog.popup_centered()
 	elif dialog in [achievement_dialog, artifact_journal, order_dialog, research_dialog]:
 		home_journal_dialog.popup_centered()
 	elif dialog in [sonar_dialog, artifact_shop]:
@@ -7372,6 +7580,12 @@ func verify_interior_theme() -> void:
 				assert(shop_category_matches(category, str(product["key"])), "Exact product subcategory")
 			assert(fresh_shop_actions.size() == fresh_shop_products.size(), "No products hidden by pagination")
 	select_shop_group(0)
+	assert(catalog.data.themedMedals.size() == 20, "Original medal series count")
+	var test_claims: Dictionary = {}
+	var first_medal: Array = catalog.data.themedMedals[0]
+	for id in first_medal[1]:
+		test_claims[int(id)] = true
+	assert(themed_medal_progress(first_medal,test_claims) == 5 and themed_medal_progress(first_medal,{}) == 0, "Medals derive from claimed rewards")
 	print("ORIGINAL_INTERIOR_THEME_PASS")
 
 # Only source artwork, downscaled in CI; no replacement or guessed images.
