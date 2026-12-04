@@ -1467,6 +1467,11 @@ func setup_legacy_import():
 	import_status.text = "Обери ua-fishing-save.json. Стара гра не змінюється."
 	import_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	save_column.add_child(import_status)
+	var paste_save := Button.new()
+	paste_save.text = "Вставити JSON з буфера обміну"
+	paste_save.custom_minimum_size.y = 44
+	save_column.add_child(paste_save)
+	paste_save.pressed.connect(import_clipboard_save)
 	progress_status = Label.new()
 	progress_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	save_column.add_child(progress_status)
@@ -3190,9 +3195,44 @@ func release_selected_fish() -> void:
 		update_keepnet()
 		cast_button.text = "Закинути вудочку"
 
+# Alternative to Android's native file picker, which can return an
+# inaccessible filesystem path instead of the granted document URI.
+func import_clipboard_save() -> void:
+	var raw: PackedByteArray = DisplayServer.clipboard_get().to_utf8_buffer()
+	var result: Dictionary = LegacySave.parse(raw)
+	if not result.ok:
+		import_status.text = "Буфер обміну: " + str(result.error)
+		return
+	var path: String = "user://legacy-import-" + str(result.sha256) + ".json"
+	if FileAccess.file_exists(path):
+		if LegacySave.read_bytes(path) != raw:
+			import_status.text = "Не вдалося перевірити локальну копію."
+			return
+	else:
+		var out := FileAccess.open(path, FileAccess.WRITE)
+		if out == null:
+			import_status.text = "Не вдалося створити локальну копію."
+			return
+		out.store_buffer(raw)
+		out.flush()
+		out.close()
+		if LegacySave.read_bytes(path) != raw:
+			import_status.text = "Не вдалося перевірити локальну копію."
+			return
+	preview_legacy_import(path)
+
 func preview_legacy_import(path: String):
 	selected_save_path = ""
 	selected_save_hash = ""
+	var source := FileAccess.open(path, FileAccess.READ)
+	if source == null:
+		import_status.text = "Android не дозволив прочитати файл. Відкрий JSON у редакторі, скопіюй весь текст і натисни «Вставити JSON з буфера обміну»."
+		return
+	var bytes: int = source.get_length()
+	source.close()
+	if bytes == 0:
+		import_status.text = "Файл має 0 байт або Android не передав вміст. Перевір розмір у файловому менеджері або скористайся вставленням JSON."
+		return
 	var result := LegacySave.preview(path)
 	if not result.ok:
 		import_status.text = result.error
