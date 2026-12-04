@@ -34,7 +34,7 @@ assert gameplay or f.name=='fish-hd-'+target+'.json'
 if gameplay:
     assert set(request) in ({'base_version','version','feature'},{'base_version','version','feature','lab_required'})
     assert type(request.get('lab_required',False)) is bool
-    assert request['feature'] in ('bulk_equipment_resale','compact_resale_ui','polish_performance','clean_menu_background','unified_menu_style','equipment_cleanup','water_animation_clarity','water_animation_visible','restore_natural_animation','directional_current_foreground','continuous_river_flow','keepnet_shop_optimization','hide_starter_shop_gear','selective_starter_recovery_back','ornament_glass_menus','polished_kit_requirements','kit_cards_v2','frame_pacing_audit','dig_without_time','starter_spinning_reel','tackle_scale_clearance','tackle_right_cleanup','full_revision','tackle_proportions','reel_visual_scale','starter_reel_ratio','compact_starter_rod','unified_rod_proportions','float_visual_audit','starter_line_physics','starter_line_visibility','natural_line_dynamics','guide_line_visibility','unified_line_render','ring_line_kinematics','ring_phase_alignment','ring_gravity_clearance','taut_guide_line','all_tackle_line_physics','runtime_revision_v2','feeder_flight_visuals','ios_touch_guard','clean_grid_tackle_touch','uniform_clear_glass','clear_update_dialog','menu_readability_audit','anchor_update_title','actual_title_anchor','reel_roller_contact','cross_platform_audit','mobile_feedback','reel_overlay_cleanup','reel_line_occlusion','shore_profile_contrast','clear_glass_otter','grouped_keepnet','maintenance_041','global_hints','night_trophy_sales','float_cast_range','hide_fatigue_hint','moonlit_night','soft_moonlight','blue_night_grade','ros_night_masks','seamless_night_masks','layered_rain','fine_rain_night_tackle','rain_wind_alignment','calm_water_coverage','living_nature','terminal_models_25d','order_ready_hints','session_maintenance','lab_r247_promotion')
+    assert request['feature'] in ('bulk_equipment_resale','compact_resale_ui','polish_performance','clean_menu_background','unified_menu_style','equipment_cleanup','water_animation_clarity','water_animation_visible','restore_natural_animation','directional_current_foreground','continuous_river_flow','keepnet_shop_optimization','hide_starter_shop_gear','selective_starter_recovery_back','ornament_glass_menus','polished_kit_requirements','kit_cards_v2','frame_pacing_audit','dig_without_time','starter_spinning_reel','tackle_scale_clearance','tackle_right_cleanup','full_revision','tackle_proportions','reel_visual_scale','starter_reel_ratio','compact_starter_rod','unified_rod_proportions','float_visual_audit','starter_line_physics','starter_line_visibility','natural_line_dynamics','guide_line_visibility','unified_line_render','ring_line_kinematics','ring_phase_alignment','ring_gravity_clearance','taut_guide_line','all_tackle_line_physics','runtime_revision_v2','feeder_flight_visuals','ios_touch_guard','clean_grid_tackle_touch','uniform_clear_glass','clear_update_dialog','menu_readability_audit','anchor_update_title','actual_title_anchor','reel_roller_contact','cross_platform_audit','mobile_feedback','reel_overlay_cleanup','reel_line_occlusion','shore_profile_contrast','clear_glass_otter','grouped_keepnet','maintenance_041','global_hints','night_trophy_sales','float_cast_range','hide_fatigue_hint','moonlit_night','soft_moonlight','blue_night_grade','ros_night_masks','seamless_night_masks','layered_rain','fine_rain_night_tackle','rain_wind_alignment','calm_water_coverage','living_nature','terminal_models_25d','order_ready_hints','session_maintenance','lab_r247_promotion','clipboard_save_export')
 s=raw.decode()
 anchor='const embeddedPhotoPack='
 assert s.count(anchor+'{')==1
@@ -322,6 +322,36 @@ if gameplay and request['feature']=='lab_r247_promotion':
     s,n=re.subn(r'<title>[^<]*</title>', '<title>Українська риболовля — '+target+'</title>',s,count=1)
     assert n==1
     print('Pinned laboratory promotion; production storage identifiers retained')
+if gameplay and request['feature']=='clipboard_save_export':
+    anchor=r"b\(\s*['\"]Завантажити['\"]\s*,\s*['\"]manualAutoLoad\(\)['\"]\s*,\s*manualSaveBusy\s*\)"
+    s,n=re.subn(anchor,lambda m:m.group(0)+"}"+chr(36)+"{b('Копіювати збереження','showClipboardSaveExport()',manualSaveBusy)",s)
+    assert n==1, 'Expected exactly one original save menu anchor'
+    script=r"""<script>
+function showClipboardSaveExport(){
+    if(document.getElementById('clipboardSaveExport'))return;
+    let raw;
+    try{raw=JSON.stringify(s);const v=JSON.parse(raw);if(!v||typeof v.money!=='number'||!v.items||!v.owned)throw Error('Неповний прогрес');}
+    catch(e){alert('Не вдалося підготувати прогрес: '+e.message);return;}
+    const box=document.createElement('div');box.id='clipboardSaveExport';
+    box.style.cssText='position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(0,0,0,.75);box-sizing:border-box';
+    const inner=document.createElement('div');inner.style.cssText='width:100%;max-width:480px;background:#294c38;color:white;padding:16px;border:1px solid #b9aa71;border-radius:16px;box-sizing:border-box';
+    const label=document.createElement('p');label.textContent='Збереження для перенесення у Godot. Скопіюй увесь JSON.';
+    const field=document.createElement('textarea');field.id='clipboardSaveText';field.value=raw;field.readOnly=true;field.style.cssText='width:100%;height:140px;font-size:16px;box-sizing:border-box';
+    const status=document.createElement('p');status.setAttribute('role','status');
+    const copy=document.createElement('button');copy.type='button';copy.textContent='Копіювати JSON';
+    const close=document.createElement('button');close.type='button';close.id='clipboardSaveClose';close.textContent='Закрити';
+    copy.onclick=async()=>{try{if(navigator.clipboard&&navigator.clipboard.writeText){await navigator.clipboard.writeText(raw);status.textContent='JSON скопійовано.';return;}}catch(e){}
+        field.focus();field.select();field.setSelectionRange(0,raw.length);
+        let ok=false;try{ok=document.execCommand('copy')}catch(e){}
+        status.textContent=ok?'JSON скопійовано.':'Натисни й утримуй текст, обери «Виділити все» та «Копіювати».';
+    };
+    close.onclick=()=>box.remove();
+    for(const el of [label,field,copy,close,status])inner.appendChild(el);
+    box.appendChild(inner);document.body.appendChild(box);
+}
+</script>"""
+    assert s.count('</body>')==1
+    s=s.replace('</body>',script+'</body>')
 out=Path('/tmp/fish-candidate');out.mkdir()
 (out/'game.html').write_bytes(s.encode())
 (out/'report.json').write_text(json.dumps(dict(base=base,target=target,hd=hd,ids=sorted(int(k[1:]) for k in expected),package=f.name,lab_required=request.get('lab_required',False),sha256=hashlib.sha256(s.encode()).hexdigest()),indent=2))

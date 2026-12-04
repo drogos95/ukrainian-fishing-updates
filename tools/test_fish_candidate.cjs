@@ -206,6 +206,13 @@ const path=require('node:path');
       for(const name of ['menu','loc','shop','gear','settings','records','orders','achievements','medals','avatars','ency','faq','saves','quicknet','feedQuick','waterTools']){
         showPanel(name);ok(modal===name&&$('panel').textContent.trim().length>0,'Panel '+name);result.menus++;closePanel();
       }
+      if(typeof showClipboardSaveExport==='function'){
+        showPanel('saves');
+        ok($('panel').textContent.includes('Копіювати збереження'),'Save export button');
+        const before=JSON.stringify(s);showClipboardSaveExport();
+        ok($('clipboardSaveText').value===before,'Clipboard export contains complete current progress');
+        $('clipboardSaveClose').click();ok(!$('clipboardSaveExport')&&JSON.stringify(s)===before,'Export does not mutate progress');closePanel();
+      }
       for(const group of ['float','spin','feeder','common']){
         showPanel('shop');shopSetGroup(group);
         for(const [k] of shopGroups[group]){tab(k);ok($('panel').textContent.trim().length>0,'Shop '+group+' '+k);result.menus++}
