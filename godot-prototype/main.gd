@@ -182,6 +182,8 @@ var shop_list: ItemList
 var shop_balance: Label
 var buy_button: Button
 var shop_category: OptionButton
+var shop_detail: Label
+const SHOP_CATEGORY_KEYS: Array[String] = ["rod", "reel", "line", "hook", "float", "spinRod", "spinLure", "feederRod", "basket", "bait", "feed", "keepnet", "permit"]
 var shop_items: Array[Dictionary] = []
 var resale_dialog: AcceptDialog
 var resale_list: ItemList
@@ -1992,11 +1994,11 @@ func sell_selected_tackle() -> void:
 	update_keepnet()
 
 func verify_shop_model() -> void:
-	assert(shop_category_matches(0, "permit") and shop_category_matches(6, "permit"), "Shop permit category")
-	assert(shop_category_matches(2, "spinRod") and shop_category_matches(3, "feederRod"), "Fishing mode categories")
-	assert(shop_category_matches(2, "reel") and shop_category_matches(3, "reel"), "Shared equipment categories")
-	assert(shop_category_matches(4, "bait") and shop_category_matches(4, "feed") and not shop_category_matches(4, "rod"), "Consumables category")
-	assert(shop_category_matches(5, "keepnet") and not shop_category_matches(5, "permit"), "Keepnet category")
+	assert(SHOP_CATEGORY_KEYS.size() == 13, "Separate product categories")
+	for i in range(SHOP_CATEGORY_KEYS.size()):
+		for j in range(SHOP_CATEGORY_KEYS.size()):
+			assert(shop_category_matches(i, SHOP_CATEGORY_KEYS[j]) == (i == j), "Exclusive shop category")
+	assert(not shop_category_matches(-1, "rod") and not shop_category_matches(99, "rod"), "Invalid shop category")
 	for key in TACKLE_KEYS:
 		assert(gear_price_cents(key, 0) == 0, "Free starter gear")
 		for i in range(1, catalog.data.gear[key].size()):
@@ -2109,14 +2111,18 @@ func setup_shop() -> void:
 	column.add_child(shop_balance)
 	shop_category = OptionButton.new()
 	shop_category.custom_minimum_size.y = 48
-	for title in ["Усі товари", "Поплавцеві снасті", "Спінінг", "Фідер", "Наживки та прикормка", "Садки", "Дозволи"]:
+	for title in ["Поплавцеві вудочки", "Котушки", "Волосінь", "Гачки", "Поплавці", "Спінінги", "Штучні приманки", "Фідерні вудилища", "Годівниці", "Наживки", "Прикормка", "Садки", "Дозволи"]:
 		shop_category.add_item(title)
 	column.add_child(shop_category)
 	shop_category.item_selected.connect(func(_index: int): refresh_shop())
 	shop_list = ItemList.new()
 	configure_menu_icon_list(shop_list)
-	shop_list.custom_minimum_size = Vector2(320, 220)
+	shop_list.custom_minimum_size = Vector2(280, 220)
 	column.add_child(shop_list)
+	shop_detail = Label.new()
+	shop_detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	shop_detail.text = "Обери товар"
+	column.add_child(shop_detail)
 	buy_button = Button.new()
 	buy_button.text = "Придбати"
 	style_primary_action(buy_button)
@@ -2124,6 +2130,22 @@ func setup_shop() -> void:
 	column.add_child(buy_button)
 	shop_list.item_selected.connect(func(_index: int): refresh_buy_button())
 	buy_button.pressed.connect(buy_selected_tackle)
+	var sonar_link := Button.new()
+	sonar_link.text = "Ехолоти"
+	column.add_child(sonar_link)
+	sonar_link.pressed.connect(func():
+		shop_dialog.hide()
+		refresh_sonar_shop()
+		sonar_dialog.popup_centered()
+	)
+	var search_link := Button.new()
+	search_link.text = "Пошукове спорядження"
+	column.add_child(search_link)
+	search_link.pressed.connect(func():
+		shop_dialog.hide()
+		refresh_artifact_shop()
+		artifact_shop.popup_centered()
+	)
 
 func refresh_shop() -> void:
 	shop_balance.text = "Баланс: %.2f грн · Рівень %d · Знижка %d%%" % [float(lab_money_cents) / 100.0, lab_level(lab_xp), discount_percent(lab_xp)]
@@ -2168,30 +2190,35 @@ func refresh_shop() -> void:
 		var entry: Array = catalog.data.keepnets[i]
 		shop_items.append({"key": "keepnet", "index": i})
 		shop_list.add_item("Садок: %s · %d кг · %.2f грн · Рів. %d" % [str(entry[0]), int(entry[1]), float(discounted_price(keepnet_price_cents(i))) / 100.0, int(catalog.data.keepnetLevels[i])], menu_icon("k"+str(i)))
-	# Keep the displayed list and transaction indices in the same order.
+	# Associate each visible row with its original item ID and full caption.
 	for i in range(shop_items.size() - 1, -1, -1):
 		if not shop_category_matches(shop_category.selected, str(shop_items[i]["key"])):
 			shop_items.remove_at(i)
 			shop_list.remove_item(i)
+	for i in range(shop_items.size()):
+		shop_list.set_item_metadata(i, shop_items[i].duplicate(true))
+		shop_list.set_item_tooltip(i, shop_list.get_item_text(i))
 	refresh_buy_button()
 
 static func shop_category_matches(category: int, key: String) -> bool:
-	match category:
-		0: return true
-		1: return key in ["rod", "reel", "line", "hook", "float"]
-		2: return key in SPIN_KEYS or key in ["reel", "line"]
-		3: return key in FEEDER_KEYS or key in ["reel", "line", "hook"]
-		4: return key in ["bait", "feed"]
-		5: return key == "keepnet"
-		6: return key == "permit"
-	return false
+	return category >= 0 and category < SHOP_CATEGORY_KEYS.size() and SHOP_CATEGORY_KEYS[category] == key
+
+func selected_shop_item() -> Dictionary:
+	var selected: PackedInt32Array = shop_list.get_selected_items()
+	if selected.is_empty() or selected[0] >= shop_list.item_count:
+		return {}
+	var row: Variant = shop_list.get_item_metadata(selected[0])
+	if not row is Dictionary or not shop_category_matches(shop_category.selected, str(row.get("key", ""))):
+		return {}
+	return row
 
 func refresh_buy_button() -> void:
 	buy_button.disabled = true
-	var selected: PackedInt32Array = shop_list.get_selected_items()
-	if selected.is_empty():
+	shop_detail.text = "Обери товар" if shop_list.item_count > 0 else "У цій категорії немає доступних товарів"
+	var row: Dictionary = selected_shop_item()
+	if row.is_empty():
 		return
-	var row: Dictionary = shop_items[selected[0]]
+	shop_detail.text = shop_list.get_item_text(shop_list.get_selected_items()[0])
 	var key: String = str(row["key"])
 	var index: int = int(row["index"])
 	if key == "permit":
@@ -2213,10 +2240,9 @@ func refresh_buy_button() -> void:
 func buy_selected_tackle() -> void:
 	if cast_state != CastState.IDLE:
 		return
-	var selected: PackedInt32Array = shop_list.get_selected_items()
-	if selected.is_empty():
+	var row: Dictionary = selected_shop_item()
+	if row.is_empty():
 		return
-	var row: Dictionary = shop_items[selected[0]]
 	var key: String = str(row["key"])
 	var index: int = int(row["index"])
 	var remaining: int
@@ -2256,10 +2282,11 @@ func buy_selected_tackle() -> void:
 	refresh_feeder_inventory()
 	refresh_spin_inventory()
 	refresh_bait_picker()
-	var selected_row: int = selected[0]
 	refresh_shop()
-	if key != "keepnet" and selected_row < shop_list.item_count:
-		shop_list.select(selected_row)
+	for i in range(shop_list.item_count):
+		if shop_list.get_item_metadata(i) == row:
+			shop_list.select(i)
+			break
 	refresh_buy_button()
 	refresh_tackle_unlocks()
 	update_keepnet()
