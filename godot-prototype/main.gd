@@ -465,6 +465,9 @@ var hud_depth_value: Label
 var hud_depth_minus: Button
 var hud_depth_plus: Button
 var hud_bait: OptionButton
+var hud_bait_access: Button
+var fishing_choices: MenuCards
+var choosing_feed: bool = false
 var hud_feed: Button
 var hud_dig: Button
 var hud_refresh_elapsed: float = 0.0
@@ -628,7 +631,7 @@ func _ready():
 		assert(fishing_bottom.get_combined_minimum_size().x <= 365.0, "Bottom HUD must fit portrait viewport")
 		assert(hud_depth_minus.get_parent() == hud_depth_plus.get_parent(), "Original depth controls")
 		print("MOBILE_HUD_WIDTH_PASS")
-		assert(home_buttons.size() == 10 and home_open, "Home menu structure")
+		assert(home_buttons.size() == 8 and home_open, "Simplified home menu structure")
 		assert(is_instance_valid(home_rank_tile) and home_rank_tile.disabled, "Future records and leaderboard are locked")
 		assert(equipment_groups.size() == 9 and equipment_special_pickers.size() == 4, "Equipment navigation completeness")
 		assert(equipment_visible_for_mode("rod", 0) and not equipment_visible_for_mode("rod", 1) and equipment_visible_for_mode("spinLure", 1) and equipment_visible_for_mode("basket", 2) and not equipment_visible_for_mode("hook", 1), "Equipment mode routing")
@@ -1530,7 +1533,7 @@ func setup_legacy_import():
 	fishing_bottom.add_child(bottom)
 	bottom.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	fishing_setup_dialog = AcceptDialog.new()
-	fishing_setup_dialog.title = "Налаштування ловлі"
+	fishing_setup_dialog.title = "Наживки та прикормка"
 	fishing_setup_dialog.ok_button_text = "Готово"
 	add_child(fishing_setup_dialog)
 	var column := VBoxContainer.new()
@@ -1552,6 +1555,8 @@ func setup_legacy_import():
 	method_picker.add_item("Фідер")
 	method_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	location_row.add_child(method_picker)
+	location_row.hide()
+	location_picker.hide()
 	method_picker.select(0)
 	method_picker.item_selected.connect(select_method)
 	location_picker.select(active_location_id)
@@ -1633,6 +1638,10 @@ func setup_legacy_import():
 	feed_picker.hide()
 	refresh_feed_picker()
 	feeder_row.hide()
+	bait_depth_row.hide()
+	fishing_choices = MenuCards.new()
+	column.add_child(fishing_choices)
+	fishing_choices.item_selected.connect(select_fishing_consumable)
 	var top_row := HBoxContainer.new()
 	hud.add_child(top_row)
 	var info_card := PanelContainer.new()
@@ -1659,13 +1668,13 @@ func setup_legacy_import():
 	var equipment_row := HBoxContainer.new()
 	quick.add_child(equipment_row)
 	fishing_setup_button = Button.new()
-	fishing_setup_button.text = "Ловля"
+	fishing_setup_button.text = "Снасті"
 	fishing_setup_button.custom_minimum_size.y = 42
 	fishing_setup_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	equipment_row.add_child(fishing_setup_button)
 	fishing_setup_button.pressed.connect(func():
 		if cast_state == CastState.IDLE:
-			fishing_setup_dialog.popup_centered()
+			tackle_button.pressed.emit()
 	)
 	# Existing navigation actions are reused by the home menu.
 	var nav := HBoxContainer.new()
@@ -1778,11 +1787,11 @@ func select_method(index: int) -> void:
 		return
 	spin_mode = index == 1
 	feeder_mode = index == 2
-	bait_depth_row.visible = not spin_mode
+	bait_depth_row.hide()
 	depth_picker.visible = not feeder_mode
 	depth_picker.editable = not feeder_mode
-	spin_row.visible = spin_mode
-	feeder_row.visible = feeder_mode
+	spin_row.hide()
+	feeder_row.hide()
 	feed_picker.visible = feeder_mode
 	refresh_feed_picker()
 	refresh_feeder_inventory()
@@ -1813,6 +1822,7 @@ func setup_tackle_picker(column: Control) -> void:
 	back.custom_minimum_size.y = 44
 	equipment_item_page.add_child(back)
 	back.pressed.connect(func(): show_equipment_items(false))
+	back.hide()
 	equipment_item_title = Label.new()
 	equipment_item_page.add_child(equipment_item_title)
 	equipment_item_list = VBoxContainer.new()
@@ -1883,12 +1893,14 @@ func setup_tackle_picker(column: Control) -> void:
 	var open_shop := Button.new()
 	open_shop.text = "Магазин спорядження"
 	choices_column.add_child(open_shop)
+	open_shop.hide()
 	setup_shop()
 	setup_artifact_shop()
 	setup_sonar_shop(choices_column)
 	var open_search_shop := Button.new()
 	open_search_shop.text = "Пошукове спорядження"
 	choices_column.add_child(open_search_shop)
+	open_search_shop.hide()
 	open_search_shop.pressed.connect(func():
 		if cast_state != CastState.IDLE:
 			return
@@ -2488,6 +2500,7 @@ func setup_shop() -> void:
 	back.custom_minimum_size.y = 44
 	shop_products.add_child(back)
 	back.pressed.connect(func(): show_shop_products(false))
+	back.hide()
 	shop_category_title = Label.new()
 	shop_products.add_child(shop_category_title)
 	shop_list = MenuCards.new()
@@ -3420,6 +3433,7 @@ func setup_encyclopedia(row: HBoxContainer) -> void:
 	back.custom_minimum_size.y = 44
 	encyclopedia_entry_page.add_child(back)
 	back.pressed.connect(func(): show_encyclopedia_page(false))
+	back.hide()
 	encyclopedia_entry_image = TextureRect.new()
 	encyclopedia_entry_image.custom_minimum_size.y = 110
 	encyclopedia_entry_image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -3459,6 +3473,9 @@ func setup_encyclopedia(row: HBoxContainer) -> void:
 	setup_achievements(column)
 	setup_artifact_journal(column)
 	setup_research_dialog(column)
+	# These existing signal routes are exposed only through the journal.
+	for route in journal_routes.values():
+		route.hide()
 	encyclopedia_list.item_selected.connect(show_encyclopedia_entry)
 	encyclopedia_filter.item_selected.connect(func(_index: int): refresh_encyclopedia())
 	encyclopedia_dialog.about_to_popup.connect(func(): show_encyclopedia_page(false))
@@ -3598,6 +3615,7 @@ func setup_orders(column: VBoxContainer) -> void:
 	var open_button := Button.new()
 	open_button.text = "Торгові замовлення"
 	column.add_child(open_button)
+	open_button.hide()
 	order_dialog = AcceptDialog.new()
 	order_dialog.title = "Торгові замовлення"
 	order_dialog.ok_button_text = "Закрити"
@@ -5362,6 +5380,7 @@ func setup_sonar_shop(column: VBoxContainer) -> void:
 	var button := Button.new()
 	button.text = "Ехолоти"
 	column.add_child(button)
+	button.hide()
 	sonar_dialog = AcceptDialog.new()
 	sonar_dialog.title = "Ехолоти · спорядження"
 	sonar_dialog.ok_button_text = "Закрити"
@@ -5787,6 +5806,13 @@ func setup_game_settings(row: HBoxContainer) -> void:
 	var column := VBoxContainer.new()
 	settings_dialog.add_child(column)
 	settings_content = column
+	var saves := shop_tile("Збереження · імпорт та експорт")
+	saves.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(saves)
+	saves.pressed.connect(func():
+		settings_dialog.hide()
+		home_save_dialog.popup_centered()
+	)
 	var label := Label.new()
 	label.text = "Обмеження частоти кадрів"
 	column.add_child(label)
@@ -6045,6 +6071,27 @@ func compact_mobile_controls(node: Node) -> void:
 	for child in node.get_children():
 		compact_mobile_controls(child)
 
+func back_from_menu(dialog: AcceptDialog) -> void:
+	if dialog == shop_dialog and shop_products.visible:
+		show_shop_products(false)
+		return
+	if dialog == tackle_dialog and equipment_item_page.visible:
+		show_equipment_items(false)
+		return
+	if dialog == encyclopedia_dialog and encyclopedia_entry_page.visible:
+		show_encyclopedia_page(false)
+		return
+	dialog.hide()
+	if dialog in [encyclopedia_dialog, achievement_dialog, artifact_journal, order_dialog]:
+		home_journal_dialog.popup_centered()
+	elif dialog in [sonar_dialog, artifact_shop]:
+		refresh_shop()
+		shop_dialog.popup_centered()
+	elif dialog == resale_dialog:
+		tackle_button.pressed.emit()
+	elif dialog == home_save_dialog:
+		settings_button.pressed.emit()
+
 func prepare_mobile_dialog(dialog: AcceptDialog) -> void:
 	dialog.theme = interior_ui_theme
 	style_primary_action(dialog.get_ok_button())
@@ -6056,6 +6103,7 @@ func prepare_mobile_dialog(dialog: AcceptDialog) -> void:
 				dialog.set_meta("full_menu_page", true)
 				dialog.borderless = true
 				dialog.ok_button_text = "Назад"
+				dialog.get_ok_button().hide()
 				var header := HBoxContainer.new()
 				child.add_child(header)
 				child.move_child(header, 0)
@@ -6063,7 +6111,7 @@ func prepare_mobile_dialog(dialog: AcceptDialog) -> void:
 				back.text = "‹"
 				back.custom_minimum_size = Vector2(48, 44)
 				header.add_child(back)
-				back.pressed.connect(dialog.hide)
+				back.pressed.connect(back_from_menu.bind(dialog))
 				var title := Label.new()
 				title.text = dialog.title
 				title.add_theme_font_size_override("font_size", 21)
@@ -6176,13 +6224,11 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	add_home_tile(tiles, "Спорядження", "Налаштувати комплект", func(): tackle_button.pressed.emit(), menu_icon("grod-0"))
 	add_home_tile(tiles, "Водойми", "Оберіть місце", open_home_waters, photo)
 	add_home_tile(tiles, "Садок", "Ваш улов та трофеї", func(): keepnet_button.pressed.emit(), menu_icon("k0"))
-	add_home_tile(tiles, "Енциклопедія", "Види риб та рекорди улову", func(): encyclopedia_button.pressed.emit(), menu_icon("f0"))
-	add_home_tile(tiles, "Щоденник", "Завдання, статистика, нагороди", func(): home_journal_dialog.popup_centered())
+	add_home_tile(tiles, "Щоденник", "Риби, завдання, статистика", func(): home_journal_dialog.popup_centered(), menu_icon("f0"))
 	setup_home_journal()
 	home_rank_tile = add_home_tile(tiles, "Рекорди та рейтинг", "Таблиці гравців · незабаром", func(): pass)
 	home_rank_tile.disabled = true
 	add_home_tile(tiles, "Налаштування", "Звук та графіка", func(): settings_button.pressed.emit())
-	add_home_tile(tiles, "Збереження", "Зберегти та завантажити", func(): home_save_dialog.popup_centered())
 	var version := Label.new()
 	version.text = "PENGUIN GAMES · GODOT LAB · " + lab_updater.current_name
 	version.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -6194,20 +6240,6 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	lab_home_update.hide()
 	stack.add_child(lab_home_update)
 	lab_home_update.pressed.connect(open_lab_update)
-	var nav := HBoxContainer.new()
-	root.add_child(nav)
-	var current := shop_tile("Головна")
-	current.disabled = true
-	nav.add_child(current)
-	var fish := shop_tile("Ловля")
-	nav.add_child(fish)
-	fish.pressed.connect(func(): home_open = false)
-	var journal := shop_tile("Щоденник")
-	nav.add_child(journal)
-	journal.pressed.connect(func(): home_journal_dialog.popup_centered())
-	var gear := shop_tile("Снасті")
-	nav.add_child(gear)
-	gear.pressed.connect(func(): tackle_button.pressed.emit())
 	refresh_home_header()
 	home_water_dialog = AcceptDialog.new()
 	home_water_dialog.title = "Водойми"
@@ -6260,7 +6292,6 @@ func setup_home_journal() -> void:
 	tiles.add_theme_constant_override("v_separation", 6)
 	content.add_child(tiles)
 	add_journal_link(tiles, "Енциклопедія риб", func(): encyclopedia_button.pressed.emit())
-	add_journal_link(tiles, "Садок та улов", func(): keepnet_button.pressed.emit())
 	for key in ["Статистика", "Досягнення", "Артефакти", "Дослідницькі завдання"]:
 		var route: Button = journal_routes[key]
 		add_journal_link(tiles, "Дослідження" if key == "Дослідницькі завдання" else key, func(): route.pressed.emit())
@@ -6411,6 +6442,29 @@ func build_fishing_hud_theme() -> Theme:
 	result.set_constant("shadow_offset_y","Label",1)
 	return result
 
+func open_fishing_consumables(feed: bool) -> void:
+	if cast_state != CastState.IDLE or spin_mode or (feed and not feeder_mode):
+		return
+	choosing_feed = feed
+	fishing_setup_dialog.title = "Прикормка" if feed else "Наживка"
+	fishing_choices.clear()
+	var picker: OptionButton = feed_picker if feed else bait_picker
+	for i in range(picker.item_count):
+		fishing_choices.add_item(picker.get_item_text(i), menu_icon(("feed-" if feed else "b") + str(i)))
+	fishing_choices.select(picker.selected)
+	fishing_setup_dialog.popup_centered()
+
+func select_fishing_consumable(index: int) -> void:
+	if cast_state != CastState.IDLE:
+		return
+	var picker: OptionButton = feed_picker if choosing_feed else bait_picker
+	if index < 0 or index >= picker.item_count:
+		return
+	picker.select(index)
+	picker.item_selected.emit(index)
+	fishing_setup_dialog.hide()
+	refresh_original_fishing_hud()
+
 func setup_original_bottom_controls(bottom: VBoxContainer) -> void:
 	var row := HBoxContainer.new()
 	bottom.add_child(row)
@@ -6441,6 +6495,10 @@ func setup_original_bottom_controls(bottom: VBoxContainer) -> void:
 	for entry in catalog.data.baits:
 		hud_bait.add_item(str(entry[0]))
 	row.add_child(hud_bait)
+	hud_bait.hide()
+	hud_bait_access = shop_tile("Наживка")
+	row.add_child(hud_bait_access)
+	hud_bait_access.pressed.connect(open_fishing_consumables.bind(false))
 	hud_bait.item_selected.connect(func(index: int):
 		if cast_state == CastState.IDLE and not spin_mode:
 			bait_picker.select(index)
@@ -6451,10 +6509,7 @@ func setup_original_bottom_controls(bottom: VBoxContainer) -> void:
 	hud_feed.text = "Прикормка"
 	hud_feed.custom_minimum_size = Vector2(74,42)
 	row.add_child(hud_feed)
-	hud_feed.pressed.connect(func():
-		if cast_state == CastState.IDLE:
-			fishing_setup_dialog.popup_centered()
-	)
+	hud_feed.pressed.connect(open_fishing_consumables.bind(true))
 
 	hud_dig = Button.new()
 	hud_dig.text = "Накопати хробаків"
@@ -6485,8 +6540,10 @@ func refresh_original_fishing_hud() -> void:
 	hud_depth_minus.disabled = not idle
 	hud_depth_plus.disabled = not idle
 	set_hud_label(hud_depth_value,"Глибина\n%.1f м" % selected_depth)
-	hud_bait.visible = not spin_mode
-	hud_bait.disabled = not idle
+	hud_bait.hide()
+	hud_bait_access.visible = not spin_mode
+	hud_bait_access.disabled = not idle
+	hud_bait_access.text = "%s ×%d" % [selected_bait, int(bait_stock.get(selected_bait,0))]
 	for i in range(hud_bait.item_count):
 		var name: String = str(catalog.data.baits[i][0])
 		var caption: String = "%s ×%d" % [name,int(bait_stock.get(name,0))]
@@ -6601,7 +6658,7 @@ func layout_original_dialog(dialog: AcceptDialog,scroll: ScrollContainer) -> voi
 	if content == null:
 		return
 	if bool(dialog.get_meta("full_menu_page", false)):
-		scroll.custom_minimum_size = Vector2(maxf(220.0,available.x-40.0),maxf(100.0,available.y-110.0))
+		scroll.custom_minimum_size = Vector2(maxf(220.0,available.x-40.0),maxf(100.0,available.y-58.0))
 		dialog.size = Vector2i(roundi(available.x),roundi(available.y))
 		dialog.position = Vector2i.ZERO
 		return
