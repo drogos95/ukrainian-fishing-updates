@@ -2209,7 +2209,11 @@ func refresh_equipment_mode() -> void:
 	for key in equipment_groups:
 		var group: Control = equipment_groups[key]
 		group.visible = equipment_visible_for_mode(str(key), mode)
-	var sequence: Array[String] = ["rod","reel","line","hook","float"] if mode == 0 else (["spinRod","reel","line","spinLure"] if mode == 1 else ["feederRod","reel","line","hook","basket"])
+	var sequence: Array[String] = []
+	match mode:
+		0: sequence.assign(["rod","reel","line","hook","float"])
+		1: sequence.assign(["spinRod","reel","line","spinLure"])
+		2: sequence.assign(["feederRod","reel","line","hook","basket"])
 	for key in equipment_consumable_groups:
 		var group: Control = equipment_consumable_groups[key]
 		group.visible = mode != 1 and (key == "bait" or mode == 2)
