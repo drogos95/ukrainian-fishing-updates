@@ -384,6 +384,38 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('node:ass
   const rigManifest={rods:rig.rods.map((x,i)=>saveRig('rod-'+i,x)),feeder:Object.fromEntries(Object.entries(rig.feeder).map(([k,x])=>[k,saveRig('feeder-'+k,x)])),reels:rig.reels.map((r,i)=>({...r,body:saveRig('reel-'+i,r.body),handle:saveRig('handle-'+i,r.handle)}))};
   fs.writeFileSync('godot-prototype/assets/rig-assets.json',JSON.stringify(rigManifest));
   console.log('ORIGINAL_RIG_EXPORT_PASS',rigManifest.rods.length,Object.keys(rigManifest.feeder).length,rigManifest.reels.length);
+  // Original catalogue photographs. Resize only for mobile menu memory.
+  // Preserve attribution metadata and exact source IDs.
+  const thumbnails=await page.evaluate(async()=>{
+   const result=[];
+   for(const [key,entry] of Object.entries(embeddedPhotoPack)){
+    if(!/^(f\d+|b\d+|k\d+|g(?:rod|reel|line|hook|float)-\d+)$/.test(key))continue;
+    const im=new Image();
+    im.src=entry.src;await im.decode();
+    const scale=Math.min(1,192/Math.max(im.naturalWidth,im.naturalHeight));
+    const canvas=document.createElement('canvas');
+    canvas.width=Math.max(1,Math.round(im.naturalWidth*scale));
+    canvas.height=Math.max(1,Math.round(im.naturalHeight*scale));
+    const ctx=canvas.getContext('2d');
+    ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
+    ctx.drawImage(im,0,0,canvas.width,canvas.height);
+    result.push({key,w:canvas.width,h:canvas.height,credit:entry.credit??null,png:canvas.toDataURL('image/png').split(',')[1]});
+   }
+   return result;
+  });
+  assert.equal(thumbnails.length,148);
+  const menuArt={};
+  for(const t of thumbnails){
+   const filename='menu-'+t.key+'.png';
+   const raw=Buffer.from(t.png,'base64');
+   assert.equal(raw.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+   assert.ok(t.w>0&&t.w<=192&&t.h>0&&t.h<=192);
+   fs.writeFileSync('godot-prototype/assets/'+filename,raw);
+   menuArt[t.key]={path:'res://assets/'+filename,width:t.w,height:t.h,credit:t.credit};
+  }
+  fs.writeFileSync('godot-prototype/assets/menu-art.json',JSON.stringify(menuArt,null,2));
+  console.log('ORIGINAL_MENU_ART_EXPORT_PASS',thumbnails.length);
+
 
 
 

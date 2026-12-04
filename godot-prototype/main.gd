@@ -172,6 +172,9 @@ var resale_sell_button: Button
 var resale_items: Array[Dictionary] = []
 var photo: Texture2D
 var rig_assets: Dictionary = {}
+var menu_art: Dictionary = {}
+var menu_art_cache: Dictionary = {}
+var equipment_thumbnails: Dictionary = {}
 const NativeRig = preload("res://native_rig_3d.gd")
 var native_rig: NativeRig
 var native_rig_ready: bool = false
@@ -241,6 +244,10 @@ func _ready():
 		return
 	var run_model_tests: bool = DisplayServer.get_name() == "headless" or OS.has_feature("editor")
 	build_fish_pool_index()
+	if not load_menu_art():
+		push_error("Original menu images missing")
+		get_tree().quit(1)
+		return
 	if not load_original_rig():
 		push_error("Original rig assets missing")
 		get_tree().quit(1)
@@ -349,6 +356,7 @@ func _ready():
 		assert(home_buttons[0].text == "Продовжити риболовлю", "Original primary action")
 		print("ORIGINAL_HOME_MENU_PASS")
 		verify_interior_theme()
+		verify_menu_art()
 	native_save_schema = native_snapshot()
 	if run_model_tests:
 		verify_native_gameplay_save()
@@ -1484,7 +1492,17 @@ func setup_tackle_picker(column: Control) -> void:
 		tackle_pickers[key] = picker
 		picker.select(int(tackle_selection[key]))
 		picker.item_selected.connect(select_tackle.bind(key))
-		choices_column.add_child(picker)
+		var gear_row := HBoxContainer.new()
+		choices_column.add_child(gear_row)
+		var thumb := TextureRect.new()
+		thumb.custom_minimum_size = Vector2(52,44)
+		thumb.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		thumb.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		thumb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		gear_row.add_child(thumb)
+		equipment_thumbnails[key] = thumb
+		picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		gear_row.add_child(picker)
 	tackle_summary = Label.new()
 	choices_column.add_child(tackle_summary)
 	repair_button = Button.new()
@@ -1545,6 +1563,9 @@ func select_tackle(index: int, key: String) -> void:
 func update_tackle_summary() -> void:
 	tackle_summary.text = "Рів. %d · Міцність %.1f · Стан %d%%" % [lab_level(lab_xp), effective_tackle_strength(), active_lowest_condition()]
 	tackle_button.text = "Снасті · %d%%" % active_lowest_condition()
+	for key in equipment_thumbnails:
+		var thumb: TextureRect = equipment_thumbnails[key]
+		thumb.texture = menu_icon("g"+str(key)+"-"+str(tackle_selection[key]))
 	refresh_repair_button()
 	queue_redraw()
 
@@ -1749,6 +1770,7 @@ func setup_resale() -> void:
 	resale_balance = Label.new()
 	column.add_child(resale_balance)
 	resale_list = ItemList.new()
+	configure_menu_icon_list(resale_list)
 	resale_list.custom_minimum_size = Vector2(300, 200)
 	column.add_child(resale_list)
 	resale_sell_button = Button.new()
@@ -1769,7 +1791,7 @@ func refresh_resale() -> void:
 				continue
 			var entry: Array = catalog.data.gear[key][i]
 			resale_items.append({"key": key, "index": i})
-			resale_list.add_item("%s: %s · %.2f грн" % [labels[key], str(entry[0]), float(resale_value_cents(gear_price_cents(key, i))) / 100.0])
+			resale_list.add_item("%s: %s · %.2f грн" % [labels[key], str(entry[0]), float(resale_value_cents(gear_price_cents(key, i))) / 100.0], menu_icon("g"+key+"-"+str(i)))
 	if resale_items.is_empty():
 		resale_list.add_item("Немає спорядження для продажу", null, false)
 	refresh_resale_button()
@@ -1875,6 +1897,7 @@ func setup_shop() -> void:
 	shop_balance = Label.new()
 	column.add_child(shop_balance)
 	shop_list = ItemList.new()
+	configure_menu_icon_list(shop_list)
 	shop_list.custom_minimum_size = Vector2(320, 220)
 	column.add_child(shop_list)
 	buy_button = Button.new()
@@ -1896,11 +1919,11 @@ func refresh_shop() -> void:
 			var price: int = discounted_price(gear_price_cents(key, i))
 			var status: String = " · Є" if owned_tackle[key].has(i) else " · Рів. %d" % tackle_required_level(key, i)
 			shop_items.append({"key": key, "index": i})
-			shop_list.add_item("%s: %s · %.2f грн%s" % [labels[key], str(entry[0]), float(price) / 100.0, status])
+			shop_list.add_item("%s: %s · %.2f грн%s" % [labels[key], str(entry[0]), float(price) / 100.0, status], menu_icon("g"+key+"-"+str(i)))
 	for i in range(catalog.data.baits.size()):
 		var bait_name: String = str(catalog.data.baits[i][0])
 		shop_items.append({"key": "bait", "index": i})
-		shop_list.add_item("Наживка: %s · %.2f грн/шт. · Є %d" % [bait_name, float(discounted_price(bait_price_cents(i))) / 100.0, int(bait_stock[bait_name])])
+		shop_list.add_item("Наживка: %s · %.2f грн/шт. · Є %d" % [bait_name, float(discounted_price(bait_price_cents(i))) / 100.0, int(bait_stock[bait_name])], menu_icon("b"+str(i)))
 	for key in SPIN_KEYS:
 		for i in range(spin_items(key).size()):
 			var entry: Array = spin_items(key)[i]
@@ -1925,7 +1948,7 @@ func refresh_shop() -> void:
 	for i in range(keepnet_tier + 1, catalog.data.keepnets.size()):
 		var entry: Array = catalog.data.keepnets[i]
 		shop_items.append({"key": "keepnet", "index": i})
-		shop_list.add_item("Садок: %s · %d кг · %.2f грн · Рів. %d" % [str(entry[0]), int(entry[1]), float(discounted_price(keepnet_price_cents(i))) / 100.0, int(catalog.data.keepnetLevels[i])])
+		shop_list.add_item("Садок: %s · %d кг · %.2f грн · Рів. %d" % [str(entry[0]), int(entry[1]), float(discounted_price(keepnet_price_cents(i))) / 100.0, int(catalog.data.keepnetLevels[i])], menu_icon("k"+str(i)))
 	refresh_buy_button()
 
 func refresh_buy_button() -> void:
@@ -2646,6 +2669,7 @@ func setup_encyclopedia(row: HBoxContainer) -> void:
 	encyclopedia_filter.add_item("Трофеї")
 	column.add_child(encyclopedia_filter)
 	encyclopedia_list = ItemList.new()
+	configure_menu_icon_list(encyclopedia_list)
 	encyclopedia_list.custom_minimum_size = Vector2(300, 150)
 	column.add_child(encyclopedia_list)
 	encyclopedia_detail = Label.new()
@@ -2699,7 +2723,7 @@ func refresh_encyclopedia() -> void:
 		if trophies > 0:
 			status += " · Трофей"
 		encyclopedia_ids.append(id)
-		encyclopedia_list.add_item(str(entry["n"]) + status)
+		encyclopedia_list.add_item(str(entry["n"]) + status, menu_icon("f"+str(id)))
 	encyclopedia_summary.text = "Види: %d/%d · Трофеїв: %d" % [found, species_count, trophy_count]
 	encyclopedia_detail.text = "Обери вид риби" if not encyclopedia_ids.is_empty() else "Поки немає записів."
 
@@ -2980,6 +3004,7 @@ func setup_keepnet(row: Container) -> void:
 	keepnet_summary = Label.new()
 	column.add_child(keepnet_summary)
 	keepnet_list = ItemList.new()
+	configure_menu_icon_list(keepnet_list)
 	keepnet_list.custom_minimum_size = Vector2(280, 180)
 	column.add_child(keepnet_list)
 	release_button = Button.new()
@@ -3019,7 +3044,7 @@ func update_keepnet() -> void:
 	refresh_trophy_sale_button()
 	for entry in keepnet:
 		var trophy_text: String = " · Трофей" if bool(entry["trophy"]) else ""
-		keepnet_list.add_item("%s · %.3f кг%s" % [str(entry["name"]), float(entry["grams"]) / 1000.0, trophy_text])
+		keepnet_list.add_item("%s · %.3f кг%s" % [str(entry["name"]), float(entry["grams"]) / 1000.0, trophy_text], menu_icon("f"+str(int(entry["id"]))))
 	if cast_state == CastState.IDLE:
 		save_native_progress()
 
@@ -5409,3 +5434,43 @@ func verify_interior_theme() -> void:
 		assert(dialog.theme == interior_ui_theme and dialog.get_node_or_null("OriginalMenuScroll") is ScrollContainer, "Shared scrollable original-style menu")
 	assert(buy_button.get_theme_stylebox("normal") is StyleBoxFlat, "Original primary purchase action")
 	print("ORIGINAL_INTERIOR_THEME_PASS")
+
+# Only source artwork, downscaled in CI; no replacement or guessed images.
+func load_menu_art() -> bool:
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://assets/menu-art.json"))
+	if not parsed is Dictionary or parsed.size() != 148:
+		return false
+	menu_art = parsed
+	return true
+
+func menu_icon(key: String) -> Texture2D:
+	if menu_art_cache.has(key):
+		return menu_art_cache[key] as Texture2D
+	if not menu_art.has(key):
+		return null
+	var texture: Texture2D = load(str(menu_art[key]["path"])) as Texture2D
+	if texture != null:
+		menu_art_cache[key] = texture
+	return texture
+
+func configure_menu_icon_list(list: ItemList) -> void:
+	list.fixed_icon_size = Vector2i(54,42)
+	list.icon_mode = ItemList.ICON_MODE_LEFT
+	list.add_theme_constant_override("icon_margin",7)
+
+func verify_menu_art() -> void:
+	for i in range(103):
+		assert(menu_art.has("f"+str(i)), "Original fish art")
+	for key in TACKLE_KEYS:
+		for i in range(catalog.data.gear[key].size()):
+			assert(menu_art.has("g"+key+"-"+str(i)), "Original gear art")
+	for i in range(9):
+		assert(menu_art.has("b"+str(i)), "Original bait art")
+	for i in range(5):
+		assert(menu_art.has("k"+str(i)), "Original keepnet art")
+	for key in menu_art:
+		assert(ResourceLoader.exists(str(menu_art[key]["path"])), "Imported thumbnail "+str(key))
+	var sample: Texture2D = menu_icon("f0")
+	assert(sample != null and sample.get_width() <= 192 and sample.get_height() <= 192, "Bounded original thumbnail")
+	assert(equipment_thumbnails.size() == TACKLE_KEYS.size(), "Equipped artwork")
+	print("ORIGINAL_MENU_ART_PASS ",menu_art.size())
