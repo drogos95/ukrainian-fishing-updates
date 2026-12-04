@@ -108,6 +108,8 @@ var catch_summary: Label
 var catch_picture: TextureRect
 var catch_release_button: Button
 var catch_sale_button: Button
+var catch_trophy_button: Button
+var catch_sale_is_trophy: bool = false
 var catch_sale_confirm: ConfirmationDialog
 var catch_pending_index: int = -1
 var catch_pending_entry: Dictionary = {}
@@ -2336,6 +2338,10 @@ func verify_economy_model() -> void:
 	var trophy_sample: Dictionary = {"price": 35, "trophy": 2.0}
 	assert(trophy_value_cents(trophy_sample, 1999) == 0, "Below trophy threshold")
 	assert(trophy_value_cents(trophy_sample, 2000) == 21000, "Original trophy appraisal")
+	var appraisal_item: Dictionary = {"id": 0, "grams": 2000, "lawful_at_capture": true}
+	var appraisal_entries: Array[Dictionary] = [appraisal_item.duplicate(true)]
+	assert(take_landed_sale(appraisal_entries, 0, appraisal_item, trophy_sample, true) == 21000 and appraisal_entries.is_empty(), "Immediate trophy appraisal transaction")
+	assert(take_landed_sale(appraisal_entries, 0, appraisal_item, trophy_sample, true) == 0, "No duplicate trophy sale")
 	assert(trophy_value_cents(trophy_sample, 10000) == 210000, "Appraisal multiplier cap")
 	assert(trophy_value_cents({"price": 35, "trophy": 2.0, "permit": "release"}, 2000, true) == 0, "Protected trophy")
 	assert(sale_value_cents(sample, 0) == 0, "Invalid sale")
@@ -3149,6 +3155,10 @@ func setup_catch_dialog() -> void:
 	catch_sale_button.custom_minimum_size.y = 44
 	column.add_child(catch_sale_button)
 	catch_sale_button.pressed.connect(confirm_landed_sale)
+	catch_trophy_button = Button.new()
+	catch_trophy_button.custom_minimum_size.y = 44
+	column.add_child(catch_trophy_button)
+	catch_trophy_button.pressed.connect(confirm_landed_trophy)
 	catch_sale_confirm = ConfirmationDialog.new()
 	catch_sale_confirm.title = "Продаж риби"
 	catch_sale_confirm.ok_button_text = "Продати"
@@ -3159,6 +3169,7 @@ func setup_catch_dialog() -> void:
 	catch_dialog.close_requested.connect(clear_landed_choice)
 
 func clear_landed_choice() -> void:
+	catch_sale_is_trophy = false
 	catch_pending_index = -1
 	catch_pending_entry = {}
 
@@ -3169,8 +3180,10 @@ static func take_landed_choice(entries: Array[Dictionary], index: int, expected:
 	entries.remove_at(index)
 	return item
 
-static func take_landed_sale(entries: Array[Dictionary], index: int, expected: Dictionary, entry: Dictionary) -> int:
-	var value: int = sale_value_cents(entry, int(expected.get("grams", 0)), bool(expected.get("lawful_at_capture", false)))
+static func take_landed_sale(entries: Array[Dictionary], index: int, expected: Dictionary, entry: Dictionary, appraisal: bool = false) -> int:
+	var grams: int = int(expected.get("grams", 0))
+	var lawful: bool = bool(expected.get("lawful_at_capture", false))
+	var value: int = trophy_value_cents(entry, grams, lawful) if appraisal else sale_value_cents(entry, grams, lawful)
 	if value <= 0 or take_landed_choice(entries, index, expected).is_empty():
 		return 0
 	return value
@@ -3181,7 +3194,22 @@ func landed_sale_value() -> int:
 		return 0
 	return sale_value_cents(catalog.data.fish[id], int(catch_pending_entry["grams"]), bool(catch_pending_entry.get("lawful_at_capture", false)))
 
+func landed_trophy_value() -> int:
+	if landed_sale_value() <= 0:
+		return 0
+	return keepnet_item_trophy_value(catch_pending_entry)
+
+func confirm_landed_trophy() -> void:
+	var value: int = landed_trophy_value()
+	if value <= 0 or not catch_dialog.visible:
+		return
+	catch_sale_is_trophy = true
+	var entry: Dictionary = catalog.data.fish[int(catch_pending_entry["id"])]
+	catch_sale_confirm.dialog_text = "Продати трофей %s за %.0f грн?" % [str(entry["n"]), float(value) / 100.0]
+	catch_sale_confirm.popup_centered()
+
 func confirm_landed_sale() -> void:
+	catch_sale_is_trophy = false
 	var value: int = landed_sale_value()
 	if value <= 0 or not catch_dialog.visible:
 		return
@@ -3193,11 +3221,12 @@ func sell_landed_catch() -> void:
 	if not catch_dialog.visible or landed_sale_value() <= 0:
 		return
 	var entry: Dictionary = catalog.data.fish[int(catch_pending_entry["id"])]
-	var value: int = take_landed_sale(keepnet, catch_pending_index, catch_pending_entry, entry)
+	var value: int = take_landed_sale(keepnet, catch_pending_index, catch_pending_entry, entry, catch_sale_is_trophy)
 	if value <= 0:
 		return
 	clear_landed_choice()
 	catch_sale_button.hide()
+	catch_trophy_button.hide()
 	catch_release_button.hide()
 	catch_dialog.ok_button_text = "Продовжити"
 	lab_money_cents += value
@@ -3214,6 +3243,7 @@ func release_landed_catch() -> void:
 	clear_landed_choice()
 	catch_release_button.hide()
 	catch_sale_button.hide()
+	catch_trophy_button.hide()
 	catch_dialog.ok_button_text = "Продовжити"
 	if item.is_empty():
 		return
@@ -3236,6 +3266,9 @@ func show_landed_catch(entry: Dictionary, result_text: String, stored: bool) -> 
 	var sale_value: int = landed_sale_value()
 	catch_sale_button.visible = sale_value > 0
 	catch_sale_button.text = "Продати · %.0f грн" % (float(sale_value) / 100.0)
+	var appraisal: int = landed_trophy_value()
+	catch_trophy_button.visible = appraisal > 0
+	catch_trophy_button.text = "Оцінка трофея · %.0f грн" % (float(appraisal) / 100.0)
 	catch_dialog.ok_button_text = "Залишити в садку" if catch_release_button.visible else "Продовжити"
 	catch_picture.texture = menu_icon("f" + str(int(entry["id"])))
 	catch_picture.visible = catch_picture.texture != null
