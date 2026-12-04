@@ -4064,7 +4064,10 @@ func convert_legacy_sonar_population(old: Dictionary, state: Dictionary) -> void
 			state["fish_population"][location] = {"at": clampf(float(p["at"]), 0.0, float(state["permit_clock"])), "schools": schools}
 
 func verify_sonar_population() -> void:
-	assert(sonar_data["sonars"].size() == 3 and sonar_data["levels"] == [15,35,55], "Original sonar models")
+	assert(sonar_data["sonars"].size() == 3 and sonar_data["levels"].size() == 3, "Original sonar model count")
+	var expected_levels: Array[int] = [15, 35, 55]
+	for i in range(expected_levels.size()):
+		assert(float(sonar_data["levels"][i]) == float(expected_levels[i]), "Original sonar unlock level %d" % i)
 	assert(not can_buy_sonar([], 0, 14, 800000, sonar_data["levels"], 800000), "Sonar level lock")
 	assert(can_buy_sonar([], 0, 15, 800000, sonar_data["levels"], 800000), "Sonar purchase")
 	assert(not can_buy_sonar([0], 0, 100, 800000, sonar_data["levels"], 800000), "Duplicate sonar")
