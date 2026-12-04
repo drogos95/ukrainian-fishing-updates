@@ -119,6 +119,33 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('node:ass
   for(const [name,source] of Object.entries(achAudit.rules))console.log('ACHIEVEMENT_RULE',name,JSON.stringify(source));
   console.log('ACHIEVEMENT_STATE_KEYS',JSON.stringify(achAudit.stateKeys));
   console.log('ACHIEVEMENT_AUDIT_PASS',Object.keys(achAudit.rules).length);
+  // Inspect original trade order definitions, eligibility, delivery and cooldown.
+  // Only export definitions and function source, never mutable player progress.
+  const orderNames=[...new Set([...html.matchAll(/\b(?:const|let|var|function)\s+([A-Za-z_$][\w$]*)/g)].map(m=>m[1]).filter(n=>/order|contract|delivery|supplier/i.test(n)))].slice(0,180);
+  const orderAudit=await page.evaluate(names=>{
+   const tables={},rules={};
+   for(const name of [...new Set([...names,...Object.keys(window).filter(n=>/order|contract|delivery|supplier/i.test(n))])]){
+    if(!/^[A-Za-z_$][\w$]*$/.test(name))continue;
+    try{
+     const value=eval(name);
+     if(typeof value==='function')rules[name]=String(value).slice(0,16000);
+     else if(value&&typeof value==='object'&&/catalog|plan|definition|template|^orders$|^tradeOrders$|^fishOrders$|^orderTypes$/i.test(name)){
+      const raw=JSON.stringify(value);
+      if(raw&&raw.length<=45000)tables[name]=value;
+     }else if(typeof value==='number'&&Number.isFinite(value)&&/cooldown|duration|limit|interval/i.test(name))tables[name]=value;
+    }catch{}
+   }
+   const relevantFunctions=[...new Set([...Object.keys(rules), ...names])];
+   return {tables,rules,stateKeys:Object.keys(s).filter(n=>/order|contract|deliver/i.test(n)),names:relevantFunctions};
+  },orderNames);
+  assert.ok(Object.keys(orderAudit.rules).length>0,'Trade order rules missing');
+  assert.ok(Object.keys(orderAudit.tables).length>0,'Trade order definitions missing');
+  fs.writeFileSync('godot-prototype/assets/order-source-audit.json',JSON.stringify(orderAudit,null,2));
+  for(const [name,value] of Object.entries(orderAudit.tables))console.log('ORDER_TABLE',name,JSON.stringify(value));
+  for(const [name,source] of Object.entries(orderAudit.rules))console.log('ORDER_RULE',name,JSON.stringify(source));
+  console.log('ORDER_STATE_KEYS',JSON.stringify(orderAudit.stateKeys));
+  console.log('ORDER_AUDIT_PASS',Object.keys(orderAudit.rules).length);
+
 
 
 
