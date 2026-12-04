@@ -35,6 +35,10 @@ class HomeGlyph extends Control:
 			"profile":
 				draw_arc(Vector2(14,8), 5, 0, TAU, 24, tint, 2, true)
 				draw_arc(Vector2(14,24), 9, PI, TAU, 24, tint, 2, true)
+			"exit":
+				draw_polyline(PackedVector2Array([Vector2(15,3),Vector2(4,3),Vector2(4,25),Vector2(15,25)]), tint, 2, true)
+				draw_line(Vector2(11,14),Vector2(26,14),tint,2,true)
+				draw_polyline(PackedVector2Array([Vector2(20,8),Vector2(26,14),Vector2(20,20)]),tint,2,true)
 			"lock":
 				draw_arc(Vector2(14,11), 6, PI, TAU, 20, tint, 2, true)
 				draw_rect(Rect2(6,11,16,13), tint, false, 2)
@@ -916,6 +920,7 @@ var journal_counts: Dictionary = {}
 var journal_overview: Label
 var journal_routes: Dictionary = {}
 var home_buttons: Array[Button] = []
+var home_exit_confirm: ConfirmationDialog
 var home_banners: Array[TextureRect] = []
 var home_xp_text: Label
 var home_nav: HBoxContainer
@@ -1071,6 +1076,10 @@ func _ready():
 		assert(equipment_visible_for_mode("rod", 0) and not equipment_visible_for_mode("rod", 1) and equipment_visible_for_mode("spinLure", 1) and equipment_visible_for_mode("basket", 2) and not equipment_visible_for_mode("hook", 1), "Equipment mode routing")
 		assert(is_instance_valid(home_journal_dialog) and journal_routes.size() == 3 and journal_cards.size() == 4 and not journal_cards.has("Статистика"), "Four journal sections without duplicate profile")
 		assert(home_buttons[0].tooltip_text == "Магазин" and home_nav.get_child_count() == 4, "Approved home navigation")
+		assert(home_buttons[-2].tooltip_text == "Налаштування" and home_buttons[-1].tooltip_text == "Вихід", "Exit is the final home tile")
+		for tile in home_buttons:
+			assert(tile.tooltip_text != "Садок", "Keepnet stays in fishing HUD only")
+		assert(is_instance_valid(keepnet_button) and is_instance_valid(home_exit_confirm), "Fishing keepnet and exit confirmation retained")
 		print("ORIGINAL_HOME_MENU_PASS")
 		verify_interior_theme()
 		verify_menu_cards()
@@ -1110,6 +1119,10 @@ func capture_home_preview(path: String) -> void:
 		get_tree().quit(1)
 		return
 	print("HOME_VISUAL_CAPTURE_PASS ", screenshot.get_size())
+	home_buttons[-1].pressed.emit()
+	await get_tree().process_frame
+	assert(home_exit_confirm.visible and home_exit_confirm.ok_button_text == "Вийти", "Exit requires confirmation")
+	home_exit_confirm.hide()
 	open_home_waters()
 	await get_tree().create_timer(0.5).timeout
 	await RenderingServer.frame_post_draw
@@ -5268,15 +5281,16 @@ func restore_native_progress() -> void:
 		native_save_enabled = false
 		native_save_label.text = "Збереження несумісне або пошкоджене. Автозапис заблоковано."
 
-func save_native_progress() -> void:
+func save_native_progress() -> bool:
 	if not native_save_enabled:
-		return
+		return false
 	native_save_elapsed = 0.0
 	var state: Dictionary = native_snapshot()
 	if validate_native_state(state) and NativeSave.save(state):
 		native_save_label.text = "Прогрес Godot збережено."
-	else:
-		native_save_label.text = "Не вдалося записати прогрес Godot."
+		return true
+	native_save_label.text = "Не вдалося записати прогрес Godot."
+	return false
 
 func verify_native_gameplay_save() -> void:
 	var initial: Dictionary = native_snapshot()
@@ -7327,11 +7341,19 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	setup_home_journal()
 	add_home_tile(tiles, "Енциклопедія", "Види риб та інформація", func(): encyclopedia_button.pressed.emit(), menu_icon("f0"), "book")
 	add_home_tile(tiles, "Водойми", "Озера, річки та ставки", open_home_waters, null, "water")
-	add_home_tile(tiles, "Садок", "Улов та трофеї", func(): keepnet_button.pressed.emit(), menu_icon("k0"), "net")
 	home_rank_tile = add_home_tile(tiles, "Рекорди та рейтинг", "Таблиці гравців · незабаром", func(): pass, null, "lock")
 	home_rank_tile.disabled = true
 	home_rank_tile.modulate = Color(0.66, 0.66, 0.66)
 	add_home_tile(tiles, "Налаштування", "Графіка, збереження, оновлення", func(): settings_button.pressed.emit(), null, "settings")
+	home_exit_confirm = ConfirmationDialog.new()
+	home_exit_confirm.title = "Вихід із гри"
+	home_exit_confirm.ok_button_text = "Вийти"
+	home_exit_confirm.cancel_button_text = "Скасувати"
+	home_exit_confirm.dialog_autowrap = true
+	add_child(home_exit_confirm)
+	home_exit_confirm.get_cancel_button().custom_minimum_size.y = 44
+	home_exit_confirm.confirmed.connect(confirm_home_exit)
+	add_home_tile(tiles, "Вихід", "Зберегти прогрес і закрити гру", open_home_exit, null, "exit")
 	lab_home_update = FreshUI.button("Доступне оновлення", true, 40)
 	lab_home_update.hide()
 	stack.add_child(lab_home_update)
@@ -7496,6 +7518,19 @@ func refresh_home_header() -> void:
 	for banner in home_banners:
 		if banner.texture != photo:
 			banner.texture = photo
+
+func open_home_exit() -> void:
+	home_exit_confirm.dialog_text = "Зберегти прогрес і вийти з гри?"
+	home_exit_confirm.popup_centered(Vector2i(300, 150))
+
+func confirm_home_exit() -> void:
+	if catch_pending_index == -2:
+		finish_landed_choice()
+	if not save_native_progress():
+		home_exit_confirm.dialog_text = "Не вдалося зберегти прогрес. Вихід скасовано. Перевір збереження в налаштуваннях."
+		home_exit_confirm.popup_centered.call_deferred(Vector2i(300, 150))
+		return
+	get_tree().quit()
 
 func add_home_tile(grid: GridContainer, heading: String, subtitle: String, action: Callable, image: Texture2D = null, glyph: String = "book") -> Button:
 	var tile := FreshUI.button("", false, 56)
