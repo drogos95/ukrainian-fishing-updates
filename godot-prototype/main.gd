@@ -122,11 +122,13 @@ class SwipeWaterPicker extends PanelContainer:
 	var drag_offset: float = 0.0
 	var motion: Tween
 	var hinted: bool = false
+	var photo_paths: PackedStringArray = []
+	var photo_cache: Dictionary = {}
 
 	func _ready() -> void:
 		mouse_filter = Control.MOUSE_FILTER_PASS
 		size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		custom_minimum_size.y = 68
+		custom_minimum_size.y = 68 if photo_paths.is_empty() else 288
 		clip_contents = true
 		add_theme_stylebox_override("panel", StyleBoxEmpty.new())
 		visibility_changed.connect(show_hint)
@@ -152,6 +154,9 @@ class SwipeWaterPicker extends PanelContainer:
 	func _draw() -> void:
 		if names.is_empty() or size.x < 1.0:
 			return
+		if not photo_paths.is_empty():
+			draw_photo_cards()
+			return
 		var width: float = size.x * 0.72
 		var step: float = width + 8.0
 		var font: Font = get_theme_default_font()
@@ -176,6 +181,50 @@ class SwipeWaterPicker extends PanelContainer:
 		for i in range(names.size()):
 			var center := Vector2(size.x * 0.5 + (float(i) - float(names.size() - 1) * 0.5) * spacing, 58.0)
 			draw_circle(center, 3.3 if i == selected else 2.3, Color("#a4c66e") if i == selected else Color("#474f46"))
+
+	func set_cards(titles: PackedStringArray, paths: PackedStringArray, index: int) -> void:
+		stop_motion()
+		drag_offset = 0.0
+		names = titles
+		photo_paths = paths
+		photo_cache.clear()
+		selected = clampi(index, 0, maxi(0, names.size() - 1))
+		custom_minimum_size.y = 288
+		queue_redraw()
+
+	func draw_photo_cards() -> void:
+		var width: float = size.x * 0.72
+		var step: float = width + 8.0
+		var font: Font = get_theme_default_font()
+		var retained: Dictionary = {}
+		for offset in [-2, -1, 0, 1, 2]:
+			if names.size() == 1 and offset != 0:
+				continue
+			var index: int = posmod(selected + int(offset), names.size())
+			var x: float = (size.x - width) * 0.5 + float(offset) * step + drag_offset
+			if x > size.x or x + width < 0.0:
+				continue
+			var active: bool = offset == 0
+			var rect := Rect2(x, 4.0 if active else 13.0, width, 251.0 if active else 233.0)
+			draw_style_box(FreshUI.surface(Color("#1b2020"), Color("#9db16b") if active else Color("#53594b"), 10), rect)
+			var texture: Texture2D = photo_cache.get(index) as Texture2D
+			if texture == null and index < photo_paths.size():
+				texture = load(photo_paths[index]) as Texture2D
+			if texture != null:
+				retained[index] = texture
+				var target := Rect2(rect.position + Vector2(4, 4), Vector2(rect.size.x - 8, rect.size.y - 52))
+				var source_size: Vector2 = texture.get_size()
+				var factor: float = maxf(target.size.x / source_size.x, target.size.y / source_size.y)
+				var crop: Vector2 = target.size / factor
+				draw_texture_rect_region(texture, target, Rect2((source_size - crop) * 0.5, crop), Color.WHITE if active else Color("#9ca69a"))
+			var font_size: int = 16 if active else 13
+			var text_width: float = font.get_string_size(names[index], HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+			var text_x: float = rect.position.x + maxf(7.0, (width - text_width) * 0.5)
+			draw_string(font, Vector2(text_x, rect.end.y - 20.0), names[index], HORIZONTAL_ALIGNMENT_LEFT, width - 14.0, font_size, Color("#f2f3ed"))
+		photo_cache = retained
+		var spacing: float = minf(13.0, size.x / float(names.size() + 1))
+		for i in range(names.size()):
+			draw_circle(Vector2(size.x * 0.5 + (float(i) - float(names.size() - 1) * 0.5) * spacing, 273.0), 3.3 if i == selected else 2.3, Color("#a4c66e") if i == selected else Color("#474f46"))
 
 	func select(index: int) -> void:
 		if names.is_empty():
@@ -789,7 +838,12 @@ var home_xp_bar: ProgressBar
 var home_hero: TextureRect
 var home_rank_tile: Button
 var home_water_dialog: MenuPage
-var home_water_list: MenuCards
+var home_water_carousel: SwipeWaterPicker
+var home_water_action: Button
+var home_water_details: Label
+var home_water_stage: bool = false
+var home_water_group: int = 0
+var home_water_ids: Array[int] = []
 var home_water_notice: Label
 var home_save_dialog: MenuPage
 var home_journal_dialog: MenuPage
@@ -992,6 +1046,29 @@ func capture_home_preview(path: String) -> void:
 		get_tree().quit(1)
 		return
 	print("HOME_VISUAL_CAPTURE_PASS ", screenshot.get_size())
+	open_home_waters()
+	await get_tree().create_timer(0.5).timeout
+	await RenderingServer.frame_post_draw
+	assert(home_water_ids.size() == catalog.data.waterNames.size(), "All original waters visible")
+	assert(home_water_carousel.photo_paths.size() == home_water_ids.size(), "Original water photographs")
+	get_viewport().get_texture().get_image().save_png(path.get_base_dir().path_join("waters.png"))
+	var previous_location: int = active_location_id
+	var previous_money: int = lab_money_cents
+	var covered: int = 0
+	for water in range(catalog.data.waterNames.size()):
+		show_home_water_spots(water)
+		covered += home_water_ids.size()
+		for id in home_water_ids:
+			assert(int(catalog.data.locations[id]["water"]) == water, "Spot belongs to water")
+	assert(covered == 20, "All original fishing spots")
+	show_home_water_spots(int(catalog.data.locations[active_location_id]["water"]))
+	await get_tree().create_timer(0.5).timeout
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(path.get_base_dir().path_join("water-spots.png"))
+	back_from_menu(home_water_dialog)
+	assert(not home_water_stage and active_location_id == previous_location and lab_money_cents == previous_money, "Browsing never charges travel")
+	home_water_dialog.hide()
+	print("WATER_CAROUSEL_VISUAL_CAPTURE_PASS ", covered)
 	open_home_shop()
 	await get_tree().create_timer(0.5).timeout
 	await RenderingServer.frame_post_draw
@@ -6871,6 +6948,9 @@ func compact_mobile_controls(node: Node) -> void:
 		compact_mobile_controls(child)
 
 func back_from_menu(dialog: MenuPage) -> void:
+	if dialog == home_water_dialog and home_water_stage:
+		show_home_water_groups()
+		return
 	if dialog == tackle_dialog and equipment_item_page.visible:
 		show_equipment_items(false)
 		return
@@ -7205,31 +7285,18 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	add_child(home_water_dialog)
 	var water_column := VBoxContainer.new()
 	home_water_dialog.add_child(water_column)
-	home_water_list = MenuCards.new()
-	home_water_list.custom_minimum_size = Vector2(280,300)
-	water_column.add_child(home_water_list)
-	home_water_notice = Label.new()
-	home_water_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	home_water_notice = FreshUI.label("", 14, Color("#e8cb74"))
 	water_column.add_child(home_water_notice)
-	var travel := Button.new()
-	travel.text = "Вирушити"
-	travel.custom_minimum_size.y = 44
-	water_column.add_child(travel)
-	travel.pressed.connect(func():
-		var selected: PackedInt32Array = home_water_list.get_selected_items()
-		if selected.is_empty():
-			return
-		var id: int = selected[0]
-		if not location_allowed(id, lab_xp, active_location_id, level_location_pass):
-			return
-		if lab_money_cents < travel_price(active_location_id,id):
-			home_water_notice.text = "Недостатньо грошей на поїздку"
-			return
-		select_fishing_location(id)
-		if active_location_id == id:
-			home_water_dialog.hide()
-			home_open = false
-	)
+	home_water_carousel = SwipeWaterPicker.new()
+	water_column.add_child(home_water_carousel)
+	home_water_carousel.item_selected.connect(func(_index: int): refresh_home_water_card())
+	var information := FreshUI.panel()
+	water_column.add_child(information)
+	home_water_details = FreshUI.label("", 15)
+	information.add_child(home_water_details)
+	home_water_action = FreshUI.button("Обрати водойму", true, 48)
+	water_column.add_child(home_water_action)
+	home_water_action.pressed.connect(confirm_home_water_card)
 
 # Shared navigation for the main screen and the in-fishing menu.
 func setup_home_journal() -> void:
@@ -7436,14 +7503,105 @@ func home_fade(horizontal: bool) -> GradientTexture2D:
 
 func open_home_waters() -> void:
 	refresh_location_unlocks()
-	home_water_list.clear()
-	for id in range(location_picker.item_count):
-		home_water_list.add_item(location_picker.get_item_text(id))
-		home_water_list.set_item_image_path(id, str(catalog.scenes[id]["image"]))
-		home_water_list.set_item_disabled(id, location_picker.is_item_disabled(id))
-	home_water_list.select(active_location_id)
-	home_water_notice.text = "Баланс: %.0f грн" % (float(lab_money_cents)/100.0)
+	home_water_stage = false
+	home_water_group = int(catalog.data.locations[active_location_id]["water"])
+	show_home_water_groups()
 	home_water_dialog.popup_centered()
+
+func show_home_water_groups() -> void:
+	home_water_stage = false
+	home_water_ids.clear()
+	var titles := PackedStringArray()
+	var paths := PackedStringArray()
+	var selected_index: int = 0
+	for water in range(catalog.data.waterNames.size()):
+		var first: int = -1
+		for location in catalog.data.locations:
+			if int(location["water"]) == water:
+				first = int(location["id"])
+				break
+		if first < 0:
+			continue
+		if water == home_water_group:
+			selected_index = titles.size()
+		home_water_ids.append(water)
+		titles.append(str(catalog.data.waterNames[water]))
+		paths.append(str(catalog.scenes[first]["image"]))
+	home_water_carousel.set_cards(titles, paths, selected_index)
+	refresh_home_water_card()
+
+func show_home_water_spots(water: int) -> void:
+	home_water_stage = true
+	home_water_group = water
+	home_water_ids.clear()
+	var titles := PackedStringArray()
+	var paths := PackedStringArray()
+	var selected_index: int = 0
+	for location in catalog.data.locations:
+		if int(location["water"]) != water:
+			continue
+		var id: int = int(location["id"])
+		if id == active_location_id:
+			selected_index = titles.size()
+		home_water_ids.append(id)
+		titles.append(str(location.get("spot", catalog.location_name(id))))
+		paths.append(str(catalog.scenes[id]["image"]))
+	home_water_carousel.set_cards(titles, paths, selected_index)
+	refresh_home_water_card()
+
+func refresh_home_water_card() -> void:
+	if home_water_ids.is_empty():
+		home_water_action.disabled = true
+		return
+	var id: int = home_water_ids[home_water_carousel.selected]
+	home_water_notice.text = "Баланс: %.2f грн" % (float(lab_money_cents) / 100.0)
+	if not home_water_stage:
+		home_water_group = id
+		var total: int = 0
+		var caught: int = 0
+		var spots: int = 0
+		for entry in catalog.data.fish:
+			if entry.get("permit") != "trash" and fish_matches_water(entry, id):
+				total += 1
+				if catch_records.has(int(entry["id"])):
+					caught += 1
+		for location in catalog.data.locations:
+			if int(location["water"]) == id:
+				spots += 1
+		home_water_details.text = "Відкрито видів риб: %d/%d\nМісця риболовлі: %d" % [caught, total, spots]
+		home_water_action.text = "Обрати водойму"
+		home_water_action.disabled = false
+		return
+	var allowed: bool = location_allowed(id, lab_xp, active_location_id, level_location_pass)
+	var cost: int = 0 if id == active_location_id else travel_price(active_location_id, id)
+	var status: String = "Ви зараз тут" if id == active_location_id else "Доступно" if allowed else "Заблоковано"
+	home_water_details.text = "%s\n%s\nНеобхідний рівень: %d\nВартість поїздки: %s" % [
+		str(catalog.data.waterNames[home_water_group]), status, LOCATION_LEVELS[id],
+		"Безкоштовно" if cost == 0 else "%.2f грн" % (float(cost) / 100.0)]
+	if is_release_water(id):
+		home_water_details.text += "\nРибу потрібно відпускати"
+	home_water_action.text = "Рибалити" if allowed else "Недоступно"
+	if allowed and cost > lab_money_cents:
+		home_water_action.text = "Недостатньо коштів"
+	home_water_action.disabled = not allowed or cost < 0 or cost > lab_money_cents
+
+func confirm_home_water_card() -> void:
+	if home_water_ids.is_empty() or cast_state != CastState.IDLE:
+		return
+	var id: int = home_water_ids[home_water_carousel.selected]
+	if not home_water_stage:
+		show_home_water_spots(id)
+		return
+	if not location_allowed(id, lab_xp, active_location_id, level_location_pass):
+		return
+	var cost: int = 0 if id == active_location_id else travel_price(active_location_id, id)
+	if cost < 0 or lab_money_cents < cost:
+		refresh_home_water_card()
+		return
+	select_fishing_location(id)
+	if active_location_id == id:
+		home_water_dialog.hide()
+		home_open = false
 
 # Original SVG rig textures, extracted from r247. Native 2D fallback until the
 # original procedural 3D tackle geometry and bending are ported.
