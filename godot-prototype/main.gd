@@ -128,6 +128,7 @@ var keepnet_list: ItemList
 var keepnet_summary: Label
 var keepnet_fill_bar: ProgressBar
 var keepnet_filter: OptionButton
+var keepnet_selected_detail: Label
 var keepnet_visible_indices: Array[int] = []
 var keepnet_empty_label: Label
 var release_button: Button
@@ -169,6 +170,9 @@ var encyclopedia_list: ItemList
 var encyclopedia_summary: Label
 var encyclopedia_detail: Label
 var encyclopedia_filter: OptionButton
+var encyclopedia_browse_page: VBoxContainer
+var encyclopedia_entry_page: VBoxContainer
+var encyclopedia_entry_image: TextureRect
 var encyclopedia_ids: Array[int] = []
 # Original simulator permits: three in-game days, 4h48m of active fishing time.
 const PERMIT_NAMES: Array[String] = ["Сом", "Білий амур"]
@@ -2289,6 +2293,28 @@ func setup_shop() -> void:
 	select_shop_group(0)
 	show_shop_products(false)
 
+# Visible touch tabs keep the existing OptionButton model and signal routes.
+func add_mobile_filter_tabs(parent: Container, picker: OptionButton, captions: Array) -> void:
+	picker.hide()
+	var row := HBoxContainer.new()
+	parent.add_child(row)
+	var buttons: Array[Button] = []
+	for i in range(captions.size()):
+		var button := shop_tile(str(captions[i]))
+		button.toggle_mode = true
+		button.add_theme_font_size_override("font_size", 13)
+		row.add_child(button)
+		buttons.append(button)
+		button.pressed.connect(select_mobile_filter.bind(picker, i, buttons))
+	for i in range(buttons.size()):
+		buttons[i].set_pressed_no_signal(i == picker.selected)
+
+func select_mobile_filter(picker: OptionButton, index: int, buttons: Array[Button]) -> void:
+	picker.select(index)
+	for i in range(buttons.size()):
+		buttons[i].set_pressed_no_signal(i == index)
+	picker.item_selected.emit(index)
+
 func shop_tile(caption: String) -> Button:
 	var button := Button.new()
 	button.text = caption
@@ -3150,8 +3176,24 @@ func setup_encyclopedia(row: HBoxContainer) -> void:
 	encyclopedia_dialog.title = "Енциклопедія риб"
 	encyclopedia_dialog.ok_button_text = "Закрити"
 	add_child(encyclopedia_dialog)
+	var root := VBoxContainer.new()
+	encyclopedia_dialog.add_child(root)
 	var column := VBoxContainer.new()
-	encyclopedia_dialog.add_child(column)
+	root.add_child(column)
+	encyclopedia_browse_page = column
+	encyclopedia_entry_page = VBoxContainer.new()
+	root.add_child(encyclopedia_entry_page)
+	var back := Button.new()
+	back.text = "← Назад до риб"
+	back.custom_minimum_size.y = 44
+	encyclopedia_entry_page.add_child(back)
+	back.pressed.connect(func(): show_encyclopedia_page(false))
+	encyclopedia_entry_image = TextureRect.new()
+	encyclopedia_entry_image.custom_minimum_size.y = 110
+	encyclopedia_entry_image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	encyclopedia_entry_image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	encyclopedia_entry_page.add_child(encyclopedia_entry_image)
+	encyclopedia_entry_page.hide()
 	encyclopedia_summary = Label.new()
 	encyclopedia_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	column.add_child(encyclopedia_summary)
@@ -3160,14 +3202,15 @@ func setup_encyclopedia(row: HBoxContainer) -> void:
 	encyclopedia_filter.add_item("Спіймані")
 	encyclopedia_filter.add_item("Трофеї")
 	column.add_child(encyclopedia_filter)
+	add_mobile_filter_tabs(column, encyclopedia_filter, ["Усі риби", "Спіймані", "Трофеї"])
 	encyclopedia_list = ItemList.new()
 	configure_menu_icon_list(encyclopedia_list)
-	encyclopedia_list.custom_minimum_size = Vector2(300, 150)
+	encyclopedia_list.custom_minimum_size = Vector2(280, 300)
 	column.add_child(encyclopedia_list)
 	encyclopedia_detail = Label.new()
 	encyclopedia_detail.custom_minimum_size.x = 300
 	encyclopedia_detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	column.add_child(encyclopedia_detail)
+	encyclopedia_entry_page.add_child(encyclopedia_detail)
 	var stats_button := Button.new()
 	stats_button.text = "Статистика гравця"
 	journal_routes["Статистика"] = stats_button
@@ -3186,11 +3229,22 @@ func setup_encyclopedia(row: HBoxContainer) -> void:
 	setup_research_dialog(column)
 	encyclopedia_list.item_selected.connect(show_encyclopedia_entry)
 	encyclopedia_filter.item_selected.connect(func(_index: int): refresh_encyclopedia())
+	encyclopedia_dialog.about_to_popup.connect(func(): show_encyclopedia_page(false))
 	encyclopedia_button.pressed.connect(func():
 		if cast_state == CastState.IDLE:
 			refresh_encyclopedia()
 			encyclopedia_dialog.popup_centered()
 	)
+
+func show_encyclopedia_page(detail: bool) -> void:
+	encyclopedia_browse_page.visible = not detail
+	encyclopedia_entry_page.visible = detail
+	if not detail:
+		encyclopedia_list.deselect_all()
+	var scroll := encyclopedia_dialog.get_node_or_null("OriginalMenuScroll") as ScrollContainer
+	if scroll != null:
+		scroll.set_deferred("scroll_vertical", 0)
+		layout_original_dialog.call_deferred(encyclopedia_dialog, scroll)
 
 func refresh_encyclopedia() -> void:
 	encyclopedia_list.clear()
@@ -3238,6 +3292,8 @@ func show_encyclopedia_entry(index: int) -> void:
 	encyclopedia_detail.text = "%s\nСередня вага %.2f кг · Макс. %.2f кг\nТрофей від %.2f кг · Глибина %.2f м\nНаживки: %s%s\nСпіймано: %d · Рекорд: %.3f кг · Трофеїв: %d" % [
 		str(entry["n"]), float(entry["avg"]), float(entry["max"]), float(entry["trophy"]), float(entry["depth"]), ", ".join(bait_names), restriction,
 		int(record.get("count", 0)), float(record.get("max_grams", 0)) / 1000.0, int(record.get("trophies", 0))]
+	encyclopedia_entry_image.texture = menu_icon("f"+str(id))
+	show_encyclopedia_page(true)
 
 # Select whole fish, smallest non-trophies first, then trophies.
 static func order_pool(entries: Array[Dictionary], fish_id: int, min_grams: int) -> Array[int]:
@@ -3670,6 +3726,7 @@ func setup_keepnet(row: Container) -> void:
 	for title in ["Весь улов", "Звичайна риба", "Трофеї"]:
 		keepnet_filter.add_item(title)
 	column.add_child(keepnet_filter)
+	add_mobile_filter_tabs(column, keepnet_filter, ["Усі", "Звичайні", "Трофеї"])
 	keepnet_filter.item_selected.connect(func(_index: int): refresh_keepnet_list())
 	keepnet_empty_label = Label.new()
 	keepnet_empty_label.text = "У цій категорії поки немає риби"
@@ -3677,18 +3734,24 @@ func setup_keepnet(row: Container) -> void:
 	column.add_child(keepnet_empty_label)
 	keepnet_list = ItemList.new()
 	configure_menu_icon_list(keepnet_list)
-	keepnet_list.custom_minimum_size = Vector2(280, 180)
+	keepnet_list.custom_minimum_size = Vector2(280, 220)
 	column.add_child(keepnet_list)
+	keepnet_selected_detail = Label.new()
+	keepnet_selected_detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(keepnet_selected_detail)
 	release_button = Button.new()
 	release_button.text = "Випустити вибрану рибу"
 	release_button.disabled = true
 	column.add_child(release_button)
-	keepnet_list.item_selected.connect(func(_index: int):
+	keepnet_list.item_selected.connect(func(index: int):
 		release_button.disabled = selected_keepnet_index() < 0 or cast_state != CastState.IDLE
+		keepnet_selected_detail.text = keepnet_list.get_item_text(index)
 		refresh_trophy_sale_button()
 	)
 	release_button.pressed.connect(release_selected_fish)
 	sell_button = Button.new()
+	style_primary_action(sell_button)
+	sell_button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	column.add_child(sell_button)
 	sell_button.pressed.connect(sell_all_fish)
 	trophy_sale_button = Button.new()
@@ -3749,6 +3812,9 @@ func refresh_keepnet_list() -> void:
 			value = sale_value_cents(catalog.data.fish[fish_id], int(entry["grams"]), bool(entry.get("lawful_at_capture", false)))
 		keepnet_list.add_item("%s · %.3f кг%s · %.0f грн" % [str(entry["name"]), float(entry["grams"]) / 1000.0, trophy_text, float(value) / 100.0], menu_icon("f"+str(fish_id)))
 	keepnet_empty_label.visible = keepnet_visible_indices.is_empty()
+	keepnet_list.visible = not keepnet_visible_indices.is_empty()
+	keepnet_selected_detail.text = "" if keepnet_visible_indices.is_empty() else "Обери рибу для окремої дії"
+	keepnet_selected_detail.visible = not keepnet_visible_indices.is_empty()
 	refresh_trophy_sale_button()
 
 func release_selected_fish() -> void:
