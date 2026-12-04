@@ -629,6 +629,9 @@ var home_water_list: MenuCards
 var home_water_notice: Label
 var home_save_dialog: MenuPage
 var home_journal_dialog: MenuPage
+var journal_cards: Dictionary = {}
+var journal_counts: Dictionary = {}
+var journal_overview: Label
 var journal_routes: Dictionary = {}
 var home_buttons: Array[Button] = []
 var home_banners: Array[TextureRect] = []
@@ -784,7 +787,7 @@ func _ready():
 		assert(is_instance_valid(home_rank_tile) and home_rank_tile.disabled, "Future records and leaderboard are locked")
 		assert(equipment_groups.size() == 9 and equipment_special_pickers.size() == 4, "Equipment navigation completeness")
 		assert(equipment_visible_for_mode("rod", 0) and not equipment_visible_for_mode("rod", 1) and equipment_visible_for_mode("spinLure", 1) and equipment_visible_for_mode("basket", 2) and not equipment_visible_for_mode("hook", 1), "Equipment mode routing")
-		assert(is_instance_valid(home_journal_dialog) and journal_routes.size() == 4, "Journal navigation routes")
+		assert(is_instance_valid(home_journal_dialog) and journal_routes.size() == 3 and journal_cards.size() == 4 and not journal_cards.has("Статистика"), "Four journal sections without duplicate profile")
 		assert(home_buttons[0].tooltip_text == "Магазин" and home_nav.get_child_count() == 4, "Approved home navigation")
 		print("ORIGINAL_HOME_MENU_PASS")
 		verify_interior_theme()
@@ -868,6 +871,20 @@ func capture_home_preview(path: String) -> void:
 		get_tree().quit(1)
 		return
 	print("SETTINGS_VISUAL_CAPTURE_PASS ", settings_shot.get_size())
+	settings_dialog.hide()
+	home_journal_dialog.popup_centered()
+	await get_tree().create_timer(0.5).timeout
+	await RenderingServer.frame_post_draw
+	assert(journal_cards.size() == 4 and not journal_cards.has("Статистика"), "Journal excludes profile")
+	for key in journal_cards:
+		var card: Button = journal_cards[key]
+		assert(card.is_visible_in_tree() and card.get_global_rect().end.x <= view_size.x, "Journal card fits")
+	var journal_shot: Image = get_viewport().get_texture().get_image()
+	if journal_shot.save_png(path.get_base_dir().path_join("journal.png")) != OK:
+		push_error("Journal preview capture failed")
+		get_tree().quit(1)
+		return
+	print("JOURNAL_VISUAL_CAPTURE_PASS ", journal_shot.get_size())
 	get_tree().quit()
 
 func _process(delta: float):
@@ -3668,8 +3685,7 @@ func setup_achievements(column: VBoxContainer) -> void:
 	achievement_list = MenuCards.new()
 	achievement_list.custom_minimum_size = Vector2(300, 220)
 	content.add_child(achievement_list)
-	achievement_claim_button = Button.new()
-	achievement_claim_button.text = "Отримати нагороду"
+	achievement_claim_button = FreshUI.button("Отримати нагороду", true, 44)
 	achievement_claim_button.disabled = true
 	content.add_child(achievement_claim_button)
 	achievement_list.item_selected.connect(func(_index: int): refresh_achievement_claim_button())
@@ -3780,19 +3796,10 @@ func setup_encyclopedia(row: HBoxContainer) -> void:
 	encyclopedia_detail.custom_minimum_size.x = 300
 	encyclopedia_detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	encyclopedia_entry_page.add_child(encyclopedia_detail)
-	var stats_button := Button.new()
-	stats_button.text = "Статистика гравця"
-	journal_routes["Статистика"] = stats_button
-	column.add_child(stats_button)
 	stats_dialog = MenuPage.new()
-	stats_dialog.title = "Статистика"
+	stats_dialog.title = "Профіль"
 	stats_dialog.ok_button_text = "Закрити"
 	add_child(stats_dialog)
-	stats_button.pressed.connect(func():
-		encyclopedia_dialog.hide()
-		stats_dialog.dialog_text = player_stats_text()
-		stats_dialog.popup_centered()
-	)
 	setup_achievements(column)
 	setup_artifact_journal(column)
 	setup_research_dialog(column)
@@ -3954,15 +3961,14 @@ func setup_orders(column: VBoxContainer) -> void:
 	order_detail.custom_minimum_size.x = 300
 	order_detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	content.add_child(order_detail)
-	order_accept_button = Button.new()
-	order_accept_button.text = "Прийняти"
-	content.add_child(order_accept_button)
-	order_cancel_button = Button.new()
-	order_cancel_button.text = "Скасувати"
-	content.add_child(order_cancel_button)
-	order_deliver_button = Button.new()
-	order_deliver_button.text = "Здати"
-	content.add_child(order_deliver_button)
+	var order_actions := HBoxContainer.new()
+	content.add_child(order_actions)
+	order_accept_button = FreshUI.button("Прийняти", true, 44)
+	order_cancel_button = FreshUI.button("Скасувати", false, 44)
+	order_deliver_button = FreshUI.button("Здати", true, 44)
+	for button in [order_accept_button, order_cancel_button, order_deliver_button]:
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		order_actions.add_child(button)
 	order_confirm = ConfirmationDialog.new()
 	order_confirm.title = "Трофей у замовленні"
 	order_confirm.ok_button_text = "Здати з трофеєм"
@@ -6456,7 +6462,9 @@ func back_from_menu(dialog: MenuPage) -> void:
 		show_encyclopedia_page(false)
 		return
 	dialog.hide()
-	if dialog in [achievement_dialog, artifact_journal, order_dialog, stats_dialog, research_dialog]:
+	if dialog == stats_dialog:
+		home_open = true
+	elif dialog in [achievement_dialog, artifact_journal, order_dialog, research_dialog]:
 		home_journal_dialog.popup_centered()
 	elif dialog in [sonar_dialog, artifact_shop]:
 		refresh_shop()
@@ -6555,6 +6563,13 @@ func prepare_menu_page(page: MenuPage, overlay: CanvasLayer) -> void:
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	page.body_scroll.add_child(body)
 	allow_menu_drag(body)
+	# Keep selection actions accessible while scrolling long journal lists.
+	if page == achievement_dialog:
+		achievement_claim_button.reparent(root, false)
+	elif page == order_dialog:
+		var action_row: Node = order_accept_button.get_parent()
+		order_detail.reparent(root, false)
+		action_row.reparent(root, false)
 	var nav_frame := FreshUI.panel(Color("#404a3c"))
 	nav_frame.add_theme_stylebox_override("panel", FreshUI.surface(Color("#111716"), Color("#3c453b"), 13, 3))
 	root.add_child(nav_frame)
@@ -6720,7 +6735,7 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	stack.add_child(tiles)
 	add_home_tile(tiles, "Магазин", "Снасті, наживки та ліцензії", open_home_shop, null, "shop")
 	add_home_tile(tiles, "Спорядження", "Комплекти та оснащення", func(): tackle_button.pressed.emit(), menu_icon("grod-0"), "gear")
-	add_home_tile(tiles, "Щоденник", "Статистика, досягнення, завдання", func(): home_journal_dialog.popup_centered(), null, "journal")
+	add_home_tile(tiles, "Щоденник", "Досягнення, замовлення, дослідження", func(): home_journal_dialog.popup_centered(), null, "journal")
 	setup_home_journal()
 	add_home_tile(tiles, "Енциклопедія", "Види риб та інформація", func(): encyclopedia_button.pressed.emit(), menu_icon("f0"), "book")
 	add_home_tile(tiles, "Водойми", "Озера, річки та ставки", open_home_waters, null, "water")
@@ -6802,37 +6817,82 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 func setup_home_journal() -> void:
 	home_journal_dialog = MenuPage.new()
 	home_journal_dialog.title = "Щоденник рибалки"
-	home_journal_dialog.ok_button_text = "Назад"
 	add_child(home_journal_dialog)
 	var content := VBoxContainer.new()
+	content.add_theme_constant_override("separation", 9)
 	home_journal_dialog.add_child(content)
-	content.add_theme_constant_override("separation", 8)
-	var intro := Label.new()
-	intro.text = "Твій улов, прогрес і завдання"
-	intro.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	content.add_child(intro)
-	var tiles := GridContainer.new()
-	tiles.columns = 1
-	tiles.add_theme_constant_override("v_separation", 6)
+	var overview := FreshUI.panel(Color("#b49a56"))
+	content.add_child(overview)
+	var intro := VBoxContainer.new()
+	overview.add_child(intro)
+	var heading := FreshUI.label("Твої пригоди", 19, Color("#f4d76b"))
+	heading.add_theme_font_override("font", home_bold_font())
+	intro.add_child(heading)
+	journal_overview = FreshUI.label("", 13, Color("#d0d4cd"))
+	intro.add_child(journal_overview)
+	var tiles := VBoxContainer.new()
+	tiles.add_theme_constant_override("separation", 7)
 	content.add_child(tiles)
-	for key in ["Статистика", "Досягнення", "Артефакти", "Дослідницькі завдання"]:
-		var route: Button = journal_routes[key]
-		add_journal_link(tiles, "Дослідження" if key == "Дослідницькі завдання" else key, func(): route.pressed.emit())
-	add_journal_link(tiles, "Замовлення", func():
+	add_journal_link(tiles, "Досягнення", "Нагороди за успіхи в риболовлі", "trophy", null, func(): (journal_routes["Досягнення"] as Button).pressed.emit())
+	add_journal_link(tiles, "Замовлення", "Приймай та виконуй торгові замовлення", "book", menu_icon("f1"), func():
 		refresh_orders()
 		order_dialog.popup_centered()
 	)
+	add_journal_link(tiles, "Артефакти", "Таємниці Карпат та колекції", "book", menu_icon("artifact-0"), func(): (journal_routes["Артефакти"] as Button).pressed.emit())
+	add_journal_link(tiles, "Дослідження", "Щоденні завдання на водоймах", "water", null, func(): (journal_routes["Дослідницькі завдання"] as Button).pressed.emit())
+	home_journal_dialog.about_to_popup.connect(refresh_journal_overview)
 
-func add_journal_link(content: Container, caption: String, action: Callable) -> void:
-	var button := shop_tile(caption + "  ›")
-	button.custom_minimum_size.y = 72
-	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	var art: Dictionary = {"Енциклопедія риб":"f0","Артефакти":"artifact-0","Замовлення":"f1","Дослідження":"f2"}
-	if art.has(caption):
-		style_illustrated_tile(button, menu_icon(str(art[caption])))
-		button.custom_minimum_size.y = 72
+func refresh_journal_overview() -> void:
+	unlock_ready_achievements()
+	var ready: int = 0
+	for id in achievement_unlocked:
+		if not achievement_claimed.has(id):
+			ready += 1
+	journal_overview.text = "Активні замовлення: %d/3  ·  Нагороди: %d" % [order_active.size(), ready]
+	(journal_counts["Досягнення"] as Label).text = "Отримано %d/%d · Готові %d" % [achievement_claimed.size(), catalog.data.achievements.size(), ready]
+	(journal_counts["Замовлення"] as Label).text = "Активні %d/3 · Виконано %d" % [order_active.size(), int(player_stats.get("orders_completed",0))]
+	(journal_counts["Артефакти"] as Label).text = "Знайдено видів %d/%d" % [artifact_state["found"].size(), artifact_data["artifacts"].size()]
+	(journal_counts["Дослідження"] as Label).text = "Ігрова доба %d" % (research_day()+1)
+
+func add_journal_link(content: Container, caption: String, subtitle: String, glyph: String, art: Texture2D, action: Callable) -> void:
+	var button := FreshUI.button("", false, 90)
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	button.tooltip_text = caption
 	content.add_child(button)
+	journal_cards[caption] = button
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 10)
+	button.add_child(row)
+	row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	row.offset_left = 10
+	row.offset_right = -10
+	row.offset_top = 7
+	row.offset_bottom = -7
+	if art != null:
+		row.add_child(FreshUI.picture(art, 54, 54))
+	else:
+		var marker := HomeGlyph.new()
+		marker.kind = glyph
+		marker.custom_minimum_size = Vector2(54,54)
+		row.add_child(marker)
+	var labels := VBoxContainer.new()
+	labels.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	labels.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	labels.alignment = BoxContainer.ALIGNMENT_CENTER
+	labels.add_theme_constant_override("separation", 3)
+	row.add_child(labels)
+	var title := FreshUI.label(caption, 16)
+	title.add_theme_font_override("font", home_bold_font())
+	labels.add_child(title)
+	labels.add_child(FreshUI.label(subtitle, 11, Color("#c4c9c1")))
+	var count := FreshUI.label("", 11, Color("#b6cf83"))
+	labels.add_child(count)
+	journal_counts[caption] = count
+	var arrow := FreshUI.label("›", 24, Color("#e6c66f"))
+	arrow.custom_minimum_size.x = 18
+	arrow.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(arrow)
 	button.pressed.connect(func():
 		if cast_state != CastState.IDLE:
 			return
