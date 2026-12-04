@@ -165,13 +165,45 @@ func install_verified() -> void:
 	if not OS.has_feature("android"):
 		download_status.emit("Встановлення доступне на Android.")
 		return
-	# Godot 4.5.1 GodotIO.openURI shares local files via FileProvider.
-	# Android checks package identity and signing certificate at installation.
-	var error: Error = OS.shell_open(ProjectSettings.globalize_path(APK))
-	if error != OK:
-		download_status.emit("Не вдалося відкрити встановлення. Перевір дозволи Android.")
-	else:
-		download_status.emit("Підтвердь встановлення в Android.")
+	# Use the built-in Android runtime and the template's FileProvider.
+	# Never bypass the Android confirmation or its unknown-source permission.
+	var runtime = Engine.get_singleton("AndroidRuntime")
+	if runtime == null:
+		download_status.emit("AndroidRuntime недоступний. Встанови APK вручну.")
+		return
+	var activity = runtime.getActivity()
+	if activity == null:
+		download_status.emit("Android не готовий до встановлення. Спробуй ще раз.")
+		return
+	var intent_class = JavaClassWrapper.wrap("android.content.Intent")
+	var uri_class = JavaClassWrapper.wrap("android.net.Uri")
+	var sdk = JavaClassWrapper.wrap("android.os.Build$VERSION")
+	if int(sdk.SDK_INT) >= 26 and not activity.getPackageManager().canRequestPackageInstalls():
+		var settings = intent_class.Intent()
+		settings.setAction("android.settings.MANAGE_UNKNOWN_APP_SOURCES")
+		settings.setData(uri_class.parse("package:" + PACKAGE))
+		activity.startActivity(settings)
+		if JavaClassWrapper.get_exception() != null:
+			download_status.emit("В Android дозволь встановлення невідомих програм для Риболовля LAB.")
+		else:
+			download_status.emit("Дозволь встановлення для Риболовля LAB, повернись і натисни кнопку ще раз.")
+		return
+	var file_class = JavaClassWrapper.wrap("java.io.File")
+	var provider = JavaClassWrapper.wrap("androidx.core.content.FileProvider")
+	var apk_file = file_class.File(ProjectSettings.globalize_path(APK))
+	var uri = provider.getUriForFile(activity, PACKAGE + ".fileprovider", apk_file)
+	if uri == null or JavaClassWrapper.get_exception() != null:
+		download_status.emit("Не вдалося передати APK системному установнику.")
+		return
+	var intent = intent_class.Intent()
+	intent.setAction("android.intent.action.VIEW")
+	intent.setDataAndType(uri, "application/vnd.android.package-archive")
+	intent.addFlags(1) # FLAG_GRANT_READ_URI_PERMISSION
+	activity.startActivity(intent)
+	if JavaClassWrapper.get_exception() != null:
+		download_status.emit("Android відхилив запуск установника. Перевір дозвіл або встанови APK вручну.")
+		return
+	download_status.emit("Запит на встановлення передано Android. Підтвердь у системному вікні.")
 
 func verify_model() -> bool:
 	var sample: Dictionary = {"schema":1,"channel":"godot-lab","package":PACKAGE,"certificate_sha256":CERT,"version_code":92,"version_name":"0.1.92-lab","apk_url":ROOT+"fishing-godot-lab-92.apk","size_bytes":55000000,"sha256":"a".repeat(64),"commit":"b".repeat(40)}
