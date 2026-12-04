@@ -70,5 +70,63 @@ const {execFileSync}=require('node:child_process');
   }
   fs.writeFileSync(path.join(out,'capture-info.json'),JSON.stringify({source:'r247',viewport:[393,852],menus:results,notes:'Disposable browser only. Menu captures depend on actual source action names; inspect original-ui.json for all actions.'},null,2));
   console.log('UI_REFERENCE_PASS',Object.keys(reference.functions).length,reference.controls.length,JSON.stringify(results));
+  // Run the original procedural builder in a disposable renderer closure.
+  const catalogue=await page.evaluate(()=>{
+   const src=String(createTackleRenderer);
+   const anchor='return {V,setGear,advance,sample,hide,show,dispose,debug,hitTackle,isLost:()=>lost};';
+   if(src.split(anchor).length!==2)throw Error('Original renderer signature changed');
+   const patched=src.replace(anchor,'return {catalog:()=>({rods,reels}),extract:(m,r,e,p)=>{setGear(m,r,e);rodRot={x:0,y:0,z:0,bend:0};theta=0;showLine=false;ensureGeometry();const origin=p==="reel"?mountPoint:[0,0,0],groups=new Map();for(const t of meshes){if(t.part!==p)continue;const k=JSON.stringify([t.motion,t.mat,t.kind]);if(!groups.has(k))groups.set(k,{motion:t.motion,mat:t.mat,kind:t.kind,pos:[],normals:[]});const g=groups.get(k);for(let i=0;i<3;i++){g.pos.push(...sub(t.p[i],origin));g.normals.push(...norm(t.n[i]));}}return {groups:[...groups.values()],mount:mountPoint,length:rodLength,guides:guidePoints,motionRig:{...motionRig,anchor:sub(motionRig.anchor,origin)},proportions:proportionAudit};}};');
+   window.__exportRig=eval('('+patched+')')(true);
+   return window.__exportRig.catalog();
+  });
+  assert.deepEqual(Object.fromEntries(Object.entries(catalogue.rods).map(([k,v])=>[k,v.length])),{float:6,spin:6,feeder:4});
+  assert.equal(catalogue.reels.length,6);
+  const modelDir=path.join(out,'rig3d');fs.mkdirSync(modelDir,{recursive:true});
+  function saveGLB(name,groups){
+   const d={asset:{version:'2.0',generator:'Original r247 procedural tackle'},scene:0,scenes:[{nodes:[]}],nodes:[],meshes:[],materials:[],buffers:[{byteLength:0}],bufferViews:[],accessors:[]};
+   let chunks=[],offset=0;const motions=new Map();
+   function accessor(values,pos){
+    assert.ok(values.length>0&&values.length%3===0&&values.every(Number.isFinite));
+    const b=Buffer.alloc(values.length*4),min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];
+    for(let i=0;i<values.length;i++){b.writeFloatLE(values[i],i*4);const v=b.readFloatLE(i*4),k=i%3;min[k]=Math.min(min[k],v);max[k]=Math.max(max[k],v);}
+    const view=d.bufferViews.length;d.bufferViews.push({buffer:0,byteOffset:offset,byteLength:b.length,target:34962});chunks.push(b);offset+=b.length;
+    const id=d.accessors.length;d.accessors.push({bufferView:view,componentType:5126,count:values.length/3,type:'VEC3',...(pos?{min,max}:{})});return id;
+   }
+   for(const g of groups){
+    assert.equal(g.pos.length,g.normals.length);assert.equal(g.pos.length%9,0);
+    const [r,green,b,shine,metal]=g.mat,material=d.materials.length;
+    d.materials.push({name:'original-kind-'+g.kind,pbrMetallicRoughness:{baseColorFactor:[r,green,b,1],metallicFactor:metal,roughnessFactor:({1:.86,2:.27,3:.52,4:.84,5:.32,6:.58,7:.20,8:.16}[g.kind]??.5)},doubleSided:true,extras:{originalShine:shine,originalKind:g.kind}});
+    if(!motions.has(g.motion))motions.set(g.motion,[]);
+    motions.get(g.motion).push({attributes:{POSITION:accessor(g.pos,true),NORMAL:accessor(g.normals,false)},material,mode:4});
+   }
+   for(const [motion,primitives] of motions){const mesh=d.meshes.length;d.meshes.push({name:motion,primitives});d.scenes[0].nodes.push(d.nodes.length);d.nodes.push({name:motion,mesh});}
+   d.buffers[0].byteLength=offset;
+   const raw=Buffer.from(JSON.stringify(d)),json=Buffer.concat([raw,Buffer.alloc((4-raw.length%4)%4,32)]),bin=Buffer.concat(chunks);
+   const h=Buffer.alloc(12);h.write('glTF');h.writeUInt32LE(2,4);h.writeUInt32LE(12+8+json.length+8+bin.length,8);
+   const j=Buffer.alloc(8);j.writeUInt32LE(json.length);j.write('JSON',4);
+   const k=Buffer.alloc(8);k.writeUInt32LE(bin.length);k.write('BIN\0',4);
+   const file=Buffer.concat([h,j,json,k,bin]);assert.equal(file.length,h.readUInt32LE(8));
+   fs.writeFileSync(path.join(modelDir,name+'.glb'),file);
+   return {file:name+'.glb',triangles:groups.reduce((n,g)=>n+g.pos.length/9,0),parts:[...motions.keys()]};
+  }
+  const manifest={source:'r247 createTackleRenderer',coordinates:'metres, +X along blank, reel origin at rod mount',rods:{},reels:[]};
+  for(const [mode,items] of Object.entries(catalogue.rods)){
+   manifest.rods[mode]=[];
+   for(let i=0;i<items.length;i++){
+    const m=await page.evaluate(({mode,i})=>window.__exportRig.extract(mode,i,0,'rod'),{mode,i});
+    const result=saveGLB('rod-'+mode+'-'+i,m.groups);
+    assert.ok(result.triangles>1000&&m.guides.length>=7);
+    manifest.rods[mode].push({...result,name:items[i][0],mount:m.mount,length:m.length,guides:m.guides,proportions:m.proportions});
+   }
+  }
+  for(let i=0;i<catalogue.reels.length;i++){
+   const m=await page.evaluate(i=>window.__exportRig.extract('float',0,i,'reel'),i);
+   const result=saveGLB('reel-'+i,m.groups);
+   assert.ok(result.triangles>1000&&['static','rotor','handle','spool','shaft'].every(p=>result.parts.includes(p)));
+   manifest.reels.push({...result,name:catalogue.reels[i][0],motionRig:m.motionRig,proportions:m.proportions});
+  }
+  fs.writeFileSync(path.join(modelDir,'manifest.json'),JSON.stringify(manifest,null,2));
+  console.log('ORIGINAL_3D_EXPORT_PASS',16,6);
+
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exit(1)});
