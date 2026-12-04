@@ -269,6 +269,38 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('node:ass
   for(const [name,value] of Object.entries(researchAudit.tables))console.log('RESEARCH_TABLE',name,JSON.stringify(value));
   for(const [name,source] of Object.entries(researchAudit.rules))console.log('RESEARCH_RULE',name,JSON.stringify(source));
   console.log('RESEARCH_AUDIT_PASS',Object.keys(researchAudit.rules).length);
+  // Audit real fish schools and sonar from r247; do not invent a separate
+  // visual-only population. Future 3D coordinates use a scene adapter.
+  const sonarNames=[...new Set([...html.matchAll(/\b(?:const|let|var|function)\s+([A-Za-z_$][\w$]*)/g)].map(m=>m[1]).filter(n=>/sonar|population|school|fishInSpot|bottomAt|depthAt|habitat|spawnFish|fishAt|fishPool|biteChance|chooseFish|pickFish|fishWeight/i.test(n)))].slice(0,200);
+  const sonarAudit=await page.evaluate(names=>{
+   const rules={},tables={};
+   for(const name of [...new Set([...names,...Object.keys(window).filter(n=>/sonar|population|school|fishInSpot|bottomAt|depthAt|habitat|spawnFish|fishAt|fishPool|biteChance|chooseFish|pickFish|fishWeight/i.test(n))])]){
+    if(!/^[A-Za-z_$][\w$]*$/.test(name))continue;
+    try{
+     const value=eval(name);
+     if(typeof value==='function')rules[name]=String(value).slice(0,24000);
+     else if(value!==null&&typeof value==='object'&&/sonar|population|school|habitat/i.test(name)){
+      const raw=JSON.stringify(value);
+      if(raw&&raw.length<30000)tables[name]=value;
+     }else if(typeof value==='number'&&Number.isFinite(value)&&/sonar|population|school/i.test(name))tables[name]=value;
+    }catch{}
+   }
+   return {rules,tables,sonars,levels:sonars.map((_,i)=>requiredLevel('sonar',i)),initial:{sonarOwned:s.sonarOwned,sonarActive:s.sonarActive,population:s.population},spots:locs.map((l,i)=>({id:i,water:parentWater(i),meta:spotMeta[i]||null}))};
+  },sonarNames);
+  assert.equal(sonarAudit.sonars.length,3,'Original sonar equipment count');
+  assert.deepEqual(sonarAudit.levels,[15,35,55],'Original sonar unlock levels');
+  assert.equal(sonarAudit.spots.length,20);
+  assert.ok(sonarAudit.rules.normalizePopulation&&sonarAudit.rules.normalizeSonar,'Original save normalization missing');
+  assert.ok(Object.keys(sonarAudit.rules).length>5,'Original school rules missing');
+  fs.writeFileSync('godot-prototype/assets/sonar-population-source-audit.json',JSON.stringify(sonarAudit,null,2));
+  console.log('SONAR_CATALOG',JSON.stringify(sonarAudit.sonars));
+  console.log('SONAR_LEVELS',JSON.stringify(sonarAudit.levels));
+  console.log('SONAR_INITIAL',JSON.stringify(sonarAudit.initial));
+  console.log('SONAR_SPOTS',JSON.stringify(sonarAudit.spots));
+  for(const [name,value] of Object.entries(sonarAudit.tables))console.log('SONAR_TABLE',name,JSON.stringify(value));
+  for(const [name,source] of Object.entries(sonarAudit.rules))console.log('SONAR_RULE',name,JSON.stringify(source));
+  console.log('SONAR_POPULATION_AUDIT_PASS',Object.keys(sonarAudit.rules).length);
+
 
 
 
