@@ -1495,8 +1495,11 @@ func setup_legacy_import():
 	button.pressed.connect(func(): import_picker.popup_centered_ratio(0.85))
 	import_confirm = ConfirmationDialog.new()
 	import_confirm.title = "Підтвердити перенесення"
-	import_confirm.ok_button_text = "Перенести прогрес"
+	import_confirm.ok_button_text = "Перенести"
+	import_confirm.cancel_button_text = "Скасувати"
+	import_confirm.dialog_autowrap = true
 	add_child(import_confirm)
+	import_confirm.get_cancel_button().custom_minimum_size.y = 44
 	import_confirm.confirmed.connect(archive_legacy_import)
 	setup_original_home(overlay)
 	setup_lab_update_dialog()
@@ -3239,8 +3242,11 @@ func preview_legacy_import(path: String):
 		return
 	selected_save_path = path
 	selected_save_hash = result.sha256
-	import_confirm.dialog_text = LegacySave.summary(result.data) + "\n\nБуде створено незмінний архів старого прогресу та резервну копію поточного прогресу Godot. Підтримувані дані замінять тестовий прогрес. Решта залишиться в архіві. Стара гра не зміниться."
-	import_confirm.popup_centered()
+	import_confirm.dialog_text = LegacySave.summary(result.data).replace(" | ", "\n") + "\n\nСтворимо архів і резервну копію. Прогрес Godot буде замінено підтримуваними даними. Стара гра не зміниться."
+	var available := get_viewport_rect().size
+	var dialog_width := mini(360, maxi(240, floori(available.x - 36.0)))
+	var dialog_height := mini(380, floori(available.y * 0.8))
+	import_confirm.popup_centered(Vector2i(dialog_width, dialog_height))
 
 func archive_legacy_import():
 	if selected_save_path.is_empty():
