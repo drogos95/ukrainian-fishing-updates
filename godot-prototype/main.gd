@@ -188,6 +188,13 @@ var fight_tension: float = 0.0
 var fight_elapsed: float = 0.0
 var reeling: bool = false
 var controls_panel: PanelContainer
+var home_open: bool = true
+var home_panel: Control
+var home_water_dialog: AcceptDialog
+var home_water_list: ItemList
+var home_water_notice: Label
+var home_save_dialog: AcceptDialog
+var home_buttons: Array[Button] = []
 var fishing_setup_dialog: AcceptDialog
 var fishing_setup_button: Button
 var mobile_ui_theme: Theme
@@ -303,6 +310,9 @@ func _ready():
 	if run_model_tests:
 		assert(controls_panel.get_combined_minimum_size().x <= 369.0, "Mobile HUD must fit 393px portrait viewport")
 		print("MOBILE_HUD_WIDTH_PASS")
+		assert(home_buttons.size() == 7 and home_open, "Original home menu structure")
+		assert(home_buttons[0].text == "Продовжити риболовлю", "Original primary action")
+		print("ORIGINAL_HOME_MENU_PASS")
 	native_save_schema = native_snapshot()
 	if run_model_tests:
 		verify_native_gameplay_save()
@@ -316,9 +326,11 @@ func _ready():
 func _process(delta: float):
 	fight_ui_elapsed += maxf(delta, 0.0)
 	var menu_open: bool = permit_clock_paused()
+	if is_instance_valid(home_panel):
+		home_panel.visible = home_open and not menu_open
 	if is_instance_valid(controls_panel):
-		controls_panel.visible = not menu_open
-	if not menu_open:
+		controls_panel.visible = not home_open and not menu_open
+	if not home_open and not menu_open:
 		permit_clock += maxf(delta, 0.0) * 0.25
 	if is_instance_valid(fishing_status) and cast_button.text != last_fishing_status:
 		last_fishing_status = cast_button.text
@@ -1215,6 +1227,15 @@ func setup_legacy_import():
 	setup_keepnet(nav)
 	setup_encyclopedia(nav)
 	setup_game_settings(nav)
+	var menu_button := Button.new()
+	menu_button.text = "☰"
+	menu_button.custom_minimum_size = Vector2(38,44)
+	nav.add_child(menu_button)
+	menu_button.pressed.connect(func():
+		if cast_state == CastState.IDLE:
+			home_open = true
+			save_native_progress()
+	)
 	cast_button = Button.new()
 	cast_button.text = "Закинути вудочку"
 	cast_button.custom_minimum_size.y = 48
@@ -1244,17 +1265,28 @@ func setup_legacy_import():
 	import_button = button
 	button.text = "Перенести прогрес старої гри"
 	button.custom_minimum_size.y = 48
-	settings_content.add_child(button)
+	home_save_dialog = AcceptDialog.new()
+	home_save_dialog.title = "Збереження"
+	home_save_dialog.ok_button_text = "Закрити"
+	add_child(home_save_dialog)
+	var save_column := VBoxContainer.new()
+	home_save_dialog.add_child(save_column)
+	save_column.add_child(button)
 	import_status = Label.new()
 	import_status.text = "Обери ua-fishing-save.json. Стара гра не змінюється."
 	import_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	settings_content.add_child(import_status)
+	save_column.add_child(import_status)
 	progress_status = Label.new()
 	progress_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	settings_content.add_child(progress_status)
+	save_column.add_child(progress_status)
 	native_save_label = Label.new()
 	native_save_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	settings_content.add_child(native_save_label)
+	save_column.add_child(native_save_label)
+	var save_now := Button.new()
+	save_now.text = "Зберегти прогрес"
+	save_now.custom_minimum_size.y = 44
+	save_column.add_child(save_now)
+	save_now.pressed.connect(save_native_progress)
 	migration.restore()
 	refresh_progress_status()
 	import_picker = FileDialog.new()
@@ -1270,6 +1302,7 @@ func setup_legacy_import():
 	import_confirm.ok_button_text = "Перенести прогрес"
 	add_child(import_confirm)
 	import_confirm.confirmed.connect(archive_legacy_import)
+	setup_original_home(overlay)
 	compact_mobile_controls(hud)
 	for child in get_children():
 		if child is AcceptDialog and not child is FileDialog and not child is ConfirmationDialog:
@@ -1945,7 +1978,7 @@ func can_keep_current_catch(entry: Dictionary) -> bool:
 func permit_clock_paused() -> bool:
 	if not is_instance_valid(shop_dialog):
 		return true
-	return shop_dialog.visible or tackle_dialog.visible or resale_dialog.visible or keepnet_dialog.visible or encyclopedia_dialog.visible or stats_dialog.visible or achievement_dialog.visible or order_dialog.visible or order_confirm.visible or artifact_shop.visible or artifact_journal.visible or research_dialog.visible or sonar_dialog.visible or settings_dialog.visible or fishing_setup_dialog.visible or import_picker.visible or import_confirm.visible
+	return shop_dialog.visible or tackle_dialog.visible or resale_dialog.visible or keepnet_dialog.visible or encyclopedia_dialog.visible or stats_dialog.visible or achievement_dialog.visible or order_dialog.visible or order_confirm.visible or artifact_shop.visible or artifact_journal.visible or research_dialog.visible or sonar_dialog.visible or settings_dialog.visible or fishing_setup_dialog.visible or home_save_dialog.visible or home_water_dialog.visible or import_picker.visible or import_confirm.visible
 
 func permit_status(index: int) -> String:
 	var name: String = PERMIT_NAMES[index]
@@ -4798,3 +4831,165 @@ func prepare_mobile_dialog(dialog: AcceptDialog) -> void:
 func refresh_hud_height() -> void:
 	if is_instance_valid(controls_panel):
 		controls_panel.offset_top = controls_panel.offset_bottom - controls_panel.get_combined_minimum_size().y
+
+# Reconstructed from the original r247 393x852 mobile reference, not a new menu.
+# Keep this navigation layer independent of the fishing scene renderer.
+func setup_original_home(overlay: CanvasLayer) -> void:
+	home_panel = Control.new()
+	overlay.add_child(home_panel)
+	home_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	home_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	var home_theme: Theme = mobile_ui_theme.duplicate()
+	var serif := SystemFont.new()
+	serif.font_names = PackedStringArray(["Noto Serif", "Georgia", "serif"])
+	home_theme.default_font = serif
+	home_theme.default_font_size = 16
+	home_theme.set_color("font_color", "Label", Color(0.96,0.95,0.89))
+	home_panel.theme = home_theme
+	var brand := Label.new()
+	brand.text = "P E N G U I N  G A M E S"
+	brand.position = Vector2(20,15)
+	brand.add_theme_font_size_override("font_size", 13)
+	brand.add_theme_color_override("font_shadow_color", Color(0.02,0.08,0.04,0.9))
+	brand.add_theme_constant_override("shadow_offset_y", 2)
+	home_panel.add_child(brand)
+	var stack := VBoxContainer.new()
+	home_panel.add_child(stack)
+	stack.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	stack.offset_left = 16
+	stack.offset_right = -16
+	stack.offset_bottom = -12
+	stack.offset_top = -435
+	stack.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	stack.add_theme_constant_override("separation", 10)
+	var heading := Label.new()
+	heading.text = "Українська\nриболовля"
+	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	heading.add_theme_font_size_override("font_size", 34)
+	heading.add_theme_color_override("font_shadow_color", Color(0.02,0.07,0.04,0.95))
+	heading.add_theme_constant_override("shadow_offset_y", 3)
+	stack.add_child(heading)
+	var card := PanelContainer.new()
+	var gold := Color(0.78,0.72,0.49,0.76)
+	var card_style: StyleBoxFlat = mobile_style(Color(0.078,0.216,0.165,0.18), gold, 13)
+	card_style.set_corner_radius_all(23)
+	card_style.content_margin_top = 15
+	card_style.content_margin_bottom = 12
+	card.add_theme_stylebox_override("panel", card_style)
+	stack.add_child(card)
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 8)
+	card.add_child(column)
+	var start := Button.new()
+	start.text = "Продовжити риболовлю"
+	start.custom_minimum_size.y = 52
+	start.add_theme_font_size_override("font_size", 19)
+	start.add_theme_color_override("font_color", Color(0.078,0.169,0.106))
+	start.add_theme_color_override("font_hover_color", Color(0.078,0.169,0.106))
+	start.add_theme_color_override("font_pressed_color", Color(0.078,0.169,0.106))
+	start.add_theme_stylebox_override("normal", mobile_style(Color(0.75,0.83,0.59), gold))
+	start.add_theme_stylebox_override("hover", mobile_style(Color(0.83,0.89,0.68), gold))
+	start.add_theme_stylebox_override("pressed", mobile_style(Color(0.63,0.76,0.49), gold))
+	column.add_child(start)
+	home_buttons.append(start)
+	start.pressed.connect(func(): home_open = false)
+	var tiles := GridContainer.new()
+	tiles.columns = 2
+	tiles.add_theme_constant_override("h_separation", 8)
+	tiles.add_theme_constant_override("v_separation", 8)
+	column.add_child(tiles)
+	add_home_tile(tiles, "Водойми", "Оберіть місце", open_home_waters)
+	add_home_tile(tiles, "Магазин", "Снасті та ліцензії", func():
+		refresh_shop()
+		shop_dialog.popup_centered()
+	)
+	add_home_tile(tiles, "Спорядження", "Налаштувати комплект", func(): tackle_button.pressed.emit())
+	add_home_tile(tiles, "Щоденник", "Профіль, замовлення, нагороди", func(): encyclopedia_button.pressed.emit())
+	add_home_tile(tiles, "Налаштування", "Звук та графіка", func(): settings_button.pressed.emit())
+	add_home_tile(tiles, "Збереження", "Зберегти та завантажити", func(): home_save_dialog.popup_centered())
+	var version := Label.new()
+	version.text = "GODOT LAB"
+	version.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	version.add_theme_font_size_override("font_size", 11)
+	stack.add_child(version)
+	home_water_dialog = AcceptDialog.new()
+	home_water_dialog.title = "Водойми"
+	home_water_dialog.ok_button_text = "Закрити"
+	add_child(home_water_dialog)
+	var water_column := VBoxContainer.new()
+	home_water_dialog.add_child(water_column)
+	home_water_list = ItemList.new()
+	home_water_list.custom_minimum_size = Vector2(280,300)
+	water_column.add_child(home_water_list)
+	home_water_notice = Label.new()
+	home_water_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	water_column.add_child(home_water_notice)
+	var travel := Button.new()
+	travel.text = "Вирушити"
+	travel.custom_minimum_size.y = 44
+	water_column.add_child(travel)
+	travel.pressed.connect(func():
+		var selected: PackedInt32Array = home_water_list.get_selected_items()
+		if selected.is_empty():
+			return
+		var id: int = selected[0]
+		if not location_allowed(id, lab_xp, active_location_id, level_location_pass):
+			return
+		if lab_money_cents < travel_price(active_location_id,id):
+			home_water_notice.text = "Недостатньо грошей на поїздку"
+			return
+		select_fishing_location(id)
+		if active_location_id == id:
+			home_water_dialog.hide()
+			home_open = false
+	)
+	stack.minimum_size_changed.connect(func():
+		stack.offset_top = stack.offset_bottom - stack.get_combined_minimum_size().y
+	)
+	stack.offset_top = stack.offset_bottom - stack.get_combined_minimum_size().y
+
+func add_home_tile(grid: GridContainer, heading: String, subtitle: String, action: Callable) -> void:
+	var tile := Button.new()
+	tile.text = heading
+	tile.custom_minimum_size.y = 68
+	tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tile.clip_text = true
+	tile.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	tile.add_theme_color_override("font_color", Color(1,1,1,0))
+	tile.add_theme_color_override("font_hover_color", Color(1,1,1,0))
+	tile.add_theme_color_override("font_pressed_color", Color(1,1,1,0))
+	var edge := Color(0.847,0.78,0.54,0.45)
+	tile.add_theme_stylebox_override("normal", mobile_style(Color(0.078,0.216,0.165,0.18),edge))
+	tile.add_theme_stylebox_override("hover", mobile_style(Color(0.15,0.34,0.22,0.65),edge))
+	tile.add_theme_stylebox_override("pressed", mobile_style(Color(0.20,0.40,0.25,0.8),edge))
+	grid.add_child(tile)
+	var labels := VBoxContainer.new()
+	tile.add_child(labels)
+	labels.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	labels.offset_left = 9
+	labels.offset_right = -8
+	labels.offset_top = 10
+	labels.offset_bottom = -5
+	labels.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	labels.add_theme_constant_override("separation", 2)
+	for pair in [[heading,17],[subtitle,12]]:
+		var line := Label.new()
+		line.text = pair[0]
+		line.add_theme_font_size_override("font_size",pair[1])
+		line.add_theme_color_override("font_shadow_color",Color(0.02,0.08,0.04,0.95))
+		line.add_theme_constant_override("shadow_offset_y",1)
+		line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		labels.add_child(line)
+	tile.pressed.connect(action)
+	home_buttons.append(tile)
+
+func open_home_waters() -> void:
+	refresh_location_unlocks()
+	home_water_list.clear()
+	for id in range(location_picker.item_count):
+		home_water_list.add_item(location_picker.get_item_text(id))
+		home_water_list.set_item_disabled(id, location_picker.is_item_disabled(id))
+	home_water_list.select(active_location_id)
+	home_water_notice.text = "Баланс: %.0f грн" % (float(lab_money_cents)/100.0)
+	home_water_dialog.popup_centered()
