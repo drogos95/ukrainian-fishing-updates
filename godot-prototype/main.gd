@@ -182,8 +182,12 @@ var shop_list: ItemList
 var shop_balance: Label
 var buy_button: Button
 var shop_category: OptionButton
+var shop_group_picker: OptionButton
+var shop_sonar_link: Button
+var shop_search_link: Button
 var shop_detail: Label
 const SHOP_CATEGORY_KEYS: Array[String] = ["rod", "reel", "line", "hook", "float", "spinRod", "spinLure", "feederRod", "basket", "bait", "feed", "keepnet", "permit"]
+const SHOP_CATEGORY_LABELS: Array[String] = ["Вудилища", "Котушки", "Волосінь", "Гачки", "Поплавці", "Спінінги", "Приманки", "Фідерні вудилища", "Годівниці", "Наживки", "Прикормка", "Садки", "Ліцензії"]
 var shop_items: Array[Dictionary] = []
 var resale_dialog: AcceptDialog
 var resale_list: ItemList
@@ -1995,6 +1999,7 @@ func sell_selected_tackle() -> void:
 
 func verify_shop_model() -> void:
 	assert(SHOP_CATEGORY_KEYS.size() == 13, "Separate product categories")
+	assert(shop_group_categories(0) == [0,1,2,3,4,9,10] and shop_group_categories(1) == [5,1,2,6] and shop_group_categories(2) == [7,8,1,2,3,9,10] and shop_group_categories(3) == [11,12], "Stable 0.42.7 shop group routing")
 	for i in range(SHOP_CATEGORY_KEYS.size()):
 		for j in range(SHOP_CATEGORY_KEYS.size()):
 			assert(shop_category_matches(i, SHOP_CATEGORY_KEYS[j]) == (i == j), "Exclusive shop category")
@@ -2109,11 +2114,18 @@ func setup_shop() -> void:
 	shop_dialog.add_child(column)
 	shop_balance = Label.new()
 	column.add_child(shop_balance)
+	shop_group_picker = OptionButton.new()
+	shop_group_picker.custom_minimum_size.y = 48
+	for title in ["Вудочка", "Спінінг", "Фідер", "Загальне"]:
+		shop_group_picker.add_item(title)
+	column.add_child(shop_group_picker)
 	shop_category = OptionButton.new()
 	shop_category.custom_minimum_size.y = 48
-	for title in ["Поплавцеві вудочки", "Котушки", "Волосінь", "Гачки", "Поплавці", "Спінінги", "Штучні приманки", "Фідерні вудилища", "Годівниці", "Наживки", "Прикормка", "Садки", "Дозволи"]:
-		shop_category.add_item(title)
 	column.add_child(shop_category)
+	shop_group_picker.item_selected.connect(func(_index: int):
+		refresh_shop_categories()
+		refresh_shop()
+	)
 	shop_category.item_selected.connect(func(_index: int): refresh_shop())
 	shop_list = ItemList.new()
 	configure_menu_icon_list(shop_list)
@@ -2130,22 +2142,40 @@ func setup_shop() -> void:
 	column.add_child(buy_button)
 	shop_list.item_selected.connect(func(_index: int): refresh_buy_button())
 	buy_button.pressed.connect(buy_selected_tackle)
-	var sonar_link := Button.new()
-	sonar_link.text = "Ехолоти"
-	column.add_child(sonar_link)
-	sonar_link.pressed.connect(func():
+	shop_sonar_link = Button.new()
+	shop_sonar_link.text = "Ехолоти"
+	column.add_child(shop_sonar_link)
+	shop_sonar_link.pressed.connect(func():
 		shop_dialog.hide()
 		refresh_sonar_shop()
 		sonar_dialog.popup_centered()
 	)
-	var search_link := Button.new()
-	search_link.text = "Пошукове спорядження"
-	column.add_child(search_link)
-	search_link.pressed.connect(func():
+	shop_search_link = Button.new()
+	shop_search_link.text = "Пошукове спорядження"
+	column.add_child(shop_search_link)
+	shop_search_link.pressed.connect(func():
 		shop_dialog.hide()
 		refresh_artifact_shop()
 		artifact_shop.popup_centered()
 	)
+	refresh_shop_categories()
+
+# Product groups from stable 0.42.7 shopGroups; special shops use their own panels.
+static func shop_group_categories(group: int) -> Array[int]:
+	match group:
+		0: return [0,1,2,3,4,9,10]
+		1: return [5,1,2,6]
+		2: return [7,8,1,2,3,9,10]
+		3: return [11,12]
+	return []
+
+func refresh_shop_categories() -> void:
+	shop_category.clear()
+	for id in shop_group_categories(shop_group_picker.selected):
+		shop_category.add_item(SHOP_CATEGORY_LABELS[id], id)
+	shop_category.select(0)
+	shop_sonar_link.visible = shop_group_picker.selected == 3
+	shop_search_link.visible = shop_group_picker.selected == 3
 
 func refresh_shop() -> void:
 	shop_balance.text = "Баланс: %.2f грн · Рівень %d · Знижка %d%%" % [float(lab_money_cents) / 100.0, lab_level(lab_xp), discount_percent(lab_xp)]
@@ -2192,7 +2222,7 @@ func refresh_shop() -> void:
 		shop_list.add_item("Садок: %s · %d кг · %.2f грн · Рів. %d" % [str(entry[0]), int(entry[1]), float(discounted_price(keepnet_price_cents(i))) / 100.0, int(catalog.data.keepnetLevels[i])], menu_icon("k"+str(i)))
 	# Associate each visible row with its original item ID and full caption.
 	for i in range(shop_items.size() - 1, -1, -1):
-		if not shop_category_matches(shop_category.selected, str(shop_items[i]["key"])):
+		if not shop_category_matches(shop_category.get_selected_id(), str(shop_items[i]["key"])):
 			shop_items.remove_at(i)
 			shop_list.remove_item(i)
 	for i in range(shop_items.size()):
@@ -2208,7 +2238,7 @@ func selected_shop_item() -> Dictionary:
 	if selected.is_empty() or selected[0] >= shop_list.item_count:
 		return {}
 	var row: Variant = shop_list.get_item_metadata(selected[0])
-	if not row is Dictionary or not shop_category_matches(shop_category.selected, str(row.get("key", ""))):
+	if not row is Dictionary or not shop_category_matches(shop_category.get_selected_id(), str(row.get("key", ""))):
 		return {}
 	return row
 
