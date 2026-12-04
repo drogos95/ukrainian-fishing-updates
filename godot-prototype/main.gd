@@ -1077,14 +1077,9 @@ func advance_fight(delta: float) -> void:
 		else:
 			stat_add(player_stats, "trash")
 			stat_add(player_stats, "trash_" + str(int(hooked_fish["id"])))
-		var stored: bool = false
-		if allowed:
-			stored = store_catch(hooked_fish, hooked_weight)
-		else:
-			update_keepnet()
-		var research_message: String = ""
-		if not stored and not is_trash:
-			research_message = track_release(hooked_fish, grams, active_location_id, true)
+		var disposition: Dictionary = resolve_landed_catch(hooked_fish, hooked_weight, allowed, is_trash)
+		var stored: bool = bool(disposition["stored"])
+		var research_message: String = str(disposition["research_message"])
 		unlock_ready_achievements()
 		set_cast_state(CastState.IDLE)
 		if stored:
@@ -1106,6 +1101,19 @@ func advance_fight(delta: float) -> void:
 			cast_button.text += " · Рівень %d!" % lab_level(lab_xp)
 	elif fight_ui_elapsed >= FIGHT_UI_INTERVAL:
 		update_fight_display()
+
+# Keep landing rewards separate from the final catch action.
+# Until the original catch window is ported, preserve the existing automatic action.
+func resolve_landed_catch(entry: Dictionary, weight: float, allowed: bool, is_trash: bool) -> Dictionary:
+	var stored: bool = false
+	if allowed:
+		stored = store_catch(entry, weight)
+	else:
+		update_keepnet()
+	var research_message: String = ""
+	if not stored and not is_trash:
+		research_message = track_release(entry, maxi(1, roundi(weight * 1000.0)), active_location_id, true)
+	return {"stored": stored, "research_message": research_message}
 
 func update_fight_display() -> void:
 	fight_ui_elapsed = 0.0
