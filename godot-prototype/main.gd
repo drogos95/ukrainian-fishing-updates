@@ -5,7 +5,7 @@ extends Node2D
 # Keep economy, inventory, fish IDs and gameplay rules independent of scene geometry.
 const GameCatalog = preload("res://game_catalog.gd")
 const NativeSave = preload("res://native_save.gd")
-const NATIVE_FIELDS: Array[String] = ["lab_money_cents","lab_xp","active_location_id","selected_bait","selected_depth","bait_stock","feed_stock","feed_index","spin_mode","feeder_mode","spin_rod_index","spin_lure_index","feeder_rod_index","feeder_basket_index","owned_tackle","tackle_selection","tackle_condition","spin_owned","spin_condition","feeder_owned","feeder_condition","keepnet_tier","keepnet","catch_records","player_stats","permit_clock","permit_until","order_active","order_counts","achievement_unlocked","achievement_claimed","artifact_state","research_days","prut_quest","sonar_owned","sonar_active","fish_population","level_location_pass"]
+const NATIVE_FIELDS: Array[String] = ["lab_money_cents","lab_xp","active_location_id","selected_bait","selected_depth","bait_stock","feed_stock","feed_index","spin_mode","feeder_mode","spin_rod_index","spin_lure_index","feeder_rod_index","feeder_basket_index","owned_tackle","tackle_selection","tackle_condition","spin_owned","spin_condition","feeder_owned","feeder_condition","keepnet_tier","keepnet","catch_records","player_stats","permit_clock","permit_until","order_active","order_counts","achievement_unlocked","achievement_claimed","artifact_state","research_days","prut_quest","sonar_owned","sonar_active","fish_population","level_location_pass","game_settings"]
 var native_save_enabled: bool = false
 var native_save_elapsed: float = 0.0
 var native_save_label: Label
@@ -20,6 +20,12 @@ var prut_quest: Dictionary = {}
 var research_dialog: AcceptDialog
 var sonar_data: Dictionary = {}
 var pricing_data: Dictionary = {}
+var settings_data: Dictionary = {}
+var game_settings: Dictionary = {}
+var settings_dialog: AcceptDialog
+var fps_picker: OptionButton
+var fps_toggle: CheckButton
+var settings_button: Button
 var sonar_owned: Array[int] = []
 var sonar_active: int = -1
 var sonar_dialog: AcceptDialog
@@ -198,6 +204,9 @@ func _ready():
 	verify_sonar_population()
 	pricing_data = JSON.parse_string(FileAccess.get_file_as_string("res://assets/pricing-source-audit.json"))
 	verify_pricing_model()
+	settings_data = JSON.parse_string(FileAccess.get_file_as_string("res://assets/settings-source-audit.json"))
+	game_settings = default_game_settings()
+	verify_settings_model()
 	var f = FileAccess.open("res://assets/scene.json", FileAccess.READ)
 	assert(f != null)
 	info = JSON.parse_string(f.get_as_text())
@@ -235,13 +244,13 @@ func _ready():
 	for entry in catalog.data.baits:
 		bait_stock[str(entry[0])] = 0
 	bait_stock[str(catalog.data.baits[0][0])] = 20
-	Engine.max_fps = 0
 	fps_label = Label.new()
 	fps_label.position = Vector2(8, 8)
 	fps_label.add_theme_color_override("font_shadow_color", Color.BLACK)
 	fps_label.add_theme_constant_override("shadow_offset_x", 2)
 	fps_label.add_theme_constant_override("shadow_offset_y", 2)
 	add_child(fps_label)
+	apply_game_settings()
 	setup_legacy_import()
 	native_save_schema = native_snapshot()
 	verify_native_gameplay_save()
@@ -339,6 +348,7 @@ func set_cast_state(next_state: CastState) -> void:
 	tackle_button.disabled = cast_state != CastState.IDLE
 	keepnet_button.disabled = cast_state != CastState.IDLE
 	encyclopedia_button.disabled = cast_state != CastState.IDLE
+	settings_button.disabled = cast_state != CastState.IDLE
 	match cast_state:
 		CastState.IDLE:
 			hooked_fish = {}
@@ -1121,6 +1131,7 @@ func setup_legacy_import():
 	setup_tackle_picker(equipment_row)
 	setup_keepnet(equipment_row)
 	setup_encyclopedia(equipment_row)
+	setup_game_settings(equipment_row)
 	cast_button = Button.new()
 	cast_button.text = "Закинути вудочку"
 	cast_button.custom_minimum_size.y = 48
@@ -1840,7 +1851,7 @@ func can_keep_current_catch(entry: Dictionary) -> bool:
 func permit_clock_paused() -> bool:
 	if not is_instance_valid(shop_dialog):
 		return true
-	return shop_dialog.visible or tackle_dialog.visible or resale_dialog.visible or keepnet_dialog.visible or encyclopedia_dialog.visible or stats_dialog.visible or achievement_dialog.visible or order_dialog.visible or order_confirm.visible or artifact_shop.visible or artifact_journal.visible or research_dialog.visible or sonar_dialog.visible or import_picker.visible or import_confirm.visible
+	return shop_dialog.visible or tackle_dialog.visible or resale_dialog.visible or keepnet_dialog.visible or encyclopedia_dialog.visible or stats_dialog.visible or achievement_dialog.visible or order_dialog.visible or order_confirm.visible or artifact_shop.visible or artifact_journal.visible or research_dialog.visible or sonar_dialog.visible or settings_dialog.visible or import_picker.visible or import_confirm.visible
 
 func permit_status(index: int) -> String:
 	var name: String = PERMIT_NAMES[index]
@@ -2874,6 +2885,8 @@ func validate_native_inventory(owned: Dictionary, condition: Dictionary, selecti
 
 
 func validate_native_state(state: Dictionary) -> bool:
+	if not valid_game_settings(state.get("game_settings")):
+		return false
 	if not validate_sonar_population(state.get("sonar_owned"), state.get("sonar_active"), state.get("fish_population")):
 		return false
 	if not validate_research_state(state.get("research_days"), state.get("prut_quest")):
@@ -2971,6 +2984,8 @@ func apply_native_state(state: Dictionary) -> bool:
 		if not state.has(key):
 			var default_value: Variant = native_save_schema[key]
 			state[key] = default_value.duplicate(true) if default_value is Dictionary or default_value is Array else default_value
+	if not state.has("game_settings"):
+		state["game_settings"] = native_save_schema["game_settings"].duplicate(true)
 	# Pre-level-gating LAB saves retain their current location, even below its new unlock.
 	if not state.has("level_location_pass"):
 		state["level_location_pass"] = [state.get("active_location_id", 0)]
@@ -2991,6 +3006,7 @@ func apply_native_state(state: Dictionary) -> bool:
 			set(key, value.duplicate(true))
 		else:
 			set(key, value)
+	apply_game_settings()
 	location_picker.select(active_location_id)
 	show_location_preview(active_location_id)
 	for i in range(catalog.data.baits.size()):
@@ -3248,6 +3264,7 @@ func convert_legacy_progress(old: Dictionary) -> Dictionary:
 	state["artifact_state"] = convert_legacy_artifacts(old.get("artifacts"), float(state["permit_clock"]))
 	convert_legacy_research(old, state)
 	convert_legacy_sonar_population(old, state)
+	state["game_settings"] = import_game_settings(old)
 	return state
 
 # Reproduce the legacy normalization of the expedition, without paying any
@@ -4340,3 +4357,104 @@ func track_catch_milestones(trash: bool, weight: float) -> void:
 			if str(catalog.data.baits[i][0]) == selected_bait:
 				player_stats["bait_" + str(i)] = 1
 				break
+
+# Presentation preferences remain independent of 2D/3D scene geometry.
+# Keep legacy audio, haptic and hint preferences until their runtime adapters
+# are connected. No inactive control is presented as a working feature.
+func default_game_settings() -> Dictionary:
+	var result: Dictionary = settings_data["defaults"].duplicate(true)
+	var rate: int = int(result.get("frameRate", 60))
+	result["frameRate"] = rate if rate in [0, 30, 60, 90, 120, 144, 165, 240] else 60
+	result["showFPS"] = false
+	return result
+
+func valid_game_settings(value: Variant) -> bool:
+	if not value is Dictionary:
+		return false
+	if not value.get("frameRate") is int or not int(value["frameRate"]) in [0, 30, 60, 90, 120, 144, 165, 240] or not value.get("showFPS") is bool:
+		return false
+	for key in ["controlHints", "vibrate", "online"]:
+		if not value.get(key) is bool:
+			return false
+	for key in ["ambientVolume", "effectsVolume", "musicVolume"]:
+		if not valid_native_number(value.get(key), 0.0, 100.0):
+			return false
+	return true
+
+func import_game_settings(old: Dictionary) -> Dictionary:
+	var result: Dictionary = default_game_settings()
+	var rate: Variant = old.get("frameRate", result["frameRate"])
+	if LegacySave.number(rate) and float(rate) == floorf(float(rate)) and int(rate) in [0, 30, 60, 90, 120, 144, 165, 240]:
+		result["frameRate"] = int(rate)
+	for key in ["controlHints", "vibrate", "online"]:
+		if old.get(key) is bool:
+			result[key] = old[key]
+	for key in ["ambientVolume", "effectsVolume", "musicVolume"]:
+		if LegacySave.number(old.get(key)) and float(old[key]) >= 0.0 and float(old[key]) <= 100.0:
+			result[key] = float(old[key])
+	return result
+
+func apply_game_settings() -> void:
+	Engine.max_fps = int(game_settings["frameRate"])
+	if is_instance_valid(fps_label):
+		fps_label.visible = bool(game_settings["showFPS"])
+	if is_instance_valid(fps_picker):
+		fps_picker.select(fps_picker.get_item_index(int(game_settings["frameRate"])))
+	if is_instance_valid(fps_toggle):
+		fps_toggle.set_pressed_no_signal(bool(game_settings["showFPS"]))
+
+func setup_game_settings(row: HBoxContainer) -> void:
+	settings_button = Button.new()
+	settings_button.text = "⚙"
+	settings_button.custom_minimum_size.y = 44
+	settings_button.tooltip_text = "Налаштування"
+	row.add_child(settings_button)
+	settings_dialog = AcceptDialog.new()
+	settings_dialog.title = "Налаштування"
+	settings_dialog.ok_button_text = "Закрити"
+	add_child(settings_dialog)
+	var column := VBoxContainer.new()
+	settings_dialog.add_child(column)
+	var label := Label.new()
+	label.text = "Обмеження частоти кадрів"
+	column.add_child(label)
+	fps_picker = OptionButton.new()
+	fps_picker.custom_minimum_size.y = 44
+	# OptionButton requires nonnegative IDs, including 0 for unlimited.
+	for rate in [30, 60, 90, 120, 144, 165, 240, 0]:
+		fps_picker.add_item("Без обмеження" if rate == 0 else "%d FPS" % rate, rate)
+	column.add_child(fps_picker)
+	fps_toggle = CheckButton.new()
+	fps_toggle.text = "Показувати FPS"
+	column.add_child(fps_toggle)
+	var note := Label.new()
+	note.custom_minimum_size.x = 300
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note.text = "Налаштування звуку, вібрації та підказок зі старої гри зберігаються. Їхні ігрові модулі ще не підключено."
+	column.add_child(note)
+	fps_picker.item_selected.connect(func(index: int):
+		game_settings["frameRate"] = fps_picker.get_item_id(index)
+		apply_game_settings()
+		save_native_progress()
+	)
+	fps_toggle.toggled.connect(func(enabled: bool):
+		game_settings["showFPS"] = enabled
+		apply_game_settings()
+		save_native_progress()
+	)
+	settings_button.pressed.connect(func():
+		if cast_state == CastState.IDLE:
+			apply_game_settings()
+			settings_dialog.popup_centered()
+	)
+	apply_game_settings()
+
+func verify_settings_model() -> void:
+	assert(valid_game_settings(game_settings), "Original settings defaults")
+	var sample: Dictionary = import_game_settings({"frameRate": 30.0, "vibrate": false, "musicVolume": 0.2})
+	assert(valid_game_settings(sample) and sample["frameRate"] == 30 and not sample["vibrate"] and is_equal_approx(float(sample["musicVolume"]), 0.2), "Imported preferences")
+	assert(import_game_settings({"frameRate": -99})["frameRate"] == game_settings["frameRate"], "Invalid FPS fallback")
+	var invalid: Dictionary = sample.duplicate(true)
+	invalid["frameRate"] = -1
+	assert(not valid_game_settings(invalid), "Reject invalid settings")
+	print("SETTINGS_MODEL_PASS")

@@ -340,6 +340,21 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('node:ass
   for(const [name,value] of Object.entries(pricingAudit.tables))console.log('PRICING_TABLE',name,JSON.stringify(value));
   for(const [name,source] of Object.entries(pricingAudit.rules))console.log('PRICING_RULE',name,JSON.stringify(source));
   console.log('PRICING_AUDIT_PASS',Object.keys(pricingAudit.rules).length);
+  // Export only clean source preferences and their rules, no player data.
+  const settingNames=[...new Set([...html.matchAll(/\b(?:const|let|var|function)\s+([A-Za-z_$][\w$]*)/g)].map(m=>m[1]).filter(n=>/settings|frameRate|fps|volume|vibrat|controlHints|audio|tutorial|weatherState|lightState/i.test(n)))].slice(0,180);
+  const settingAudit=await page.evaluate(names=>{
+   const defaults={},rules={};
+   for(const key of ['frameRate','controlHints','vibrate','online','ambientVolume','effectsVolume','musicVolume'])defaults[key]=s[key];
+   for(const name of names){if(!/^[A-Za-z_$][\w$]*$/.test(name))continue;try{const value=eval(name);if(typeof value==='function')rules[name]=String(value).slice(0,16000)}catch{}}
+   return {defaults,rules};
+  },settingNames);
+  for(const key of ['frameRate','ambientVolume','effectsVolume','musicVolume'])assert.ok(Number.isFinite(settingAudit.defaults[key]),'Invalid preference '+key);
+  for(const key of ['controlHints','vibrate','online'])assert.equal(typeof settingAudit.defaults[key],'boolean','Invalid preference '+key);
+  fs.writeFileSync('godot-prototype/assets/settings-source-audit.json',JSON.stringify(settingAudit,null,2));
+  console.log('SETTINGS_DEFAULTS',JSON.stringify(settingAudit.defaults));
+  for(const [name,source] of Object.entries(settingAudit.rules))console.log('SETTINGS_RULE',name,JSON.stringify(source));
+  console.log('SETTINGS_AUDIT_PASS',Object.keys(settingAudit.rules).length);
+
 
 
 
