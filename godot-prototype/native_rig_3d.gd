@@ -11,6 +11,15 @@ var reel: Node3D
 var parts: Dictionary = {}
 var motion: Dictionary = {}
 var guide_tip: Vector3 = Vector3.ZERO
+var guide_points: Array[Vector3] = []
+var flex_materials: Array[ShaderMaterial] = []
+var flex_shader: Shader
+var flex_start: float = 0.34
+var bend_pixels: float = 0.0
+var flex_top: float = 0.0
+var flex_bottom: float = 1.0
+var reel_angle: float = 0.0
+var reel_mount: Vector3 = Vector3.ZERO
 var rod_length: float = 2.05
 var active_key: String = ""
 var last_angle: float = -1.0
@@ -29,6 +38,29 @@ func initialize() -> bool:
 	for spec in [["float",6],["spin",6],["feeder",4]]:
 		if manifest["rods"].get(spec[0],[]).size() != spec[1]:
 			return false
+	flex_shader = Shader.new()
+	flex_shader.code = """shader_type spatial;
+render_mode cull_disabled;
+uniform vec4 original_color : source_color = vec4(1.0);
+uniform float original_metallic = 0.0;
+uniform float original_roughness = 0.5;
+uniform float bend_ndc = 0.0;
+uniform float top_ndc = 1.0;
+uniform float bottom_ndc = -1.0;
+uniform float flex_start = 0.34;
+void vertex() {
+	vec4 clip = PROJECTION_MATRIX * MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
+	float y = clip.y / clip.w;
+	float t = clamp((y-bottom_ndc)/max(0.001,top_ndc-bottom_ndc),0.0,1.0);
+	float f = clamp((t-flex_start)/(1.0-flex_start),0.0,1.0);
+	clip.x += bend_ndc*f*f*clip.w;
+	POSITION = clip;
+}
+void fragment() {
+	ALBEDO = original_color.rgb;
+	METALLIC = original_metallic;
+	ROUGHNESS = original_roughness;
+}"""
 	view = SubViewport.new()
 	view.own_world_3d = true
 	view.transparent_bg = true
@@ -128,9 +160,17 @@ func equip(mode: String, r: int, e: int) -> bool:
 	reel = new_reel
 	world.add_child(rod)
 	world.add_child(reel)
-	reel.position = v3(rd["mount"])
+	reel_mount = v3(rd["mount"])
+	reel.position = reel_mount
 	rod_length = float(rd["length"])
-	guide_tip = v3(rd["guides"].back())
+	guide_points.clear()
+	for p in rd["guides"]:
+		guide_points.append(v3(p))
+	guide_tip = guide_points.back()
+	flex_start = 0.54 if mode == "feeder" else 0.34
+	flex_materials.clear()
+	install_flex_materials(rod)
+	install_flex_materials(reel)
 	motion = rl["motionRig"]
 	parts.clear()
 	for name in ["handle","rotor","spool","shaft"]:
@@ -139,6 +179,7 @@ func equip(mode: String, r: int, e: int) -> bool:
 			parts[name] = {"node":part,"rest":part.transform}
 	active_key = key
 	last_angle = -1.0
+	bend_pixels = -1.0
 	return true
 
 func update_camera(screen: Vector2) -> void:
@@ -164,6 +205,7 @@ func pose_part(name: String, pivot: Vector3, rotation_basis: Basis, offset: Vect
 	part.transform = Transform3D(rotation_basis,pivot-rotation_basis*pivot+offset)*rest
 
 func animate_reel(angle: float) -> void:
+	reel_angle = angle
 	var anchor: Vector3 = v3(motion["anchor"])
 	var sc: float = float(motion["sc"])
 	var cy: float = float(motion["cy"])
@@ -177,7 +219,7 @@ func animate_reel(angle: float) -> void:
 	var shaft_scale: float = 1.0+dx/maxf(0.001,(float(motion["front"])+0.018-0.029)*sc)
 	pose_part("shaft",shaft_start,Basis.from_scale(Vector3(shaft_scale,1,1)))
 
-func update_view(mode: String, r: int, e: int, angle: float, screen: Vector2, visible_now: bool) -> bool:
+func update_view(mode: String, r: int, e: int, angle: float, screen: Vector2, visible_now: bool, bend: float = 0.0) -> bool:
 	var changed: bool = last_visible != visible_now
 	last_visible = visible_now
 	if not visible_now:
@@ -193,6 +235,9 @@ func update_view(mode: String, r: int, e: int, angle: float, screen: Vector2, vi
 	if equipped or not is_equal_approx(last_angle,angle):
 		animate_reel(angle)
 		last_angle = angle
+		changed = true
+	if equipped or resized or not is_equal_approx(bend_pixels,bend):
+		update_flex(bend)
 		changed = true
 	if changed or equipped or resized:
 		view.render_target_update_mode = SubViewport.UPDATE_ONCE
@@ -210,6 +255,79 @@ func composite_rect(screen: Vector2) -> Rect2:
 	return Rect2(Vector2(screen.x-scaled.x+minf(24.0,screen.x*0.05),screen.y-scaled.y),scaled)
 
 func line_tip(screen: Vector2) -> Vector2:
+	return project_flexed(guide_tip,screen)
+
+# Same projected quadratic warp as the original r247 WebGL vertex shader.
+# Meshes stay immutable; the shader and projected line share the same function.
+static func flex_shift(y: float, bottom: float, top: float, amount: float, start: float) -> float:
+	var t: float = clampf((bottom-y)/maxf(1.0,bottom-top),0.0,1.0)
+	var f: float = clampf((t-start)/(1.0-start),0.0,1.0)
+	return amount*f*f
+
+func install_flex_materials(node: Node) -> void:
+	if node is MeshInstance3D:
+		var instance: MeshInstance3D = node
+		for i in range(instance.mesh.get_surface_count()):
+			var original: Material = instance.get_active_material(i)
+			var material := ShaderMaterial.new()
+			material.shader = flex_shader
+			if original is StandardMaterial3D:
+				material.set_shader_parameter("original_color",original.albedo_color)
+				material.set_shader_parameter("original_metallic",original.metallic)
+				material.set_shader_parameter("original_roughness",original.roughness)
+			instance.set_surface_override_material(i,material)
+			flex_materials.append(material)
+	for child in node.get_children():
+		install_flex_materials(child)
+
+func update_flex(bend: float) -> void:
+	bend_pixels = bend
+	flex_top = camera.unproject_position(guide_tip).y
+	flex_bottom = camera.unproject_position(Vector3.ZERO).y
+	# Match the CPU warp's minimum denominator of one viewport pixel.
+	var bottom_ndc: float = 1.0-2.0*flex_bottom/float(view.size.y)
+	var top_ndc: float = bottom_ndc+2.0*maxf(1.0,flex_bottom-flex_top)/float(view.size.y)
+	for material in flex_materials:
+		material.set_shader_parameter("bend_ndc",2.0*bend_pixels/float(view.size.x))
+		material.set_shader_parameter("top_ndc",top_ndc)
+		material.set_shader_parameter("bottom_ndc",bottom_ndc)
+		material.set_shader_parameter("flex_start",flex_start)
+
+func project_flexed(p: Vector3,screen: Vector2) -> Vector2:
+	var projected: Vector2 = camera.unproject_position(p)
+	projected.x += flex_shift(projected.y,flex_bottom,flex_top,bend_pixels,flex_start)
 	var rect: Rect2 = composite_rect(screen)
-	var uv: Vector2 = camera.unproject_position(guide_tip)/Vector2(view.size)
-	return rect.position+uv*rect.size
+	return rect.position+projected/Vector2(view.size)*rect.size
+
+func roller_world() -> Vector3:
+	var anchor: Vector3 = v3(motion["anchor"])
+	var sc: float = float(motion["sc"])
+	var cy: float = float(motion["cy"])
+	var pivot := Vector3(0,cy,0)
+	var local: Vector3 = v3(motion["rollerLocal"])
+	return reel_mount+anchor+(pivot+Basis(Vector3.RIGHT,reel_angle)*(local-pivot))*sc
+
+func line_route(screen: Vector2) -> PackedVector2Array:
+	var result := PackedVector2Array()
+	if not has_active_model():
+		return result
+	result.append(project_flexed(roller_world(),screen))
+	for p in guide_points:
+		result.append(project_flexed(p,screen))
+	return result
+
+func verify_flex_model() -> bool:
+	if not is_zero_approx(flex_shift(100.0,100.0,0.0,30.0,0.34)):
+		return false
+	if not is_equal_approx(flex_shift(0.0,100.0,0.0,30.0,0.34),30.0):
+		return false
+	if not is_zero_approx(flex_shift(70.0,100.0,0.0,30.0,0.54)):
+		return false
+	# Check model-independent shader/route formula for every rod family.
+	for start in [0.34,0.54]:
+		for y in [100.0,75.0,50.0,25.0,0.0]:
+			var t: float = clampf((100.0-y)/100.0,0.0,1.0)
+			var u: float = clampf((t-start)/(1.0-start),0.0,1.0)
+			if not is_equal_approx(flex_shift(y,100.0,0.0,38.0,start),38.0*u*u):
+				return false
+	return true

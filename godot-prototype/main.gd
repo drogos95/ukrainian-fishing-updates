@@ -324,6 +324,8 @@ func _ready():
 	if run_model_tests:
 		assert(native_rig_ready and native_rig.verify_models(), "All original GLB tackle models import")
 		print("NATIVE_RIG_IMPORT_PASS 22")
+		assert(native_rig.verify_flex_model(), "Native rod bend and projected guide alignment")
+		print("NATIVE_RIG_FLEX_PASS")
 	if run_model_tests:
 		assert(controls_panel.get_combined_minimum_size().x <= 369.0, "Mobile HUD must fit 393px portrait viewport")
 		print("MOBILE_HUD_WIDTH_PASS")
@@ -348,12 +350,16 @@ func _process(delta: float):
 		rig_visible_last = rig_visible
 		queue_redraw()
 	if rig_visible and reeling and (cast_state == CastState.HOOKED or (spin_mode and cast_state == CastState.IN_WATER)):
-		reel_visual_angle = fposmod(reel_visual_angle + deg_to_rad(520.0 + 65.0 * int(tackle_selection["reel"])) * delta, TAU)
+		reel_visual_angle = fposmod(reel_visual_angle + deg_to_rad(520.0 + 65.0 * int(tackle_selection["reel"])) * delta, TAU * 5.0)
 		queue_redraw()
 	if native_rig_ready:
 		var mode: String = "spin" if spin_mode else "feeder" if feeder_mode else "float"
 		var rod_index: int = spin_rod_index if spin_mode else feeder_rod_index if feeder_mode else int(tackle_selection["rod"])
-		if native_rig.update_view(mode, rod_index, int(tackle_selection["reel"]), reel_visual_angle, get_viewport_rect().size, rig_visible):
+		# Preview mapping from LAB tension to original screen-space bend pixels.
+		var bend: float = 38.0 * clampf(fight_tension,0.0,1.0) if cast_state == CastState.HOOKED else 0.0
+		if cast_state == CastState.BITE:
+			bend = 5.0 + 2.0*sin(bite_time_left*16.0)
+		if native_rig.update_view(mode, rod_index, int(tackle_selection["reel"]), reel_visual_angle, get_viewport_rect().size, rig_visible, bend):
 			queue_redraw()
 	if is_instance_valid(home_panel):
 		home_panel.visible = home_open and not menu_open
@@ -397,7 +403,16 @@ func _draw():
 		var point: Vector2 = photo_rect.position + cast_uv * photo_rect.size
 		if cast_state == CastState.BITE:
 			point.y += 4.0 + 3.0 * sin(bite_time_left * 16.0)
-		draw_line(tip, point, Color(0.9, 0.9, 0.9, 0.65), 0.7, true)
+		var line_color := Color(0.9,0.9,0.9,0.65)
+		if native_rig_ready and native_rig.has_active_model():
+			var route: PackedVector2Array = native_rig.line_route(size)
+			if route.size() >= 2:
+				route.append(point)
+				draw_polyline(route,line_color,0.7,true)
+			else:
+				draw_line(tip,point,line_color,0.7,true)
+		else:
+			draw_line(tip,point,line_color,0.7,true)
 		draw_circle(point, 6.0, Color.BLACK, true, -1.0, true)
 		draw_circle(point, 4.5, Color.WHITE, true, -1.0, true)
 		draw_circle(point - Vector2(0, 3), 3.0, Color.RED, true, -1.0, true)
