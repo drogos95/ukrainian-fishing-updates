@@ -1,0 +1,26 @@
+<!doctype html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'"><title>Українська риболовля — порятунок прогресу</title><style>body{background:#11251e;color:#edf6e9;font:17px system-ui;margin:0;padding:20px}main{max-width:600px;margin:auto}button{display:block;width:100%;padding:14px;margin:12px 0;border:1px solid #89b68f;border-radius:12px;background:#29523b;color:white;font:inherit}textarea{box-sizing:border-box;width:100%;height:160px;background:#172c23;color:white;font:14px monospace}p{line-height:1.45}button:disabled{opacity:.5}</style></head><body><main><h1>Порятунок прогресу</h1><p>Аварійна версія 0.50.2. Не видаляйте гру. Цей екран лише читає збереження, нічого не скидає і не надсилає в інтернет.</p><p id="status" role="status"></p><button id="copy" disabled>Скопіювати весь прогрес</button><button id="select" disabled>Виділити весь текст вручну</button><button id="native" disabled>Експортувати JSON у файл</button><textarea id="data" readonly spellcheck="false" aria-label="JSON збереження"></textarea><p>Вставте скопійований текст у власні збережені повідомлення або надішліть розробнику приватно. Перевірте, що весь текст збережено. Якщо файл має 0 байтів, використайте копіювання.</p><button id="back">Повернути попередню версію</button><p>Повертайтеся лише після перевірки копії.</p></main><script>
+(() => {
+  'use strict';
+  const root='https://appassets.androidplatform.net';
+  const get=id=>document.getElementById(id);
+  const status=get('status'),data=get('data'),copy=get('copy'),select=get('select'),native=get('native');
+  if(location.origin!==root){status.textContent='Відкрийте цей пакет у встановленій грі.';get('back').disabled=true;return;}
+  get('back').onclick=()=>{if(confirm('Ви вже зберегли і перевірили копію прогресу?'))location.href=root+'/native/update/rollback-confirm';};
+  let raw;
+  try{
+    raw=localStorage.getItem('uaFish036Main');
+    const parsed=JSON.parse(raw);
+    if(!parsed||typeof parsed!=='object'||Array.isArray(parsed)||!Object.keys(parsed).length)throw Error('invalid');
+  }catch(e){status.textContent='Збереження не знайдено або не читається. Не видаляйте гру. Поверніться до попередньої версії.';return;}
+  data.value=raw;
+  status.textContent='Знайдено збереження: '+new TextEncoder().encode(raw).length+' байтів.';
+  copy.disabled=select.disabled=native.disabled=false;
+  function highlight(){data.focus();data.select();data.setSelectionRange(0,raw.length);}
+  select.onclick=()=>{highlight();status.textContent='Текст виділено. Утримуйте його та оберіть Копіювати.';};
+  copy.onclick=async()=>{
+    try{if(!navigator.clipboard)throw Error('unavailable');await navigator.clipboard.writeText(raw);status.textContent='Скопійовано. Вставте текст і перевірте копію.';}
+    catch(e){highlight();try{if(document.execCommand('copy')){status.textContent='Скопійовано. Вставте текст і перевірте копію.';return;}}catch(e){}status.textContent='Скопіюйте виділений текст вручну.';}
+  };
+  native.onclick=()=>{location.href=root+'/native/export';};
+})();
+</script></body></html>
