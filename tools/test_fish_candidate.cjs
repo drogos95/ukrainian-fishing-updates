@@ -283,7 +283,7 @@ const path=require('node:path');
     assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('#homegrid [data-home]')].map(b=>b.dataset.home)),['loc','shop','gear','records','settings','saves']);
     assert.equal(await page.locator('#homeExit').count(),0);
     if(await page.evaluate(()=>typeof showClipboardSaveExport==='function')){
-      await page.evaluate(()=>{if(modal)closePanel();showPanel('saves')});
+      await page.evaluate(()=>{if(modal)closePanel();$('intro').style.display='none';showPanel('saves')});
       await page.locator('#panel [data-action="showClipboardSaveExport()"]').tap();
       await page.locator('#clipboardSaveText').waitFor({state:'visible'});
       await page.locator('#clipboardSaveClose').tap();
