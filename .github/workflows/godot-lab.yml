@@ -8,7 +8,7 @@ permissions:
 jobs:
   prototype:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - name: Extract exact r247 source assets
@@ -67,11 +67,75 @@ jobs:
           timeout 90 /tmp/godot/Godot* --headless --path godot-prototype --script res://test_native_save.gd 2>&1 | tee /tmp/native-save.log
           grep -q NATIVE_SAVE_PASS /tmp/native-save.log
           ! grep -E 'SCRIPT ERROR|Parse Error|Assertion failed|ERROR:' /tmp/native-save.log
+      - name: Set up Java for Android LAB
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android export tools and matching Godot templates
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK not found}}"
+          sdkmanager --sdk_root="$sdk" "platform-tools" "build-tools;35.0.0" "platforms;android-35"
+          curl -fL --retry 3 -o /tmp/godot-templates.tpz https://github.com/godotengine/godot-builds/releases/download/4.5.1-stable/Godot_v4.5.1-stable_export_templates.tpz
+          mkdir -p "$HOME/.local/share/godot/export_templates/4.5.1.stable" "$HOME/.config/godot"
+          unzip -q /tmp/godot-templates.tpz 'templates/android_debug.apk' 'templates/android_release.apk' 'templates/version.txt' -d /tmp/godot-templates
+          cp /tmp/godot-templates/templates/* "$HOME/.local/share/godot/export_templates/4.5.1.stable/"
+          printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/java_sdk_path = "%s"\nexport/android/android_sdk_path = "%s"\n' "$JAVA_HOME" "$sdk" > "$HOME/.config/godot/editor_settings-4.5.tres"
+      - name: Export signed ARM64 laboratory APK
+        env:
+          LAB_KEYSTORE_B64: ${{ secrets.GODOT_LAB_KEYSTORE_B64 }}
+          LAB_KEY_ALIAS: ${{ secrets.GODOT_LAB_KEY_ALIAS }}
+          LAB_KEY_PASSWORD: ${{ secrets.GODOT_LAB_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP/lab-signing" "$RUNNER_TEMP/lab-apk"
+          key="$RUNNER_TEMP/lab-signing/lab.keystore"
+          trap 'rm -f "$key"' EXIT
+          if [ -n "$LAB_KEYSTORE_B64" ]; then
+            test -n "$LAB_KEY_ALIAS" && test -n "$LAB_KEY_PASSWORD"
+            printf '%s' "$LAB_KEYSTORE_B64" | base64 -d > "$key"
+            kind=persistent
+            alias="$LAB_KEY_ALIAS"
+            password="$LAB_KEY_PASSWORD"
+          else
+            keytool -genkeypair -keystore "$key" -storetype JKS -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Fishing Godot LAB disposable debug"
+            kind=disposable
+            alias=androiddebugkey
+            password=android
+          fi
+          export GODOT_ANDROID_KEYSTORE_DEBUG_PATH="$key"
+          export GODOT_ANDROID_KEYSTORE_DEBUG_USER="$alias"
+          export GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD="$password"
+          sed -i "s/^version\/code=.*/version\/code=$GITHUB_RUN_NUMBER/" godot-prototype/export_presets.cfg
+          sed -i "s/^version\/name=.*/version\/name=\"0.1.$GITHUB_RUN_NUMBER-lab\"/" godot-prototype/export_presets.cfg
+          /tmp/godot/Godot* --headless --path godot-prototype --export-debug "Android LAB" "$RUNNER_TEMP/lab-apk/fishing-godot-lab.apk" 2>&1 | tee /tmp/android-export.log
+          ! grep -E 'SCRIPT ERROR|Parse Error|ERROR:' /tmp/android-export.log
+          test -s "$RUNNER_TEMP/lab-apk/fishing-godot-lab.apk"
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK not found}}"
+          "$sdk/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$RUNNER_TEMP/lab-apk/fishing-godot-lab.apk" | tee "$RUNNER_TEMP/lab-apk/signature.txt"
+          "$sdk/build-tools/35.0.0/aapt" dump badging "$RUNNER_TEMP/lab-apk/fishing-godot-lab.apk" > "$RUNNER_TEMP/lab-apk/manifest.txt"
+          grep -F "package: name='ua.penguingames.fishing.godotlab'" "$RUNNER_TEMP/lab-apk/manifest.txt"
+          grep -F "native-code: 'arm64-v8a'" "$RUNNER_TEMP/lab-apk/manifest.txt"
+          cd "$RUNNER_TEMP/lab-apk"
+          sha256sum fishing-godot-lab.apk > SHA256SUMS.txt
+          printf 'Signing: %s\nCommit: %s\nVersion code: %s\n' "$kind" "$GITHUB_SHA" "$GITHUB_RUN_NUMBER" > build-info.txt
+          if [ "$kind" = disposable ]; then
+            printf '\nTemporary test signature. Future APKs may require uninstalling this one. Export test progress before uninstalling.\n' >> build-info.txt
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fishing-godot-lab-android-arm64
+          path: ${{ runner.temp }}/lab-apk/
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: godot-ros-prototype-source
           path: |
             godot-prototype/project.godot
+            godot-prototype/export_presets.cfg
+            godot-prototype/lab_icon.svg
             godot-prototype/main.tscn
             godot-prototype/main.gd
             godot-prototype/save_bridge.gd

@@ -201,7 +201,10 @@ var water_outline: PackedVector2Array = PackedVector2Array()
 var cast_button: Button
 var import_button: Button
 func _ready():
-	assert(catalog.load_catalog(), "Catalog or locations missing")
+	if not catalog.load_catalog():
+		push_error("Catalog or locations missing")
+		get_tree().quit(1)
+		return
 	var run_model_tests: bool = DisplayServer.get_name() == "headless" or OS.has_feature("editor")
 	build_fish_pool_index()
 	artifact_data = JSON.parse_string(FileAccess.get_file_as_string("res://assets/artifact-source-audit.json"))

@@ -1,11 +1,15 @@
 config_version=5
 [application]
 config/name="Fishing Godot Lab"
+config/icon="res://lab_icon.svg"
+config/use_custom_user_dir=true
+config/custom_user_dir_name="PenguinGames/FishingGodotLab"
 run/main_scene="res://main.tscn"
 [display]
 window/size/viewport_width=393
 window/size/viewport_height=852
 window/stretch/mode="canvas_items"
+window/handheld/orientation=1
 [rendering]
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
