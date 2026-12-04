@@ -7447,7 +7447,7 @@ func prepare_mobile_dialog(dialog: AcceptDialog) -> void:
 		if nested is AcceptDialog and not nested is FileDialog:
 			prepare_mobile_dialog(nested)
 	if dialog is ConfirmationDialog:
-		var cancel := dialog.get_cancel_button()
+		var cancel: Button = (dialog as ConfirmationDialog).get_cancel_button()
 		cancel.custom_minimum_size.y = 44
 		cancel.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		dialog.dialog_autowrap = true
