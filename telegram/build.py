@@ -26,14 +26,14 @@ def build(out):
     # Reuse the signed game's actual parser and import flow without touching its release.
     anchor = b"function importSave(){"
     assert source.count(anchor) == 1, "Unexpected native import entry point"
-    hook = b"""window.TelegramGameRestore=async function(file,apply){
+    hook = """window.TelegramGameRestore=async function(file,apply){
   if(!window.Telegram?.WebApp?.initData)throw Error('Telegram required');
   if(!autoSaveReady||manualSaveBusy)throw Error('Збереження ще завантажується. Спробуйте знову.');
   if(!file||file.size>50*1024*1024)throw Error('Файл завеликий.');
   if(apply===true)return importProgressFile(file);
   parseImportedSave(await file.text());
 };
-"""
+""".encode("utf-8")
     patched = source.replace(anchor, hook + anchor, 1)
     assert patched.replace(hook, b"", 1) == source
     html = patched[:at] + injection + patched[at:]
