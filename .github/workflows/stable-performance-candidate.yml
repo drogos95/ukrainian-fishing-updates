@@ -17,6 +17,9 @@ jobs:
             /game-0.42.8.html
             /update.json
             /tools/
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Build from verified production bytes, preserve all media
         run: |
           mkdir -p /tmp/fish-candidate
@@ -56,7 +59,13 @@ jobs:
               groups[mime][1]+=len(asset)*(n-1)
           out=Path('/tmp/fish-candidate')
           (out/'game.html').write_bytes(s.encode('utf-8'))
-          (out/'report.json').write_text(json.dumps({'base':'0.42.8','target':'0.42.9','feature':'stable_performance','draft':True}))
+          pack_anchor='const embeddedPhotoPack='
+          assert s.count(pack_anchor+'{')==1
+          pack,_=json.JSONDecoder().raw_decode(s[s.index(pack_anchor)+len(pack_anchor):])
+          fish_keys=[k for k in pack if re.fullmatch(r'f\d+',k)]
+          assert len(fish_keys)==103
+          hd=sum((pack[k]['w'],pack[k]['h'])==(1280,960) for k in fish_keys)
+          (out/'report.json').write_text(json.dumps({'base':'0.42.8','target':'0.42.10','feature':'stable_performance','draft':True,'hd':hd,'ids':sorted(int(k[1:]) for k in fish_keys if (pack[k]['w'],pack[k]['h'])==(1280,960)),'sha256':hashlib.sha256(s.encode('utf-8')).hexdigest()},indent=2))
           report={'baseline_bytes':len(raw),'candidate_bytes':len(s.encode('utf-8')),'embedded_assets':sum(before.values()),'unique_assets':len(before),'asset_bytes_and_duplicate_bytes_by_type':dict(groups),'base_sha256':m['sha256'],'candidate_sha256':hashlib.sha256(s.encode('utf-8')).hexdigest()}
           (out/'asset-size-audit.json').write_text(json.dumps(report,indent=2))
           print(json.dumps(report,indent=2))
@@ -66,7 +75,7 @@ jobs:
           for f in /tmp/stable-script-*.js; do node --check "$f"; done
       - name: Verify all embedded photo assets
         run: |
-          python3 -m pip install Pillow==11.0.0
+          python3 -m pip install --only-binary=:all: Pillow==11.0.0
           python3 tools/audit_candidate_assets.py /tmp/fish-candidate/game.html
       - uses: actions/upload-artifact@v4
         with:
