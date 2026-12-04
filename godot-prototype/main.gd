@@ -3077,7 +3077,63 @@ func convert_legacy_progress(old: Dictionary) -> Dictionary:
 					state["achievement_unlocked"][int(value)] = true
 					if key == "achievementClaims":
 						state["achievement_claimed"][int(value)] = true
+	state["artifact_state"] = convert_legacy_artifacts(old.get("artifacts"), float(state["permit_clock"]))
 	return state
+
+# Reproduce the legacy normalization of the expedition, without paying any
+# rewards again. Original income is already included in legacy earned totals.
+func convert_legacy_artifacts(source: Variant, clock: float) -> Dictionary:
+	var result: Dictionary = native_save_schema["artifact_state"].duplicate(true)
+	if not source is Dictionary:
+		return result
+	var found: Variant = source.get("found", {})
+	if found is Dictionary:
+		for item in artifact_data["artifacts"]:
+			var id: int = int(item["id"])
+			var n: int = legacy_count(found.get(str(id), found.get(id, 0)), 999)
+			if n > 0:
+				result["found"][id] = n if int(item["rarity"]) < 2 and not bool(item["story"]) else 1
+	var requested: int = legacy_count(source.get("chapter"), 5)
+	var done: int = 0
+	while done < requested and artifact_chapter_ready(done, result["found"]):
+		done += 1
+	result["chapter"] = done
+	var magnets: Variant = source.get("magnets", [])
+	if magnets is Array:
+		for id in magnets:
+			if LegacySave.index_in(id, 4) and not result["magnets"].has(int(id)):
+				result["magnets"].append(int(id))
+	if done == 5:
+		result["magnets"].append(4)
+	var equipped: Variant = source.get("equip", -1)
+	if LegacySave.index_in(equipped, 5) and result["magnets"].has(int(equipped)):
+		result["equip"] = int(equipped)
+	result["rope"] = source.get("rope", false) == true
+	result["survey"] = source.get("survey", false) == true
+	var wear: Variant = source.get("wear", 100)
+	result["wear"] = roundi(clampf(float(wear), 0.0, 100.0)) if LegacySave.number(wear) else 100
+	var collections: Variant = source.get("collections", [])
+	if collections is Array:
+		for id in collections:
+			if not LegacySave.index_in(id, 5) or result["collections"].has(int(id)):
+				continue
+			var complete: bool = true
+			for item in artifact_data["artifacts"]:
+				if int(item["c"]) == int(id) and not result["found"].has(int(item["id"])):
+					complete = false
+			if complete:
+				result["collections"].append(int(id))
+	var misses: Variant = source.get("misses", [])
+	if misses is Array:
+		for i in range(mini(10, misses.size())):
+			result["misses"][i] = legacy_count(misses[i], 8)
+	result["attempts"] = legacy_count(source.get("attempts"), 1000000000000000)
+	result["museumDay"] = floori(clock / 1440.0)
+	var old_day: Variant = source.get("museumDay", -1)
+	if LegacySave.number(old_day) and float(old_day) == float(result["museumDay"]):
+		result["museumRepeats"] = legacy_count(source.get("museumRepeats"), 120)
+	result["museumPaid"] = legacy_count(source.get("museumPaid"), 1000000000000000)
+	return result
 
 func verify_legacy_conversion() -> void:
 	var old: Dictionary = {"money": 123456.0, "xp": 1200.0, "loc": 5.0, "items": {}, "wear": {}, "owned": {}, "bait": {"Хробак": 17.0}, "records": {"0": 1.25}, "bag": [{"id": 0.0, "w": 1.25, "loc": 0.0}], "permits": [], "caught": 20.0, "total": 15.0, "achievementClaims": [0.0], "achievementUnlocked": [0.0], "orderState": {"catalogVersion": 2, "active": [0.0], "completed": 3.0, "counts": {"0": 3.0}}}
@@ -3093,6 +3149,31 @@ func verify_legacy_conversion() -> void:
 	assert(state["player_stats"]["legacy_count_offset"] == 19 and state["player_stats"]["legacy_grams_offset"] == 13750, "Preserve lifetime totals")
 	assert(state["achievement_claimed"].has(0) and state["order_counts"][0] == 3, "Preserve claims and orders")
 	assert(validate_native_state(NativeSave.decode(NativeSave.encode(state))), "Converted disk round trip")
+	var old_artifacts: Dictionary = {"found": {"0": 4.0, "1": 2.0, "2": 1.0, "3": 1.0, "4": 8.0, "5": 2.0}, "chapter": 1.0, "magnets": [0.0, 1.0, 1.0, 4.0], "equip": 1.0, "rope": true, "survey": true, "wear": 62.0, "collections": [0.0, 1.0], "misses": [7.0, 2.0], "attempts": 35.0, "museumDay": 2.0, "museumRepeats": 9.0, "museumPaid": 2100.0}
+	old["artifacts"] = old_artifacts
+	old["permitClock"] = 2885.0
+	old["earned"] = 4200.0
+	var converted: Dictionary = convert_legacy_progress(old)
+	assert(validate_native_state(converted), "Imported artifact state")
+	var expedition: Dictionary = converted["artifact_state"]
+	assert(expedition["chapter"] == 1 and expedition["collections"] == [0], "Preserve completed chapter and valid collection")
+	assert(expedition["magnets"] == [0, 1] and expedition["equip"] == 1, "Preserve gear, reject unearned reward")
+	assert(expedition["found"][0] == 4 and expedition["found"][4] == 1 and expedition["found"][5] == 1, "Original rarity limits")
+	assert(expedition["wear"] == 62 and expedition["rope"] and expedition["survey"], "Preserve search kit")
+	assert(expedition["museumRepeats"] == 9 and expedition["museumPaid"] == 2100 and expedition["misses"][0] == 7, "Preserve museum and pity counters")
+	assert(converted["lab_money_cents"] == 12345600 and converted["player_stats"]["legacy_income_cents"] == 420000, "No duplicate reward")
+	var expired: Dictionary = convert_legacy_artifacts(old_artifacts, 4320.0)
+	assert(expired["museumDay"] == 3 and expired["museumRepeats"] == 0, "Previous day repeats reset")
+	var finished: Dictionary = old_artifacts.duplicate(true)
+	finished["chapter"] = 5
+	finished["equip"] = 4
+	for id in range(30):
+		finished["found"][str(id)] = 1
+	var complete: Dictionary = convert_legacy_artifacts(finished, 2885.0)
+	assert(complete["chapter"] == 5 and complete["magnets"].has(4) and complete["equip"] == 4, "Keep unique story reward")
+	assert(validate_artifact_state(complete), "Completed expedition validation")
+	assert(validate_native_state(NativeSave.decode(NativeSave.encode(converted))), "Imported expedition disk round trip")
+	print("LEGACY_ARTIFACT_CONVERSION_PASS")
 	print("LEGACY_CONVERSION_PASS")
 
 func validate_artifact_state(value: Variant) -> bool:
