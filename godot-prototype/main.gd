@@ -116,43 +116,66 @@ class SwipeWaterPicker extends PanelContainer:
 	signal item_selected(index: int)
 	var names: PackedStringArray = []
 	var selected: int = 0
-	var caption: Label
-	var counter: Label
 	var touch_id: int = -1
 	var mouse_tracking: bool = false
 	var start_position: Vector2
+	var drag_offset: float = 0.0
+	var motion: Tween
+	var hinted: bool = false
 
 	func _ready() -> void:
 		mouse_filter = Control.MOUSE_FILTER_PASS
 		size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		add_theme_stylebox_override("panel", FreshUI.surface(Color("#213927"), Color("#8caa57"), 9, 7))
-		var row := HBoxContainer.new()
-		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		add_child(row)
-		var left := FreshUI.label("‹", 24, Color("#a5bc86"))
-		left.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		row.add_child(left)
-		var middle := VBoxContainer.new()
-		middle.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		middle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		middle.add_theme_constant_override("separation", 1)
-		row.add_child(middle)
-		caption = FreshUI.label("", 16)
-		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		middle.add_child(caption)
-		counter = FreshUI.label("", 11, Color("#bdc8b6"))
-		counter.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		middle.add_child(counter)
-		var right := FreshUI.label("›", 24, Color("#a5bc86"))
-		right.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		row.add_child(right)
-		update_caption()
+		custom_minimum_size.y = 68
+		clip_contents = true
+		add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+		visibility_changed.connect(show_hint)
+		resized.connect(queue_redraw)
 
-	func update_caption() -> void:
-		if names.is_empty() or not is_instance_valid(caption):
+	func show_hint() -> void:
+		if not is_visible_in_tree() or hinted:
 			return
-		caption.text = names[selected]
-		counter.text = "Свайп ліворуч / праворуч  ·  %d/%d" % [selected + 1, names.size()]
+		hinted = true
+		motion = create_tween()
+		motion.tween_interval(0.35)
+		motion.tween_method(set_offset, 0.0, -14.0, 0.20)
+		motion.tween_method(set_offset, -14.0, 0.0, 0.30)
+
+	func set_offset(value: float) -> void:
+		drag_offset = value
+		queue_redraw()
+
+	func stop_motion() -> void:
+		if motion != null and motion.is_valid():
+			motion.kill()
+
+	func _draw() -> void:
+		if names.is_empty() or size.x < 1.0:
+			return
+		var width: float = size.x * 0.72
+		var step: float = width + 8.0
+		var font: Font = get_theme_default_font()
+		for offset in [-2, -1, 0, 1, 2]:
+			var index: int = posmod(selected + int(offset), names.size())
+			var x: float = (size.x - width) * 0.5 + float(offset) * step + drag_offset
+			var active: bool = offset == 0
+			var rect := Rect2(x, 2.0 if active else 6.0, width, 44.0 if active else 36.0)
+			var style := FreshUI.surface(Color("#24462c") if active else Color("#1c2223"), Color("#9db16b") if active else Color("#53594b"), 9)
+			draw_style_box(style, rect)
+			var font_size: int = 17 if active else 13
+			var name_width: float = font.get_string_size(names[index], HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+			var baseline: float = rect.get_center().y + (font.get_ascent(font_size) - font.get_descent(font_size)) * 0.5
+			var text_x: float = rect.get_center().x - name_width * 0.5
+			# Neighbor labels peek in at the visible edge instead of empty slivers.
+			if offset == -1:
+				text_x = rect.end.x - name_width - 7.0
+			elif offset == 1:
+				text_x = rect.position.x + 7.0
+			draw_string(font, Vector2(text_x, baseline), names[index], HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, Color("#f2f3ed") if active else Color("#9ba598"))
+		var spacing: float = minf(13.0, size.x / float(names.size() + 1))
+		for i in range(names.size()):
+			var center := Vector2(size.x * 0.5 + (float(i) - float(names.size() - 1) * 0.5) * spacing, 58.0)
+			draw_circle(center, 3.3 if i == selected else 2.3, Color("#a4c66e") if i == selected else Color("#474f46"))
 
 	func select(index: int) -> void:
 		if names.is_empty():
@@ -161,17 +184,34 @@ class SwipeWaterPicker extends PanelContainer:
 		if next == selected:
 			return
 		selected = next
-		update_caption()
+		queue_redraw()
 		item_selected.emit(selected)
 
 	func contains_point(point: Vector2) -> bool:
 		var local: Vector2 = get_global_transform_with_canvas().affine_inverse() * point
 		return Rect2(Vector2.ZERO, size).has_point(local)
 
+	func begin_swipe(point: Vector2) -> void:
+		stop_motion()
+		set_offset(0.0)
+		start_position = point
+
+	func track_swipe(point: Vector2) -> void:
+		var delta: Vector2 = point - start_position
+		if absf(delta.x) > absf(delta.y) * 1.4:
+			set_offset(clampf(delta.x, -size.x * 0.72, size.x * 0.72))
+		else:
+			set_offset(0.0)
+
 	func finish_swipe(point: Vector2) -> void:
 		var delta: Vector2 = point - start_position
+		stop_motion()
 		if absf(delta.x) >= 38.0 and absf(delta.x) > absf(delta.y) * 1.4:
-			select(selected + (1 if delta.x < 0.0 else -1))
+			var direction: int = 1 if delta.x < 0.0 else -1
+			select(selected + direction)
+			set_offset(drag_offset + float(direction) * (size.x * 0.72 + 8.0))
+		motion = create_tween()
+		motion.tween_method(set_offset, drag_offset, 0.0, 0.22).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 
 	func _input(event: InputEvent) -> void:
 		if not is_visible_in_tree():
@@ -182,18 +222,22 @@ class SwipeWaterPicker extends PanelContainer:
 			if event.pressed:
 				if touch_id == -1 and contains_point(event.position):
 					touch_id = event.index
-					start_position = event.position
+					begin_swipe(event.position)
 			elif event.index == touch_id:
 				touch_id = -1
 				finish_swipe(event.position)
+		elif event is InputEventScreenDrag and event.index == touch_id:
+			track_swipe(event.position)
 		elif event is InputEventMouseButton and event.device != -1 and event.button_index == MOUSE_BUTTON_LEFT:
 			if event.pressed:
 				mouse_tracking = touch_id == -1 and contains_point(event.position)
 				if mouse_tracking:
-					start_position = event.position
+					begin_swipe(event.position)
 			elif mouse_tracking:
 				mouse_tracking = false
 				finish_swipe(event.position)
+		elif event is InputEventMouseMotion and mouse_tracking and event.device != -1:
+			track_swipe(event.position)
 
 
 # Actual full-screen Control pages, independent of legacy modal windows.
@@ -609,6 +653,9 @@ var achievement_ids: Array[int] = []
 var achievement_filter: OptionButton
 var medal_dialog: MenuPage
 var medal_art: Dictionary = {}
+var profile_medal_list: MenuCards
+var profile_medal_heading: Label
+var profile_medal_ids: Array[int] = []
 var encyclopedia_search: LineEdit
 var encyclopedia_water: SwipeWaterPicker
 var encyclopedia_progress: ProgressBar
@@ -1044,14 +1091,30 @@ func capture_home_preview(path: String) -> void:
 	assert(encyclopedia_browse_page.visible and not encyclopedia_entry_page.visible, "Return to encyclopedia list")
 	print("ENCYCLOPEDIA_VISUAL_CAPTURE_PASS ", expected_species)
 	encyclopedia_dialog.hide()
-	achievement_filter.select(3)
+	achievement_filter.select(0)
 	refresh_achievements()
 	achievement_dialog.popup_centered()
 	await get_tree().create_timer(0.4).timeout
 	await RenderingServer.frame_post_draw
-	assert(achievement_list.item_count == 21 and medal_art.size() == 21, "Original 21 medal artworks loaded")
-	get_viewport().get_texture().get_image().save_png(path.get_base_dir().path_join("medals.png"))
+	assert(achievement_filter.item_count == 2, "No public medal or ready tabs")
+	get_viewport().get_texture().get_image().save_png(path.get_base_dir().path_join("achievements.png"))
 	achievement_dialog.hide()
+	var previous_unlocks: Dictionary = achievement_unlocked.duplicate()
+	achievement_unlocked.clear()
+	refresh_profile_medals()
+	assert(profile_medal_ids.is_empty() and not profile_medal_list.visible, "Locked medals are hidden")
+	for medal in catalog.data.themedMedals:
+		for id in medal[1]:
+			achievement_unlocked[int(id)] = true
+	refresh_profile_medals()
+	assert(profile_medal_ids.size() == 21 and medal_art.size() == 21, "All original earned medals appear in profile")
+	stats_dialog.popup_centered()
+	await get_tree().create_timer(0.4).timeout
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(path.get_base_dir().path_join("medals.png"))
+	stats_dialog.hide()
+	achievement_unlocked = previous_unlocks
+	refresh_profile_medals()
 	refresh_orders()
 	order_dialog.popup_centered()
 	await get_tree().create_timer(0.4).timeout
@@ -3861,11 +3924,11 @@ func setup_achievements(column: VBoxContainer) -> void:
 	achievement_summary = FreshUI.label("", 13, Color("#e8cb74"))
 	content.add_child(achievement_summary)
 	achievement_filter = OptionButton.new()
-	for title in ["Готові","У процесі","Отримані","Медалі"]:
+	for title in ["У процесі","Отримані"]:
 		achievement_filter.add_item(title)
-	achievement_filter.select(1)
+	achievement_filter.select(0)
 	content.add_child(achievement_filter)
-	add_mobile_filter_tabs(content, achievement_filter, ["Готові","У процесі","Отримані","Медалі"])
+	add_mobile_filter_tabs(content, achievement_filter, ["У процесі","Отримані"])
 	achievement_filter.item_selected.connect(func(_index: int): refresh_achievements())
 	medal_dialog = MenuPage.new()
 	medal_dialog.title = "Тематична медаль"
@@ -3877,12 +3940,7 @@ func setup_achievements(column: VBoxContainer) -> void:
 	achievement_claim_button = FreshUI.button("Отримати нагороду", true, 44)
 	achievement_claim_button.disabled = true
 	content.add_child(achievement_claim_button)
-	achievement_list.item_selected.connect(func(index: int):
-		if achievement_filter.selected == 3:
-			open_medal_detail(index)
-		else:
-			refresh_achievement_claim_button()
-	)
+	achievement_list.item_selected.connect(func(_index: int): refresh_achievement_claim_button())
 	achievement_list.selection_cleared.connect(refresh_achievement_claim_button)
 	achievement_claim_button.pressed.connect(claim_selected_achievement)
 	open_button.pressed.connect(func():
@@ -3896,38 +3954,21 @@ func refresh_achievements() -> void:
 	var totals: Dictionary = lifetime_catch_totals()
 	achievement_list.clear()
 	achievement_ids.clear()
-	var ready: int = 0
-	for id in achievement_unlocked:
-		if not achievement_claimed.has(id):
-			ready += 1
-	achievement_summary.text = "Отримано %d/%d · Готові %d" % [achievement_claimed.size(), catalog.data.achievements.size(), ready]
+	achievement_summary.text = "Отримано %d/%d" % [achievement_claimed.size(), catalog.data.achievements.size()]
 	achievement_claim_button.visible = achievement_filter.selected == 0
-	if achievement_filter.selected == 3:
-		achievement_summary.text = "Тематичні медалі %d/%d · Збери всі нагороди серії" % [earned_medal_count(), catalog.data.themedMedals.size()]
-		for id in range(catalog.data.themedMedals.size()):
-			var medal: Array = catalog.data.themedMedals[id]
-			var n: int = themed_medal_progress(medal, achievement_claimed)
-			var goal: int = medal[1].size()
-			var row: int = achievement_list.add_item("%s · %d/%d · %s" % [str(medal[0]),n,goal,"Медаль отримано" if n == goal else "Збери всі нагороди"], themed_medal_texture(id))
-			achievement_list.set_item_progress(row,n,goal)
-			achievement_list.set_item_dimmed(row,n < goal)
-		achievement_claim_button.disabled = true
-		return
 	for id in range(catalog.data.achievements.size()):
 		var entry: Array = catalog.data.achievements[id]
 		var progress: float = achievement_progress(id, totals)
 		var claimed: bool = achievement_claimed.has(id)
 		var done: bool = achievement_unlocked.has(id) and not claimed
-		if achievement_filter.selected == 0 and not done:
+		if achievement_filter.selected == 0 and claimed:
 			continue
-		if achievement_filter.selected == 1 and (claimed or done):
-			continue
-		if achievement_filter.selected == 2 and not claimed:
+		if achievement_filter.selected == 1 and not claimed:
 			continue
 		var meta: Dictionary = catalog.data.achievementMeta[id]
 		var hidden: bool = not str(meta.get("hint","")).is_empty() and not claimed and not done
 		var description: String = str(meta["hint"]) if hidden else str(entry[1])
-		var status: String = "Отримано" if claimed else "Готово" if done else "Прихована умова" if hidden else "Ще не перенесено" if progress < 0 else "%.1f/%.1f" % [minf(progress,float(entry[2])),float(entry[2])]
+		var status: String = "Отримано" if claimed else "Нагорода доступна" if done else "Прихована умова" if hidden else "Ще не перенесено" if progress < 0 else "%.1f/%.1f" % [minf(progress,float(entry[2])),float(entry[2])]
 		achievement_ids.append(id)
 		var row: int = achievement_list.add_item("%s · %s · %s · %d XP / %d грн" % [str(entry[0]),description,status,int(entry[3]),int(entry[4])])
 		if not hidden and progress >= 0:
@@ -3941,10 +3982,24 @@ static func themed_medal_progress(medal: Array, claimed: Dictionary) -> int:
 			count += 1
 	return count
 
+func refresh_profile_medals() -> void:
+	unlock_ready_achievements()
+	stats_dialog.dialog_text = player_stats_text()
+	profile_medal_list.clear()
+	profile_medal_ids.clear()
+	for id in range(catalog.data.themedMedals.size()):
+		var medal: Array = catalog.data.themedMedals[id]
+		if themed_medal_progress(medal, achievement_unlocked) != medal[1].size():
+			continue
+		profile_medal_ids.append(id)
+		profile_medal_list.add_item(str(medal[0]), themed_medal_texture(id))
+	profile_medal_heading.visible = not profile_medal_ids.is_empty()
+	profile_medal_list.visible = not profile_medal_ids.is_empty()
+
 func earned_medal_count() -> int:
 	var count: int = 0
 	for medal in catalog.data.themedMedals:
-		if themed_medal_progress(medal,achievement_claimed) == medal[1].size():
+		if themed_medal_progress(medal,achievement_unlocked) == medal[1].size():
 			count += 1
 	return count
 
@@ -3963,7 +4018,9 @@ func open_medal_detail(index: int) -> void:
 	if index < 0 or index >= catalog.data.themedMedals.size():
 		return
 	var medal: Array = catalog.data.themedMedals[index]
-	var lines := PackedStringArray([str(medal[0]),"Отримано %d/%d нагород" % [themed_medal_progress(medal,achievement_claimed),medal[1].size()],""])
+	if themed_medal_progress(medal, achievement_unlocked) != medal[1].size():
+		return
+	var lines := PackedStringArray([str(medal[0]), "Медаль отримано", ""])
 	for id_value in medal[1]:
 		var id: int = int(id_value)
 		var entry: Array = catalog.data.achievements[id]
@@ -3971,7 +4028,7 @@ func open_medal_detail(index: int) -> void:
 		var hidden: bool = not str(meta.get("hint","")).is_empty() and not achievement_unlocked.has(id) and not achievement_claimed.has(id)
 		lines.append(("%s · %s\n%s\n" % [str(entry[0]),"Отримано" if achievement_claimed.has(id) else "Готово" if achievement_unlocked.has(id) else "У процесі",str(meta["hint"]) if hidden else str(entry[1])]))
 	medal_dialog.dialog_text = "\n".join(lines)
-	achievement_dialog.hide()
+	stats_dialog.hide()
 	medal_dialog.popup_centered()
 
 func refresh_achievement_claim_button() -> void:
@@ -4067,6 +4124,21 @@ func setup_encyclopedia(row: HBoxContainer) -> void:
 	stats_dialog.title = "Профіль"
 	stats_dialog.ok_button_text = "Закрити"
 	add_child(stats_dialog)
+	var profile_body := VBoxContainer.new()
+	stats_dialog.add_child(profile_body)
+	stats_dialog.message_label = FreshUI.label("", 14)
+	profile_body.add_child(stats_dialog.message_label)
+	profile_medal_heading = FreshUI.label("Медалі", 17, Color("#e8cb74"))
+	profile_body.add_child(profile_medal_heading)
+	profile_medal_list = MenuCards.new()
+	profile_medal_list.wide_cards = false
+	profile_medal_list.custom_card_height = 142
+	profile_body.add_child(profile_medal_list)
+	profile_medal_list.item_selected.connect(func(index: int):
+		if index >= 0 and index < profile_medal_ids.size():
+			open_medal_detail(profile_medal_ids[index])
+	)
+	stats_dialog.about_to_popup.connect(refresh_profile_medals)
 	setup_achievements(column)
 	setup_artifact_journal(column)
 	setup_research_dialog(column)
@@ -6809,8 +6881,7 @@ func back_from_menu(dialog: MenuPage) -> void:
 	if dialog == stats_dialog:
 		home_open = true
 	elif dialog == medal_dialog:
-		refresh_achievements()
-		achievement_dialog.popup_centered()
+		stats_dialog.popup_centered()
 	elif dialog in [achievement_dialog, artifact_journal, order_dialog, research_dialog]:
 		home_journal_dialog.popup_centered()
 	elif dialog in [sonar_dialog, artifact_shop]:
@@ -7196,7 +7267,7 @@ func refresh_journal_overview() -> void:
 		if not achievement_claimed.has(id):
 			ready += 1
 	journal_overview.text = "Активні замовлення: %d/3  ·  Нагороди: %d" % [order_active.size(), ready]
-	(journal_counts["Досягнення"] as Label).text = "Отримано %d/%d · Готові %d" % [achievement_claimed.size(), catalog.data.achievements.size(), ready]
+	(journal_counts["Досягнення"] as Label).text = "Отримано %d/%d" % [achievement_claimed.size(), catalog.data.achievements.size()]
 	(journal_counts["Замовлення"] as Label).text = "Активні %d/3 · Виконано %d" % [order_active.size(), int(player_stats.get("orders_completed",0))]
 	(journal_counts["Артефакти"] as Label).text = "Знайдено видів %d/%d" % [artifact_state["found"].size(), artifact_data["artifacts"].size()]
 	(journal_counts["Дослідження"] as Label).text = "Ігрова доба %d" % (research_day()+1)
