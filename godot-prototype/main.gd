@@ -5,13 +5,21 @@ extends Node2D
 # Keep economy, inventory, fish IDs and gameplay rules independent of scene geometry.
 const GameCatalog = preload("res://game_catalog.gd")
 const NativeSave = preload("res://native_save.gd")
-const NATIVE_FIELDS: Array[String] = ["lab_money_cents","lab_xp","active_location_id","selected_bait","selected_depth","bait_stock","feed_stock","feed_index","spin_mode","feeder_mode","spin_rod_index","spin_lure_index","feeder_rod_index","feeder_basket_index","owned_tackle","tackle_selection","tackle_condition","spin_owned","spin_condition","feeder_owned","feeder_condition","keepnet_tier","keepnet","catch_records","player_stats","permit_clock","permit_until","order_active","order_counts","achievement_unlocked","achievement_claimed"]
+const NATIVE_FIELDS: Array[String] = ["lab_money_cents","lab_xp","active_location_id","selected_bait","selected_depth","bait_stock","feed_stock","feed_index","spin_mode","feeder_mode","spin_rod_index","spin_lure_index","feeder_rod_index","feeder_basket_index","owned_tackle","tackle_selection","tackle_condition","spin_owned","spin_condition","feeder_owned","feeder_condition","keepnet_tier","keepnet","catch_records","player_stats","permit_clock","permit_until","order_active","order_counts","achievement_unlocked","achievement_claimed","artifact_state"]
 var native_save_enabled: bool = false
 var native_save_elapsed: float = 0.0
 var native_save_label: Label
 var native_save_schema: Dictionary = {}
 
 var catalog = GameCatalog.new()
+# Original search catalog, independent of water rendering.
+var artifact_data: Dictionary = {}
+var artifact_state: Dictionary = {"found": {}, "chapter": 0, "magnets": [], "equip": -1, "rope": false, "survey": false, "wear": 100, "collections": [], "misses": [0,0,0,0,0,0,0,0,0,0], "attempts": 0, "museumDay": 0, "museumRepeats": 0, "museumPaid": 0}
+var artifact_shop: AcceptDialog
+var artifact_shop_list: ItemList
+var artifact_shop_summary: Label
+var artifact_buy_button: Button
+var artifact_repair_button: Button
 var location_picker: OptionButton
 var bait_picker: OptionButton
 var selected_bait: String = ""
@@ -154,6 +162,8 @@ var cast_button: Button
 var import_button: Button
 func _ready():
 	assert(catalog.load_catalog(), "Catalog or locations missing")
+	artifact_data = JSON.parse_string(FileAccess.get_file_as_string("res://assets/artifact-source-audit.json"))
+	verify_artifact_search_model()
 	var f = FileAccess.open("res://assets/scene.json", FileAccess.READ)
 	assert(f != null)
 	info = JSON.parse_string(f.get_as_text())
@@ -1164,6 +1174,17 @@ func setup_tackle_picker(column: Control) -> void:
 	open_shop.text = "Магазин спорядження"
 	choices_column.add_child(open_shop)
 	setup_shop()
+	setup_artifact_shop()
+	var open_search_shop := Button.new()
+	open_search_shop.text = "Пошукове спорядження"
+	choices_column.add_child(open_search_shop)
+	open_search_shop.pressed.connect(func():
+		if cast_state != CastState.IDLE:
+			return
+		tackle_dialog.hide()
+		refresh_artifact_shop()
+		artifact_shop.popup_centered()
+	)
 	var open_resale := Button.new()
 	open_resale.text = "Продати спорядження"
 	choices_column.add_child(open_resale)
@@ -1761,7 +1782,7 @@ func can_keep_current_catch(entry: Dictionary) -> bool:
 func permit_clock_paused() -> bool:
 	if not is_instance_valid(shop_dialog):
 		return true
-	return shop_dialog.visible or tackle_dialog.visible or resale_dialog.visible or keepnet_dialog.visible or encyclopedia_dialog.visible or stats_dialog.visible or achievement_dialog.visible or order_dialog.visible or order_confirm.visible or import_picker.visible or import_confirm.visible
+	return shop_dialog.visible or tackle_dialog.visible or resale_dialog.visible or keepnet_dialog.visible or encyclopedia_dialog.visible or stats_dialog.visible or achievement_dialog.visible or order_dialog.visible or order_confirm.visible or artifact_shop.visible or import_picker.visible or import_confirm.visible
 
 func permit_status(index: int) -> String:
 	var name: String = PERMIT_NAMES[index]
@@ -2720,7 +2741,10 @@ func validate_native_inventory(owned: Dictionary, condition: Dictionary, selecti
 			seen[id] = true
 	return true
 
+
 func validate_native_state(state: Dictionary) -> bool:
+	if not validate_artifact_state(state.get("artifact_state")):
+		return false
 	for key in NATIVE_FIELDS:
 		if not state.has(key) or typeof(state[key]) != typeof(native_save_schema[key]):
 			return false
@@ -2801,6 +2825,10 @@ func validate_native_state(state: Dictionary) -> bool:
 	return true
 
 func apply_native_state(state: Dictionary) -> bool:
+	# Additive schema upgrade for existing native LAB saves.
+	if not state.has("artifact_state"):
+		state = state.duplicate(true)
+		state["artifact_state"] = native_save_schema["artifact_state"].duplicate(true)
 	if not validate_native_state(state):
 		return false
 	for key in NATIVE_FIELDS:
@@ -3052,3 +3080,187 @@ func verify_legacy_conversion() -> void:
 	assert(state["achievement_claimed"].has(0) and state["order_counts"][0] == 3, "Preserve claims and orders")
 	assert(validate_native_state(NativeSave.decode(NativeSave.encode(state))), "Converted disk round trip")
 	print("LEGACY_CONVERSION_PASS")
+
+func validate_artifact_state(value: Variant) -> bool:
+	if not value is Dictionary:
+		return false
+	for key in ["found", "chapter", "magnets", "equip", "rope", "survey", "wear", "collections", "misses", "attempts", "museumDay", "museumRepeats", "museumPaid"]:
+		if not value.has(key):
+			return false
+	if not value["found"] is Dictionary or not value["magnets"] is Array or not value["collections"] is Array or not value["misses"] is Array:
+		return false
+	if not value["rope"] is bool or not value["survey"] is bool or not valid_native_int(value["wear"], 0, 100):
+		return false
+	if not valid_native_int(value["chapter"], 0, 5) or not valid_native_int(value["equip"], -1, 4):
+		return false
+	if value["equip"] != -1 and not value["magnets"].has(value["equip"]):
+		return false
+	var seen: Dictionary = {}
+	for id in value["magnets"]:
+		if not valid_native_int(id, 0, 4) or seen.has(id) or (id == 4 and value["chapter"] != 5):
+			return false
+		seen[id] = true
+	for id in value["found"]:
+		if not valid_native_int(id, 0, 29) or not valid_native_int(value["found"][id], 1, 999):
+			return false
+	if value["misses"].size() != 10:
+		return false
+	for n in value["misses"]:
+		if not valid_native_int(n, 0, 8):
+			return false
+	for key in ["attempts", "museumDay", "museumRepeats", "museumPaid"]:
+		if not valid_native_int(value[key], 0, 1000000000000000):
+			return false
+	seen.clear()
+	for id in value["collections"]:
+		if not valid_native_int(id, 0, 4) or seen.has(id):
+			return false
+		seen[id] = true
+	return true
+
+# Model reproduces the original sector/tool/depth/rarity selection, including
+# guaranteed new discovery after seven misses if an undiscovered item remains.
+static func artifact_roll(items: Array, found: Dictionary, sector: int, method: int, depth_band: int, power: float, misses: int, chance_roll: float, weighted_roll: float) -> int:
+	var pool: Array = []
+	var missing: Array = []
+	for item in items:
+		var id: int = int(item["id"])
+		if int(item["c"]) != sector or bool(item["metal"]) != (method == 0):
+			continue
+		if not found.has(id):
+			missing.append(item)
+		if not found.has(id) or (int(item["rarity"]) < 2 and not bool(item["story"])):
+			pool.append(item)
+	var forced: bool = not missing.is_empty() and misses >= 7
+	if pool.is_empty() or (not forced and chance_roll >= minf(0.72, (0.29 + depth_band * 0.035) * power)):
+		return -1
+	var candidates: Array = missing if forced else pool
+	var weights: Array[float] = []
+	var sum: float = 0.0
+	for item in candidates:
+		var weight: float = [1.0, 0.65, 0.38, 0.22, 0.12][int(item["rarity"])]
+		weight *= 0.28 if found.has(int(item["id"])) else 1.0
+		weight *= 1.9 if int(item["j"]) % 3 == depth_band else 0.8
+		weights.append(weight)
+		sum += weight
+	var roll: float = clampf(weighted_roll, 0.0, 1.0) * sum
+	for i in range(candidates.size()):
+		roll -= weights[i]
+		if roll <= 0.0:
+			return int(candidates[i]["id"])
+	return int(candidates.back()["id"])
+
+func artifact_purchase_price(id: int) -> int:
+	if lab_level(lab_xp) < 50:
+		return -1
+	if id == 5:
+		return -1 if artifact_state["rope"] else 15000
+	if id == 6:
+		return -1 if artifact_state["survey"] else 52000
+	if id < 0 or id >= 4 or artifact_state["magnets"].has(id):
+		return -1
+	var entry: Dictionary = artifact_data["magnets"][id]
+	return int(entry["price"]) * 100 if lab_level(lab_xp) >= int(entry["level"]) else -1
+
+func artifact_shop_action() -> void:
+	if cast_state != CastState.IDLE or lab_level(lab_xp) < 50:
+		return
+	var selected: PackedInt32Array = artifact_shop_list.get_selected_items()
+	if selected.is_empty():
+		return
+	var id: int = selected[0]
+	if id < 5 and artifact_state["magnets"].has(id):
+		if lab_level(lab_xp) < int(artifact_data["magnets"][id]["level"]):
+			return
+		artifact_state["equip"] = id
+	else:
+		var price: int = artifact_purchase_price(id)
+		if price < 0 or lab_money_cents < price:
+			return
+		lab_money_cents -= price
+		if id == 5:
+			artifact_state["rope"] = true
+		elif id == 6:
+			artifact_state["survey"] = true
+		else:
+			artifact_state["magnets"].append(id)
+			artifact_state["equip"] = id
+	update_keepnet()
+	refresh_artifact_shop(id)
+	save_native_progress()
+
+func artifact_repair_cost() -> int:
+	return (100 - int(artifact_state["wear"])) * 400
+
+func setup_artifact_shop() -> void:
+	artifact_shop = AcceptDialog.new()
+	artifact_shop.title = "Пошукове спорядження"
+	artifact_shop.ok_button_text = "Закрити"
+	add_child(artifact_shop)
+	var column := VBoxContainer.new()
+	artifact_shop.add_child(column)
+	artifact_shop_summary = Label.new()
+	column.add_child(artifact_shop_summary)
+	artifact_shop_list = ItemList.new()
+	artifact_shop_list.custom_minimum_size = Vector2(320, 200)
+	column.add_child(artifact_shop_list)
+	artifact_buy_button = Button.new()
+	column.add_child(artifact_buy_button)
+	artifact_buy_button.pressed.connect(artifact_shop_action)
+	artifact_shop_list.item_selected.connect(func(_i: int): refresh_artifact_action())
+	artifact_repair_button = Button.new()
+	column.add_child(artifact_repair_button)
+	artifact_repair_button.pressed.connect(func():
+		if cast_state != CastState.IDLE or lab_level(lab_xp) < 50 or (artifact_state["magnets"].is_empty() and not artifact_state["survey"]):
+			return
+		var price: int = artifact_repair_cost()
+		if price <= 0 or lab_money_cents < price:
+			return
+		lab_money_cents -= price
+		artifact_state["wear"] = 100
+		update_keepnet()
+		refresh_artifact_shop()
+		save_native_progress()
+	)
+
+func refresh_artifact_shop(selected: int = -1) -> void:
+	artifact_shop_summary.text = "Рівень %d · Баланс %.0f грн · Стан %d%%" % [lab_level(lab_xp), float(lab_money_cents) / 100.0, int(artifact_state["wear"])]
+	artifact_shop_list.clear()
+	for i in range(5):
+		var entry: Dictionary = artifact_data["magnets"][i]
+		var status: String = "Активний" if int(artifact_state["equip"]) == i else "Є" if artifact_state["magnets"].has(i) else "За сюжетом" if i == 4 else "%d грн" % int(entry["price"])
+		artifact_shop_list.add_item("%s · р. %d · %s" % [str(entry["n"]), int(entry["level"]), status])
+	artifact_shop_list.add_item("Пошуковий трос · " + ("Є" if artifact_state["rope"] else "150 грн"))
+	artifact_shop_list.add_item("Пошуковий гак · " + ("Є" if artifact_state["survey"] else "520 грн"))
+	if selected >= 0 and selected < artifact_shop_list.item_count:
+		artifact_shop_list.select(selected)
+	artifact_repair_button.text = "Відновити комплект · %.0f грн" % (float(artifact_repair_cost()) / 100.0)
+	artifact_repair_button.disabled = lab_level(lab_xp) < 50 or artifact_repair_cost() <= 0 or lab_money_cents < artifact_repair_cost() or (artifact_state["magnets"].is_empty() and not artifact_state["survey"])
+	refresh_artifact_action()
+
+func refresh_artifact_action() -> void:
+	artifact_buy_button.disabled = true
+	artifact_buy_button.text = "Придбати / обрати"
+	var selected: PackedInt32Array = artifact_shop_list.get_selected_items()
+	if selected.is_empty():
+		return
+	var id: int = selected[0]
+	if id < 5 and artifact_state["magnets"].has(id):
+		artifact_buy_button.text = "Обрати магніт"
+		artifact_buy_button.disabled = int(artifact_state["equip"]) == id or lab_level(lab_xp) < int(artifact_data["magnets"][id]["level"])
+		return
+	var price: int = artifact_purchase_price(id)
+	if price >= 0:
+		artifact_buy_button.text = "Придбати · %.0f грн" % (float(price) / 100.0)
+		artifact_buy_button.disabled = lab_money_cents < price
+
+func verify_artifact_search_model() -> void:
+	assert(artifact_data["artifacts"].size() == 30 and artifact_data["magnets"].size() == 5, "Original artifact catalog")
+	var items: Array = artifact_data["artifacts"]
+	assert(artifact_roll(items, {}, 0, 0, 0, 1.0, 0, 0.9, 0.0) == -1, "Ordinary miss")
+	assert(artifact_roll(items, {}, 0, 0, 0, 1.0, 7, 0.99, 0.0) == 0, "Guaranteed discovery")
+	assert(artifact_roll(items, {}, 0, 1, 0, 1.12, 7, 0.99, 0.0) == 3, "Nonmetal search")
+	assert(artifact_roll(items, {3: 1}, 0, 1, 0, 1.12, 7, 0.99, 0.0) == -1, "No guarantee after collection complete")
+	assert(artifact_roll(items, {5: 1, 0: 1, 1: 1, 2: 1}, 0, 0, 0, 1.0, 7, 0.99, 0.0) == 4, "Force missing rare artifact")
+	assert(validate_artifact_state(artifact_state), "Native artifact state")
+	print("ARTIFACT_SEARCH_MODEL_PASS")
