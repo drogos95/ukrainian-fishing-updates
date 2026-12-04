@@ -359,18 +359,18 @@ if gameplay and request['feature']=='compact_save_recovery':
     s=re.sub(r'BETA\s+0\.42\.\d+',target,s)
     ceiling=49*1024*1024
     original=s
-    pattern=re.compile(r'data:image/(webp|jpeg);base64,([A-Za-z0-9+/=]{80000,})')
+    pattern=re.compile(r'data:image/(webp|jpeg);base64,([A-Za-z0-9+/=]{12000,})')
     matches=sorted(pattern.finditer(original),key=lambda m:len(m.group(0)),reverse=True)
     replacements={}
     size=len(original.encode())
-    for quality in (92,88,84,80,76):
+    for quality in (76,68,60,52,44,36):
         for m in matches:
             if size<=ceiling:break
             old=m.group(0)
             current=replacements.get(old,old)
             with Image.open(io.BytesIO(base64.b64decode(m.group(2),validate=True))) as im:
                 im.load()
-                if im.width<400 or im.height<300:continue
+                if im.width<160 or im.height<120:continue
                 # Preserve transparent artwork alpha exactly, and do not
                 # modify grayscale masks or indexed images.
                 if im.mode not in ('RGB','RGBA'):continue
@@ -389,11 +389,12 @@ if gameplay and request['feature']=='compact_save_recovery':
             if len(new)<len(current):
                 size-= (len(current)-len(new))*original.count(old)
                 replacements[old]=new
+        print('Compression pass',quality,'estimated bytes',size,'images',len(replacements),flush=True)
         if size<=ceiling:break
     s=pattern.sub(lambda m:replacements.get(m.group(0),m.group(0)),original)
     assert 'function showClipboardSaveExport()' in s
+    print('Android update payload bytes:',len(s.encode()),'optimized images:',len(replacements),flush=True)
     assert len(s.encode())<=ceiling,'Android legacy updater limit exceeded'
-    print('Android update payload bytes:',len(s.encode()),'optimized images:',len(replacements))
 out=Path('/tmp/fish-candidate');out.mkdir()
 (out/'game.html').write_bytes(s.encode())
 (out/'report.json').write_text(json.dumps(dict(base=base,target=target,hd=hd,ids=sorted(int(k[1:]) for k in expected),package=f.name,lab_required=request.get('lab_required',False),sha256=hashlib.sha256(s.encode()).hexdigest()),indent=2))
