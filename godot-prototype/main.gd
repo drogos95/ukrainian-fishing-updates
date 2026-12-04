@@ -181,7 +181,13 @@ var native_rig_ready: bool = false
 const RiverScene = preload("res://river_scene.gd")
 var river_scene: RiverScene
 var river_scene_ready: bool = false
-var river_3d_enabled: bool = true
+var river_3d_enabled: bool = false
+const LabUpdater = preload("res://lab_updater.gd")
+var lab_updater: LabUpdater
+var lab_update_status: Label
+var lab_update_check: Button
+var lab_update_download: Button
+var lab_home_update: Button
 var rig_textures: Dictionary = {}
 var rig_visible_last: bool = false
 var reel_visual_angle: float = 0.0
@@ -342,7 +348,11 @@ func _ready():
 	fps_label.add_theme_constant_override("shadow_offset_y", 2)
 	add_child(fps_label)
 	apply_game_settings()
+	lab_updater = LabUpdater.new()
+	add_child(lab_updater)
+	lab_updater.initialize()
 	setup_legacy_import()
+	lab_updater.checked.connect(refresh_lab_update_ui)
 	native_rig = NativeRig.new()
 	add_child(native_rig)
 	native_rig_ready = native_rig.initialize()
@@ -368,6 +378,8 @@ func _ready():
 		print("ORIGINAL_HOME_MENU_PASS")
 		verify_interior_theme()
 		verify_menu_art()
+		assert(lab_updater.verify_model(), "LAB update manifest validation")
+		print("LAB_UPDATER_MODEL_PASS")
 	native_save_schema = native_snapshot()
 	if run_model_tests:
 		verify_native_gameplay_save()
@@ -376,6 +388,8 @@ func _ready():
 	if run_model_tests:
 		verify_extended_save_compatibility()
 	restore_native_progress()
+	if OS.has_feature("android"):
+		lab_updater.check.call_deferred()
 	get_viewport().size_changed.connect(queue_redraw)
 	queue_redraw()
 func _process(delta: float):
@@ -4768,6 +4782,21 @@ func setup_game_settings(row: HBoxContainer) -> void:
 	fps_toggle = CheckButton.new()
 	fps_toggle.text = "Показувати FPS"
 	column.add_child(fps_toggle)
+	lab_update_status = Label.new()
+	lab_update_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lab_update_status.text = "LAB · " + lab_updater.current_name
+	column.add_child(lab_update_status)
+	lab_update_check = Button.new()
+	lab_update_check.text = "Перевірити оновлення"
+	lab_update_check.custom_minimum_size.y = 44
+	column.add_child(lab_update_check)
+	lab_update_check.pressed.connect(lab_updater.check)
+	lab_update_download = Button.new()
+	lab_update_download.text = "Завантажити APK"
+	lab_update_download.custom_minimum_size.y = 44
+	lab_update_download.hide()
+	column.add_child(lab_update_download)
+	lab_update_download.pressed.connect(open_lab_update)
 	var river_toggle := CheckButton.new()
 	river_toggle.text = "3D Рось · лабораторія"
 	river_toggle.button_pressed = river_3d_enabled
@@ -5102,10 +5131,16 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	add_home_tile(tiles, "Налаштування", "Звук та графіка", func(): settings_button.pressed.emit())
 	add_home_tile(tiles, "Збереження", "Зберегти та завантажити", func(): home_save_dialog.popup_centered())
 	var version := Label.new()
-	version.text = "GODOT LAB"
+	version.text = "GODOT LAB · " + lab_updater.current_name
 	version.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	version.add_theme_font_size_override("font_size", 11)
 	stack.add_child(version)
+	lab_home_update = Button.new()
+	lab_home_update.text = "Доступне оновлення"
+	lab_home_update.custom_minimum_size.y = 42
+	lab_home_update.hide()
+	stack.add_child(lab_home_update)
+	lab_home_update.pressed.connect(open_lab_update)
 	home_water_dialog = AcceptDialog.new()
 	home_water_dialog.title = "Водойми"
 	home_water_dialog.ok_button_text = "Закрити"
@@ -5506,3 +5541,19 @@ func verify_menu_art() -> void:
 	assert(sample != null and sample.get_width() <= 192 and sample.get_height() <= 192, "Bounded original thumbnail")
 	assert(equipment_thumbnails.size() == TACKLE_KEYS.size(), "Equipped artwork")
 	print("ORIGINAL_MENU_ART_PASS ",menu_art.size())
+
+func refresh_lab_update_ui(message: String, available: bool) -> void:
+	if is_instance_valid(lab_update_status):
+		lab_update_status.text = "LAB · %s\n%s" % [lab_updater.current_name,message]
+		lab_update_check.disabled = lab_updater.busy
+		lab_update_download.visible = available
+	if is_instance_valid(lab_home_update):
+		lab_home_update.visible = available
+		if available:
+			lab_home_update.text = "Оновлення · " + str(lab_updater.latest["version_name"])
+
+func open_lab_update() -> void:
+	if cast_state != CastState.IDLE:
+		return
+	save_native_progress()
+	lab_updater.open_download()

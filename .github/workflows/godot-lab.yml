@@ -138,6 +138,7 @@ jobs:
           export GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD="$password"
           sed -i "s/^version\/code=.*/version\/code=$GITHUB_RUN_NUMBER/" godot-prototype/export_presets.cfg
           sed -i "s/^version\/name=.*/version\/name=\"0.1.$GITHUB_RUN_NUMBER-lab\"/" godot-prototype/export_presets.cfg
+          jq -n --argjson code "$GITHUB_RUN_NUMBER" --arg name "0.1.$GITHUB_RUN_NUMBER-lab" '{version_code:$code,version_name:$name}' > godot-prototype/assets/lab-build.json
           /tmp/godot/Godot* --headless --path godot-prototype --export-debug "Android LAB" "$RUNNER_TEMP/lab-apk/fishing-godot-lab.apk" 2>&1 | tee /tmp/android-export.log
           ! grep -E 'SCRIPT ERROR|Parse Error|ERROR:' /tmp/android-export.log
           test -s "$RUNNER_TEMP/lab-apk/fishing-godot-lab.apk"
@@ -167,6 +168,7 @@ jobs:
             godot-prototype/main.gd
             godot-prototype/native_rig_3d.gd
             godot-prototype/river_scene.gd
+            godot-prototype/lab_updater.gd
             GODOT_LAB_HANDOFF.md
             godot-prototype/save_bridge.gd
             godot-prototype/native_save.gd
