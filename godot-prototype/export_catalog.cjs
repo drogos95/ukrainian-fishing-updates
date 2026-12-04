@@ -9,7 +9,10 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('node:ass
    locations:locs.map((loc,id)=>({...loc,id,spot:spotTitle(id),water:parentWater(id),meta:spotMeta[id]||null})),
    fish,gear,baits,spinRods,spinLures,feederRods,baskets,waterGroups,waterNames,
    keepnets,keepnetLevels:keepnets.map((_,i)=>requiredLevel('keepnet',i)),
-   feeds
+   feeds,
+   achievements:achievementCatalog.map(a=>a.slice(0,5)),
+   achievementMeta,
+   achievementFishIds:availableFish.map(f=>f.id)
   }));
   assert.equal(catalog.locations.length,20);
   assert.equal(catalog.fish.length,103);

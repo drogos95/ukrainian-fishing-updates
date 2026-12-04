@@ -63,6 +63,14 @@ var catch_records: Dictionary = {}
 # Session-only counters; catches/weight/trophies derived from catch_records.
 var player_stats: Dictionary = {}
 var stats_dialog: AcceptDialog
+# Original achievement IDs retained; unsupported milestones remain pending.
+var achievement_unlocked: Dictionary = {}
+var achievement_claimed: Dictionary = {}
+var achievement_dialog: AcceptDialog
+var achievement_list: ItemList
+var achievement_summary: Label
+var achievement_claim_button: Button
+var achievement_ids: Array[int] = []
 var encyclopedia_button: Button
 var encyclopedia_dialog: AcceptDialog
 var encyclopedia_list: ItemList
@@ -141,6 +149,7 @@ func _ready():
 	verify_permit_model()
 	verify_catch_records()
 	verify_player_stats()
+	verify_achievement_model()
 	verify_level_model()
 	verify_shop_model()
 	verify_resale_model()
@@ -734,6 +743,7 @@ func advance_fight(delta: float) -> void:
 	fight_tension = result.y
 	if fight_tension >= 1.0:
 		stat_add(player_stats, "breaks")
+		unlock_ready_achievements()
 		set_cast_state(CastState.IDLE)
 		cast_button.text = "Волосінь обірвалася / Закинути знову"
 	elif fight_distance <= 0.0:
@@ -750,15 +760,23 @@ func advance_fight(delta: float) -> void:
 		var is_trash: bool = hooked_fish.get("permit") == "trash"
 		if not is_trash:
 			stat_add(player_stats, "caught_" + current_method_key())
+			if grams < 20:
+				stat_add(player_stats, "tiny")
+			if grams >= roundi(float(hooked_fish["trophy"]) * 1000.0):
+				player_stats["trophy_" + current_method_key()] = 1
+				if not spin_mode and not feeder_mode and int(tackle_selection["rod"]) == 0:
+					stat_add(player_stats, "starter_trophy")
 		else:
 			stat_add(player_stats, "trash")
+			stat_add(player_stats, "trash_" + str(int(hooked_fish["id"])))
 		var stored: bool = false
 		if allowed:
 			stored = store_catch(hooked_fish, hooked_weight)
 		else:
 			update_keepnet()
 		if not stored and not is_trash:
-			stat_add(player_stats, "released")
+			track_release(hooked_fish, grams, active_location_id)
+		unlock_ready_achievements()
 		set_cast_state(CastState.IDLE)
 		if stored:
 			cast_button.text = "%s — %s%s / У садку · +%d XP" % [caught_name, weight_text, trophy_text, earned_xp]
@@ -851,6 +869,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if feeder_mode:
 		feed_stock[feed_index] -= feed_portions()
+		stat_add(player_stats, "feed", feed_portions())
 		refresh_feed_picker()
 	damage_equipped(1)
 	update_tackle_summary()
@@ -860,6 +879,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	cast_uv = uv
 	stat_add(player_stats, "casts")
 	stat_add(player_stats, "casts_" + current_method_key())
+	unlock_ready_achievements()
 	set_cast_state(CastState.IN_WATER)
 	get_viewport().set_input_as_handled()
 
@@ -1203,6 +1223,9 @@ func repair_equipped() -> void:
 	if lab_money_cents < cost:
 		return
 	lab_money_cents -= cost
+	if cost > 0:
+		stat_add(player_stats, "paid_repairs")
+	unlock_ready_achievements()
 	if feeder_mode:
 		feeder_condition["feederRod"][feeder_rod_index] = 100
 		feeder_condition["basket"][feeder_basket_index] = 100
@@ -1364,6 +1387,7 @@ func sell_selected_tackle() -> void:
 		return
 	tackle_condition[key].erase(index)
 	lab_money_cents += value
+	unlock_ready_achievements()
 	refresh_resale()
 	refresh_tackle_unlocks()
 	update_tackle_summary()
@@ -1547,6 +1571,7 @@ func buy_selected_tackle() -> void:
 	if TACKLE_KEYS.has(key):
 		tackle_condition[key][index] = 100
 	lab_money_cents = remaining
+	unlock_ready_achievements()
 	refresh_feed_picker()
 	refresh_feeder_inventory()
 	refresh_spin_inventory()
@@ -1671,7 +1696,7 @@ func can_keep_current_catch(entry: Dictionary) -> bool:
 func permit_clock_paused() -> bool:
 	if not is_instance_valid(shop_dialog):
 		return true
-	return shop_dialog.visible or tackle_dialog.visible or resale_dialog.visible or keepnet_dialog.visible or encyclopedia_dialog.visible or stats_dialog.visible or import_picker.visible or import_confirm.visible
+	return shop_dialog.visible or tackle_dialog.visible or resale_dialog.visible or keepnet_dialog.visible or encyclopedia_dialog.visible or stats_dialog.visible or achievement_dialog.visible or import_picker.visible or import_confirm.visible
 
 func permit_status(index: int) -> String:
 	var name: String = PERMIT_NAMES[index]
@@ -1745,6 +1770,7 @@ func sell_all_fish() -> void:
 	lab_money_cents += value
 	stat_add(player_stats, "sold", keepnet.size())
 	stat_add(player_stats, "fish_income_cents", value)
+	unlock_ready_achievements()
 	keepnet.clear()
 	update_keepnet()
 	cast_button.text = "Улов продано · +%.2f грн" % (float(value) / 100.0)
@@ -1755,6 +1781,7 @@ func store_catch(fish_entry: Dictionary, weight: float) -> bool:
 	var stored: bool = append_keepnet(keepnet, fish_entry, maxi(1, roundi(weight * 1000.0)), keepnet_capacity_g())
 	if stored:
 		keepnet.back()["lawful_at_capture"] = true
+		keepnet.back()["location"] = active_location_id
 	update_keepnet()
 	return stored
 
@@ -1848,6 +1875,191 @@ func verify_player_stats() -> void:
 	assert(int(totals["trophies"]) == 2 and int(totals["best_id"]) == 9 and int(totals["best_grams"]) == 3500, "Aggregate records")
 	print("PLAYER_STATS_PASS")
 
+func track_release(entry: Dictionary, grams: int, location: int) -> void:
+	stat_add(player_stats, "released")
+	if grams >= roundi(float(entry["trophy"]) * 1000.0):
+		stat_add(player_stats, "released_trophies")
+	if entry.get("permit") == "release":
+		stat_add(player_stats, "protected_released")
+	if location >= 0 and location < catalog.data.locations.size() and is_release_water(location):
+		stat_add(player_stats, "prut_released")
+
+# Negative progress means the original mechanic is not connected yet.
+func achievement_progress(id: int, totals: Dictionary) -> float:
+	match id:
+		0, 1, 2, 3, 77, 78:
+			return float(totals["count"])
+		4, 5, 16:
+			return float(catch_records.size())
+		6, 7, 37:
+			return float(totals["trophies"])
+		8, 9, 75, 76:
+			return float(totals["grams"]) / 1000.0
+		10, 83:
+			return float(player_stats.get("fish_income_cents", 0)) / 100.0
+		14, 15:
+			return float(lab_level(lab_xp))
+		17:
+			var found: int = 0
+			for fish_id in catalog.data.achievementFishIds:
+				if catch_records.has(int(fish_id)):
+					found += 1
+			return float(found)
+		26:
+			return float(player_stats.get("starter_trophy", 0))
+		27:
+			return float(mini(int(player_stats.get("caught_float", 0)), mini(int(player_stats.get("caught_spin", 0)), int(player_stats.get("caught_feeder", 0)))))
+		28, 29:
+			return float(player_stats.get("caught_float", 0))
+		30, 31:
+			return float(player_stats.get("caught_spin", 0))
+		32, 33:
+			return float(player_stats.get("caught_feeder", 0))
+		34:
+			return float(int(player_stats.get("trophy_float", 0)) + int(player_stats.get("trophy_spin", 0)) + int(player_stats.get("trophy_feeder", 0)))
+		44, 45:
+			return float(player_stats.get("released", 0))
+		46:
+			return float(player_stats.get("released_trophies", 0))
+		47:
+			return float(player_stats.get("prut_released", 0))
+		55:
+			return float(player_stats.get("protected_released", 0))
+		58:
+			return float(player_stats.get("breaks", 0))
+		59:
+			return float(player_stats.get("trash", 0))
+		61:
+			return float(player_stats.get("tiny", 0))
+		62, 81, 82:
+			return float(lab_money_cents) / 100.0
+		63:
+			return float(player_stats.get("trash_21", 0))
+		64:
+			return float(player_stats.get("trash_23", 0))
+		65:
+			return float(player_stats.get("paid_repairs", 0))
+		67, 68:
+			return float(player_stats.get("feed", 0))
+		72:
+			return float(totals["best_grams"]) / 1000.0
+		79, 80:
+			var found: int = 0
+			for fish_id in catalog.data.achievementFishIds:
+				if catch_records.has(int(fish_id)) and int(catalog.data.fish[int(fish_id)]["rarity"]) >= (4 if id == 79 else 5):
+					found += 1
+			return float(found)
+		86:
+			return float(keepnet_tier)
+	return -1.0
+
+func unlock_ready_achievements() -> void:
+	var totals: Dictionary = catch_totals(catch_records)
+	for id in range(catalog.data.achievements.size()):
+		if not achievement_unlocked.has(id) and achievement_progress(id, totals) >= float(catalog.data.achievements[id][2]):
+			achievement_unlocked[id] = true
+
+static func claim_achievement_once(claimed: Dictionary, unlocked: Dictionary, id: int, entry: Array) -> Dictionary:
+	if id < 0 or entry.size() < 5 or claimed.has(id) or not unlocked.has(id):
+		return {}
+	claimed[id] = true
+	return {"xp": int(entry[3]), "cents": roundi(float(entry[4]) * 100.0)}
+
+func verify_achievement_model() -> void:
+	assert(catalog.data.achievements.size() >= 100, "Original achievement catalog")
+	var first: Array = catalog.data.achievements[0]
+	assert(str(first[0]) == "Перша риба" and int(first[2]) == 1, "Original first achievement")
+	var claimed: Dictionary = {}
+	var unlocked: Dictionary = {0: true}
+	assert(claim_achievement_once(claimed, unlocked, 1, first).is_empty(), "Locked claim")
+	var reward: Dictionary = claim_achievement_once(claimed, unlocked, 0, first)
+	assert(int(reward["xp"]) == 40 and int(reward["cents"]) == 2000, "Original rewards")
+	assert(claim_achievement_once(claimed, unlocked, 0, first).is_empty(), "Duplicate claim")
+	assert(achievement_progress(11, catch_totals({})) < 0, "Unported mechanics disabled")
+	assert(achievement_progress(0, catch_totals({})) == 0, "Empty progress")
+	print("ACHIEVEMENT_MODEL_PASS")
+
+func setup_achievements(column: VBoxContainer) -> void:
+	var open_button := Button.new()
+	open_button.text = "Досягнення"
+	column.add_child(open_button)
+	achievement_dialog = AcceptDialog.new()
+	achievement_dialog.title = "Досягнення (тест)"
+	achievement_dialog.ok_button_text = "Закрити"
+	add_child(achievement_dialog)
+	var content := VBoxContainer.new()
+	achievement_dialog.add_child(content)
+	achievement_summary = Label.new()
+	content.add_child(achievement_summary)
+	achievement_list = ItemList.new()
+	achievement_list.custom_minimum_size = Vector2(300, 220)
+	content.add_child(achievement_list)
+	achievement_claim_button = Button.new()
+	achievement_claim_button.text = "Отримати нагороду"
+	achievement_claim_button.disabled = true
+	content.add_child(achievement_claim_button)
+	achievement_list.item_selected.connect(func(_index: int): refresh_achievement_claim_button())
+	achievement_claim_button.pressed.connect(claim_selected_achievement)
+	open_button.pressed.connect(func():
+		encyclopedia_dialog.hide()
+		refresh_achievements()
+		achievement_dialog.popup_centered()
+	)
+
+func refresh_achievements() -> void:
+	unlock_ready_achievements()
+	var totals: Dictionary = catch_totals(catch_records)
+	achievement_list.clear()
+	achievement_ids.clear()
+	var ready: int = 0
+	var supported: int = 0
+	for id in range(catalog.data.achievements.size()):
+		var entry: Array = catalog.data.achievements[id]
+		var progress: float = achievement_progress(id, totals)
+		if progress >= 0:
+			supported += 1
+		var status: String = "Ще не перенесено" if progress < 0 else "%.1f/%.1f" % [minf(progress, float(entry[2])), float(entry[2])]
+		if achievement_claimed.has(id):
+			status = "Отримано"
+		elif achievement_unlocked.has(id):
+			status = "Готово"
+			ready += 1
+		achievement_ids.append(id)
+		var title_text: String = str(entry[0])
+		var meta: Dictionary = catalog.data.achievementMeta[id]
+		if not str(meta.get("hint", "")).is_empty() and not achievement_unlocked.has(id):
+			title_text = str(meta["hint"])
+		achievement_list.add_item("%s · %s · %d XP / %d грн" % [title_text, status, int(entry[3]), int(entry[4])])
+	achievement_summary.text = "Отримано %d · Готові %d · Підключено %d/%d" % [achievement_claimed.size(), ready, supported, catalog.data.achievements.size()]
+	refresh_achievement_claim_button()
+
+func refresh_achievement_claim_button() -> void:
+	achievement_claim_button.disabled = true
+	var selected: PackedInt32Array = achievement_list.get_selected_items()
+	if selected.is_empty() or selected[0] >= achievement_ids.size():
+		return
+	var id: int = achievement_ids[selected[0]]
+	achievement_claim_button.disabled = not achievement_unlocked.has(id) or achievement_claimed.has(id) or cast_state != CastState.IDLE
+
+func claim_selected_achievement() -> void:
+	if cast_state != CastState.IDLE:
+		return
+	var selected: PackedInt32Array = achievement_list.get_selected_items()
+	if selected.is_empty() or selected[0] >= achievement_ids.size():
+		return
+	var id: int = achievement_ids[selected[0]]
+	var reward: Dictionary = claim_achievement_once(achievement_claimed, achievement_unlocked, id, catalog.data.achievements[id])
+	if reward.is_empty():
+		return
+	lab_xp += int(reward["xp"])
+	lab_money_cents += int(reward["cents"])
+	refresh_tackle_unlocks()
+	refresh_spin_inventory()
+	refresh_feeder_inventory()
+	update_tackle_summary()
+	update_keepnet()
+	refresh_achievements()
+
 func setup_encyclopedia(row: HBoxContainer) -> void:
 	encyclopedia_button = Button.new()
 	encyclopedia_button.text = "Риби"
@@ -1886,6 +2098,7 @@ func setup_encyclopedia(row: HBoxContainer) -> void:
 		stats_dialog.dialog_text = player_stats_text()
 		stats_dialog.popup_centered()
 	)
+	setup_achievements(column)
 	encyclopedia_list.item_selected.connect(show_encyclopedia_entry)
 	encyclopedia_filter.item_selected.connect(func(_index: int): refresh_encyclopedia())
 	encyclopedia_button.pressed.connect(func():
@@ -1996,8 +2209,10 @@ func release_selected_fish() -> void:
 		return
 	var index: int = selected[0]
 	if index >= 0 and index < keepnet.size():
+		var item: Dictionary = keepnet[index]
+		track_release(catalog.data.fish[int(item["id"])], int(item["grams"]), int(item.get("location", -1)))
 		keepnet.remove_at(index)
-		stat_add(player_stats, "released")
+		unlock_ready_achievements()
 		update_keepnet()
 		cast_button.text = "Закинути вудочку"
 
