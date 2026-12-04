@@ -1,0 +1,36 @@
+name: Telegram Mini App preview (no deploy)
+on:
+  push:
+    branches: [telegram-mini-app]
+    paths: ['telegram/**', '.github/workflows/telegram-preview.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preview:
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/telegram-mini-app'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /telegram/
+            /tools/release_universal.py
+            /tools/update-public-key.b64
+            /game-0.42.8.html
+            /update.json
+      - name: Verify signed baseline and generate web preview
+        run: python3 telegram/build.py /tmp/telegram-preview
+      - name: Test Telegram compatibility bridge
+        run: |
+          node --check telegram/bridge.js
+          node telegram/test-bridge.cjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: telegram-mini-app-preview-UNRELEASED
+          path: /tmp/telegram-preview/
+          if-no-files-found: error
+          retention-days: 7
