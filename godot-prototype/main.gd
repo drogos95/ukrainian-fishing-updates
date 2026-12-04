@@ -1,5 +1,26 @@
 extends Node2D
 
+# Actual full-screen Control pages, independent of legacy modal windows.
+class MenuPage extends PanelContainer:
+	signal about_to_popup
+	var title: String = ""
+	var ok_button_text: String = ""
+	var dialog_text: String = ""
+	var body_scroll: ScrollContainer
+	var message_label: Label
+
+	func _ready() -> void:
+		hide()
+
+	func popup_centered() -> void:
+		about_to_popup.emit()
+		if is_instance_valid(message_label):
+			message_label.text = dialog_text
+		if is_instance_valid(body_scroll):
+			body_scroll.set_deferred("scroll_vertical", 0)
+		show()
+
+
 # Shared touch-first card browser. Row indices and metadata deliberately use
 # the same contract as the former ItemList so gameplay transactions stay intact.
 class MenuCards extends VBoxContainer:
@@ -263,29 +284,29 @@ var artifact_data: Dictionary = {}
 var research_data: Dictionary = {}
 var research_days: Dictionary = {}
 var prut_quest: Dictionary = {}
-var research_dialog: AcceptDialog
+var research_dialog: MenuPage
 var sonar_data: Dictionary = {}
 var pricing_data: Dictionary = {}
 var settings_data: Dictionary = {}
 var game_settings: Dictionary = {}
-var settings_dialog: AcceptDialog
+var settings_dialog: MenuPage
 var fps_picker: OptionButton
 var fps_toggle: CheckButton
 var settings_button: Button
 var sonar_owned: Array[int] = []
 var sonar_active: int = -1
-var sonar_dialog: AcceptDialog
+var sonar_dialog: MenuPage
 var sonar_list: MenuCards
 var sonar_action: Button
 var sonar_status: Label
 var fish_population: Dictionary = {}
 var artifact_state: Dictionary = {"found": {}, "chapter": 0, "magnets": [], "equip": -1, "rope": false, "survey": false, "wear": 100, "collections": [], "misses": [0,0,0,0,0,0,0,0,0,0], "attempts": 0, "museumDay": 0, "museumRepeats": 0, "museumPaid": 0}
-var artifact_shop: AcceptDialog
+var artifact_shop: MenuPage
 var artifact_shop_list: MenuCards
 var artifact_shop_summary: Label
 var artifact_buy_button: Button
 var artifact_repair_button: Button
-var artifact_journal: AcceptDialog
+var artifact_journal: MenuPage
 var artifact_sector_picker: OptionButton
 var artifact_tool_picker: OptionButton
 var artifact_search_status: Label
@@ -334,7 +355,7 @@ const TACKLE_KEYS: Array[String] = ["rod", "reel", "line", "hook", "float"]
 const FLOAT_UNLOCK_LEVELS: Array[int] = [1, 1, 8, 18, 35, 60, 1]
 var tackle_selection: Dictionary = {"rod": 0, "reel": 0, "line": 0, "hook": 0, "float": 0}
 var tackle_button: Button
-var tackle_dialog: AcceptDialog
+var tackle_dialog: MenuPage
 var equipment_mode_picker: OptionButton
 var equipment_mode_buttons: Array[Button] = []
 var equipment_main_page: VBoxContainer
@@ -365,7 +386,7 @@ var catch_sale_is_trophy: bool = false
 var catch_sale_confirm: ConfirmationDialog
 var catch_pending_index: int = -1
 var catch_pending_entry: Dictionary = {}
-var keepnet_dialog: AcceptDialog
+var keepnet_dialog: MenuPage
 var keepnet_list: MenuCards
 var keepnet_summary: Label
 var keepnet_fill_bar: ProgressBar
@@ -379,7 +400,7 @@ var trophy_sale_button: Button
 # Original order IDs, repeatable with at most three accepted contracts.
 var order_active: Array[int] = []
 var order_counts: Dictionary = {}
-var order_dialog: AcceptDialog
+var order_dialog: MenuPage
 var order_confirm: ConfirmationDialog
 var order_list: MenuCards
 var order_summary: Label
@@ -397,17 +418,17 @@ var lab_xp: int = 0
 var catch_records: Dictionary = {}
 # Session-only counters; catches/weight/trophies derived from catch_records.
 var player_stats: Dictionary = {"visited_0": 1}
-var stats_dialog: AcceptDialog
+var stats_dialog: MenuPage
 # Original achievement IDs retained; unsupported milestones remain pending.
 var achievement_unlocked: Dictionary = {}
 var achievement_claimed: Dictionary = {}
-var achievement_dialog: AcceptDialog
+var achievement_dialog: MenuPage
 var achievement_list: MenuCards
 var achievement_summary: Label
 var achievement_claim_button: Button
 var achievement_ids: Array[int] = []
 var encyclopedia_button: Button
-var encyclopedia_dialog: AcceptDialog
+var encyclopedia_dialog: MenuPage
 var encyclopedia_list: MenuCards
 var encyclopedia_summary: Label
 var encyclopedia_detail: Label
@@ -430,7 +451,7 @@ const FEEDER_UNLOCK_LEVELS: Array[int] = [5, 12, 25, 45]
 const BASKET_UNLOCK_LEVELS: Array[int] = [5, 5, 12, 25, 45]
 var tackle_pickers: Dictionary = {}
 var owned_tackle: Dictionary = {"rod": [0], "reel": [0], "line": [0], "hook": [0], "float": [0]}
-var shop_dialog: AcceptDialog
+var shop_dialog: MenuPage
 var shop_list: MenuCards
 var shop_balance: Label
 var buy_button: Button
@@ -447,7 +468,7 @@ var shop_category_title: Label
 const SHOP_CATEGORY_KEYS: Array[String] = ["rod", "reel", "line", "hook", "float", "spinRod", "spinLure", "feederRod", "basket", "bait", "feed", "keepnet", "permit"]
 const SHOP_CATEGORY_LABELS: Array[String] = ["Вудилища", "Котушки", "Волосінь", "Гачки", "Поплавці", "Спінінги", "Приманки", "Фідерні вудилища", "Годівниці", "Наживки", "Прикормка", "Садки", "Ліцензії"]
 var shop_items: Array[Dictionary] = []
-var resale_dialog: AcceptDialog
+var resale_dialog: MenuPage
 var resale_list: MenuCards
 var resale_balance: Label
 var resale_sell_button: Button
@@ -520,14 +541,14 @@ var home_balance: Label
 var home_xp_bar: ProgressBar
 var home_hero: TextureRect
 var home_rank_tile: Button
-var home_water_dialog: AcceptDialog
+var home_water_dialog: MenuPage
 var home_water_list: MenuCards
 var home_water_notice: Label
-var home_save_dialog: AcceptDialog
-var home_journal_dialog: AcceptDialog
+var home_save_dialog: MenuPage
+var home_journal_dialog: MenuPage
 var journal_routes: Dictionary = {}
 var home_buttons: Array[Button] = []
-var fishing_setup_dialog: AcceptDialog
+var fishing_setup_dialog: MenuPage
 var fishing_setup_button: Button
 var mobile_ui_theme: Theme
 var interior_ui_theme: Theme
@@ -1574,7 +1595,7 @@ func setup_legacy_import():
 	fishing_bottom.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	fishing_bottom.add_child(bottom)
 	bottom.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	fishing_setup_dialog = AcceptDialog.new()
+	fishing_setup_dialog = MenuPage.new()
 	fishing_setup_dialog.title = "Наживки та прикормка"
 	fishing_setup_dialog.ok_button_text = "Готово"
 	add_child(fishing_setup_dialog)
@@ -1767,7 +1788,7 @@ func setup_legacy_import():
 	import_button = button
 	button.text = "Перенести прогрес старої гри"
 	button.custom_minimum_size.y = 48
-	home_save_dialog = AcceptDialog.new()
+	home_save_dialog = MenuPage.new()
 	home_save_dialog.title = "Збереження"
 	home_save_dialog.ok_button_text = "Закрити"
 	add_child(home_save_dialog)
@@ -1818,7 +1839,9 @@ func setup_legacy_import():
 	compact_mobile_controls(bottom)
 	refresh_original_fishing_hud()
 	for child in get_children():
-		if child is AcceptDialog and not child is FileDialog:
+		if child is MenuPage:
+			prepare_menu_page(child, overlay)
+		elif child is AcceptDialog and not child is FileDialog:
 			prepare_mobile_dialog(child)
 	panel.minimum_size_changed.connect(func(): refresh_hud_height.call_deferred())
 	fishing_bottom.minimum_size_changed.connect(func(): refresh_hud_height.call_deferred())
@@ -1848,7 +1871,7 @@ func setup_tackle_picker(column: Control) -> void:
 	tackle_button.custom_minimum_size.y = 44
 	tackle_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	column.add_child(tackle_button)
-	tackle_dialog = AcceptDialog.new()
+	tackle_dialog = MenuPage.new()
 	tackle_dialog.title = "Спорядження"
 	tackle_dialog.ok_button_text = "Готово"
 	add_child(tackle_dialog)
@@ -1870,9 +1893,6 @@ func setup_tackle_picker(column: Control) -> void:
 	equipment_item_list = VBoxContainer.new()
 	equipment_item_page.add_child(equipment_item_list)
 	equipment_item_page.hide()
-	var mode_caption := Label.new()
-	mode_caption.text = "Спосіб ловлі"
-	choices_column.add_child(mode_caption)
 	equipment_mode_picker = OptionButton.new()
 	equipment_mode_picker.custom_minimum_size.y = 48
 	for title in ["Поплавець", "Спінінг", "Фідер"]:
@@ -2038,15 +2058,15 @@ func choose_equipment_mode(index: int) -> void:
 func add_equipment_tile(parent: Container, key: String, title: String) -> void:
 	var card := PanelContainer.new()
 	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var style := mobile_style(Color("#25292c"), Color("#766640"), 9)
+	var style := mobile_style(Color("#1b1e20"), Color("#6c6246"), 8)
 	style.set_corner_radius_all(12)
 	card.add_theme_stylebox_override("panel", style)
 	parent.add_child(card)
 	var row := HBoxContainer.new()
-	row.custom_minimum_size.y = 72
+	row.custom_minimum_size.y = 58
 	card.add_child(row)
 	var picture := TextureRect.new()
-	picture.custom_minimum_size = Vector2(60, 60)
+	picture.custom_minimum_size = Vector2(56, 48)
 	picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	row.add_child(picture)
@@ -2068,6 +2088,8 @@ func add_equipment_tile(parent: Container, key: String, title: String) -> void:
 	var button := Button.new()
 	button.text = "Обрати"
 	style_primary_action(button)
+	button.custom_minimum_size.x = 82
+	button.clip_text = false
 	button.add_theme_font_size_override("font_size", 13)
 	button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(button)
@@ -2085,7 +2107,7 @@ func refresh_equipment_tiles() -> void:
 		var picker := equipment_item_picker(str(key))
 		var current: Label = equipment_slot_labels[key]
 		var picture: TextureRect = equipment_slot_images[key]
-		current.text = picker.get_item_text(picker.selected).replace(" · ", "\n") if picker.selected >= 0 else "Не обрано"
+		current.text = picker.get_item_text(picker.selected) if picker.selected >= 0 else "Не обрано"
 		if picker.selected >= 0:
 			var art_key: String = ("g" + str(key) + "-" if TACKLE_KEYS.has(key) else str(key) + "-") + str(picker.selected)
 			picture.texture = menu_icon(art_key)
@@ -2093,10 +2115,8 @@ func refresh_equipment_tiles() -> void:
 func show_equipment_items(active: bool) -> void:
 	equipment_main_page.visible = not active
 	equipment_item_page.visible = active
-	var scroll := tackle_dialog.get_node_or_null("OriginalMenuScroll") as ScrollContainer
-	if scroll != null:
-		scroll.set_deferred("scroll_vertical", 0)
-		layout_original_dialog.call_deferred(tackle_dialog, scroll)
+	if is_instance_valid(tackle_dialog.body_scroll):
+		tackle_dialog.body_scroll.set_deferred("scroll_vertical", 0)
 
 func open_equipment_items(key: String) -> void:
 	if cast_state != CastState.IDLE:
@@ -2341,7 +2361,7 @@ func verify_resale_model() -> void:
 	print("RESALE_MODEL_PASS")
 
 func setup_resale() -> void:
-	resale_dialog = AcceptDialog.new()
+	resale_dialog = MenuPage.new()
 	resale_dialog.title = "Продати спорядження"
 	resale_dialog.ok_button_text = "Закрити"
 	add_child(resale_dialog)
@@ -2518,7 +2538,7 @@ func verify_bait_stock_model() -> void:
 	print("ORIGINAL_WORM_DIG_PASS")
 
 func setup_shop() -> void:
-	shop_dialog = AcceptDialog.new()
+	shop_dialog = MenuPage.new()
 	shop_dialog.title = "Магазин"
 	shop_dialog.ok_button_text = "Назад"
 	add_child(shop_dialog)
@@ -2656,6 +2676,8 @@ func refresh_shop_categories() -> void:
 		var button := shop_tile(SHOP_CATEGORY_LABELS[id])
 		button.clip_text = false
 		button.toggle_mode = true
+		button.custom_minimum_size.x = maxf(80, button.get_minimum_size().x + 10)
+		button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		button.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 		shop_category_grid.add_child(button)
 		button.pressed.connect(open_shop_category.bind(id))
@@ -3375,7 +3397,7 @@ func setup_achievements(column: VBoxContainer) -> void:
 	open_button.text = "Досягнення"
 	journal_routes["Досягнення"] = open_button
 	column.add_child(open_button)
-	achievement_dialog = AcceptDialog.new()
+	achievement_dialog = MenuPage.new()
 	achievement_dialog.title = "Досягнення"
 	achievement_dialog.ok_button_text = "Закрити"
 	add_child(achievement_dialog)
@@ -3458,7 +3480,7 @@ func setup_encyclopedia(row: HBoxContainer) -> void:
 	encyclopedia_button.text = "Риби"
 	encyclopedia_button.custom_minimum_size.y = 44
 	row.add_child(encyclopedia_button)
-	encyclopedia_dialog = AcceptDialog.new()
+	encyclopedia_dialog = MenuPage.new()
 	encyclopedia_dialog.title = "Енциклопедія риб"
 	encyclopedia_dialog.ok_button_text = "Закрити"
 	add_child(encyclopedia_dialog)
@@ -3502,7 +3524,7 @@ func setup_encyclopedia(row: HBoxContainer) -> void:
 	stats_button.text = "Статистика гравця"
 	journal_routes["Статистика"] = stats_button
 	column.add_child(stats_button)
-	stats_dialog = AcceptDialog.new()
+	stats_dialog = MenuPage.new()
 	stats_dialog.title = "Статистика"
 	stats_dialog.ok_button_text = "Закрити"
 	add_child(stats_dialog)
@@ -3531,10 +3553,8 @@ func show_encyclopedia_page(detail: bool) -> void:
 	encyclopedia_entry_page.visible = detail
 	if not detail:
 		encyclopedia_list.deselect_all()
-	var scroll := encyclopedia_dialog.get_node_or_null("OriginalMenuScroll") as ScrollContainer
-	if scroll != null:
-		scroll.set_deferred("scroll_vertical", 0)
-		layout_original_dialog.call_deferred(encyclopedia_dialog, scroll)
+	if is_instance_valid(encyclopedia_dialog.body_scroll):
+		encyclopedia_dialog.body_scroll.set_deferred("scroll_vertical", 0)
 
 func refresh_encyclopedia() -> void:
 	encyclopedia_list.clear()
@@ -3657,7 +3677,7 @@ func setup_orders(column: VBoxContainer) -> void:
 	open_button.text = "Торгові замовлення"
 	column.add_child(open_button)
 	open_button.hide()
-	order_dialog = AcceptDialog.new()
+	order_dialog = MenuPage.new()
 	order_dialog.title = "Торгові замовлення"
 	order_dialog.ok_button_text = "Закрити"
 	add_child(order_dialog)
@@ -4001,7 +4021,7 @@ func setup_keepnet(row: Container) -> void:
 	keepnet_button.custom_minimum_size.y = 44
 	keepnet_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(keepnet_button)
-	keepnet_dialog = AcceptDialog.new()
+	keepnet_dialog = MenuPage.new()
 	keepnet_dialog.title = "Садок"
 	keepnet_dialog.ok_button_text = "Закрити"
 	add_child(keepnet_dialog)
@@ -4901,7 +4921,7 @@ func artifact_repair_cost() -> int:
 	return (100 - int(artifact_state["wear"])) * 400
 
 func setup_artifact_shop() -> void:
-	artifact_shop = AcceptDialog.new()
+	artifact_shop = MenuPage.new()
 	artifact_shop.title = "Пошукове спорядження"
 	artifact_shop.ok_button_text = "Закрити"
 	add_child(artifact_shop)
@@ -5083,7 +5103,7 @@ func setup_artifact_journal(column: VBoxContainer) -> void:
 	open_button.text = "Таємниці Карпат"
 	journal_routes["Артефакти"] = open_button
 	column.add_child(open_button)
-	artifact_journal = AcceptDialog.new()
+	artifact_journal = MenuPage.new()
 	artifact_journal.title = "Таємниці Карпат · пошук"
 	artifact_journal.ok_button_text = "Закрити"
 	add_child(artifact_journal)
@@ -5367,7 +5387,7 @@ func setup_research_dialog(column: VBoxContainer) -> void:
 	button.text = "Дослідницькі завдання"
 	journal_routes["Дослідницькі завдання"] = button
 	column.add_child(button)
-	research_dialog = AcceptDialog.new()
+	research_dialog = MenuPage.new()
 	research_dialog.title = "Дослідницькі завдання"
 	research_dialog.ok_button_text = "Закрити"
 	add_child(research_dialog)
@@ -5422,7 +5442,7 @@ func setup_sonar_shop(column: VBoxContainer) -> void:
 	button.text = "Ехолоти"
 	column.add_child(button)
 	button.hide()
-	sonar_dialog = AcceptDialog.new()
+	sonar_dialog = MenuPage.new()
 	sonar_dialog.title = "Ехолоти · спорядження"
 	sonar_dialog.ok_button_text = "Закрити"
 	add_child(sonar_dialog)
@@ -5840,7 +5860,7 @@ func setup_game_settings(row: HBoxContainer) -> void:
 	settings_button.custom_minimum_size.y = 44
 	settings_button.tooltip_text = "Налаштування"
 	row.add_child(settings_button)
-	settings_dialog = AcceptDialog.new()
+	settings_dialog = MenuPage.new()
 	settings_dialog.title = "Налаштування"
 	settings_dialog.ok_button_text = "Закрити"
 	add_child(settings_dialog)
@@ -6112,7 +6132,7 @@ func compact_mobile_controls(node: Node) -> void:
 	for child in node.get_children():
 		compact_mobile_controls(child)
 
-func back_from_menu(dialog: AcceptDialog) -> void:
+func back_from_menu(dialog: MenuPage) -> void:
 	if dialog == tackle_dialog and equipment_item_page.visible:
 		show_equipment_items(false)
 		return
@@ -6120,7 +6140,7 @@ func back_from_menu(dialog: AcceptDialog) -> void:
 		show_encyclopedia_page(false)
 		return
 	dialog.hide()
-	if dialog in [encyclopedia_dialog, achievement_dialog, artifact_journal, order_dialog]:
+	if dialog in [encyclopedia_dialog, achievement_dialog, artifact_journal, order_dialog, stats_dialog, research_dialog]:
 		home_journal_dialog.popup_centered()
 	elif dialog in [sonar_dialog, artifact_shop]:
 		refresh_shop()
@@ -6137,26 +6157,6 @@ func prepare_mobile_dialog(dialog: AcceptDialog) -> void:
 		return
 	for child in dialog.get_children():
 		if child is VBoxContainer:
-			if dialog != catch_dialog and dialog != lab_update_dialog and dialog != fishing_setup_dialog:
-				dialog.set_meta("full_menu_page", true)
-				dialog.borderless = true
-				dialog.ok_button_text = "Назад"
-				dialog.get_ok_button().hide()
-				var header := HBoxContainer.new()
-				child.add_child(header)
-				child.move_child(header, 0)
-				var back := Button.new()
-				back.text = "‹"
-				back.custom_minimum_size = Vector2(48, 44)
-				header.add_child(back)
-				back.pressed.connect(back_from_menu.bind(dialog))
-				var title := Label.new()
-				title.text = dialog.title
-				title.add_theme_font_size_override("font_size", 21)
-				title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-				title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-				header.add_child(title)
-			compact_mobile_controls(child)
 			var scroll := ScrollContainer.new()
 			scroll.name = "OriginalMenuScroll"
 			scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -6165,10 +6165,77 @@ func prepare_mobile_dialog(dialog: AcceptDialog) -> void:
 			dialog.add_child(scroll)
 			scroll.add_child(child)
 			child.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			dialog.about_to_popup.connect(func():
-				layout_original_dialog.call_deferred(dialog,scroll)
-			)
+			dialog.about_to_popup.connect(func(): layout_original_dialog.call_deferred(dialog, scroll))
 			break
+
+func prepare_menu_page(page: MenuPage, overlay: CanvasLayer) -> void:
+	var body: VBoxContainer
+	for child in page.get_children():
+		if child is VBoxContainer:
+			body = child
+			break
+	if body != null:
+		page.remove_child(body)
+	else:
+		body = VBoxContainer.new()
+		page.message_label = Label.new()
+		page.message_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		body.add_child(page.message_label)
+	page.reparent(overlay, false)
+	page.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	page.theme = interior_ui_theme
+	var background := StyleBoxFlat.new()
+	background.bg_color = Color("#101214")
+	background.content_margin_left = 10
+	background.content_margin_right = 10
+	background.content_margin_top = 10
+	background.content_margin_bottom = 10
+	page.add_theme_stylebox_override("panel", background)
+	var root := VBoxContainer.new()
+	root.add_theme_constant_override("separation", 8)
+	page.add_child(root)
+	var header := HBoxContainer.new()
+	root.add_child(header)
+	var back := Button.new()
+	back.text = "‹"
+	back.custom_minimum_size = Vector2(42, 42)
+	header.add_child(back)
+	back.pressed.connect(back_from_menu.bind(page))
+	var title := Label.new()
+	title.text = page.title
+	title.add_theme_font_size_override("font_size", 19)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	header.add_child(title)
+	page.body_scroll = ScrollContainer.new()
+	page.body_scroll.name = "PageScroll"
+	page.body_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	page.body_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	root.add_child(page.body_scroll)
+	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	page.body_scroll.add_child(body)
+	var footer := HBoxContainer.new()
+	footer.add_theme_constant_override("separation", 4)
+	root.add_child(footer)
+	for i in range(4):
+		var nav := Button.new()
+		nav.text = ["Головна", "Ловля", "Завдання", "Профіль"][i]
+		nav.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		nav.custom_minimum_size.y = 44
+		nav.add_theme_font_size_override("font_size", 12)
+		footer.add_child(nav)
+		nav.pressed.connect(open_page_navigation.bind(page, i))
+
+func open_page_navigation(page: MenuPage, index: int) -> void:
+	page.hide()
+	match index:
+		0: home_open = true
+		1: home_open = false
+		2: home_journal_dialog.popup_centered()
+		3:
+			stats_dialog.dialog_text = player_stats_text()
+			stats_dialog.popup_centered()
 
 func refresh_hud_height() -> void:
 	if is_instance_valid(controls_panel):
@@ -6279,7 +6346,7 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	stack.add_child(lab_home_update)
 	lab_home_update.pressed.connect(open_lab_update)
 	refresh_home_header()
-	home_water_dialog = AcceptDialog.new()
+	home_water_dialog = MenuPage.new()
 	home_water_dialog.title = "Водойми"
 	home_water_dialog.ok_button_text = "Закрити"
 	add_child(home_water_dialog)
@@ -6313,7 +6380,7 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 
 # Shared navigation for the main screen and the in-fishing menu.
 func setup_home_journal() -> void:
-	home_journal_dialog = AcceptDialog.new()
+	home_journal_dialog = MenuPage.new()
 	home_journal_dialog.title = "Щоденник рибалки"
 	home_journal_dialog.ok_button_text = "Назад"
 	add_child(home_journal_dialog)
@@ -6633,10 +6700,10 @@ func build_original_interior_theme() -> Theme:
 	result.set_constant("separation","VBoxContainer",8)
 	result.set_constant("separation","HBoxContainer",6)
 	for kind in ["Button","OptionButton","CheckButton"]:
-		var normal: StyleBoxFlat = mobile_style(Color("#25292c"),edge,9)
-		normal.set_corner_radius_all(12)
-		normal.content_margin_top = 13
-		normal.content_margin_bottom = 13
+		var normal: StyleBoxFlat = mobile_style(Color("#1b1e20"),edge,9)
+		normal.set_corner_radius_all(8)
+		normal.content_margin_top = 6
+		normal.content_margin_bottom = 6
 		var hover: StyleBoxFlat = normal.duplicate()
 		hover.bg_color = Color("#343a3c")
 		var pressed: StyleBoxFlat = normal.duplicate()
@@ -6699,11 +6766,6 @@ func layout_original_dialog(dialog: AcceptDialog,scroll: ScrollContainer) -> voi
 	var content: Control = scroll.get_child(0) as Control
 	if content == null:
 		return
-	if bool(dialog.get_meta("full_menu_page", false)):
-		scroll.custom_minimum_size = Vector2(maxf(220.0,available.x-40.0),maxf(100.0,available.y-58.0))
-		dialog.size = Vector2i(roundi(available.x),roundi(available.y))
-		dialog.position = Vector2i.ZERO
-		return
 	scroll.custom_minimum_size = Vector2(maxf(220.0,available.x-62.0),clampf(content.get_combined_minimum_size().y,100.0,maxf(100.0,available.y*0.91-110.0)))
 	dialog.size = Vector2i(roundi(available.x-24.0),0)
 	dialog.reset_size()
@@ -6733,10 +6795,9 @@ func verify_menu_cards() -> void:
 func verify_interior_theme() -> void:
 	var style: StyleBoxFlat = interior_ui_theme.get_stylebox("panel","AcceptDialog") as StyleBoxFlat
 	assert(style != null and style.bg_color.is_equal_approx(Color("#171a1c")) and style.border_color.is_equal_approx(Color("#b49a56")), "Unified graphite and gold interior palette")
-	for dialog in [shop_dialog,tackle_dialog,keepnet_dialog,catch_dialog,encyclopedia_dialog,settings_dialog,home_save_dialog,home_water_dialog,home_journal_dialog]:
-		assert(dialog.theme == interior_ui_theme and dialog.get_node_or_null("OriginalMenuScroll") is ScrollContainer, "Shared scrollable original-style menu")
-		if dialog != catch_dialog:
-			assert(bool(dialog.get_meta("full_menu_page", false)), "Main menus use full screen pages")
+	for page in [shop_dialog,tackle_dialog,keepnet_dialog,encyclopedia_dialog,settings_dialog,home_save_dialog,home_water_dialog,home_journal_dialog,stats_dialog,research_dialog]:
+		assert(page is MenuPage and page.theme == interior_ui_theme and is_instance_valid(page.body_scroll), "Independent full screen menu pages")
+	assert(catch_dialog is AcceptDialog, "Catch remains a modal decision")
 	assert(buy_button.get_theme_stylebox("normal") is StyleBoxFlat, "Original primary purchase action")
 	print("ORIGINAL_INTERIOR_THEME_PASS")
 
