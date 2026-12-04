@@ -95,6 +95,9 @@ const FLOAT_UNLOCK_LEVELS: Array[int] = [1, 1, 8, 18, 35, 60, 1]
 var tackle_selection: Dictionary = {"rod": 0, "reel": 0, "line": 0, "hook": 0, "float": 0}
 var tackle_button: Button
 var tackle_dialog: AcceptDialog
+var equipment_mode_picker: OptionButton
+var equipment_groups: Dictionary = {}
+var equipment_special_pickers: Dictionary = {}
 var tackle_summary: Label
 # LAB condition values are per owned item, independent of scene rendering.
 var tackle_condition: Dictionary = {"rod": {0: 100}, "reel": {0: 100}, "line": {0: 100}, "hook": {0: 100}, "float": {0: 100}}
@@ -395,6 +398,8 @@ func _ready():
 		assert(hud_depth_minus.get_parent() == hud_depth_plus.get_parent(), "Original depth controls")
 		print("MOBILE_HUD_WIDTH_PASS")
 		assert(home_buttons.size() == 7 and home_open, "Home menu structure")
+		assert(equipment_groups.size() == 9 and equipment_special_pickers.size() == 4, "Equipment navigation completeness")
+		assert(equipment_visible_for_mode("rod", 0) and not equipment_visible_for_mode("rod", 1) and equipment_visible_for_mode("spinLure", 1) and equipment_visible_for_mode("basket", 2) and not equipment_visible_for_mode("hook", 1), "Equipment mode routing")
 		assert(is_instance_valid(home_journal_dialog) and journal_routes.size() == 4, "Journal navigation routes")
 		assert(home_buttons[0].text == "Продовжити риболовлю", "Original primary action")
 		print("ORIGINAL_HOME_MENU_PASS")
@@ -1553,7 +1558,7 @@ func select_method(index: int) -> void:
 
 func setup_tackle_picker(column: Control) -> void:
 	tackle_button = Button.new()
-	tackle_button.text = "Спорядження (тест)"
+	tackle_button.text = "Спорядження"
 	tackle_button.custom_minimum_size.y = 44
 	tackle_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	column.add_child(tackle_button)
@@ -1563,11 +1568,32 @@ func setup_tackle_picker(column: Control) -> void:
 	add_child(tackle_dialog)
 	var choices_column := VBoxContainer.new()
 	tackle_dialog.add_child(choices_column)
+	var mode_caption := Label.new()
+	mode_caption.text = "Спосіб ловлі"
+	choices_column.add_child(mode_caption)
+	equipment_mode_picker = OptionButton.new()
+	equipment_mode_picker.custom_minimum_size.y = 48
+	for title in ["Поплавець", "Спінінг", "Фідер"]:
+		equipment_mode_picker.add_item(title)
+	choices_column.add_child(equipment_mode_picker)
+	equipment_mode_picker.item_selected.connect(func(index: int):
+		if cast_state == CastState.IDLE:
+			method_picker.select(index)
+			select_method(index)
+		refresh_equipment_mode()
+	)
+	add_equipment_special(choices_column, "spinRod", "Спінінгове вудилище", spin_rod_picker)
+	add_equipment_special(choices_column, "spinLure", "Приманка", spin_lure_picker)
+	add_equipment_special(choices_column, "feederRod", "Фідерне вудилище", feeder_rod_picker)
+	add_equipment_special(choices_column, "basket", "Годівниця", feeder_basket_picker)
 	var labels: Dictionary = {"rod": "Вудочка", "reel": "Котушка", "line": "Волосінь", "hook": "Гачок", "float": "Поплавець"}
 	for key in TACKLE_KEYS:
+		var group := VBoxContainer.new()
+		choices_column.add_child(group)
+		equipment_groups[key] = group
 		var caption := Label.new()
 		caption.text = str(labels[key])
-		choices_column.add_child(caption)
+		group.add_child(caption)
 		var picker := OptionButton.new()
 		picker.custom_minimum_size.y = 44
 		for i in range(catalog.data.gear[key].size()):
@@ -1577,7 +1603,7 @@ func setup_tackle_picker(column: Control) -> void:
 		picker.select(int(tackle_selection[key]))
 		picker.item_selected.connect(select_tackle.bind(key))
 		var gear_row := HBoxContainer.new()
-		choices_column.add_child(gear_row)
+		group.add_child(gear_row)
 		var thumb := TextureRect.new()
 		thumb.custom_minimum_size = Vector2(52,44)
 		thumb.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -1627,11 +1653,59 @@ func setup_tackle_picker(column: Control) -> void:
 	)
 	update_tackle_summary()
 	tackle_button.pressed.connect(func():
+		if cast_state != CastState.IDLE:
+			return
 		refresh_tackle_unlocks()
+		refresh_spin_inventory()
+		refresh_feeder_inventory()
 		update_tackle_summary()
+		refresh_equipment_mode()
 		tackle_dialog.popup_centered()
 	)
 	refresh_tackle_unlocks()
+
+func add_equipment_special(column: VBoxContainer, key: String, title: String, source: OptionButton) -> void:
+	var group := VBoxContainer.new()
+	column.add_child(group)
+	equipment_groups[key] = group
+	var label := Label.new()
+	label.text = title
+	group.add_child(label)
+	var picker := OptionButton.new()
+	picker.custom_minimum_size.y = 48
+	picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	group.add_child(picker)
+	equipment_special_pickers[key] = {"picker": picker, "source": source}
+	picker.item_selected.connect(func(index: int):
+		if cast_state == CastState.IDLE:
+			source.select(index)
+			source.item_selected.emit(index)
+		refresh_equipment_mode()
+	)
+
+static func equipment_visible_for_mode(key: String, mode: int) -> bool:
+	match mode:
+		0: return key in TACKLE_KEYS
+		1: return key in ["spinRod", "spinLure", "reel", "line"]
+		2: return key in ["feederRod", "basket", "reel", "line", "hook"]
+	return false
+
+func refresh_equipment_mode() -> void:
+	if not is_instance_valid(equipment_mode_picker):
+		return
+	var mode: int = 1 if spin_mode else 2 if feeder_mode else 0
+	equipment_mode_picker.select(mode)
+	for key in equipment_groups:
+		var group: Control = equipment_groups[key]
+		group.visible = equipment_visible_for_mode(str(key), mode)
+	for key in equipment_special_pickers:
+		var picker: OptionButton = equipment_special_pickers[key]["picker"]
+		var source: OptionButton = equipment_special_pickers[key]["source"]
+		picker.clear()
+		for i in range(source.item_count):
+			picker.add_item(source.get_item_text(i), source.get_item_id(i))
+			picker.set_item_disabled(i, source.is_item_disabled(i))
+		picker.select(source.selected)
 
 func select_tackle(index: int, key: String) -> void:
 	if cast_state != CastState.IDLE or not TACKLE_KEYS.has(key):
@@ -1651,6 +1725,7 @@ func update_tackle_summary() -> void:
 		var thumb: TextureRect = equipment_thumbnails[key]
 		thumb.texture = menu_icon("g"+str(key)+"-"+str(tackle_selection[key]))
 	refresh_repair_button()
+	refresh_equipment_mode()
 	queue_redraw()
 
 # Provisional wear/repair coefficients, not the original game's balance.
