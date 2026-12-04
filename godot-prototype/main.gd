@@ -255,6 +255,7 @@ func _ready():
 	native_save_schema = native_snapshot()
 	verify_native_gameplay_save()
 	verify_legacy_conversion()
+	verify_extended_save_compatibility()
 	restore_native_progress()
 	get_viewport().size_changed.connect(queue_redraw)
 	queue_redraw()
@@ -2874,7 +2875,7 @@ func validate_native_inventory(owned: Dictionary, condition: Dictionary, selecti
 		var items: Array = owned[key]
 		var wear: Dictionary = condition[key]
 		var count: int = int(sizes[key])
-		if items.is_empty() or items.size() > count or wear.size() != items.size() or not items.has(selections.get(key)):
+		if items.is_empty() or items.size() > count or wear.size() != items.size() or not valid_native_int(selections.get(key), 0, count - 1) or not items.has(selections.get(key)):
 			return false
 		var seen: Dictionary = {}
 		for id in items:
@@ -2939,6 +2940,10 @@ func validate_native_state(state: Dictionary) -> bool:
 			return false
 		if not item.get("name") is String or not item.get("trophy") is bool:
 			return false
+		if item.has("lawful_at_capture") and not item["lawful_at_capture"] is bool:
+			return false
+		if item.has("location") and not valid_native_int(item["location"], -1, catalog.data.locations.size() - 1):
+			return false
 		if sale_value_cents(catalog.data.fish[int(item["id"])], int(item["grams"]), bool(item.get("lawful_at_capture", false))) <= 0:
 			return false
 		mass += int(item["grams"])
@@ -2970,7 +2975,7 @@ func validate_native_state(state: Dictionary) -> bool:
 			return false
 	for key in ["achievement_unlocked", "achievement_claimed"]:
 		for id in state[key]:
-			if not valid_native_int(id, 0, catalog.data.achievements.size() - 1) or state[key][id] != true:
+			if not valid_native_int(id, 0, catalog.data.achievements.size() - 1) or not state[key][id] is bool or not state[key][id]:
 				return false
 	for id in state["achievement_claimed"]:
 		if not state["achievement_unlocked"].has(id):
@@ -2996,6 +3001,9 @@ func apply_native_state(state: Dictionary) -> bool:
 			state[key]["float"] = default_float.duplicate(true) if default_float is Dictionary or default_float is Array else default_float
 	if not validate_native_state(state):
 		return false
+	# UI refresh invokes save hooks. Never commit a partially applied snapshot.
+	var was_enabled: bool = native_save_enabled
+	native_save_enabled = false
 	for key in NATIVE_FIELDS:
 		var value: Variant = state[key]
 		# Retain the target typed arrays even if an older decoder returns plain arrays.
@@ -3032,6 +3040,7 @@ func apply_native_state(state: Dictionary) -> bool:
 	refresh_depth_limit()
 	update_tackle_summary()
 	update_keepnet()
+	native_save_enabled = was_enabled
 	return true
 
 func restore_native_progress() -> void:
@@ -3366,6 +3375,31 @@ func verify_legacy_conversion() -> void:
 	old["wear"]["float"] = 62.0
 	var float_import: Dictionary = convert_legacy_progress(old)
 	assert(validate_native_state(float_import) and float_import["tackle_selection"]["float"] == 6 and float_import["tackle_condition"]["float"][6] == 62, "Legacy float ownership and condition")
+	# Exercise the later modules together using the same old save format.
+	old["sonarOwned"] = [0.0, 2.0, 2.0]
+	old["sonarActive"] = 2.0
+	old["researchDays"] = {"1":{"day":2.0,"count":3.0}, "2":{"day":1.0,"count":4.0}, "3":{"day":2.0,"count":2.0}}
+	old["levelLocationPass"] = [19.0, 19.0, 2.0]
+	old["frameRate"] = 30.0
+	old["vibrate"] = false
+	old["musicVolume"] = 0.25
+	old["permitUntil"] = {"Сом": 5000.0}
+	old["population"] = {"0":{"at":2000.0,"schools":[{"id":0.0,"x":0.5,"y":0.5,"stock":0.45,"angle":1.25}]}}
+	old["achievementStats"] = {"visited":[0.0,5.0,19.0],"waters":[0.0,2.0],"spots":[0.0,5.0],"baits":[0.0,1.0],"streak":5.0,"bestStreak":9.0,"lost":3.0}
+	var full: Dictionary = convert_legacy_progress(old)
+	assert(validate_native_state(full), "Combined legacy progress validates")
+	assert(full["sonar_owned"] == [0,2] and full["sonar_active"] == 2, "Preserve sonar purchase and selection")
+	assert(full["research_days"].has(1) and full["research_days"][1]["count"] == 3 and not full["research_days"].has(2), "Preserve current research only")
+	assert(full["prut_quest"]["count"] == 2 and full["prut_quest"]["day"] == 2, "Preserve old Prut count")
+	assert(full["level_location_pass"].has(19) and full["level_location_pass"].has(5), "Preserve legacy location access")
+	assert(full["game_settings"]["frameRate"] == 30 and not full["game_settings"]["vibrate"] and is_equal_approx(float(full["game_settings"]["musicVolume"]), 0.25), "Preserve settings")
+	assert(full["permit_until"]["Сом"] == 5000.0, "Preserve exact permit expiry")
+	assert(full["fish_population"][0]["schools"].size() == 1 and is_equal_approx(float(full["fish_population"][0]["schools"][0]["stock"]), 0.45), "Preserve population stock")
+	assert(full["player_stats"]["best_streak"] == 9 and full["player_stats"]["lost"] == 3 and unique_stat_count(full["player_stats"], "visited_", 20) == 3, "Preserve achievement statistics")
+	assert(full["lab_money_cents"] == 12345600 and full["lab_xp"] == 1200, "No rewards on migration")
+	assert(NativeSave.decode(NativeSave.encode(full)) == full, "Combined native encode/decode")
+	assert(convert_legacy_progress(old) == full, "Repeat conversion does not accumulate rewards")
+	print("LEGACY_EXTENDED_CONVERSION_PASS")
 	print("LEGACY_ARTIFACT_CONVERSION_PASS")
 	print("LEGACY_CONVERSION_PASS")
 
@@ -4458,3 +4492,68 @@ func verify_settings_model() -> void:
 	invalid["frameRate"] = -1
 	assert(not valid_game_settings(invalid), "Reject invalid settings")
 	print("SETTINGS_MODEL_PASS")
+
+func verify_extended_save_compatibility() -> void:
+	var initial: Dictionary = native_snapshot()
+	var sample: Dictionary = initial.duplicate(true)
+	sample["lab_money_cents"] = 99999999
+	sample["lab_xp"] = lab_xp_threshold(100)
+	sample["owned_tackle"]["float"].append(6)
+	sample["tackle_condition"]["float"][6] = 42
+	sample["tackle_selection"]["float"] = 6
+	sample["sonar_owned"].append(2)
+	sample["sonar_active"] = 2
+	sample["research_days"][1] = {"day":0, "count":3}
+	sample["prut_quest"] = {"day":0, "count":2, "species":[], "spots":[3], "paidReleases":2}
+	sample["fish_population"][0] = {"at":0.0, "schools":[{"id":0,"x":0.5,"y":0.5,"stock":0.42,"angle":1.0}]}
+	sample["level_location_pass"].append(19)
+	sample["game_settings"]["frameRate"] = 30
+	sample["game_settings"]["showFPS"] = true
+	sample["artifact_state"]["found"][0] = 1
+	sample["achievement_unlocked"][0] = true
+	sample["achievement_claimed"][0] = true
+	assert(validate_native_state(sample), "Extended native state")
+	assert(apply_native_state(NativeSave.decode(NativeSave.encode(sample))), "Extended restore")
+	assert(native_snapshot() == sample, "All extended fields round trip")
+	# Re-applying a save must never credit rewards, re-buy items, or age permits.
+	assert(apply_native_state(sample) and native_snapshot() == sample, "Idempotent restore")
+	var cases: Array[Dictionary] = []
+	var bad: Dictionary = sample.duplicate(true)
+	bad["sonar_active"] = 0
+	cases.append(bad)
+	bad = sample.duplicate(true)
+	bad["research_days"][1]["count"] = 4
+	cases.append(bad)
+	bad = sample.duplicate(true)
+	bad["fish_population"][0]["schools"][0]["stock"] = -1.0
+	cases.append(bad)
+	bad = sample.duplicate(true)
+	bad["level_location_pass"].append(19)
+	cases.append(bad)
+	bad = sample.duplicate(true)
+	bad["game_settings"]["frameRate"] = -10
+	cases.append(bad)
+	bad = sample.duplicate(true)
+	bad["tackle_selection"]["float"] = 2
+	cases.append(bad)
+	bad = sample.duplicate(true)
+	bad["achievement_unlocked"].erase(0)
+	cases.append(bad)
+	bad = sample.duplicate(true)
+	bad["achievement_claimed"][0] = 1
+	cases.append(bad)
+	for candidate in cases:
+		assert(not apply_native_state(candidate) and native_snapshot() == sample, "Rejected extended state leaves live progress unchanged")
+	# Simulate the first LAB save format, before later additive modules existed.
+	var oldest: Dictionary = initial.duplicate(true)
+	for key in ["artifact_state", "research_days", "prut_quest", "sonar_owned", "sonar_active", "fish_population", "level_location_pass", "game_settings"]:
+		oldest.erase(key)
+	for key in ["owned_tackle", "tackle_selection", "tackle_condition"]:
+		oldest[key].erase("float")
+	oldest["lab_money_cents"] = 456789
+	oldest["active_location_id"] = 19
+	assert(apply_native_state(oldest), "Oldest LAB schema upgrade")
+	assert(lab_money_cents == 456789 and active_location_id == 19 and level_location_pass.has(19) and owned_tackle["float"].has(0), "Preserve old balance and location")
+	assert(validate_native_state(native_snapshot()), "Upgraded state validates")
+	assert(apply_native_state(initial) and native_snapshot() == initial, "Restore clean startup after test")
+	print("EXTENDED_SAVE_COMPATIBILITY_PASS")
