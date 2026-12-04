@@ -304,7 +304,7 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
           return {loose:Math.hypot(m[0]-mx,m[1]-my),tight:Math.hypot(t[0]-mx,t[1]-my),down:m[1]-my,endpoint:read(loose).slice(-2).join(' ')===bx+' '+by,vertical:Math.abs(bx-ax)<5};
         });
         s.feederMode=s.spinMode=false;s.items.rod=s.items.reel=s.items.float=0;
-        phase='wait';hold=false;castAt=performance.now();biteAt=castAt+45000;x=.34;y=.64;lastRigLayoutKey='';drawRig();updateFloatRig(castAt);rodLinePath(rigGeometry);
+        phase='wait';hold=false;castAt=performance.now();biteAt=castAt+45000;x=.34;y=.64;lastRigLayoutKey='';drawRig();updateFloatRig(castAt); // Read the route and both paths from this same rendered frame.
         const r=Tackle3D.debug().route,g=$('tackleGuidePath').getAttribute('d'),w=$('thread').getAttribute('d');
         const anchors=g.match(/[MLQ][^MLQ]+/g).map(v=>read(v).slice(-2));
         const anchored=anchors.length===r.points.length&&anchors.every((p,i)=>Math.hypot(p[0]-r.points[i][0],p[1]-r.points[i][1])<.008);
@@ -321,7 +321,7 @@ const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node
         const audit=await page.evaluate(()=>{
           const read=d=>d.match(/[-+]?(?:\d*\.\d+|\d+\.?\d*)(?:e[-+]?\d+)?/ig).map(Number);
           s.feederMode=s.spinMode=false;s.items.rod=s.items.reel=s.items.float=0;
-          phase='wait';hold=false;castAt=performance.now();biteAt=castAt+45000;x=.34;y=.64;lastRigLayoutKey='';drawRig();updateFloatRig(castAt);rodLinePath(rigGeometry);
+          phase='wait';hold=false;castAt=performance.now();biteAt=castAt+45000;x=.34;y=.64;lastRigLayoutKey='';drawRig();updateFloatRig(castAt); // Read the route and both paths from this same rendered frame.
           const a=$('tackleGuideLayer'),b=$('tackle3dCanvas'),c=$('line'),r=Tackle3D.debug().route;
           const visible=b.nextElementSibling===a&&a.nextElementSibling===c;
           const path=$('tackleGuidePath').getAttribute('d'),water=$('thread').getAttribute('d');
