@@ -58,6 +58,15 @@ var sell_button: Button
 # Separate session economy: never writes to migrated progress.
 var lab_money_cents: int = 0
 var lab_xp: int = 0
+# Session catch records, keyed by original species ID, never by display name.
+var catch_records: Dictionary = {}
+var encyclopedia_button: Button
+var encyclopedia_dialog: AcceptDialog
+var encyclopedia_list: ItemList
+var encyclopedia_summary: Label
+var encyclopedia_detail: Label
+var encyclopedia_filter: OptionButton
+var encyclopedia_ids: Array[int] = []
 # Original simulator permits: three in-game days, 4h48m of active fishing time.
 const PERMIT_NAMES: Array[String] = ["Сом", "Білий амур"]
 const PERMIT_PRICES: Array[int] = [100000, 70000]
@@ -127,6 +136,7 @@ func _ready():
 	verify_keepnet_model()
 	verify_economy_model()
 	verify_permit_model()
+	verify_catch_records()
 	verify_level_model()
 	verify_shop_model()
 	verify_resale_model()
@@ -235,6 +245,7 @@ func set_cast_state(next_state: CastState) -> void:
 	import_button.disabled = cast_state != CastState.IDLE
 	tackle_button.disabled = cast_state != CastState.IDLE
 	keepnet_button.disabled = cast_state != CastState.IDLE
+	encyclopedia_button.disabled = cast_state != CastState.IDLE
 	match cast_state:
 		CastState.IDLE:
 			hooked_fish = {}
@@ -725,6 +736,7 @@ func advance_fight(delta: float) -> void:
 		var weight_text: String = "%d г" % maxi(1, roundi(hooked_weight * 1000.0)) if hooked_weight < 1.0 else "%.2f кг" % hooked_weight
 		var trophy_text: String = " • Трофей!" if hooked_weight >= float(hooked_fish.trophy) else ""
 		var grams: int = maxi(1, roundi(hooked_weight * 1000.0))
+		var new_record: bool = record_catch(catch_records, hooked_fish, grams)
 		var earned_xp: int = catch_xp(hooked_fish, grams)
 		var old_level: int = lab_level(lab_xp)
 		lab_xp += earned_xp
@@ -745,6 +757,8 @@ func advance_fight(delta: float) -> void:
 			cast_button.text = "%s — %s / Випущено · +%d XP" % [caught_name, weight_text, earned_xp]
 		else:
 			cast_button.text = "%s — %s / Не вмістилась, випущено · +%d XP" % [caught_name, weight_text, earned_xp]
+		if new_record:
+			cast_button.text += " · Рекорд!"
 		if leveled_up:
 			cast_button.text += " · Рівень %d!" % lab_level(lab_xp)
 	else:
@@ -955,6 +969,7 @@ func setup_legacy_import():
 	column.add_child(equipment_row)
 	setup_tackle_picker(equipment_row)
 	setup_keepnet(equipment_row)
+	setup_encyclopedia(equipment_row)
 	cast_button = Button.new()
 	cast_button.text = "Закинути вудочку"
 	cast_button.custom_minimum_size.y = 48
@@ -1643,7 +1658,7 @@ func can_keep_current_catch(entry: Dictionary) -> bool:
 func permit_clock_paused() -> bool:
 	if not is_instance_valid(shop_dialog):
 		return true
-	return shop_dialog.visible or tackle_dialog.visible or resale_dialog.visible or keepnet_dialog.visible or import_picker.visible or import_confirm.visible
+	return shop_dialog.visible or tackle_dialog.visible or resale_dialog.visible or keepnet_dialog.visible or encyclopedia_dialog.visible or import_picker.visible or import_confirm.visible
 
 func permit_status(index: int) -> String:
 	var name: String = PERMIT_NAMES[index]
@@ -1727,6 +1742,117 @@ func store_catch(fish_entry: Dictionary, weight: float) -> bool:
 		keepnet.back()["lawful_at_capture"] = true
 	update_keepnet()
 	return stored
+
+# Record successful landings once, regardless of keep/release outcome.
+static func record_catch(records: Dictionary, entry: Dictionary, grams: int) -> bool:
+	var id: int = int(entry.get("id", -1))
+	if id < 0 or grams <= 0 or entry.get("permit") == "trash":
+		return false
+	var item: Dictionary = records.get(id, {"count": 0, "max_grams": 0, "total_grams": 0, "trophies": 0})
+	var best: bool = grams > int(item["max_grams"])
+	item["count"] = int(item["count"]) + 1
+	item["max_grams"] = maxi(grams, int(item["max_grams"]))
+	item["total_grams"] = int(item["total_grams"]) + grams
+	if grams >= roundi(float(entry["trophy"]) * 1000.0):
+		item["trophies"] = int(item["trophies"]) + 1
+	records[id] = item
+	return best
+
+func verify_catch_records() -> void:
+	var records: Dictionary = {}
+	var sample: Dictionary = {"id": 9, "trophy": 2.0, "permit": "Сом"}
+	assert(record_catch(records, sample, 1000), "First record")
+	assert(not record_catch(records, sample, 900), "Smaller fish")
+	assert(record_catch(records, sample, 2000), "New trophy record")
+	assert(not record_catch(records, sample, 2000), "Equal record")
+	assert(int(records[9]["count"]) == 4 and int(records[9]["total_grams"]) == 5900, "Catch accounting")
+	assert(int(records[9]["max_grams"]) == 2000 and int(records[9]["trophies"]) == 2, "Record and trophies")
+	assert(not record_catch(records, {"id": 21, "permit": "trash"}, 1000), "Trash excluded")
+	assert(not record_catch(records, sample, 0), "Invalid weight")
+	assert(not records.has(21) and int(records[9]["count"]) == 4, "Rejected records")
+	assert(catalog.data.fish.size() == 103, "Original encyclopedia catalog")
+	print("CATCH_RECORDS_PASS")
+
+func setup_encyclopedia(row: HBoxContainer) -> void:
+	encyclopedia_button = Button.new()
+	encyclopedia_button.text = "Риби"
+	encyclopedia_button.custom_minimum_size.y = 44
+	row.add_child(encyclopedia_button)
+	encyclopedia_dialog = AcceptDialog.new()
+	encyclopedia_dialog.title = "Енциклопедія риб (тест)"
+	encyclopedia_dialog.ok_button_text = "Закрити"
+	add_child(encyclopedia_dialog)
+	var column := VBoxContainer.new()
+	encyclopedia_dialog.add_child(column)
+	encyclopedia_summary = Label.new()
+	encyclopedia_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(encyclopedia_summary)
+	encyclopedia_filter = OptionButton.new()
+	encyclopedia_filter.add_item("Усі риби")
+	encyclopedia_filter.add_item("Спіймані")
+	encyclopedia_filter.add_item("Трофеї")
+	column.add_child(encyclopedia_filter)
+	encyclopedia_list = ItemList.new()
+	encyclopedia_list.custom_minimum_size = Vector2(300, 150)
+	column.add_child(encyclopedia_list)
+	encyclopedia_detail = Label.new()
+	encyclopedia_detail.custom_minimum_size.x = 300
+	encyclopedia_detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(encyclopedia_detail)
+	encyclopedia_list.item_selected.connect(show_encyclopedia_entry)
+	encyclopedia_filter.item_selected.connect(func(_index: int): refresh_encyclopedia())
+	encyclopedia_button.pressed.connect(func():
+		if cast_state == CastState.IDLE:
+			refresh_encyclopedia()
+			encyclopedia_dialog.popup_centered()
+	)
+
+func refresh_encyclopedia() -> void:
+	encyclopedia_list.clear()
+	encyclopedia_ids.clear()
+	var species_count: int = 0
+	var found: int = 0
+	var trophy_count: int = 0
+	for entry in catalog.data.fish:
+		if entry.get("permit") == "trash":
+			continue
+		species_count += 1
+		var id: int = int(entry["id"])
+		var record: Dictionary = catch_records.get(id, {})
+		var trophies: int = int(record.get("trophies", 0))
+		if not record.is_empty():
+			found += 1
+		trophy_count += trophies
+		if encyclopedia_filter.selected == 1 and record.is_empty():
+			continue
+		if encyclopedia_filter.selected == 2 and trophies == 0:
+			continue
+		var status: String = " · Не спіймано" if record.is_empty() else " · %.3f кг" % (float(record["max_grams"]) / 1000.0)
+		if trophies > 0:
+			status += " · Трофей"
+		encyclopedia_ids.append(id)
+		encyclopedia_list.add_item(str(entry["n"]) + status)
+	encyclopedia_summary.text = "Види: %d/%d · Трофеїв: %d" % [found, species_count, trophy_count]
+	encyclopedia_detail.text = "Обери вид риби" if not encyclopedia_ids.is_empty() else "Поки немає записів."
+
+func show_encyclopedia_entry(index: int) -> void:
+	if index < 0 or index >= encyclopedia_ids.size():
+		return
+	var id: int = encyclopedia_ids[index]
+	var entry: Dictionary = catalog.data.fish[id]
+	var record: Dictionary = catch_records.get(id, {})
+	var bait_names: PackedStringArray = PackedStringArray()
+	for bait in entry.get("baits", []):
+		bait_names.append(str(bait))
+	var restriction: String = ""
+	var permit: String = str(entry.get("permit", ""))
+	if permit == "release":
+		restriction = "\nОбов’язково відпустити"
+	elif PERMIT_NAMES.has(permit):
+		restriction = "\nПотрібен дозвіл"
+	encyclopedia_detail.text = "%s\nСередня вага %.2f кг · Макс. %.2f кг\nТрофей від %.2f кг · Глибина %.2f м\nНаживки: %s%s\nСпіймано: %d · Рекорд: %.3f кг · Трофеїв: %d" % [
+		str(entry["n"]), float(entry["avg"]), float(entry["max"]), float(entry["trophy"]), float(entry["depth"]), ", ".join(bait_names), restriction,
+		int(record.get("count", 0)), float(record.get("max_grams", 0)) / 1000.0, int(record.get("trophies", 0))]
 
 func setup_keepnet(row: HBoxContainer) -> void:
 	keepnet_button = Button.new()
