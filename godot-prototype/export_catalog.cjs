@@ -300,6 +300,47 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('node:ass
   for(const [name,value] of Object.entries(sonarAudit.tables))console.log('SONAR_TABLE',name,JSON.stringify(value));
   for(const [name,source] of Object.entries(sonarAudit.rules))console.log('SONAR_RULE',name,JSON.stringify(source));
   console.log('SONAR_POPULATION_AUDIT_PASS',Object.keys(sonarAudit.rules).length);
+  // Exact discounts and travel tariffs, sampled on the disposable source page.
+  // Mutations to this temporary browser state are restored before returning.
+  const pricingNames=[...new Set([...html.matchAll(/\b(?:const|let|var|function)\s+([A-Za-z_$][\w$]*)/g)].map(m=>m[1]).filter(n=>/discount|travel|shopPrice|buyPermit|permitBuy|purchasePermit|buyKeepnet|buyBait|buyFeed|buySpin|buyFeeder|buyBasket|buyGear|buySonar|artifactBuy|earned|achievementClaims|achievementUnlock/i.test(n)))].slice(0,180);
+  const pricingAudit=await page.evaluate(names=>{
+   const rules={},tables={};
+   for(const name of [...new Set([...names,...Object.keys(window).filter(n=>/discount|travel|shopPrice|buyPermit|permitBuy|buyKeepnet|buyBait|buyFeed|buySpin|buyFeeder|buyBasket|buyGear|buySonar|artifactBuy/i.test(n))])]){
+    if(!/^[A-Za-z_$][\w$]*$/.test(name))continue;
+    try{
+     const value=eval(name);
+     if(typeof value==='function')rules[name]=String(value).slice(0,18000);
+     else if(value!==null&&typeof value==='object'&&/discount|travel/i.test(name)){
+      const raw=JSON.stringify(value);
+      if(raw&&raw.length<30000)tables[name]=value;
+     }else if(typeof value==='number'&&Number.isFinite(value)&&/discount|travel/i.test(name))tables[name]=value;
+    }catch{}
+   }
+   const originalLoc=s.loc,originalXP=s.xp;
+   try{
+    const tariffs=locs.map((_,from)=>{
+     s.loc=from;
+     return locs.map((_,to)=>travelCost(to));
+    });
+    const discounts=Array.from({length:100},(_,i)=>{
+     s.xp=xpThreshold(i+1);
+     return {level:i+1,percent:discountPercent(),prices:[2,18,65,700,8000].map(n=>shopPrice(n))};
+    });
+    return {rules,tables,tariffs,discounts};
+   }finally{s.loc=originalLoc;s.xp=originalXP;}
+  },pricingNames);
+  assert.equal(pricingAudit.tariffs.length,20);
+  assert.ok(pricingAudit.tariffs.every(row=>row.length===20&&row.every(n=>Number.isFinite(n)&&n>=0)),'Invalid original travel tariffs');
+  assert.equal(pricingAudit.discounts.length,100);
+  assert.ok(pricingAudit.discounts.every(x=>Number.isFinite(x.percent)&&x.percent>=0&&x.percent<=100),'Invalid original discount percentage');
+  assert.ok(pricingAudit.rules.discountPercent&&pricingAudit.rules.travelCost,'Original pricing rules missing');
+  fs.writeFileSync('godot-prototype/assets/pricing-source-audit.json',JSON.stringify(pricingAudit,null,2));
+  console.log('PRICING_TARIFFS',JSON.stringify(pricingAudit.tariffs));
+  console.log('PRICING_DISCOUNTS',JSON.stringify(pricingAudit.discounts));
+  for(const [name,value] of Object.entries(pricingAudit.tables))console.log('PRICING_TABLE',name,JSON.stringify(value));
+  for(const [name,source] of Object.entries(pricingAudit.rules))console.log('PRICING_RULE',name,JSON.stringify(source));
+  console.log('PRICING_AUDIT_PASS',Object.keys(pricingAudit.rules).length);
+
 
 
 
