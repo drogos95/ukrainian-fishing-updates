@@ -23,6 +23,17 @@ jobs:
           npm install --prefix /tmp/godot-catalog playwright
           cp godot-prototype/export_catalog.cjs /tmp/godot-catalog/export.cjs
           node /tmp/godot-catalog/export.cjs
+      - name: Capture original mobile interface and rendering reference
+        env:
+          UI_REFERENCE_DIR: ${{ runner.temp }}/original-ui-reference
+        run: |
+          cp godot-prototype/ui_reference.cjs /tmp/godot-catalog/ui-reference.cjs
+          node /tmp/godot-catalog/ui-reference.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: original-fishing-ui-reference
+          path: ${{ runner.temp }}/original-ui-reference/
+          if-no-files-found: error
       - name: Install Godot 4.5.1
         run: |
           curl -fL --retry 3 -o /tmp/godot.zip https://github.com/godotengine/godot-builds/releases/download/4.5.1-stable/Godot_v4.5.1-stable_linux.x86_64.zip
