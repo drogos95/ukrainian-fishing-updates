@@ -12,7 +12,8 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('node:ass
    feeds,
    achievements:achievementCatalog.map(a=>a.slice(0,5)),
    achievementMeta,
-   achievementFishIds:availableFish.map(f=>f.id)
+   achievementFishIds:availableFish.map(f=>f.id),
+   orders:orderCatalog.map(o=>({...o,waters:orderWaters(o)}))
   }));
   assert.equal(catalog.locations.length,20);
   assert.equal(catalog.fish.length,103);

@@ -55,6 +55,20 @@ var keepnet_list: ItemList
 var keepnet_summary: Label
 var release_button: Button
 var sell_button: Button
+# Original order IDs, repeatable with at most three accepted contracts.
+var order_active: Array[int] = []
+var order_counts: Dictionary = {}
+var order_dialog: AcceptDialog
+var order_confirm: ConfirmationDialog
+var order_list: ItemList
+var order_summary: Label
+var order_detail: Label
+var order_accept_button: Button
+var order_cancel_button: Button
+var order_deliver_button: Button
+var order_ids: Array[int] = []
+var pending_order: int = -1
+var pending_selection: Array[int] = []
 # Separate session economy: never writes to migrated progress.
 var lab_money_cents: int = 0
 var lab_xp: int = 0
@@ -150,6 +164,7 @@ func _ready():
 	verify_catch_records()
 	verify_player_stats()
 	verify_achievement_model()
+	verify_order_model()
 	verify_level_model()
 	verify_shop_model()
 	verify_resale_model()
@@ -1696,7 +1711,7 @@ func can_keep_current_catch(entry: Dictionary) -> bool:
 func permit_clock_paused() -> bool:
 	if not is_instance_valid(shop_dialog):
 		return true
-	return shop_dialog.visible or tackle_dialog.visible or resale_dialog.visible or keepnet_dialog.visible or encyclopedia_dialog.visible or stats_dialog.visible or achievement_dialog.visible or import_picker.visible or import_confirm.visible
+	return shop_dialog.visible or tackle_dialog.visible or resale_dialog.visible or keepnet_dialog.visible or encyclopedia_dialog.visible or stats_dialog.visible or achievement_dialog.visible or order_dialog.visible or order_confirm.visible or import_picker.visible or import_confirm.visible
 
 func permit_status(index: int) -> String:
 	var name: String = PERMIT_NAMES[index]
@@ -1896,7 +1911,11 @@ func achievement_progress(id: int, totals: Dictionary) -> float:
 		8, 9, 75, 76:
 			return float(totals["grams"]) / 1000.0
 		10, 83:
-			return float(player_stats.get("fish_income_cents", 0)) / 100.0
+			return float(int(player_stats.get("fish_income_cents", 0)) + int(player_stats.get("order_income_cents", 0))) / 100.0
+		11, 12, 84:
+			return float(player_stats.get("orders_completed", 0))
+		85:
+			return float(order_counts.size())
 		14, 15:
 			return float(lab_level(lab_xp))
 		17:
@@ -1975,7 +1994,7 @@ func verify_achievement_model() -> void:
 	var reward: Dictionary = claim_achievement_once(claimed, unlocked, 0, first)
 	assert(int(reward["xp"]) == 40 and int(reward["cents"]) == 2000, "Original rewards")
 	assert(claim_achievement_once(claimed, unlocked, 0, first).is_empty(), "Duplicate claim")
-	assert(achievement_progress(11, catch_totals({})) < 0, "Unported mechanics disabled")
+	assert(achievement_progress(56, catch_totals({})) < 0, "Unported mechanics disabled")
 	assert(achievement_progress(0, catch_totals({})) == 0, "Empty progress")
 	print("ACHIEVEMENT_MODEL_PASS")
 
@@ -2154,6 +2173,242 @@ func show_encyclopedia_entry(index: int) -> void:
 		str(entry["n"]), float(entry["avg"]), float(entry["max"]), float(entry["trophy"]), float(entry["depth"]), ", ".join(bait_names), restriction,
 		int(record.get("count", 0)), float(record.get("max_grams", 0)) / 1000.0, int(record.get("trophies", 0))]
 
+# Select whole fish, smallest non-trophies first, then trophies.
+static func order_pool(entries: Array[Dictionary], fish_id: int, min_grams: int) -> Array[int]:
+	var indices: Array[int] = []
+	for i in range(entries.size()):
+		var entry: Dictionary = entries[i]
+		if int(entry["id"]) == fish_id and int(entry["grams"]) > 0 and int(entry["grams"]) >= min_grams:
+			indices.append(i)
+	indices.sort_custom(func(a: int, b: int):
+		var ta: bool = bool(entries[a]["trophy"])
+		var tb: bool = bool(entries[b]["trophy"])
+		if ta != tb:
+			return not ta
+		var wa: int = int(entries[a]["grams"])
+		var wb: int = int(entries[b]["grams"])
+		return a < b if wa == wb else wa < wb
+	)
+	return indices
+
+static func order_selection(entries: Array[Dictionary], order: Dictionary) -> Dictionary:
+	var picked: Array[int] = []
+	var goal: int = 0
+	var grams: int = 0
+	var by_weight: bool = order.has("kg")
+	var min_grams: int = roundi(float(order.get("min", 0.0)) * 1000.0)
+	if order.has("mix"):
+		for part in order["mix"]:
+			var count: int = int(part[1])
+			goal += count
+			var pool: Array[int] = order_pool(entries, int(part[0]), min_grams)
+			for i in range(mini(count, pool.size())):
+				picked.append(pool[i])
+	else:
+		goal = roundi(float(order["kg"]) * 1000.0) if by_weight else int(order["count"])
+		for index in order_pool(entries, int(order["fish"]), min_grams):
+			if (grams if by_weight else picked.size()) >= goal:
+				break
+			picked.append(index)
+			grams += int(entries[index]["grams"])
+	if order.has("mix"):
+		for index in picked:
+			grams += int(entries[index]["grams"])
+	var progress: int = grams if by_weight else picked.size()
+	var trophy: bool = false
+	for index in picked:
+		trophy = trophy or bool(entries[index]["trophy"])
+	return {"picked": picked, "grams": grams, "goal": goal, "progress": progress, "ready": goal > 0 and progress >= goal, "trophy": trophy}
+
+func order_valid(id: int) -> bool:
+	return id >= 0 and id < catalog.data.orders.size() and not catalog.data.orders[id]["waters"].is_empty()
+
+static func accept_order_id(active: Array[int], id: int, valid: bool, level: int, required: int) -> bool:
+	if id < 0 or not valid or level < required or active.has(id) or active.size() >= 3:
+		return false
+	active.append(id)
+	return true
+
+func selected_order_id() -> int:
+	var selected: PackedInt32Array = order_list.get_selected_items()
+	return -1 if selected.is_empty() else order_ids[selected[0]]
+
+func order_payout(order: Dictionary, picked: Array) -> int:
+	var value: int = roundi(float(order["bonus"]) * 100.0)
+	for index in picked:
+		var item: Dictionary = keepnet[int(index)]
+		value += sale_value_cents(catalog.data.fish[int(item["id"])], int(item["grams"]), bool(item.get("lawful_at_capture", false)))
+	return value
+
+func setup_orders(column: VBoxContainer) -> void:
+	var open_button := Button.new()
+	open_button.text = "Торгові замовлення"
+	column.add_child(open_button)
+	order_dialog = AcceptDialog.new()
+	order_dialog.title = "Торгові замовлення (тест)"
+	order_dialog.ok_button_text = "Закрити"
+	add_child(order_dialog)
+	var content := VBoxContainer.new()
+	order_dialog.add_child(content)
+	order_summary = Label.new()
+	content.add_child(order_summary)
+	order_list = ItemList.new()
+	order_list.custom_minimum_size = Vector2(300, 170)
+	content.add_child(order_list)
+	order_detail = Label.new()
+	order_detail.custom_minimum_size.x = 300
+	order_detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	content.add_child(order_detail)
+	order_accept_button = Button.new()
+	order_accept_button.text = "Прийняти"
+	content.add_child(order_accept_button)
+	order_cancel_button = Button.new()
+	order_cancel_button.text = "Скасувати"
+	content.add_child(order_cancel_button)
+	order_deliver_button = Button.new()
+	order_deliver_button.text = "Здати"
+	content.add_child(order_deliver_button)
+	order_confirm = ConfirmationDialog.new()
+	order_confirm.title = "Трофей у замовленні"
+	order_confirm.ok_button_text = "Здати з трофеєм"
+	add_child(order_confirm)
+	order_confirm.confirmed.connect(func():
+		var id: int = pending_order
+		pending_order = -1
+		deliver_order(id, true)
+	)
+	order_confirm.canceled.connect(func():
+		pending_order = -1
+		pending_selection.clear()
+	)
+	order_list.item_selected.connect(func(_index: int): refresh_order_detail())
+	order_accept_button.pressed.connect(func():
+		var id: int = selected_order_id()
+		if cast_state == CastState.IDLE and order_valid(id):
+			if accept_order_id(order_active, id, true, lab_level(lab_xp), int(catalog.data.orders[id]["level"])):
+				refresh_orders(id)
+	)
+	order_cancel_button.pressed.connect(func():
+		var id: int = selected_order_id()
+		if cast_state == CastState.IDLE and order_active.has(id):
+			order_active.erase(id)
+			refresh_orders(id)
+	)
+	order_deliver_button.pressed.connect(func(): deliver_order(selected_order_id()))
+	open_button.pressed.connect(func():
+		if cast_state == CastState.IDLE:
+			keepnet_dialog.hide()
+			refresh_orders()
+			order_dialog.popup_centered()
+	)
+
+func refresh_orders(selected_id: int = -1) -> void:
+	order_list.clear()
+	order_ids.clear()
+	for order in catalog.data.orders:
+		var id: int = int(order["id"])
+		if not order_valid(id):
+			continue
+		var q: Dictionary = order_selection(keepnet, order)
+		var status: String = "Рів. %d" % int(order["level"]) if lab_level(lab_xp) < int(order["level"]) else "Готове" if bool(q["ready"]) else "Доступне"
+		if order_active.has(id):
+			status = "Прийнято · " + status
+		order_ids.append(id)
+		order_list.add_item("%s · %s" % [str(order["title"]), status])
+		if id == selected_id:
+			order_list.select(order_ids.size() - 1)
+	order_summary.text = "Активні %d/3 · Виконано %d" % [order_active.size(), int(player_stats.get("orders_completed", 0))]
+	refresh_order_detail()
+
+func refresh_order_detail() -> void:
+	var id: int = selected_order_id()
+	order_accept_button.disabled = true
+	order_cancel_button.disabled = true
+	order_deliver_button.disabled = true
+	if not order_valid(id):
+		order_detail.text = "Обери замовлення"
+		return
+	var order: Dictionary = catalog.data.orders[id]
+	var q: Dictionary = order_selection(keepnet, order)
+	var parts: PackedStringArray = []
+	if order.has("mix"):
+		for part in order["mix"]:
+			parts.append("%s × %d" % [str(catalog.data.fish[int(part[0])]["n"]), int(part[1])])
+	else:
+		parts.append(str(catalog.data.fish[int(order["fish"])]["n"]))
+		if order.has("min"):
+			parts.append("від %.2f кг кожна" % float(order["min"]))
+	var progress: String = "%.3f/%.3f кг" % [float(q["progress"]) / 1000.0, float(q["goal"]) / 1000.0] if order.has("kg") else "%d/%d шт." % [int(q["progress"]), int(q["goal"])]
+	order_detail.text = "%s\n%s · Бонус %d грн + вартість риби · %d XP\nЗдано раніше: %d" % [", ".join(parts), progress, int(order["bonus"]), int(order["xp"]), int(order_counts.get(id, 0))]
+	var level_ok: bool = lab_level(lab_xp) >= int(order["level"])
+	order_accept_button.disabled = not level_ok or order_active.has(id) or order_active.size() >= 3
+	order_cancel_button.disabled = not order_active.has(id)
+	order_deliver_button.disabled = not level_ok or not order_active.has(id) or not bool(q["ready"])
+	order_deliver_button.text = "Здати з трофеєм" if bool(q["trophy"]) else "Здати"
+
+func deliver_order(id: int, confirmed: bool = false) -> void:
+	if cast_state != CastState.IDLE or not order_valid(id) or not order_active.has(id):
+		return
+	var order: Dictionary = catalog.data.orders[id]
+	if lab_level(lab_xp) < int(order["level"]):
+		return
+	var q: Dictionary = order_selection(keepnet, order)
+	if not bool(q["ready"]):
+		return
+	var picked: Array[int] = q["picked"]
+	var pay: int = order_payout(order, picked)
+	if bool(q["trophy"]) and not confirmed:
+		pending_order = id
+		pending_selection.assign(picked)
+		order_confirm.dialog_text = "У замовлення піде трофей. Здати цілу рибу за %.2f грн та %d XP?" % [float(pay) / 100.0, int(order["xp"])]
+		order_confirm.popup_centered()
+		return
+	if confirmed and picked != pending_selection:
+		pending_selection.clear()
+		refresh_orders(id)
+		return
+	pending_selection.clear()
+	var remaining: Array[Dictionary] = []
+	for i in range(keepnet.size()):
+		if not picked.has(i):
+			remaining.append(keepnet[i])
+	keepnet = remaining
+	lab_money_cents += pay
+	lab_xp += int(order["xp"])
+	order_active.erase(id)
+	order_counts[id] = int(order_counts.get(id, 0)) + 1
+	stat_add(player_stats, "orders_completed")
+	stat_add(player_stats, "order_income_cents", pay)
+	unlock_ready_achievements()
+	refresh_tackle_unlocks()
+	refresh_spin_inventory()
+	refresh_feeder_inventory()
+	update_tackle_summary()
+	update_keepnet()
+	refresh_orders(id)
+
+func verify_order_model() -> void:
+	assert(catalog.data.orders.size() == 28, "Original order catalog")
+	for i in range(catalog.data.orders.size()):
+		assert(int(catalog.data.orders[i]["id"]) == i, "Original order IDs")
+	var active: Array[int] = []
+	assert(not accept_order_id(active, 0, true, 1, 2), "Level gate")
+	assert(accept_order_id(active, 0, true, 1, 1), "Accept")
+	assert(not accept_order_id(active, 0, true, 1, 1), "Duplicate")
+	assert(accept_order_id(active, 1, true, 1, 1) and accept_order_id(active, 2, true, 1, 1), "Three orders")
+	assert(not accept_order_id(active, 3, true, 1, 1), "Active cap")
+	var sample: Array[Dictionary] = [
+		{"id": 0, "grams": 2000, "trophy": true},
+		{"id": 0, "grams": 1100, "trophy": false},
+		{"id": 0, "grams": 1000, "trophy": false},
+		{"id": 1, "grams": 300, "trophy": false}]
+	var q: Dictionary = order_selection(sample, {"fish": 0, "kg": 2})
+	assert(bool(q["ready"]) and q["picked"] == [2, 1] and not bool(q["trophy"]), "Prefer ordinary fish")
+	assert(not bool(order_selection(sample, {"fish": 0, "count": 2, "min": 1.5})["ready"]), "Minimum weight")
+	assert(bool(order_selection(sample, {"mix": [[0, 2], [1, 1]]})["ready"]), "Mixed order")
+	assert(not bool(order_selection(sample, {"mix": [[0, 2], [1, 2]]})["ready"]), "Missing species count")
+	print("ORDER_MODEL_PASS")
+
 func setup_keepnet(row: HBoxContainer) -> void:
 	keepnet_button = Button.new()
 	keepnet_button.custom_minimum_size.y = 44
@@ -2179,6 +2434,7 @@ func setup_keepnet(row: HBoxContainer) -> void:
 	sell_button = Button.new()
 	column.add_child(sell_button)
 	sell_button.pressed.connect(sell_all_fish)
+	setup_orders(column)
 	keepnet_button.pressed.connect(func():
 		update_keepnet()
 		keepnet_dialog.popup_centered()
