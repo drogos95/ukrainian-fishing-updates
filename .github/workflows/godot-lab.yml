@@ -60,6 +60,13 @@ jobs:
           grep -q MIGRATION_ACTIVE_PASS /tmp/save-roundtrip.log
           grep -q SAVE_BRIDGE_PASS /tmp/save-roundtrip.log
           grep -q HTML_GODOT_HTML_ROUNDTRIP_PASS /tmp/save-roundtrip.log
+      - name: Verify native save integrity and backup recovery
+        run: |
+          set -euo pipefail
+          export XDG_DATA_HOME="$(mktemp -d)"
+          timeout 90 /tmp/godot/Godot* --headless --path godot-prototype --script res://test_native_save.gd 2>&1 | tee /tmp/native-save.log
+          grep -q NATIVE_SAVE_PASS /tmp/native-save.log
+          ! grep -E 'SCRIPT ERROR|Parse Error|Assertion failed|ERROR:' /tmp/native-save.log
       - uses: actions/upload-artifact@v4
         with:
           name: godot-ros-prototype-source
@@ -68,6 +75,8 @@ jobs:
             godot-prototype/main.tscn
             godot-prototype/main.gd
             godot-prototype/save_bridge.gd
+            godot-prototype/native_save.gd
+            godot-prototype/test_native_save.gd
             godot-prototype/legacy_save.gd
             godot-prototype/migration_state.gd
             godot-prototype/game_catalog.gd
