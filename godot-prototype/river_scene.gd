@@ -4,9 +4,14 @@ extends Node
 const FOV: float = 58.0
 const EYE_HEIGHT: float = 3.4
 const MAX_RENDER_HEIGHT: int = 720
+const SIDE_EXTENSION_UV: float = 2.5
 var outline: PackedVector2Array = PackedVector2Array()
 var water_points: PackedVector3Array = PackedVector3Array()
 var water_triangles: PackedInt32Array = PackedInt32Array()
+# Separate render footprint from the legacy cast mask until free-camera physics is ready.
+var landscape_outline: PackedVector2Array = PackedVector2Array()
+var landscape_water: PackedVector3Array = PackedVector3Array()
+var landscape_triangles: PackedInt32Array = PackedInt32Array()
 var source_aspect: float = 0.5625
 var horizon: float = 0.17
 var pitch: float = 0.0
@@ -46,6 +51,15 @@ func initialize(poly: PackedVector2Array,source_size: Vector2) -> bool:
 		if not p.is_finite():
 			return false
 		water_points.append(p)
+	landscape_outline = expand_river_outline(outline)
+	landscape_triangles = Geometry2D.triangulate_polygon(landscape_outline)
+	if landscape_triangles.is_empty():
+		return false
+	for uv in landscape_outline:
+		var p: Vector3 = uv_to_water(uv)
+		if not p.is_finite():
+			return false
+		landscape_water.append(p)
 	view = SubViewport.new()
 	view.own_world_3d = true
 	view.size = Vector2i(maxi(1,roundi(MAX_RENDER_HEIGHT*source_aspect)),MAX_RENDER_HEIGHT)
@@ -68,6 +82,34 @@ func initialize(poly: PackedVector2Array,source_size: Vector2) -> bool:
 	build_landmarks()
 	build_vegetation()
 	return river_mesh != null and banks_mesh != null
+
+# Extend the visible channel from the two side cross-sections. Never change
+# the original fishing polygon; the off-screen channel is render-only for now.
+static func expand_river_outline(source: PackedVector2Array) -> PackedVector2Array:
+	var result: PackedVector2Array = source.duplicate()
+	for side in [-1, 1]:
+		var edge_x: float = 1.0 if side > 0 else 0.0
+		# A shallow overlap keeps the union connected even with rounded photo masks.
+		var cut_x: float = edge_x - float(side) * 0.025
+		var crossings: Array[float] = []
+		for i in range(source.size()):
+			var a: Vector2 = source[i]
+			var b: Vector2 = source[(i + 1) % source.size()]
+			if (a.x <= cut_x and b.x > cut_x) or (b.x <= cut_x and a.x > cut_x):
+				crossings.append(lerpf(a.y, b.y, (cut_x - a.x) / (b.x - a.x)))
+		crossings.sort()
+		# Each pair is a separate water interval; do not fill dry gaps.
+		for i in range(0, crossings.size() - 1, 2):
+			var top: float = crossings[i] + 0.0001
+			var bottom: float = crossings[i+1] - 0.0001
+			if bottom <= top:
+				continue
+			var outer_x: float = edge_x + float(side) * SIDE_EXTENSION_UV
+			var wing := PackedVector2Array([Vector2(cut_x, top), Vector2(outer_x, top), Vector2(outer_x, bottom), Vector2(cut_x, bottom)])
+			var merged: Array[PackedVector2Array] = Geometry2D.merge_polygons(result, wing)
+			if merged.size() == 1 and not Geometry2D.triangulate_polygon(merged[0]).is_empty():
+				result = merged[0]
+	return result
 
 # Ray-plane intersection matches the perspective camera. Existing normalized
 # casts, fish schools and saves therefore keep their exact positions.
@@ -118,8 +160,8 @@ func material_for(color: Color,use_vertex_color: bool = false) -> StandardMateri
 func build_water() -> void:
 	var vertices := PackedVector3Array()
 	var normals := PackedVector3Array()
-	for id in water_triangles:
-		vertices.append(water_points[id])
+	for id in landscape_triangles:
+		vertices.append(landscape_water[id])
 		normals.append(Vector3.UP)
 	var arrays: Array = []
 	arrays.resize(Mesh.ARRAY_MAX)
@@ -127,7 +169,7 @@ func build_water() -> void:
 	arrays[Mesh.ARRAY_NORMAL] = normals
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
-	# Surface appearance only: keep the triangulated cast plane exactly at y=0.
+	# Surface appearance only: keep both render and cast planes exactly at y=0.
 	# No screen/depth sampling, reflection buffers or extra geometry on mobile.
 	var shader := Shader.new()
 	shader.code = """shader_type spatial;
@@ -166,7 +208,7 @@ void fragment() {
 	water_material.set_shader_parameter("flow_speed", 0.65)
 	mesh.surface_set_material(0,water_material)
 	river_mesh = MeshInstance3D.new()
-	river_mesh.name = "OriginalCastWaterSurface"
+	river_mesh.name = "ExtendedRiverSurface"
 	river_mesh.mesh = mesh
 	world.add_child(river_mesh)
 
@@ -229,11 +271,11 @@ func build_terrain() -> void:
 	var colors := PackedColorArray()
 	var normals := PackedVector3Array()
 	var rings: Array[PackedVector3Array] = []
-	rings.append(water_points)
+	rings.append(landscape_water)
 	for band in range(2):
 		var ring := PackedVector3Array()
-		for i in range(outline.size()):
-			var uv: Vector2 = outline[i]
+		for i in range(landscape_outline.size()):
+			var uv: Vector2 = landscape_outline[i]
 			var outward: Vector2 = (uv-center).normalized()
 			var radius: float = 0.018 if band == 0 else 0.19
 			var outer_uv: Vector2 = uv+outward*radius
@@ -247,7 +289,7 @@ func build_terrain() -> void:
 	shore_ring = shore.duplicate()
 	outer_bank_ring = outer_bank.duplicate()
 	var middle := PackedVector3Array()
-	for i in range(outline.size()):
+	for i in range(landscape_outline.size()):
 		var p: Vector3 = shore[i].lerp(outer_bank[i], 0.5)
 		p.y += bank_height_offset(p, 0.5)
 		middle.append(p)
@@ -255,8 +297,8 @@ func build_terrain() -> void:
 	for band in range(3):
 		var inner: PackedVector3Array = rings[band]
 		var outer: PackedVector3Array = rings[band+1]
-		for i in range(outline.size()):
-			var j: int = (i+1)%outline.size()
+		for i in range(landscape_outline.size()):
+			var j: int = (i+1)%landscape_outline.size()
 			var inner_color: Color = Color("#96876b") if band == 0 else Color("#617540")
 			var outer_color: Color = Color("#81795d") if band == 0 else Color("#435b32")
 			var tri: Array[Vector3] = [inner[i],inner[j],outer[j],inner[i],outer[j],outer[i]]
@@ -312,7 +354,7 @@ func plant_transform(center: Vector3, dimensions: Vector3, yaw: float = 0.0) -> 
 func is_dry_root(p: Vector3) -> bool:
 	var flat := Vector3(p.x, 0.0, p.z)
 	var uv: Vector2 = world_to_uv(flat)
-	return uv.is_finite() and not Geometry2D.is_point_in_polygon(uv, outline)
+	return uv.is_finite() and not Geometry2D.is_point_in_polygon(uv, landscape_outline)
 
 # Architectural silhouettes inspired by the original Ros photograph.
 # Screen composition is converted to real world coordinates at a fixed dry depth.
@@ -430,7 +472,7 @@ func build_vegetation() -> void:
 	for row in range(2):
 		var z: float = far_z - 3.0 - float(row) * 5.0
 		var half_width: float = maxf(10.0, absf(z) * source_aspect * 0.75)
-		for i in range(18):
+		for i in range(-9, 27):
 			var x: float = lerpf(-half_width, half_width, float(i) / 17.0) + rng.randf_range(-0.7, 0.7)
 			var root := Vector3(x, -0.12, z - rng.randf_range(0.0, 1.7))
 			if not is_dry_root(root):
@@ -521,6 +563,19 @@ func verify_geometry() -> bool:
 		var camera_uv: Vector2 = camera.unproject_position(water_points[i])/Vector2(view.size)
 		if camera_uv.distance_to(outline[i]) > 0.003:
 			return false
+	# Verify the same extension on a controlled shoreline and the real mesh.
+	var test_channel := PackedVector2Array([Vector2(0.0,0.35), Vector2(1.0,0.35), Vector2(1.0,0.8), Vector2(0.0,0.8)])
+	var expanded: PackedVector2Array = expand_river_outline(test_channel)
+	for probe: Vector2 in [Vector2(-1.0,0.5), Vector2(0.5,0.5), Vector2(2.0,0.5)]:
+		if not Geometry2D.is_point_in_polygon(probe, expanded):
+			return false
+	if Geometry2D.is_point_in_polygon(Vector2(-1.0,0.2), expanded) or test_channel.size() != 4:
+		return false
+	if landscape_water.size() != landscape_outline.size() or landscape_triangles.is_empty() or shore_ring.size() != landscape_outline.size():
+		return false
+	for p in landscape_water:
+		if not p.is_finite() or not is_zero_approx(p.y):
+			return false
 	if river_mesh.mesh.get_surface_count() != 1 or banks_mesh.mesh.get_surface_count() != 1:
 		return false
 	# Relief must never move the original shore or the outer edge.
@@ -544,7 +599,7 @@ func verify_geometry() -> bool:
 		if batch.multimesh == null or not batch.multimesh.use_colors:
 			return false
 		plant_count += batch.multimesh.instance_count
-	if plant_count < 12 or plant_count > 426:
+	if plant_count < 12 or plant_count > 528:
 		return false
 	for root in vegetation_roots:
 		if not root.is_finite() or not is_dry_root(root):
