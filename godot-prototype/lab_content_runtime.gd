@@ -50,6 +50,9 @@ static func validate_visual(d: Variant) -> Dictionary:
 	elif d.get("schema") == 5:
 		if d.size() != 6 or d.get("shore_texture") != "rgb64" or d.get("crown_mesh") != "tri-f32":
 			return {}
+	elif d.get("schema") == 6:
+		if d.size() != 7 or d.get("shore_texture") != "rgb64" or d.get("crown_mesh") != "tri-f32":
+			return {}
 	else:
 		return {}
 	var speed: Variant = d.get("flow_speed")
@@ -57,21 +60,65 @@ static func validate_visual(d: Variant) -> Dictionary:
 		return {}
 	var config: Dictionary = {"flow_speed":float(speed)}
 	# JSON numbers are floats in Godot; explicit equality matches both encodings.
-	if d.get("schema") == 2 or d.get("schema") == 3 or d.get("schema") == 4 or d.get("schema") == 5:
+	if d.get("schema") == 2 or d.get("schema") == 3 or d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6:
 		config["shore_texture"] = "rgb64"
-	if d.get("schema") == 3 or d.get("schema") == 4 or d.get("schema") == 5:
+	if d.get("schema") == 3 or d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6:
 		config["crown_mesh"] = "tri-f32"
-	if d.get("schema") == 4 or d.get("schema") == 5:
+	if d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6:
 		var atmosphere: Dictionary = validate_atmosphere(d.get("atmosphere"))
 		if atmosphere.is_empty():
 			return {}
 		config["atmosphere"] = atmosphere
-	if d.get("schema") == 5:
+	if d.get("schema") == 5 or d.get("schema") == 6:
 		var relief: Variant = d.get("bank_relief")
 		if not (relief is int or relief is float) or not is_finite(float(relief)) or float(relief) < 0.0 or float(relief) > 2.0:
 			return {}
 		config["bank_relief"] = float(relief)
+	if d.get("schema") == 6:
+		var architecture: Dictionary = validate_architecture(d.get("architecture"))
+		if architecture.is_empty():
+			return {}
+		config["architecture"] = architecture
 	return config
+
+# Recipes contain bounded primitive geometry only, no resource paths or code.
+# Empty lists retain the built-in model for that landmark.
+static func validate_architecture(raw: Variant) -> Dictionary:
+	if not raw is Dictionary or raw.size() != 2:
+		return {}
+	var result: Dictionary = {}
+	for name in ["church","bell"]:
+		var list: Variant = raw.get(name)
+		if not list is Array or list.size() > 24:
+			return {}
+		var parts: Array = []
+		for part in list:
+			if not part is Dictionary or part.size() != 4 or not part.get("shape") in ["box","cylinder","sphere"]:
+				return {}
+			var pos: Variant = part.get("position")
+			var size: Variant = part.get("size")
+			if not pos is Array or not size is Array or pos.size() != 3 or size.size() != 3:
+				return {}
+			for axis in range(3):
+				if not (pos[axis] is int or pos[axis] is float) or not (size[axis] is int or size[axis] is float):
+					return {}
+				if not is_finite(float(pos[axis])) or not is_finite(float(size[axis])) or float(size[axis]) < 0.02 or float(size[axis]) > 4.0:
+					return {}
+				var edge: float = float(size[axis])*0.5
+				if axis == 1:
+					if float(pos[axis])-edge < -0.05 or float(pos[axis])+edge > 4.5:
+						return {}
+				elif absf(float(pos[axis]))+edge > 2.5:
+					return {}
+			var code: Variant = part.get("color")
+			if not code is String or code.length() != 7 or not code.begins_with("#"):
+				return {}
+			for ch in code.substr(1).to_lower():
+				if not "0123456789abcdef".contains(ch):
+					return {}
+			parts.append({"shape":part["shape"],"position":Vector3(float(pos[0]),float(pos[1]),float(pos[2])),"size":Vector3(float(size[0]),float(size[1]),float(size[2])),"color":Color(code)})
+		result[name] = parts
+	return result
 
 static func default_atmosphere() -> Dictionary:
 	return {"sky_top":Color("#829eb3"),"sky_horizon":Color("#d9d9be"),"ambient":Color("#dce6e4"),"sun_color":Color("#fff0cd"),"water_deep":Color(0.19,0.34,0.36,1.0),"water_sky":Color(0.56,0.68,0.72,1.0),"ambient_energy":0.7,"sun_energy":1.1}
@@ -198,14 +245,16 @@ static func apply_visual(config: Dictionary, material: ShaderMaterial, shore: Sh
 	var atmosphere_ready: bool = atmosphere_targets_ready(env,sun)
 	if (config.has("atmosphere") or env != null or sun != null) and not atmosphere_ready:
 		return false
-	if config.has("bank_relief") and terrain == null:
+	if (config.has("bank_relief") or config.has("architecture")) and terrain == null:
 		return false
 	var next_bank: ArrayMesh
 	if terrain != null:
 		if not terrain.has_method("create_bank_mesh") or not is_instance_valid(terrain.banks_mesh):
 			return false
 		next_bank = terrain.create_bank_mesh(float(config.get("bank_relief",1.0)))
-		if next_bank == null:
+		if next_bank == null or not terrain.has_method("apply_landmark_recipe"):
+			return false
+		if not terrain.apply_landmark_recipe(config.get("architecture",{})):
 			return false
 	material.set_shader_parameter("flow_speed",float(config["flow_speed"]))
 	if shore != null:
@@ -247,6 +296,7 @@ func activate_hot(material: ShaderMaterial, shore: ShaderMaterial = null, crown_
 	var old_mesh: Mesh = crown_batch.mesh if crown_batch != null else null
 	var old_atmosphere: Dictionary = snapshot_atmosphere(material,env,sun) if atmosphere_targets_ready(env,sun) else {}
 	var old_bank: Mesh = terrain.banks_mesh.mesh if terrain != null and is_instance_valid(terrain.banks_mesh) else null
+	var old_architecture: Dictionary = terrain.landmark_recipe.duplicate(true) if terrain != null else {}
 	if not apply_visual(config,material,shore,crown_batch,base_crown,env,sun,terrain):
 		boot.reject_boot(candidate)
 		return false
@@ -262,6 +312,7 @@ func activate_hot(material: ShaderMaterial, shore: ShaderMaterial = null, crown_
 			apply_atmosphere(old_atmosphere,material,env,sun)
 		if terrain != null and old_bank != null:
 			terrain.banks_mesh.mesh = old_bank
+			terrain.apply_landmark_recipe(old_architecture)
 		boot.reject_boot(candidate)
 		return false
 	revision = candidate

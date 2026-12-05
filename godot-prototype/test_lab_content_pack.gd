@@ -287,6 +287,27 @@ func _initialize() -> void:
 	assert(runtime.boot.offer(reset_relief_rev))
 	assert(runtime.activate_hot(material,shore,crowns,base_mesh,env,sun,river))
 	assert(river.banks_mesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX] == old_vertices)
+	var church_position: Vector3 = river.church_landmark.position
+	var bell_position: Vector3 = river.bell_landmark.position
+	var architecture_rev: int = reset_relief_rev+1
+	assert(make_hot_fixture(architecture_rev,1.0,key,public_key,descriptor,9))
+	assert(runtime.boot.offer(architecture_rev))
+	assert(runtime.activate_hot(material,shore,crowns,base_mesh,env,sun,river))
+	assert(river.landmark_overrides.size() == 1 and river.landmark_overrides[0].get_child_count() == 1)
+	assert(not river.church_landmark.get_child(0).visible and river.bell_landmark.get_child(0).visible)
+	assert(river.church_landmark.position == church_position and river.bell_landmark.position == bell_position)
+	var bad_architecture_rev: int = architecture_rev+1
+	assert(make_hot_fixture(bad_architecture_rev,1.0,key,public_key,descriptor,10))
+	assert(runtime.boot.offer(bad_architecture_rev))
+	assert(not runtime.activate_hot(material,shore,crowns,base_mesh,env,sun,river))
+	assert(runtime.revision == architecture_rev and river.landmark_overrides.size() == 1)
+	var reset_architecture_rev: int = bad_architecture_rev+1
+	assert(make_hot_fixture(reset_architecture_rev,1.0,key,public_key,descriptor,1))
+	assert(runtime.boot.offer(reset_architecture_rev))
+	assert(runtime.activate_hot(material,shore,crowns,base_mesh,env,sun,river))
+	assert(river.landmark_overrides.is_empty() and river.church_landmark.get_child(0).visible)
+	assert(Boot.new(BASE,public_key).begin_boot() == reset_architecture_rev)
+	print("SIGNED_PCK_ARCHITECTURE_PASS")
 	river.free()
 	sun.free()
 	assert(DirAccess.remove_absolute(restored.journal_path()) == OK)
@@ -310,7 +331,10 @@ func make_hot_fixture(revision: int, speed: float, key: CryptoKey, public_key: C
 		config["atmosphere"] = {"sky_top":"#698bb1","sky_horizon":"#c1c8d9","ambient":"#c2d4eb","sun_color":"#ffddaa","water_deep":"#284c57","water_sky":"#799eb9","ambient_energy":0.9,"sun_energy":99.0 if texture_mode == 6 else 0.8}
 	if texture_mode >= 7:
 		config["schema"] = 5
-		config["bank_relief"] = 1.6 if texture_mode == 7 else 8.0
+		config["bank_relief"] = 8.0 if texture_mode == 8 else 1.6
+	if texture_mode >= 9:
+		config["schema"] = 6
+		config["architecture"] = {"church":[{"shape":"box","position":[0,1,0],"size":[2,2,2] if texture_mode == 9 else [200,2,2],"color":"#f0e0d0"}],"bell":[]}
 	if not Pack.write_bytes(config_path,JSON.stringify(config).to_utf8_buffer()):
 		return false
 	var packer := PCKPacker.new()

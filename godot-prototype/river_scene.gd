@@ -36,6 +36,8 @@ var church_landmark: Node3D
 var bell_landmark: Node3D
 var landmark_hill: MeshInstance3D
 var landmark_tips: PackedVector3Array = []
+var landmark_recipe: Dictionary = {}
+var landmark_overrides: Array[Node3D] = []
 
 func initialize(poly: PackedVector2Array,source_size: Vector2) -> bool:
 	if poly.size() < 3 or source_size.x <= 0.0 or source_size.y <= 0.0:
@@ -482,6 +484,59 @@ func build_landmarks() -> void:
 	landmark_part(bell_landmark, BoxMesh.new(), Vector3(0, 2.77, 0.35), Vector3(0.23, 0.42, 0.05), dark)
 	landmark_dome(bell_landmark, 0.0, 3.12, 0.0, 0.32, gold, white)
 	landmark_tips = PackedVector3Array([church_base + Vector3.UP * unit * 3.95, bell_base + Vector3.UP * unit * 3.95])
+
+# Keep original landmark roots and all original parts. Replacement children
+# are recreated from data only; an empty recipe restores built-in visibility.
+func apply_landmark_recipe(recipe: Dictionary) -> bool:
+	if not is_instance_valid(church_landmark) or not is_instance_valid(bell_landmark):
+		return false
+	var groups: Array[Node3D] = []
+	for name in ["church","bell"]:
+		var group := Node3D.new()
+		group.name = "ContentArchitecture"
+		for part in recipe.get(name,[]):
+			var mesh: PrimitiveMesh
+			match part["shape"]:
+				"box":
+					var box := BoxMesh.new()
+					box.size = Vector3.ONE
+					mesh = box
+				"cylinder":
+					var cylinder := CylinderMesh.new()
+					cylinder.top_radius = 0.5
+					cylinder.bottom_radius = 0.5
+					cylinder.height = 1.0
+					cylinder.radial_segments = 12
+					cylinder.rings = 0
+					mesh = cylinder
+				"sphere":
+					var sphere := SphereMesh.new()
+					sphere.radius = 0.5
+					sphere.height = 1.0
+					sphere.radial_segments = 12
+					sphere.rings = 6
+					mesh = sphere
+			landmark_part(group,mesh,part["position"],part["size"],material_for(part["color"]))
+		groups.append(group)
+	for old in landmark_overrides:
+		if is_instance_valid(old):
+			old.free()
+	landmark_overrides.clear()
+	var roots: Array[Node3D] = [church_landmark,bell_landmark]
+	for i in range(roots.size()):
+		var root: Node3D = roots[i]
+		var group: Node3D = groups[i]
+		var replacing: bool = group.get_child_count() > 0
+		for part in root.get_children():
+			if part is MeshInstance3D:
+				part.visible = not replacing
+		if replacing:
+			root.add_child(group)
+			landmark_overrides.append(group)
+		else:
+			group.free()
+	landmark_recipe = recipe.duplicate(true)
+	return true
 
 func build_vegetation() -> void:
 	var rng := RandomNumberGenerator.new()
