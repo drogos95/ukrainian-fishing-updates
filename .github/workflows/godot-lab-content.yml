@@ -1,0 +1,104 @@
+name: LAB signed PCK-only update
+on:
+  push:
+    branches: [lab-godot-prototype]
+    paths: ['.github/workflows/godot-lab-content.yml']
+permissions:
+  contents: read
+jobs:
+  publish-content:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: godot-lab-update-publication
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      LAB_TAG: godot-lab-channel
+      BASE: '190'
+      REVISION: '2'
+      FLOW_SPEED: '1.15'
+      LAB_CERT: 93d236d993ac1cbc074b21d4fd48220bf2030615611182692c7506631a98d856
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Use the builder and validator from the actual installed base.
+          ref: 74825c05abd52c89ccc0a81bd2c60e2e958b7e00
+          persist-credentials: false
+      - name: Install matching Godot and prepare isolated builder
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 -o /tmp/godot.zip https://github.com/godotengine/godot-builds/releases/download/4.5.1-stable/Godot_v4.5.1-stable_linux.x86_64.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          chmod +x /tmp/godot/Godot*
+          mkdir -p "$RUNNER_TEMP/content-builder" "$RUNNER_TEMP/content-output" "$RUNNER_TEMP/content-current"
+          cp godot-prototype/{build_lab_content,lab_content_pack,lab_content_runtime,lab_content_boot}.gd "$RUNNER_TEMP/content-builder/"
+          printf 'config_version=5\n[application]\nconfig/name="LAB content publisher"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n' > "$RUNNER_TEMP/content-builder/project.godot"
+      - name: Verify existing base and published trust anchor
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/content-current"
+          gh release view "$LAB_TAG" --json isPrerelease,isDraft,assets > release.json
+          jq -e --arg apk "fishing-godot-lab-$BASE.apk" '.isPrerelease == true and .isDraft == false and any(.assets[]; .name == $apk)' release.json >/dev/null
+          for name in lab-update.json "content-b$BASE.pub" "content-b$BASE.json" "content-b$BASE.sig"; do
+            gh release download "$LAB_TAG" --pattern "$name"
+          done
+          jq -e --argjson base "$BASE" --arg cert "$LAB_CERT" '.schema == 1 and .channel == "godot-lab" and .package == "ua.penguingames.fishing.godotlab" and .certificate_sha256 == $cert and .version_code == $base' lab-update.json >/dev/null
+          openssl dgst -sha256 -verify "content-b$BASE.pub" -signature "content-b$BASE.sig" "content-b$BASE.json"
+          jq -e --argjson base "$BASE" --argjson rev "$REVISION" '.schema == 1 and .channel == "godot-lab-content" and .package == "ua.penguingames.fishing.godotlab" and .base_code == $base and (.revision == ($rev - 1) or .revision == $rev) and .kind == "resources-only" and .engine == "4.5.1"' "content-b$BASE.json" >/dev/null
+      - name: Build and authenticate next resource revision
+        env:
+          PCK_PRIVATE_KEY: ${{ secrets.GODOT_LAB_PCK_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$PCK_PRIVATE_KEY"
+          work="$(mktemp -d)"
+          export XDG_DATA_HOME="$work/data"
+          trap 'rm -rf "$work"' EXIT
+          printf '%s\n' "$PCK_PRIVATE_KEY" > "$work/private.pem"
+          unset PCK_PRIVATE_KEY
+          mkdir -p "$XDG_DATA_HOME"
+          openssl pkey -in "$work/private.pem" -pubout -outform DER -out "$work/public.der"
+          openssl pkey -pubin -in "$RUNNER_TEMP/content-current/content-b$BASE.pub" -outform DER -out "$work/published.der"
+          cmp "$work/public.der" "$work/published.der"
+          timeout 90 /tmp/godot/Godot* --headless --path "$RUNNER_TEMP/content-builder" --script res://build_lab_content.gd -- "$BASE" "$REVISION" "$FLOW_SPEED" "$work/private.pem" "$RUNNER_TEMP/content-output" 2>&1 | tee "$work/build.log"
+          grep -q SIGNED_PCK_BUILD_PASS "$work/build.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|Assertion failed|ERROR:' "$work/build.log"; then exit 1; fi
+          cd "$RUNNER_TEMP/content-output"
+          openssl dgst -sha256 -verify "$RUNNER_TEMP/content-current/content-b$BASE.pub" -signature "content-b$BASE.sig" "content-b$BASE.json"
+          jq -e --argjson base "$BASE" --argjson rev "$REVISION" '.schema == 1 and .base_code == $base and .revision == $rev and .kind == "resources-only" and .engine == "4.5.1"' "content-b$BASE.json" >/dev/null
+          test "$(sha256sum "content-b$BASE-r$REVISION.pck" | cut -d ' ' -f1)" = "$(jq -r .sha256 "content-b$BASE.json")"
+          test "$(stat -c %s "content-b$BASE-r$REVISION.pck")" = "$(jq -r .size_bytes "content-b$BASE.json")"
+      - name: Publish only the signed PCK and its metadata
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/content-output"
+          old="$RUNNER_TEMP/content-current"
+          pack="content-b$BASE-r$REVISION.pck"
+          desc="content-b$BASE.json"
+          sig="content-b$BASE.sig"
+          # Preserve immutable revision paths and never modify the APK manifest.
+          if jq -e --arg name "$pack" '.assets[] | select(.name == $name)' "$old/release.json" >/dev/null; then
+            gh release download "$LAB_TAG" --pattern "$pack" --output published.pck
+            cmp "$pack" published.pck
+          else
+            gh release upload "$LAB_TAG" "$pack"
+          fi
+          if [ "$(jq -r .revision "$old/$desc")" = "$REVISION" ]; then
+            cmp "$desc" "$old/$desc"
+            cmp "$sig" "$old/$sig"
+          else
+            # Metadata pair is verified on the client; a transient mismatch is rejected.
+            gh release upload "$LAB_TAG" "$sig" --clobber
+            gh release upload "$LAB_TAG" "$desc" --clobber
+          fi
+          gh release download "$LAB_TAG" --pattern "$desc" --output published.json
+          gh release download "$LAB_TAG" --pattern "$sig" --output published.sig
+          cmp "$desc" published.json
+          cmp "$sig" published.sig
+          openssl dgst -sha256 -verify "$old/content-b$BASE.pub" -signature published.sig published.json
+          echo "LAB_PCK_ONLY_PUBLISH_PASS base=$BASE revision=$REVISION bytes=$(stat -c %s "$pack")"
