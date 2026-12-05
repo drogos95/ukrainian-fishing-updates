@@ -7448,8 +7448,11 @@ func prepare_mobile_dialog(dialog: AcceptDialog) -> void:
 			prepare_mobile_dialog(nested)
 	if dialog is ConfirmationDialog:
 		var cancel: Button = (dialog as ConfirmationDialog).get_cancel_button()
-		cancel.custom_minimum_size.y = 44
-		cancel.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		# Native dialog buttons need intrinsic text widths, not wrapped text in a narrow column.
+		for action: Button in [cancel, dialog.get_ok_button()]:
+			action.autowrap_mode = TextServer.AUTOWRAP_OFF
+			action.custom_minimum_size = Vector2(100, 44)
+			action.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		dialog.dialog_autowrap = true
 		return
 	for child in dialog.get_children():
@@ -8549,6 +8552,9 @@ func verify_interior_theme() -> void:
 	assert(catch_sale_confirm.theme == interior_ui_theme, "Nested catch confirmation uses shared theme")
 	assert(catch_sale_confirm.get_ok_button().custom_minimum_size.y >= 44, "Nested confirmation has touch-sized primary action")
 	assert(catch_sale_confirm.get_cancel_button().custom_minimum_size.y >= 44 and catch_sale_confirm.dialog_autowrap, "Confirmation cancellation and text fit mobile layout")
+	for confirmation: ConfirmationDialog in [home_exit_confirm, catch_sale_confirm]:
+		for action: Button in [confirmation.get_cancel_button(), confirmation.get_ok_button()]:
+			assert(action.autowrap_mode == TextServer.AUTOWRAP_OFF and action.custom_minimum_size.x >= 100 and action.size_flags_vertical == Control.SIZE_SHRINK_CENTER, "Confirmation actions retain readable widths and compact height")
 	assert(fresh_shop_tabs.size() == 4 and fresh_shop_rows.get_child_count() > 0, "New direct purchase cards")
 	for group in range(4):
 		select_shop_group(group)
