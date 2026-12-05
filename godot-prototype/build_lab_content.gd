@@ -6,32 +6,36 @@ const Runtime = preload("res://lab_content_runtime.gd")
 
 func _initialize() -> void:
 	var args: PackedStringArray = OS.get_cmdline_user_args()
-	if (args.size() < 5 or args.size() > 8) or not args[0].is_valid_int() or not args[1].is_valid_int() or not args[2].is_valid_float():
+	if (args.size() < 5 or args.size() > 9) or not args[0].is_valid_int() or not args[1].is_valid_int() or not args[2].is_valid_float():
 		push_error("Usage: base revision flow_speed private_key_path output_directory")
 		quit(1)
 		return
 	var base: int = int(args[0])
 	var revision: int = int(args[1])
 	var speed: float = float(args[2])
-	if args.size() >= 6 and not args[5] in ["shore","vegetation","atmosphere","terrain","architecture","weather","audio","interface","banners","palette"]:
+	if args.size() >= 6 and not args[5] in ["shore","vegetation","atmosphere","terrain","architecture","weather","audio","interface","banners","palette","icons"]:
 		quit(1)
 		return
-	var modes: Array[String] = ["shore","vegetation","atmosphere","terrain","architecture","weather","audio","interface","banners","palette"]
+	var modes: Array[String] = ["shore","vegetation","atmosphere","terrain","architecture","weather","audio","interface","banners","palette","icons"]
 	var mode: int = modes.find(args[5]) if args.size() >= 6 else -1
 	if args.size() >= 7 and (mode < 7 or (args[6] != "-" and not args[6].is_absolute_path())):
 		quit(1)
 		return
-	if args.size() == 8 and (mode < 8 or not args[7].is_absolute_path()):
+	if args.size() >= 8 and (mode < 8 or (args[7] != "-" and not args[7].is_absolute_path())):
+		quit(1)
+		return
+	if args.size() == 9 and (mode != 10 or not args[8].is_absolute_path()):
 		quit(1)
 		return
 	var background_path: String = args[6] if args.size() >= 7 and args[6] != "-" else ""
-	var atlas_path: String = args[7] if args.size() == 8 else ""
-	var ok: bool = build(base,revision,speed,args[3],args[4],mode >= 0,mode >= 1,mode >= 2,mode >= 3,mode >= 4,mode >= 5,mode >= 6,mode >= 7,background_path,mode >= 8,atlas_path,mode >= 9)
+	var atlas_path: String = args[7] if args.size() >= 8 and args[7] != "-" else ""
+	var icons_dir: String = args[8] if args.size() == 9 else ""
+	var ok: bool = build(base,revision,speed,args[3],args[4],mode >= 0,mode >= 1,mode >= 2,mode >= 3,mode >= 4,mode >= 5,mode >= 6,mode >= 7,background_path,mode >= 8,atlas_path,mode >= 9,mode >= 10,icons_dir)
 	if not ok:
 		push_error("Content build rejected")
 	quit(0 if ok else 1)
 
-func build(base: int, revision: int, speed: float, key_path: String, output: String, with_shore: bool = false, with_crown: bool = false, with_atmosphere: bool = false, with_terrain: bool = false, with_architecture: bool = false, with_weather: bool = false, with_audio: bool = false, with_interface: bool = false, background_path: String = "", with_banners: bool = false, atlas_path: String = "", with_palette: bool = false) -> bool:
+func build(base: int, revision: int, speed: float, key_path: String, output: String, with_shore: bool = false, with_crown: bool = false, with_atmosphere: bool = false, with_terrain: bool = false, with_architecture: bool = false, with_weather: bool = false, with_audio: bool = false, with_interface: bool = false, background_path: String = "", with_banners: bool = false, atlas_path: String = "", with_palette: bool = false, with_icons: bool = false, icons_dir: String = "") -> bool:
 	if not Pack.positive_int(base,2100000000) or not Pack.positive_int(revision,2100000000):
 		return false
 	var visual: Dictionary = {"schema":1,"flow_speed":speed}
@@ -67,6 +71,22 @@ func build(base: int, revision: int, speed: float, key_path: String, output: Str
 	if with_palette:
 		visual["schema"] = 11
 		visual["menu_palette"] = {"panel":"#142119","button":"#1c2920","edge":"#b49a56","opacity":0.88}
+	var icon_keys: Array[String] = []
+	if with_icons:
+		visual["schema"] = 12
+		if not icons_dir.is_empty():
+			var directory := DirAccess.open(icons_dir)
+			if directory == null:
+				return false
+			for filename in directory.get_files():
+				if not filename.ends_with(".rgba"):
+					return false
+				var icon_key: String = filename.trim_suffix(".rgba")
+				if not Runtime.valid_icon_key(icon_key):
+					return false
+				icon_keys.append(icon_key)
+			icon_keys.sort()
+		visual["menu_icons"] = icon_keys
 	if Runtime.validate_visual(visual).is_empty() or not output.is_absolute_path() or not key_path.is_absolute_path():
 		return false
 	var key := CryptoKey.new()
@@ -167,6 +187,15 @@ func build(base: int, revision: int, speed: float, key_path: String, output: Str
 		atlas_file.close()
 		if atlas_size != Runtime.ATLAS_BYTES or packer.add_file(prefix+"banners.rgb",atlas_path) != OK:
 			return false
+	for icon_key in icon_keys:
+		var icon_path: String = icons_dir.path_join(icon_key+".rgba")
+		var icon_file := FileAccess.open(icon_path,FileAccess.READ)
+		if icon_file == null:
+			return false
+		var icon_size: int = icon_file.get_length()
+		icon_file.close()
+		if icon_size != Runtime.ICON_BYTES or packer.add_file(prefix+"icon-"+icon_key+".rgba",icon_path) != OK:
+			return false
 	if packer.flush() != OK:
 		return false
 	if with_audio:
@@ -216,6 +245,8 @@ func build(base: int, revision: int, speed: float, key_path: String, output: Str
 	if with_banners and not atlas_path.is_empty() and not mounted.get("home_atlas") is Texture2D:
 		return false
 	if with_palette and not mounted.has("menu_palette"):
+		return false
+	if with_icons and mounted.get("menu_icons",{}).size() != icon_keys.size():
 		return false
 	print("SIGNED_PCK_BUILD_PASS")
 	return true

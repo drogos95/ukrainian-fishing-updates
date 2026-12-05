@@ -440,6 +440,37 @@ func _initialize() -> void:
 	Runtime.apply_menu_palette(target,original,runtime.visual)
 	assert((target.get_stylebox("panel","AcceptDialog") as StyleBoxFlat).bg_color == original_style.bg_color)
 	print("SIGNED_PCK_MENU_PALETTE_PASS")
+	var icon_rev: int = reset_palette_rev+1
+	assert(make_hot_fixture(icon_rev,1.0,key,public_key,descriptor,21))
+	assert(runtime.boot.offer(icon_rev))
+	assert(runtime.activate_hot(material,shore,crowns,base_mesh,env,sun,river))
+	var icons: Dictionary = runtime.visual["menu_icons"]
+	assert(icons.size() == 3 and icons.has("f0") and icons.has("b0") and icons.has("grod-0"))
+	var icon_image: Image = icons["f0"]
+	assert(icon_image.get_width() == Runtime.ICON_SIDE and icon_image.get_format() == Image.FORMAT_RGBA8)
+	var original_icon := Image.create(16,16,false,Image.FORMAT_RGBA8)
+	original_icon.fill(Color.WHITE)
+	var proxy := ImageTexture.create_from_image(original_icon)
+	var icon_rect := TextureRect.new()
+	icon_rect.texture = proxy
+	Runtime.replace_icon_image(proxy,icon_image,original_icon)
+	assert(icon_rect.texture == proxy and proxy.get_width() == Runtime.ICON_SIDE)
+	var bad_icon_rev: int = icon_rev+1
+	assert(make_hot_fixture(bad_icon_rev,1.0,key,public_key,descriptor,22))
+	assert(runtime.boot.offer(bad_icon_rev))
+	assert(not runtime.activate_hot(material,shore,crowns,base_mesh,env,sun,river))
+	assert(runtime.revision == icon_rev and runtime.visual["menu_icons"]["f0"] == icon_image)
+	assert(Boot.new(BASE,public_key).begin_boot() == icon_rev)
+	assert(not Runtime.valid_icon_key("../f0") and not Runtime.valid_icon_key("f0/other"))
+	var reset_icon_rev: int = bad_icon_rev+1
+	assert(make_hot_fixture(reset_icon_rev,1.0,key,public_key,descriptor,1))
+	assert(runtime.boot.offer(reset_icon_rev))
+	assert(runtime.activate_hot(material,shore,crowns,base_mesh,env,sun,river))
+	assert(not runtime.visual.has("menu_icons"))
+	Runtime.replace_icon_image(proxy,null,original_icon)
+	assert(icon_rect.texture == proxy and proxy.get_width() == 16)
+	icon_rect.free()
+	print("SIGNED_PCK_MENU_ICONS_PASS")
 	river.free()
 	sun.free()
 	assert(DirAccess.remove_absolute(restored.journal_path()) == OK)
@@ -481,7 +512,10 @@ func make_hot_fixture(revision: int, speed: float, key: CryptoKey, public_key: C
 		config["home_atlas"] = true
 	if texture_mode >= 19:
 		config["schema"] = 11
-		config["menu_palette"] = {"panel":"#16251d","button":"#223629","edge":"#b49a56","opacity":0.72 if texture_mode == 19 else 0.01}
+		config["menu_palette"] = {"panel":"#16251d","button":"#223629","edge":"#b49a56","opacity":0.01 if texture_mode == 20 else 0.72}
+	if texture_mode >= 21:
+		config["schema"] = 12
+		config["menu_icons"] = ["f0","b0","grod-0"]
 	if not Pack.write_bytes(config_path,JSON.stringify(config).to_utf8_buffer()):
 		return false
 	var packer := PCKPacker.new()
@@ -521,6 +555,14 @@ func make_hot_fixture(revision: int, speed: float, key: CryptoKey, public_key: C
 		var atlas_path: String = "user://hot-atlas-%d.rgb" % revision
 		if not Pack.write_bytes(atlas_path,atlas_data) or packer.add_file(prefix+"banners.rgb",atlas_path) != OK:
 			return false
+	if texture_mode >= 21:
+		for icon_key in ["f0","b0","grod-0"]:
+			var icon_bytes := PackedByteArray()
+			icon_bytes.resize(3 if texture_mode == 22 and icon_key == "b0" else Runtime.ICON_BYTES)
+			icon_bytes.fill(120)
+			var icon_path: String = "user://hot-icon-%s-%d.rgba" % [icon_key,revision]
+			if not Pack.write_bytes(icon_path,icon_bytes) or packer.add_file(prefix+"icon-"+icon_key+".rgba",icon_path) != OK:
+				return false
 	if packer.flush() != OK:
 		return false
 	var file := FileAccess.open(path,FileAccess.READ)

@@ -933,6 +933,7 @@ var photo: Texture2D
 var rig_assets: Dictionary = {}
 var menu_art: Dictionary = {}
 var menu_art_cache: Dictionary = {}
+var lab_menu_icons: Dictionary = {}
 var equipment_thumbnails: Dictionary = {}
 const NativeRig = preload("res://native_rig_3d.gd")
 var native_rig: NativeRig
@@ -1242,6 +1243,7 @@ func confirm_lab_visual_ready() -> void:
 			apply_confirmed_presentation()
 
 func apply_confirmed_presentation() -> void:
+	apply_confirmed_menu_icons(lab_content_runtime.visual.get("menu_icons",{}))
 	lab_audio_resources = lab_content_runtime.visual.get("audio",{})
 	lab_home_background = LabContentRuntime.select_home_background(lab_content_runtime.visual,null)
 	if is_instance_valid(home_hero):
@@ -8877,15 +8879,43 @@ func load_menu_art() -> bool:
 	menu_art = parsed
 	return true
 
+func original_menu_icon_image(key: String) -> Image:
+	if not menu_art.has(key):
+		return null
+	var texture: Texture2D = load(str(menu_art[key]["path"])) as Texture2D
+	if texture == null:
+		return null
+	var image: Image = texture.get_image()
+	if image != null and image.is_compressed():
+		if image.decompress() != OK:
+			return null
+	return image
+
 func menu_icon(key: String) -> Texture2D:
 	if menu_art_cache.has(key):
 		return menu_art_cache[key] as Texture2D
 	if not menu_art.has(key):
 		return null
-	var texture: Texture2D = load(str(menu_art[key]["path"])) as Texture2D
-	if texture != null:
-		menu_art_cache[key] = texture
-	return texture
+	var image: Image = lab_menu_icons.get(key)
+	if image == null:
+		image = original_menu_icon_image(key)
+	if image == null or image.is_empty():
+		return null
+	var proxy := ImageTexture.create_from_image(image)
+	menu_art_cache[key] = proxy
+	return proxy
+
+func apply_confirmed_menu_icons(images: Dictionary) -> void:
+	var previous: Dictionary = lab_menu_icons
+	lab_menu_icons = {}
+	for key in images:
+		if menu_art.has(key):
+			lab_menu_icons[key] = images[key]
+	for key in menu_art_cache:
+		if previous.has(key) or lab_menu_icons.has(key):
+			var replacement: Image = lab_menu_icons.get(key)
+			var original: Image = original_menu_icon_image(str(key)) if replacement == null else null
+			LabContentRuntime.replace_icon_image(menu_art_cache[key] as ImageTexture,replacement,original)
 
 func configure_menu_icon_list(list: MenuCards) -> void:
 	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL

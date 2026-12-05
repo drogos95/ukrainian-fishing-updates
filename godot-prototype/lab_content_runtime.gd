@@ -5,7 +5,10 @@ extends RefCounted
 const BASE_METADATA: String = "res://assets/lab-build.json"
 const Pack = preload("res://lab_content_pack.gd")
 const Boot = preload("res://lab_content_boot.gd")
-const MAX_VISUAL_BYTES: int = 2048
+const MAX_VISUAL_BYTES: int = 8192
+const ICON_SIDE: int = 128
+const ICON_BYTES: int = ICON_SIDE * ICON_SIDE * 4
+const MAX_ICONS: int = 217
 const SHORE_SIDE: int = 64
 const SHORE_BYTES: int = SHORE_SIDE * SHORE_SIDE * 3
 const MAX_MESH_TRIANGLES: int = 2048
@@ -78,6 +81,9 @@ static func validate_visual(d: Variant) -> Dictionary:
 	elif d.get("schema") == 11:
 		if d.size() != 12 or d.get("shore_texture") != "rgb64" or d.get("crown_mesh") != "tri-f32":
 			return {}
+	elif d.get("schema") == 12:
+		if d.size() != 13 or d.get("shore_texture") != "rgb64" or d.get("crown_mesh") != "tri-f32":
+			return {}
 	else:
 		return {}
 	var speed: Variant = d.get("flow_speed")
@@ -85,49 +91,89 @@ static func validate_visual(d: Variant) -> Dictionary:
 		return {}
 	var config: Dictionary = {"flow_speed":float(speed)}
 	# JSON numbers are floats in Godot; explicit equality matches both encodings.
-	if d.get("schema") == 2 or d.get("schema") == 3 or d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10 or d.get("schema") == 11:
+	if d.get("schema") == 2 or d.get("schema") == 3 or d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10 or d.get("schema") == 11 or d.get("schema") == 12:
 		config["shore_texture"] = "rgb64"
-	if d.get("schema") == 3 or d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10 or d.get("schema") == 11:
+	if d.get("schema") == 3 or d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10 or d.get("schema") == 11 or d.get("schema") == 12:
 		config["crown_mesh"] = "tri-f32"
-	if d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10 or d.get("schema") == 11:
+	if d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10 or d.get("schema") == 11 or d.get("schema") == 12:
 		var atmosphere: Dictionary = validate_atmosphere(d.get("atmosphere"))
 		if atmosphere.is_empty():
 			return {}
 		config["atmosphere"] = atmosphere
-	if d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10 or d.get("schema") == 11:
+	if d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10 or d.get("schema") == 11 or d.get("schema") == 12:
 		var relief: Variant = d.get("bank_relief")
 		if not (relief is int or relief is float) or not is_finite(float(relief)) or float(relief) < 0.0 or float(relief) > 2.0:
 			return {}
 		config["bank_relief"] = float(relief)
-	if d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10 or d.get("schema") == 11:
+	if d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10 or d.get("schema") == 11 or d.get("schema") == 12:
 		var architecture: Dictionary = validate_architecture(d.get("architecture"))
 		if architecture.is_empty():
 			return {}
 		config["architecture"] = architecture
-	if d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10 or d.get("schema") == 11:
+	if d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10 or d.get("schema") == 11 or d.get("schema") == 12:
 		var weather: Dictionary = validate_weather(d.get("weather"))
 		if weather.is_empty():
 			return {}
 		config["atmosphere"]["weather"] = weather
-	if d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10 or d.get("schema") == 11:
+	if d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10 or d.get("schema") == 11 or d.get("schema") == 12:
 		var audio: Variant = d.get("audio")
 		if not audio is Dictionary or audio.size() != 2 or not audio.get("ambient") is bool or not audio.get("music") is bool:
 			return {}
 		config["audio"] = audio.duplicate()
-	if d.get("schema") == 9 or d.get("schema") == 10 or d.get("schema") == 11:
+	if d.get("schema") == 9 or d.get("schema") == 10 or d.get("schema") == 11 or d.get("schema") == 12:
 		if not d.get("home_background") is bool:
 			return {}
 		config["home_background"] = d["home_background"]
-	if d.get("schema") == 10 or d.get("schema") == 11:
+	if d.get("schema") == 10 or d.get("schema") == 11 or d.get("schema") == 12:
 		if not d.get("home_atlas") is bool:
 			return {}
 		config["home_atlas"] = d["home_atlas"]
-	if d.get("schema") == 11:
+	if d.get("schema") == 11 or d.get("schema") == 12:
 		var palette: Dictionary = validate_menu_palette(d.get("menu_palette"))
 		if palette.is_empty():
 			return {}
 		config["menu_palette"] = palette
+	if d.get("schema") == 12:
+		var icons: Variant = d.get("menu_icons")
+		if not icons is Array or icons.size() > MAX_ICONS:
+			return {}
+		var seen: Dictionary = {}
+		for key in icons:
+			if not valid_icon_key(key) or seen.has(key):
+				return {}
+			seen[key] = true
+		config["menu_icons"] = icons.duplicate()
 	return config
+
+static func valid_icon_key(key: Variant) -> bool:
+	if not key is String or key.is_empty() or key.length() > 32:
+		return false
+	for ch in key:
+		if not "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-".contains(ch):
+			return false
+	return true
+
+static func read_menu_icon(prefix: String, key: String) -> Image:
+	if not valid_icon_key(key):
+		return null
+	var file := FileAccess.open(prefix+"icon-"+key+".rgba",FileAccess.READ)
+	if file == null:
+		return null
+	if file.get_length() != ICON_BYTES:
+		file.close()
+		return null
+	var pixels: PackedByteArray = file.get_buffer(ICON_BYTES)
+	file.close()
+	if pixels.size() != ICON_BYTES:
+		return null
+	return Image.create_from_data(ICON_SIDE,ICON_SIDE,false,Image.FORMAT_RGBA8,pixels)
+
+# Existing controls retain the same ImageTexture resource; changing its image
+# updates already-open cards as well as cards constructed later.
+static func replace_icon_image(proxy: ImageTexture, replacement: Image, original: Image) -> void:
+	var image: Image = replacement if replacement != null else original
+	if proxy != null and image != null and not image.is_empty():
+		proxy.set_image(image)
 
 # The palette is deliberately narrow: inherited surfaces only. Geometry,
 # font metrics, per-control overrides and interaction semantics stay intact.
@@ -475,6 +521,15 @@ static func read_visual(prefix: String) -> Dictionary:
 			config["home_atlas"] = atlas
 		else:
 			config.erase("home_atlas")
+	if config.has("menu_icons"):
+		var keys: Array = config["menu_icons"]
+		var images: Dictionary = {}
+		for key in keys:
+			var icon: Image = read_menu_icon(prefix,str(key))
+			if icon == null or icon.is_empty():
+				return {}
+			images[key] = icon
+		config["menu_icons"] = images
 	return config
 
 static func apply_visual(config: Dictionary, material: ShaderMaterial, shore: ShaderMaterial = null, crown_batch: MultiMesh = null, base_crown: Mesh = null, env: Environment = null, sun: DirectionalLight3D = null, terrain: Node = null) -> bool:
