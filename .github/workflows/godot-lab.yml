@@ -291,15 +291,19 @@ jobs:
           alias="$LAB_KEY_ALIAS"
           password="$LAB_KEY_PASSWORD"
           keytool -list -keystore "$key" -storepass:env LAB_KEY_PASSWORD -alias "$alias" >/dev/null
-          export GODOT_ANDROID_KEYSTORE_DEBUG_PATH="$key"
-          export GODOT_ANDROID_KEYSTORE_DEBUG_USER="$alias"
-          export GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD="$password"
+          export GODOT_ANDROID_KEYSTORE_RELEASE_PATH="$key"
+          export GODOT_ANDROID_KEYSTORE_RELEASE_USER="$alias"
+          export GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD="$password"
           sed -i "s/^version\/code=.*/version\/code=$GITHUB_RUN_NUMBER/" godot-prototype/export_presets.cfg
           sed -i "s/^version\/name=.*/version\/name=\"0.1.$GITHUB_RUN_NUMBER-lab\"/" godot-prototype/export_presets.cfg
           jq -n --argjson code "$GITHUB_RUN_NUMBER" --arg name "0.1.$GITHUB_RUN_NUMBER-lab" --rawfile content_key "$RUNNER_TEMP/lab-apk/content/content-public.pem" '{version_code:$code,version_name:$name,content_public_key:$content_key}' > godot-prototype/assets/lab-build.json
-          /tmp/godot/Godot* --headless --path godot-prototype --export-debug "Android LAB" "$RUNNER_TEMP/lab-apk/fishing-godot-lab.apk" 2>&1 | tee /tmp/android-export.log
+          /tmp/godot/Godot* --headless --path godot-prototype --export-release "Android LAB" "$RUNNER_TEMP/lab-apk/fishing-godot-lab.apk" 2>&1 | tee /tmp/android-export.log
           ! grep -E 'SCRIPT ERROR|Parse Error|ERROR:' /tmp/android-export.log
           test -s "$RUNNER_TEMP/lab-apk/fishing-godot-lab.apk"
+          unzip -p "$RUNNER_TEMP/lab-apk/fishing-godot-lab.apk" lib/arm64-v8a/libgodot_android.so > "$RUNNER_TEMP/lab-release-engine.so"
+          engine_id="$(readelf -n "$RUNNER_TEMP/lab-release-engine.so" | awk '/Build ID:/ {print $3; exit}')"
+          echo "Release engine Build ID: $engine_id"
+          test "$engine_id" = "51ca91226c11fafc"
           sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK not found}}"
           "$sdk/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$RUNNER_TEMP/lab-apk/fishing-godot-lab.apk" | tee "$RUNNER_TEMP/lab-apk/signature.txt"
           grep -Fx "Signer #1 certificate SHA-256 digest: 93d236d993ac1cbc074b21d4fd48220bf2030615611182692c7506631a98d856" "$RUNNER_TEMP/lab-apk/signature.txt"
