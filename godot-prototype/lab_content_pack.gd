@@ -61,6 +61,76 @@ static func authenticate_pack(path: String, raw: PackedByteArray, signature: Pac
 		return {}
 	return descriptor
 
+# Local transaction only. No network, activation, or replacement of APK resources.
+# The caller must supply a trusted public key pinned by the signed base APK.
+const STAGING_ROOT: String = "user://lab-content-cache"
+
+static func revision_directory(base_code: int, revision: int) -> String:
+	return "%s/b%d-r%d" % [STAGING_ROOT,base_code,revision]
+
+static func write_bytes(path: String, bytes: PackedByteArray) -> bool:
+	var file := FileAccess.open(path,FileAccess.WRITE)
+	if file == null:
+		return false
+	file.store_buffer(bytes)
+	file.flush()
+	var ok: bool = file.get_error() == OK
+	file.close()
+	return ok
+
+static func clear_pending(directory: String) -> void:
+	# Remove only the known temporary transaction files.
+	for name in ["content.pck","descriptor.json","descriptor.sig"]:
+		var path: String = directory.path_join(name)
+		if FileAccess.file_exists(path):
+			DirAccess.remove_absolute(path)
+	if DirAccess.dir_exists_absolute(directory):
+		DirAccess.remove_absolute(directory)
+
+static func inspect_staged(base_code: int, revision: int, trusted_key: CryptoKey, installed_revision: int) -> Dictionary:
+	if base_code <= 0 or revision <= installed_revision or revision <= 0:
+		return {}
+	var directory: String = revision_directory(base_code,revision)
+	var raw_path: String = directory.path_join("descriptor.json")
+	var sig_path: String = directory.path_join("descriptor.sig")
+	var raw_file := FileAccess.open(raw_path,FileAccess.READ)
+	var sig_file := FileAccess.open(sig_path,FileAccess.READ)
+	if raw_file == null or sig_file == null:
+		return {}
+	if raw_file.get_length() > MAX_DESCRIPTOR or sig_file.get_length() != 256:
+		return {}
+	var raw: PackedByteArray = raw_file.get_buffer(raw_file.get_length())
+	var signature: PackedByteArray = sig_file.get_buffer(256)
+	raw_file.close()
+	sig_file.close()
+	var d: Dictionary = authenticate_pack(directory.path_join("content.pck"),raw,signature,trusted_key,base_code,installed_revision)
+	if d.is_empty() or int(d["revision"]) != revision:
+		return {}
+	return d
+
+static func stage_verified(path: String, raw: PackedByteArray, signature: PackedByteArray, trusted_key: CryptoKey, base_code: int, installed_revision: int) -> bool:
+	var d: Dictionary = authenticate_pack(path,raw,signature,trusted_key,base_code,installed_revision)
+	if d.is_empty():
+		return false
+	var directory: String = revision_directory(base_code,int(d["revision"]))
+	var pending: String = directory + ".pending"
+	# Immutable revisions: an existing staged pack is never overwritten.
+	if DirAccess.dir_exists_absolute(directory):
+		return false
+	clear_pending(pending)
+	if DirAccess.make_dir_recursive_absolute(pending) != OK:
+		return false
+	var pack_path: String = pending.path_join("content.pck")
+	var copied: bool = DirAccess.copy_absolute(path,pack_path) == OK
+	if not copied or not write_bytes(pending.path_join("descriptor.json"),raw) or not write_bytes(pending.path_join("descriptor.sig"),signature) or authenticate_pack(pack_path,raw,signature,trusted_key,base_code,installed_revision).is_empty():
+		clear_pending(pending)
+		return false
+	# All three files become visible as one directory, or none do.
+	if DirAccess.dir_exists_absolute(directory) or DirAccess.rename_absolute(pending,directory) != OK:
+		clear_pending(pending)
+		return false
+	return true
+
 # Only invoke with an already authenticated local pack in the isolated test.
 # Runtime publication/installation is deliberately not enabled in this stage.
 static func mount_verified_fixture(path: String, raw: PackedByteArray, signature: PackedByteArray, trusted_key: CryptoKey, base_code: int, installed_revision: int) -> bool:
