@@ -24,6 +24,8 @@ var banks_mesh: MeshInstance3D
 var active: bool = false
 var water_material: ShaderMaterial
 var shore_material: ShaderMaterial
+var river_environment: Environment
+var river_sun: DirectionalLight3D
 var shore_ring: PackedVector3Array
 var outer_bank_ring: PackedVector3Array
 var vegetation_batches: Array[MultiMeshInstance3D] = []
@@ -151,6 +153,8 @@ func build_lighting() -> void:
 	sun.light_energy = 1.1
 	sun.shadow_enabled = false
 	world.add_child(sun)
+	river_environment = env
+	river_sun = sun
 
 func material_for(color: Color,use_vertex_color: bool = false) -> StandardMaterial3D:
 	var mat := StandardMaterial3D.new()
@@ -209,6 +213,8 @@ void fragment() {
 	water_material.shader = shader
 	# Explicit material value is available even in headless tests where shader defaults are not reflected.
 	water_material.set_shader_parameter("flow_speed", 0.65)
+	water_material.set_shader_parameter("deep_color",Color(0.19,0.34,0.36,1.0))
+	water_material.set_shader_parameter("sky_tint",Color(0.56,0.68,0.72,1.0))
 	mesh.surface_set_material(0,water_material)
 	river_mesh = MeshInstance3D.new()
 	river_mesh.name = "ExtendedRiverSurface"

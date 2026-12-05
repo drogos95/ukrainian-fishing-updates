@@ -171,7 +171,7 @@ func _initialize() -> void:
 	# and commits the same journal that will be used at the next cold start.
 	var material := ShaderMaterial.new()
 	var shader := Shader.new()
-	shader.code = "shader_type spatial; uniform float flow_speed = 0.85;"
+	shader.code = "shader_type spatial; uniform float flow_speed = 0.85; uniform vec4 deep_color : source_color; uniform vec4 sky_tint : source_color;"
 	material.shader = shader
 	material.set_shader_parameter("flow_speed",0.85)
 	var hot_rev: int = REV + 2
@@ -234,7 +234,31 @@ func _initialize() -> void:
 	assert(runtime.activate_hot(material,shore,crowns,base_mesh))
 	assert(crowns.mesh == base_mesh and crowns.get_instance_transform(1).is_equal_approx(old_transform))
 	assert(Boot.new(BASE,public_key).begin_boot() == reset_rev)
+	var env := Environment.new()
+	env.sky = Sky.new()
+	env.sky.sky_material = ProceduralSkyMaterial.new()
+	var sun := DirectionalLight3D.new()
+	Runtime.apply_atmosphere(Runtime.default_atmosphere(),material,env,sun)
+	var atmosphere_rev: int = reset_rev+1
+	assert(make_hot_fixture(atmosphere_rev,1.1,key,public_key,descriptor,5))
+	assert(runtime.boot.offer(atmosphere_rev))
+	assert(runtime.activate_hot(material,shore,crowns,base_mesh,env,sun))
+	assert(is_equal_approx(sun.light_energy,0.8) and env.ambient_light_color.is_equal_approx(Color("#c2d4eb")))
+	assert(material.get_shader_parameter("deep_color").is_equal_approx(Color("#284c57")))
+	var invalid_atmosphere_rev: int = atmosphere_rev+1
+	assert(make_hot_fixture(invalid_atmosphere_rev,1.2,key,public_key,descriptor,6))
+	assert(runtime.boot.offer(invalid_atmosphere_rev))
+	assert(not runtime.activate_hot(material,shore,crowns,base_mesh,env,sun))
+	assert(runtime.revision == atmosphere_rev and is_equal_approx(sun.light_energy,0.8))
+	assert(Boot.new(BASE,public_key).begin_boot() == atmosphere_rev)
+	var reset_atmosphere_rev: int = invalid_atmosphere_rev+1
+	assert(make_hot_fixture(reset_atmosphere_rev,1.0,key,public_key,descriptor,1))
+	assert(runtime.boot.offer(reset_atmosphere_rev))
+	assert(runtime.activate_hot(material,shore,crowns,base_mesh,env,sun))
+	assert(is_equal_approx(sun.light_energy,1.1) and env.ambient_light_color.is_equal_approx(Color("#dce6e4")))
+	sun.free()
 	assert(DirAccess.remove_absolute(restored.journal_path()) == OK)
+	print("SIGNED_PCK_ATMOSPHERE_PASS")
 	print("SIGNED_PCK_MESH_PASS")
 	print("SIGNED_PCK_SHORE_PASS")
 	print("SIGNED_PCK_HOT_PASS")
@@ -248,6 +272,9 @@ func make_hot_fixture(revision: int, speed: float, key: CryptoKey, public_key: C
 	var config: Dictionary = {"schema":1,"flow_speed":speed} if texture_mode == 0 else {"schema":2,"flow_speed":speed,"shore_texture":"rgb64"}
 	if texture_mode >= 3:
 		config = {"schema":3,"flow_speed":speed,"shore_texture":"rgb64","crown_mesh":"tri-f32"}
+	if texture_mode >= 5:
+		config["schema"] = 4
+		config["atmosphere"] = {"sky_top":"#698bb1","sky_horizon":"#c1c8d9","ambient":"#c2d4eb","sun_color":"#ffddaa","water_deep":"#284c57","water_sky":"#799eb9","ambient_energy":0.9,"sun_energy":0.8 if texture_mode == 5 else 99.0}
 	if not Pack.write_bytes(config_path,JSON.stringify(config).to_utf8_buffer()):
 		return false
 	var packer := PCKPacker.new()
@@ -261,7 +288,7 @@ func make_hot_fixture(revision: int, speed: float, key: CryptoKey, public_key: C
 		if not Pack.write_bytes(texture_path,data) or packer.add_file(prefix+"shore.rgb",texture_path) != OK:
 			return false
 	if texture_mode >= 3:
-		var coords := PackedFloat32Array([0.0,0.0,0.0,0.5,0.0,0.0,0.0,0.5 if texture_mode == 3 else 2.0,0.0])
+		var coords := PackedFloat32Array([0.0,0.0,0.0,0.5,0.0,0.0,0.0,2.0 if texture_mode == 4 else 0.5,0.0])
 		var model_path: String = "user://hot-crown-%d.tri" % revision
 		if not Pack.write_bytes(model_path,coords.to_byte_array()) or packer.add_file(prefix+"crown.tri",model_path) != OK:
 			return false

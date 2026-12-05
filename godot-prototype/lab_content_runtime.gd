@@ -44,6 +44,9 @@ static func validate_visual(d: Variant) -> Dictionary:
 	elif d.get("schema") == 3:
 		if d.size() != 4 or d.get("shore_texture") != "rgb64" or d.get("crown_mesh") != "tri-f32":
 			return {}
+	elif d.get("schema") == 4:
+		if d.size() != 5 or d.get("shore_texture") != "rgb64" or d.get("crown_mesh") != "tri-f32":
+			return {}
 	else:
 		return {}
 	var speed: Variant = d.get("flow_speed")
@@ -51,11 +54,56 @@ static func validate_visual(d: Variant) -> Dictionary:
 		return {}
 	var config: Dictionary = {"flow_speed":float(speed)}
 	# JSON numbers are floats in Godot; explicit equality matches both encodings.
-	if d.get("schema") == 2 or d.get("schema") == 3:
+	if d.get("schema") == 2 or d.get("schema") == 3 or d.get("schema") == 4:
 		config["shore_texture"] = "rgb64"
-	if d.get("schema") == 3:
+	if d.get("schema") == 3 or d.get("schema") == 4:
 		config["crown_mesh"] = "tri-f32"
+	if d.get("schema") == 4:
+		var atmosphere: Dictionary = validate_atmosphere(d.get("atmosphere"))
+		if atmosphere.is_empty():
+			return {}
+		config["atmosphere"] = atmosphere
 	return config
+
+static func default_atmosphere() -> Dictionary:
+	return {"sky_top":Color("#829eb3"),"sky_horizon":Color("#d9d9be"),"ambient":Color("#dce6e4"),"sun_color":Color("#fff0cd"),"water_deep":Color(0.19,0.34,0.36,1.0),"water_sky":Color(0.56,0.68,0.72,1.0),"ambient_energy":0.7,"sun_energy":1.1}
+
+static func validate_atmosphere(raw: Variant) -> Dictionary:
+	if not raw is Dictionary or raw.size() != 8:
+		return {}
+	var result: Dictionary = {}
+	for name in ["sky_top","sky_horizon","ambient","sun_color","water_deep","water_sky"]:
+		var code: Variant = raw.get(name)
+		if not code is String or code.length() != 7 or not code.begins_with("#"):
+			return {}
+		for ch in code.substr(1).to_lower():
+			if not "0123456789abcdef".contains(ch):
+				return {}
+		result[name] = Color(code)
+	for name in ["ambient_energy","sun_energy"]:
+		var energy: Variant = raw.get(name)
+		if not (energy is int or energy is float) or not is_finite(float(energy)) or float(energy) < 0.05 or float(energy) > 2.0:
+			return {}
+		result[name] = float(energy)
+	return result
+
+static func atmosphere_targets_ready(env: Environment, sun: DirectionalLight3D) -> bool:
+	return env != null and sun != null and env.sky != null and env.sky.sky_material is ProceduralSkyMaterial
+
+static func snapshot_atmosphere(material: ShaderMaterial, env: Environment, sun: DirectionalLight3D) -> Dictionary:
+	var sky: ProceduralSkyMaterial = env.sky.sky_material
+	return {"sky_top":sky.sky_top_color,"sky_horizon":sky.sky_horizon_color,"ambient":env.ambient_light_color,"sun_color":sun.light_color,"water_deep":material.get_shader_parameter("deep_color"),"water_sky":material.get_shader_parameter("sky_tint"),"ambient_energy":env.ambient_light_energy,"sun_energy":sun.light_energy}
+
+static func apply_atmosphere(config: Dictionary, material: ShaderMaterial, env: Environment, sun: DirectionalLight3D) -> void:
+	var sky: ProceduralSkyMaterial = env.sky.sky_material
+	sky.sky_top_color = config["sky_top"]
+	sky.sky_horizon_color = config["sky_horizon"]
+	env.ambient_light_color = config["ambient"]
+	env.ambient_light_energy = config["ambient_energy"]
+	sun.light_color = config["sun_color"]
+	sun.light_energy = config["sun_energy"]
+	material.set_shader_parameter("deep_color",config["water_deep"])
+	material.set_shader_parameter("sky_tint",config["water_sky"])
 
 # Deliberately accept only bounded triangle coordinates, not executable
 # Godot resources, serialized objects or arbitrary imported scenes.
@@ -132,12 +180,15 @@ static func read_visual(prefix: String) -> Dictionary:
 		config["crown_mesh"] = crown
 	return config
 
-static func apply_visual(config: Dictionary, material: ShaderMaterial, shore: ShaderMaterial = null, crown_batch: MultiMesh = null, base_crown: Mesh = null) -> bool:
+static func apply_visual(config: Dictionary, material: ShaderMaterial, shore: ShaderMaterial = null, crown_batch: MultiMesh = null, base_crown: Mesh = null, env: Environment = null, sun: DirectionalLight3D = null) -> bool:
 	if config.is_empty() or material == null or (config.has("shore_texture") and shore == null):
 		return false
 	if config.has("crown_mesh") and (crown_batch == null or base_crown == null or not config["crown_mesh"] is Mesh):
 		return false
 	if crown_batch != null and base_crown == null:
+		return false
+	var atmosphere_ready: bool = atmosphere_targets_ready(env,sun)
+	if (config.has("atmosphere") or env != null or sun != null) and not atmosphere_ready:
 		return false
 	material.set_shader_parameter("flow_speed",float(config["flow_speed"]))
 	if shore != null:
@@ -145,12 +196,14 @@ static func apply_visual(config: Dictionary, material: ShaderMaterial, shore: Sh
 		shore.set_shader_parameter("use_shore_detail",config.has("shore_texture"))
 	if crown_batch != null:
 		crown_batch.mesh = config.get("crown_mesh",base_crown)
+	if atmosphere_ready:
+		apply_atmosphere(config.get("atmosphere",default_atmosphere()),material,env,sun)
 	return true
 
 # Apply only validated visual resources, not arbitrary scripts or scene files.
 # The boot journal records a trial before mounting. Keep mounted files until exit.
 # On any rejection restore the exact old material value and keep the last good revision.
-func activate_hot(material: ShaderMaterial, shore: ShaderMaterial = null, crown_batch: MultiMesh = null, base_crown: Mesh = null) -> bool:
+func activate_hot(material: ShaderMaterial, shore: ShaderMaterial = null, crown_batch: MultiMesh = null, base_crown: Mesh = null, env: Environment = null, sun: DirectionalLight3D = null) -> bool:
 	if boot == null or not boot.ready or material == null:
 		return false
 	var candidate: int = int(boot.state["candidate"])
@@ -173,7 +226,8 @@ func activate_hot(material: ShaderMaterial, shore: ShaderMaterial = null, crown_
 	var old_texture: Variant = shore.get_shader_parameter("shore_detail") if shore != null else null
 	var old_enabled: Variant = shore.get_shader_parameter("use_shore_detail") if shore != null else false
 	var old_mesh: Mesh = crown_batch.mesh if crown_batch != null else null
-	if not apply_visual(config,material,shore,crown_batch,base_crown):
+	var old_atmosphere: Dictionary = snapshot_atmosphere(material,env,sun) if atmosphere_targets_ready(env,sun) else {}
+	if not apply_visual(config,material,shore,crown_batch,base_crown,env,sun):
 		boot.reject_boot(candidate)
 		return false
 	var applied: Variant = material.get_shader_parameter("flow_speed")
@@ -184,6 +238,8 @@ func activate_hot(material: ShaderMaterial, shore: ShaderMaterial = null, crown_
 			shore.set_shader_parameter("use_shore_detail",old_enabled)
 		if crown_batch != null:
 			crown_batch.mesh = old_mesh
+		if not old_atmosphere.is_empty():
+			apply_atmosphere(old_atmosphere,material,env,sun)
 		boot.reject_boot(candidate)
 		return false
 	revision = candidate
