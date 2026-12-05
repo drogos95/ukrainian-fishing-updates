@@ -18,7 +18,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       LAB_TAG: godot-lab-channel
-      BASE: '210'
+      BASE: '214'
       REVISION: '2'
       FLOW_SPEED: '0.85'
       LAB_CERT: 93d236d993ac1cbc074b21d4fd48220bf2030615611182692c7506631a98d856
@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           # Use the builder and validator from the actual installed base.
-          ref: 40eb3136b01c0a32ec5854027775c43be4257e1e
+          ref: cc1410425242c916ad405f158300542a33adde48
           persist-credentials: false
       - name: Install matching Godot and prepare isolated builder
         run: |
@@ -36,14 +36,27 @@ jobs:
           chmod +x /tmp/godot/Godot*
           mkdir -p "$RUNNER_TEMP/content-builder" "$RUNNER_TEMP/content-output" "$RUNNER_TEMP/content-current"
           cp godot-prototype/{build_lab_content,lab_content_pack,lab_content_runtime,lab_content_boot}.gd "$RUNNER_TEMP/content-builder/"
-          # Only the crown geometry changes; retain the installed schema and all other visual data.
+          # Change only the baked 64x64 shore texture, not the runtime or polygon budget.
           python3 - <<'PY'
           from pathlib import Path
           import os
           p = Path(os.environ["RUNNER_TEMP"]) / "content-builder/build_lab_content.gd"
           s = p.read_text()
-          old = "p *= 1.0 + 0.15*sin(p.x*13.0+p.z*8.0)*cos(p.y*15.0) + 0.09*cos(p.z*19.0-p.y*12.0)*sin(p.x*17.0) + 0.07*sin(p.y*24.0+p.z*11.0)"
-          new = "p *= 1.0 + 0.16*sin(p.x*9.0+p.z*7.0)*cos(p.y*10.0) + 0.09*cos(p.z*13.0-p.y*8.0)*sin(p.x*12.0) + 0.055*sin(p.y*23.0+p.z*15.0) + 0.035*cos(p.x*21.0-p.y*17.0)"
+          old = '''				var grain: float = 0.50 + 0.17*sin(2.0*u+3.0*v+0.8*cos(3.0*u-v)) + 0.13*cos(5.0*u-4.0*v) + 0.08*sin(13.0*u+17.0*v) + 0.045*cos(23.0*u-19.0*v)
+				var i: int = (y*Runtime.SHORE_SIDE+x)*3
+				pixels[i] = clampi(roundi(86.0+grain*122.0),0,255)
+				pixels[i+1] = clampi(roundi(78.0+grain*115.0),0,255)
+				pixels[i+2] = clampi(roundi(61.0+grain*104.0),0,255)'''
+          new = '''				var broad: float = 0.5 + 0.25*sin(2.0*u+3.0*v+0.8*cos(3.0*u-v)) + 0.20*cos(5.0*u-4.0*v)
+				var grain: float = 0.5 + 0.20*sin(13.0*u+17.0*v) + 0.16*cos(19.0*u-11.0*v)
+				var pebble: float = smoothstep(0.64,0.91,0.5+0.26*cos(14.0*u+9.0*v)*cos(9.0*u-17.0*v)+0.22*sin(21.0*u-13.0*v))
+				var sand: Color = Color(0.65,0.55,0.39).lerp(Color(0.47,0.40,0.30),smoothstep(0.16,0.78,broad))
+				var soil: Color = sand * (0.84+0.32*grain)
+				var rgb: Color = soil.lerp(Color(0.58,0.56,0.50),pebble*0.80)
+				var i: int = (y*Runtime.SHORE_SIDE+x)*3
+				pixels[i] = clampi(roundi(rgb.r*255.0),0,255)
+				pixels[i+1] = clampi(roundi(rgb.g*255.0),0,255)
+				pixels[i+2] = clampi(roundi(rgb.b*255.0),0,255)'''
           assert s.count(old) == 1
           p.write_text(s.replace(old, new))
           PY
