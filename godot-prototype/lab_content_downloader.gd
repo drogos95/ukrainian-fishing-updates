@@ -6,7 +6,7 @@ const ROOT: String = "https://github.com/drogos95/ukrainian-fishing-updates/rele
 const PART: String = "user://lab-content-download.pck.part"
 signal status_changed(message: String)
 signal staged(revision: int)
-enum Phase { IDLE, DESCRIPTOR, SIGNATURE, PACK }
+enum Phase { IDLE, DESCRIPTOR, SIGNATURE, OFFER, PACK }
 var phase: Phase = Phase.IDLE
 var metadata_request: HTTPRequest
 var pack_request: HTTPRequest
@@ -100,13 +100,24 @@ func on_metadata(result: int, response_code: int, _headers: PackedStringArray, b
 		fail("Підпис або версія пакета не пройшли перевірку.")
 		return
 	descriptor = Pack.verify_descriptor(raw,signature,trusted_key,base_code,installed_revision)
+	phase = Phase.OFFER
+	status_changed.emit("Ресурси r%d · %.2f МБ" % [int(descriptor["revision"]),float(descriptor["size_bytes"])/1000000.0])
+
+func accept_offer() -> bool:
+	if phase != Phase.OFFER or pack_request == null:
+		return false
+	var url: String = verified_pack_url(raw,signature,trusted_key,base_code,installed_revision)
+	if url.is_empty():
+		fail("Підпис пакета більше не дійсний.")
+		return false
 	phase = Phase.PACK
 	pack_request.download_file = PART
 	pack_request.body_size_limit = int(descriptor["size_bytes"])
 	if pack_request.request(url,PackedStringArray(["Accept: application/octet-stream","Accept-Encoding: identity"])) != OK:
 		fail("Не вдалося почати завантаження пакета.")
-		return
+		return false
 	status_changed.emit("Завантаження пакета ресурсів…")
+	return true
 
 func download_percent() -> float:
 	if phase != Phase.PACK or descriptor.is_empty():

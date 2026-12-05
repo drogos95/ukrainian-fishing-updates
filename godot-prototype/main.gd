@@ -943,6 +943,14 @@ var river_scene_ready: bool = false
 var river_3d_enabled: bool = false
 const LabContentRuntime = preload("res://lab_content_runtime.gd")
 var lab_content_runtime: LabContentRuntime
+const LabContentDownloader = preload("res://lab_content_downloader.gd")
+var lab_content_downloader: LabContentDownloader
+var lab_content_panel: VBoxContainer
+var lab_content_status: Label
+var lab_content_action: Button
+var lab_content_cancel: Button
+var lab_content_progress: ProgressBar
+var lab_content_pending: bool = false
 const LabUpdater = preload("res://lab_updater.gd")
 var lab_updater: LabUpdater
 var lab_update_status: Label
@@ -1190,6 +1198,7 @@ func _ready():
 		verify_menu_cards()
 		verify_menu_art()
 		assert(lab_updater.verify_model(), "LAB update manifest validation")
+		assert(is_instance_valid(lab_content_panel) and not lab_content_panel.visible, "PCK controls disabled without trusted runtime")
 		print("LAB_UPDATER_MODEL_PASS")
 	native_save_schema = native_snapshot()
 	if run_model_tests:
@@ -1206,6 +1215,7 @@ func _ready():
 		if not visual_pack.is_empty():
 			river_scene.water_material.set_shader_parameter("flow_speed",float(visual_pack["flow_speed"]))
 			confirm_lab_visual_ready.call_deferred()
+	initialize_lab_content_ui()
 	if OS.has_feature("android"):
 		lab_updater.check.call_deferred()
 	get_viewport().size_changed.connect(queue_redraw)
@@ -1468,10 +1478,12 @@ func _process(delta: float):
 			bend = 5.0 + 2.0*sin(bite_time_left*16.0)
 		if native_rig.update_view(mode, rod_index, int(tackle_selection["reel"]), reel_visual_angle, get_viewport_rect().size, rig_visible, bend):
 			queue_redraw()
+	if is_instance_valid(lab_content_downloader):
+		refresh_lab_content_controls()
 	if is_instance_valid(lab_update_dialog):
 		if lab_update_dialog.visible and lab_updater.downloading:
 			lab_update_progress.value = lab_updater.download_percent()
-		elif home_open and not menu_open and not lab_updater.latest.is_empty() and not lab_updater.busy and not lab_updater.downloading and int(lab_updater.latest["version_code"]) > lab_update_offered_code and OS.has_feature("android"):
+		elif home_open and not menu_open and not content_update_busy() and not lab_updater.latest.is_empty() and not lab_updater.busy and not lab_updater.downloading and int(lab_updater.latest["version_code"]) > lab_update_offered_code and OS.has_feature("android"):
 			open_lab_update()
 	if is_instance_valid(home_panel):
 		home_panel.visible = home_open and not menu_open
@@ -7301,11 +7313,32 @@ func setup_game_settings(row: HBoxContainer) -> void:
 	update_body.add_child(lab_update_status)
 	lab_update_check = FreshUI.button("Перевірити оновлення", true, 44)
 	update_body.add_child(lab_update_check)
-	lab_update_check.pressed.connect(lab_updater.check)
+	lab_update_check.pressed.connect(func():
+		if not content_update_busy():
+			lab_updater.check()
+	)
 	lab_update_download = FreshUI.button("Оновити гру", true, 44)
 	update_body.add_child(lab_update_download)
 	lab_update_download.disabled = true
 	lab_update_download.pressed.connect(open_lab_update)
+	lab_content_panel = VBoxContainer.new()
+	update_body.add_child(lab_content_panel)
+	lab_content_panel.hide()
+	lab_content_panel.add_child(FreshUI.label("Оновлення ресурсів без APK", 15))
+	lab_content_status = FreshUI.label("Ресурси вбудовані в APK.", 13)
+	lab_content_panel.add_child(lab_content_status)
+	lab_content_action = FreshUI.button("Перевірити ресурси", true, 44)
+	lab_content_panel.add_child(lab_content_action)
+	lab_content_action.pressed.connect(on_lab_content_action)
+	lab_content_progress = ProgressBar.new()
+	lab_content_progress.max_value = 100.0
+	lab_content_panel.add_child(lab_content_progress)
+	lab_content_cancel = FreshUI.button("Скасувати", false, 44)
+	lab_content_panel.add_child(lab_content_cancel)
+	lab_content_cancel.pressed.connect(func():
+		if is_instance_valid(lab_content_downloader):
+			lab_content_downloader.cancel()
+	)
 	settings_button.pressed.connect(func():
 		if cast_state == CastState.IDLE:
 			apply_game_settings()
@@ -8854,6 +8887,63 @@ func verify_menu_art() -> void:
 	assert(equipment_thumbnails.size() == TACKLE_KEYS.size(), "Equipped artwork")
 	print("ORIGINAL_MENU_ART_PASS ",menu_art.size())
 
+func content_update_busy() -> bool:
+	return is_instance_valid(lab_content_downloader) and (lab_content_downloader.phase != LabContentDownloader.Phase.IDLE or lab_content_pending)
+
+func initialize_lab_content_ui() -> void:
+	if lab_content_runtime == null or lab_content_runtime.boot == null or not lab_content_runtime.boot.ready:
+		return
+	lab_content_downloader = LabContentDownloader.new()
+	add_child(lab_content_downloader)
+	lab_content_downloader.status_changed.connect(func(message: String):
+		lab_content_status.text = message
+		refresh_lab_content_controls()
+	)
+	lab_content_downloader.staged.connect(func(revision: int):
+		if lab_content_runtime.boot.offer(revision):
+			lab_content_pending = true
+			lab_content_status.text = "Ресурси r%d готові. Закрий та відкрий гру для активації." % revision
+		else:
+			lab_content_status.text = "Пакет збережено, але активацію не заплановано."
+		refresh_lab_content_controls()
+	)
+	lab_content_status.text = "Ресурси r%d" % lab_content_runtime.revision if lab_content_runtime.revision > 0 else "Ресурси вбудовані в APK."
+	lab_content_panel.show()
+	refresh_lab_content_controls()
+
+func on_lab_content_action() -> void:
+	if not is_instance_valid(lab_content_downloader) or cast_state != CastState.IDLE or lab_updater.busy or lab_updater.downloading:
+		return
+	if lab_content_pending:
+		if not save_native_progress():
+			lab_content_status.text = "Не вдалося зберегти прогрес. Вихід скасовано."
+			return
+		# Android can reopen the same APK; never invoke its package installer for PCK.
+		get_tree().quit()
+		return
+	if lab_content_downloader.phase == LabContentDownloader.Phase.OFFER:
+		lab_content_downloader.accept_offer()
+	elif lab_content_downloader.phase == LabContentDownloader.Phase.IDLE:
+		var boot = lab_content_runtime.boot
+		lab_content_downloader.start(boot.trusted_key,lab_updater.current_code,boot.highest_seen())
+	refresh_lab_content_controls()
+
+func refresh_lab_content_controls() -> void:
+	if not is_instance_valid(lab_content_downloader):
+		return
+	var phase: int = lab_content_downloader.phase
+	var offer: bool = phase == LabContentDownloader.Phase.OFFER
+	var idle: bool = phase == LabContentDownloader.Phase.IDLE
+	var downloading: bool = phase == LabContentDownloader.Phase.PACK
+	lab_content_action.text = "Зберегти та закрити гру" if lab_content_pending else "Завантажити ресурси" if offer else "Перевірити ресурси"
+	lab_content_action.disabled = (not idle and not offer) or lab_updater.busy or lab_updater.downloading or cast_state != CastState.IDLE
+	lab_content_cancel.visible = not idle
+	lab_content_progress.visible = downloading
+	if downloading:
+		lab_content_progress.value = lab_content_downloader.download_percent()
+	lab_update_check.disabled = content_update_busy() or lab_updater.busy or lab_updater.downloading
+	lab_update_download.disabled = content_update_busy() or lab_updater.latest.is_empty() or lab_updater.busy or lab_updater.downloading
+
 func refresh_lab_update_ui(message: String, available: bool) -> void:
 	if is_instance_valid(lab_update_status):
 		lab_update_status.text = "Поточна версія: %s\n%s" % [lab_updater.current_name,message]
@@ -8866,7 +8956,7 @@ func refresh_lab_update_ui(message: String, available: bool) -> void:
 			lab_home_update.text = "Оновлення · " + str(lab_updater.latest["version_name"])
 
 func open_lab_update() -> void:
-	if cast_state != CastState.IDLE or lab_updater.latest.is_empty():
+	if cast_state != CastState.IDLE or content_update_busy() or lab_updater.latest.is_empty():
 		return
 	lab_update_offered_code = int(lab_updater.latest["version_code"])
 	refresh_lab_download_dialog()
@@ -8891,7 +8981,7 @@ func setup_lab_update_dialog() -> void:
 	content.add_child(lab_update_action)
 	style_primary_action(lab_update_action)
 	lab_update_action.pressed.connect(func():
-		if cast_state != CastState.IDLE:
+		if cast_state != CastState.IDLE or content_update_busy():
 			return
 		save_native_progress()
 		if lab_updater.has_verified_apk():
