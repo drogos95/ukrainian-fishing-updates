@@ -1550,6 +1550,106 @@ func ros_log_tail(path: String, limit: int = 12000) -> String:
 
 # Ask Android about this package's own recent process deaths, on demand only.
 # Android 11+ supplies these records even when native code died without a Godot log.
+# Only extract the crashing thread's symbolic stack, not memory or other logs.
+static func ros_proto_varint(data: PackedByteArray, pos: int, end: int) -> Array:
+	var value: int = 0
+	for shift in range(0,70,7):
+		if pos >= end:
+			return []
+		var octet: int = data[pos]
+		pos += 1
+		value |= (octet & 127) << shift
+		if (octet & 128) == 0:
+			return [value,pos]
+	return []
+
+static func ros_proto_fields(data: PackedByteArray, start: int, end: int, wanted: Array) -> Array:
+	var result: Array = []
+	var pos: int = start
+	while pos < end:
+		var tag: Array = ros_proto_varint(data,pos,end)
+		if tag.is_empty():
+			break
+		pos = int(tag[1])
+		var field: int = int(tag[0]) >> 3
+		var wire: int = int(tag[0]) & 7
+		if field <= 0:
+			break
+		if wire == 0 or wire == 2:
+			var v: Array = ros_proto_varint(data,pos,end)
+			if v.is_empty():
+				break
+			pos = int(v[1])
+			if wire == 0:
+				if wanted.has(field):
+					result.append([field,int(v[0]),0])
+			else:
+				var size: int = int(v[0])
+				if size < 0 or size > end-pos:
+					break
+				if wanted.has(field):
+					result.append([field,pos,size])
+				pos += size
+		elif wire == 1:
+			pos += 8
+		elif wire == 5:
+			pos += 4
+		else:
+			break
+	return result
+
+static func ros_proto_text(data: PackedByteArray, field: Array) -> String:
+	var start: int = int(field[1])
+	return data.slice(start,start+mini(int(field[2]),512)).get_string_from_utf8()
+
+static func ros_tombstone_stack(data: PackedByteArray) -> String:
+	var root: Array = ros_proto_fields(data,0,data.size(),[6,16])
+	var tid: int = -1
+	for field in root:
+		if int(field[0]) == 6:
+			tid = int(field[1])
+	var output: PackedStringArray = []
+	for field in root:
+		if int(field[0]) != 16:
+			continue
+		var pair: Array = ros_proto_fields(data,int(field[1]),int(field[1])+int(field[2]),[1,2])
+		var thread_id: int = -1
+		for part in pair:
+			if int(part[0]) == 1:
+				thread_id = int(part[1])
+		if tid < 0 or thread_id != tid:
+			continue
+		for part in pair:
+			if int(part[0]) != 2:
+				continue
+			var thread: Array = ros_proto_fields(data,int(part[1]),int(part[1])+int(part[2]),[2,4])
+			for item in thread:
+				if int(item[0]) == 2:
+					output.append("Crash thread: "+ros_proto_text(data,item))
+				elif int(item[0]) == 4 and output.size() < 25:
+					var pc: int = 0
+					var symbol: String = ""
+					var library: String = ""
+					for frame in ros_proto_fields(data,int(item[1]),int(item[1])+int(item[2]),[1,4,6]):
+						match int(frame[0]):
+							1: pc = int(frame[1])
+							4: symbol = ros_proto_text(data,frame)
+							6: library = ros_proto_text(data,frame).get_file()
+					output.append("pc=0x%x %s %s" % [pc,library,symbol])
+		break
+	return "\n".join(output) if not output.is_empty() else "Crash thread stack unavailable in retained trace"
+
+func ros_read_native_stack(item: Variant) -> String:
+	var stream: Variant = item.getTraceInputStream()
+	if JavaClassWrapper.get_exception() != null or stream == null:
+		return "Android has no retained native trace"
+	var raw: Variant = stream.readNBytes(2097152)
+	var failed: bool = JavaClassWrapper.get_exception() != null
+	stream.close()
+	if failed or not raw is PackedByteArray:
+		return "Native trace read unavailable"
+	return ros_tombstone_stack(raw)
+
 func ros_android_exit_history() -> String:
 	if not OS.has_feature("android") or not Engine.has_singleton("AndroidRuntime"):
 		return "Android exit history unavailable"
@@ -1573,6 +1673,7 @@ func ros_android_exit_history() -> String:
 	if JavaClassWrapper.get_exception() != null:
 		return "Android exit history list unavailable"
 	var result: PackedStringArray = ["Current PID: " + str(OS.get_process_id())]
+	var stack_read: bool = false
 	for i in range(clampi(count,0,5)):
 		var item = exits.get(i)
 		if JavaClassWrapper.get_exception() != null or item == null:
@@ -1580,6 +1681,10 @@ func ros_android_exit_history() -> String:
 		result.append("pid=%s timestamp_ms=%s reason=%s status=%s rss_kb=%s pss_kb=%s description=%s" % [str(item.getPid()),str(item.getTimestamp()),str(item.getReason()),str(item.getStatus()),str(item.getRss()),str(item.getPss()),str(item.getDescription()).left(1000)])
 		if JavaClassWrapper.get_exception() != null:
 			result.append("Android record incomplete")
+			continue
+		if not stack_read and int(version.SDK_INT) >= 33 and int(item.getReason()) == 5:
+			stack_read = true
+			result.append("Native stack for pid="+str(item.getPid())+":\n"+ros_read_native_stack(item))
 	if count == 0:
 		result.append("No recent process deaths recorded")
 	return "\n".join(result)

@@ -173,7 +173,7 @@ func build(base: int, revision: int, speed: float, key_path: String, output: Str
 			var tri := PackedVector3Array()
 			for j in range(3):
 				var p: Vector3 = vertices[indices[i+j]]
-				p *= 1.0 + 0.15*sin(p.x*13.0+p.z*8.0)*cos(p.y*15.0) + 0.09*cos(p.z*19.0-p.y*12.0)*sin(p.x*17.0) + 0.07*sin(p.y*24.0+p.z*11.0)
+				p *= 1.0 + 0.16*sin(p.x*9.0+p.z*7.0)*cos(p.y*10.0) + 0.09*cos(p.z*13.0-p.y*8.0)*sin(p.x*12.0) + 0.055*sin(p.y*23.0+p.z*15.0) + 0.035*cos(p.x*21.0-p.y*17.0)
 				tri.append(p)
 			if (tri[2]-tri[0]).cross(tri[1]-tri[0]).length_squared() < 0.0000000001:
 				continue
