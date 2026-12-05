@@ -949,6 +949,10 @@ var ros_trace_start: int = 0
 var ros_trace_next: int = 0
 var ros_trace_sample: bool = false
 var ros_trace_count: int = 0
+var android_focus_lost: bool = false
+var android_app_paused: bool = false
+var android_resume_after: int = 0
+var android_render_suspended: bool = false
 const LabContentRuntime = preload("res://lab_content_runtime.gd")
 var lab_content_runtime: LabContentRuntime
 var lab_ambient_player: AudioStreamPlayer
@@ -1602,7 +1606,35 @@ func ros_copy_diagnostics() -> void:
 	report += "\nCurrent engine log:\n" + ros_log_tail("user://logs/godot.log",6000)
 	DisplayServer.clipboard_set(report)
 
+func android_render_allowed() -> bool:
+	return not OS.has_feature("android") or (not android_focus_lost and not android_app_paused and Time.get_ticks_msec() >= android_resume_after)
+
+func suspend_android_rendering() -> void:
+	if android_render_suspended:
+		return
+	android_render_suspended = true
+	ros_trace_mark("suspending render targets")
+	if river_scene_ready:
+		river_scene.update_view(false)
+	if native_rig_ready:
+		native_rig.update_view("",0,0,0.0,Vector2.ZERO,false)
+	if is_instance_valid(lab_ambient_player):
+		lab_ambient_player.stop()
+	if is_instance_valid(lab_music_player):
+		lab_music_player.stop()
+	rig_visible_last = false
+	reeling = false
+	queue_redraw()
+	ros_trace_mark("both render targets suspended")
+
 func _process(delta: float):
+	if not android_render_allowed():
+		suspend_android_rendering()
+		return
+	if android_render_suspended:
+		android_render_suspended = false
+		ros_trace_mark("foreground stabilized; restoring render targets")
+		delta = minf(delta, 0.05)
 	fight_ui_elapsed += maxf(delta, 0.0)
 	var menu_open: bool = permit_clock_paused()
 	var rig_visible: bool = not home_open and not menu_open
@@ -2351,9 +2383,23 @@ func update_fight_display() -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_APPLICATION_PAUSED:
-		ros_trace_mark("application focus lost or paused")
+		ros_trace_mark("application focus out" if what == NOTIFICATION_APPLICATION_FOCUS_OUT else "application paused")
+		if OS.has_feature("android"):
+			if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+				android_focus_lost = true
+			else:
+				android_app_paused = true
+			suspend_android_rendering()
 		reeling = false
 		save_native_progress()
+	elif what == NOTIFICATION_APPLICATION_FOCUS_IN or what == NOTIFICATION_APPLICATION_RESUMED:
+		if OS.has_feature("android"):
+			if what == NOTIFICATION_APPLICATION_FOCUS_IN:
+				android_focus_lost = false
+			else:
+				android_app_paused = false
+			android_resume_after = Time.get_ticks_msec() + 300
+			ros_trace_mark("application focus in" if what == NOTIFICATION_APPLICATION_FOCUS_IN else "application resumed")
 	elif what == NOTIFICATION_WM_CLOSE_REQUEST:
 		if catch_pending_index == -2:
 			finish_landed_choice()
@@ -8741,7 +8787,7 @@ func refresh_river_mode_controls() -> void:
 func set_river_mode(enabled: bool) -> void:
 	if cast_state == CastState.IDLE and river_scene_ready:
 		river_3d_enabled = enabled
-		if river_scene.update_view(river_mode_available() and enabled and not home_open and not permit_clock_paused()):
+		if river_scene.update_view(android_render_allowed() and river_mode_available() and enabled and not home_open and not permit_clock_paused()):
 			queue_redraw()
 		queue_redraw()
 	refresh_river_mode_controls()
