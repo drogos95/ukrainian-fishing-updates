@@ -1697,7 +1697,7 @@ func ros_copy_diagnostics() -> void:
 		report += "\nLatest session:\n" + latest
 	else:
 		report += "\nLatest session: identical to previous (no new 3D trace)"
-	report += "\nAndroid process exit history:\n" + ros_android_exit_history()
+	report += "\nAudio driver: " + AudioServer.get_driver_name() + "\nAndroid process exit history:\n" + ros_android_exit_history()
 	var logs := DirAccess.open("user://logs")
 	if logs != null:
 		var names: PackedStringArray = logs.get_files()
