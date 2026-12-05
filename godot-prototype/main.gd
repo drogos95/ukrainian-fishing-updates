@@ -7132,6 +7132,7 @@ func setup_game_settings(row: HBoxContainer) -> void:
 	var river_toggle := CheckButton.new()
 	river_toggle.text = "3D Рось · лабораторія"
 	river_toggle.button_pressed = river_3d_enabled
+	river_toggle.custom_minimum_size.y = 44
 	graphics_body.add_child(river_toggle)
 	river_toggle.toggled.connect(func(enabled: bool):
 		river_3d_enabled = enabled
@@ -7152,6 +7153,7 @@ func setup_game_settings(row: HBoxContainer) -> void:
 		var slider := HSlider.new()
 		slider.max_value = 100
 		slider.step = 1
+		slider.custom_minimum_size = Vector2(100, 44)
 		slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		line.add_child(slider)
 		settings_volume[key] = slider
@@ -7159,6 +7161,7 @@ func setup_game_settings(row: HBoxContainer) -> void:
 	for key in ["vibrate","controlHints"]:
 		var toggle := CheckButton.new()
 		toggle.text = "Вібрація" if key == "vibrate" else "Підказки"
+		toggle.custom_minimum_size.y = 44
 		sound_body.add_child(toggle)
 		settings_preferences[key] = toggle
 		toggle.toggled.connect(set_saved_preference.bind(key))
@@ -8439,9 +8442,12 @@ func build_original_interior_theme() -> Theme:
 	result.set_color("font_color","LineEdit",cream)
 	result.set_color("font_placeholder_color","LineEdit",soft)
 	result.set_color("caret_color","LineEdit",gold)
-	result.set_stylebox("slider","HSlider",FreshUI.surface(Color("#263428"),Color("#526044"),4,0))
-	result.set_stylebox("grabber_area","HSlider",FreshUI.surface(Color("#86ba4d"),Color("#a4cb68"),4,0))
-	result.set_stylebox("grabber_area_highlight","HSlider",FreshUI.surface(Color("#9cbd69"),gold,4,0))
+	for slider_style: String in ["slider", "grabber_area", "grabber_area_highlight"]:
+		var track := mobile_style(Color("#34483a") if slider_style == "slider" else Color("#86ba4d"), gold, 0)
+		track.set_corner_radius_all(4)
+		track.content_margin_top = 4
+		track.content_margin_bottom = 4
+		result.set_stylebox(slider_style, "HSlider", track)
 	result.set_constant("separation","VBoxContainer",8)
 	result.set_constant("separation","HBoxContainer",6)
 	for kind in ["Button","OptionButton","CheckButton"]:
@@ -8569,6 +8575,11 @@ func verify_interior_theme() -> void:
 		for action: Button in [confirmation.get_cancel_button(), confirmation.get_ok_button()]:
 			assert(action.autowrap_mode == TextServer.AUTOWRAP_OFF and action.custom_minimum_size.x >= 120 and action.size_flags_vertical == Control.SIZE_SHRINK_CENTER, "Confirmation actions retain readable widths and compact height")
 	assert(lab_update_dialog.get_ok_button().autowrap_mode == TextServer.AUTOWRAP_OFF and lab_update_dialog.get_ok_button().size_flags_vertical == Control.SIZE_SHRINK_CENTER, "Update dismissal stays compact")
+	for volume: HSlider in settings_volume.values():
+		assert(volume.custom_minimum_size.x >= 100 and volume.custom_minimum_size.y >= 44, "Volume sliders have usable touch area")
+	assert(interior_ui_theme.get_stylebox("slider", "HSlider").get_minimum_size().y >= 8, "Volume track remains visible")
+	for preference: CheckButton in settings_preferences.values():
+		assert(preference.custom_minimum_size.y >= 44, "Settings toggles have touch area")
 	assert(fresh_shop_tabs.size() == 4 and fresh_shop_rows.get_child_count() > 0, "New direct purchase cards")
 	for group in range(4):
 		select_shop_group(group)
