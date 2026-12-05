@@ -1,0 +1,42 @@
+name: LAB native crash symbolication
+on:
+  push:
+    branches: [lab-godot-prototype]
+    paths: ['.github/workflows/godot-lab-symbols.yml']
+permissions:
+  contents: read
+jobs:
+  decode:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Decode matching official ARM64 symbols
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          gh release download godot-lab-channel --pattern fishing-godot-lab-212.apk
+          unzip -p fishing-godot-lab-212.apk lib/arm64-v8a/libgodot_android.so > lab.so
+          id="$(readelf -n lab.so | awk '/Build ID:/ {print $3; exit}')"
+          echo "APK build ID: $id"
+          test -n "$id"
+          curl -fL --retry 3 -o symbols.zip https://github.com/godotengine/godot-builds/releases/download/4.5.1-stable/Godot_native_debug_symbols.4.5.1.stable.template_release.android.zip
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile("symbols.zip") as z:
+              names = [n for n in z.namelist() if "arm64" in n.lower() and "libgodot_android" in n.lower() and not n.endswith("/")]
+              print(names)
+              assert len(names)==1, names
+              with z.open(names[0]) as src, open("symbols.so","wb") as dst:
+                  import shutil
+                  shutil.copyfileobj(src,dst)
+          PY
+          symbol_id="$(readelf -n symbols.so | awk '/Build ID:/ {print $3; exit}')"
+          echo "Symbol build ID: $symbol_id"
+          test "$id" = "$symbol_id"
+          echo 'Crash A: AudioTrack'
+          addr2line -a -f -C -i -e symbols.so 0x2d783bc 0x3618008 0x33b2444 0x33b02d4 0x11f4c48
+          echo 'Crash B: GLThread, audio driver Dummy'
+          addr2line -a -f -C -i -e symbols.so 0x2d783bc 0x3618008 0x33b2444 0x33b02d4 0x360ea54 0x3dfadcc 0x3dfb1a4
