@@ -17,8 +17,8 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
-          gh release download godot-lab-channel --pattern fishing-godot-lab-212.apk
-          unzip -p fishing-godot-lab-212.apk lib/arm64-v8a/libgodot_android.so > lab.so
+          gh release download godot-lab-channel --pattern fishing-godot-lab-214.apk
+          unzip -p fishing-godot-lab-214.apk lib/arm64-v8a/libgodot_android.so > lab.so
           id="$(readelf -n lab.so | awk '/Build ID:/ {print $3; exit}')"
           echo "APK build ID: $id"
           test -n "$id"
@@ -36,7 +36,5 @@ jobs:
           symbol_id="$(readelf -n symbols.so | awk '/Build ID:/ {print $3; exit}')"
           echo "Symbol build ID: $symbol_id"
           test "$id" = "$symbol_id"
-          echo 'Crash A: AudioTrack'
-          addr2line -a -f -C -i -e symbols.so 0x2d783bc 0x3618008 0x33b2444 0x33b02d4 0x11f4c48
-          echo 'Crash B: GLThread, audio driver Dummy'
-          addr2line -a -f -C -i -e symbols.so 0x2d783bc 0x3618008 0x33b2444 0x33b02d4 0x360ea54 0x3dfadcc 0x3dfb1a4
+          echo 'Crash: release 214 GLThread'
+          addr2line -a -f -C -i -e symbols.so 0x2ad01cc 0x3227528 0x303dbd4 0x303b9d8 0x3220a4c 0x39451e8 0x39455a0
