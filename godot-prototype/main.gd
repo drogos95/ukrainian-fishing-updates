@@ -7442,6 +7442,8 @@ func back_from_menu(dialog: MenuPage) -> void:
 func prepare_mobile_dialog(dialog: AcceptDialog) -> void:
 	dialog.theme = interior_ui_theme
 	style_primary_action(dialog.get_ok_button())
+	dialog.get_ok_button().autowrap_mode = TextServer.AUTOWRAP_OFF
+	dialog.get_ok_button().size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	# Nested confirmations (for example catch sales) need the same mobile styling.
 	for nested in dialog.get_children():
 		if nested is AcceptDialog and not nested is FileDialog:
@@ -7451,9 +7453,10 @@ func prepare_mobile_dialog(dialog: AcceptDialog) -> void:
 		# Native dialog buttons need intrinsic text widths, not wrapped text in a narrow column.
 		for action: Button in [cancel, dialog.get_ok_button()]:
 			action.autowrap_mode = TextServer.AUTOWRAP_OFF
-			action.custom_minimum_size = Vector2(100, 44)
+			action.custom_minimum_size = Vector2(120, 44)
 			action.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		dialog.dialog_autowrap = true
+		dialog.about_to_popup.connect(func(): compact_confirmation.call_deferred(dialog))
 		return
 	for child in dialog.get_children():
 		if child is VBoxContainer:
@@ -8416,7 +8419,7 @@ func build_original_interior_theme() -> Theme:
 	panel.content_margin_top = 12
 	panel.content_margin_bottom = 14
 	result.set_stylebox("panel","AcceptDialog",panel)
-	var frame: StyleBoxFlat = mobile_style(Color("#142119ed"),gold,12)
+	var frame: StyleBoxFlat = mobile_style(Color("#142119"),gold,12)
 	frame.set_corner_radius_all(24)
 	frame.expand_margin_top = 34
 	result.set_stylebox("embedded_border","Window",frame)
@@ -8499,6 +8502,13 @@ func style_primary_action(button: Button) -> void:
 		button.add_theme_color_override(key,dark)
 	button.custom_minimum_size.y = 44
 
+func compact_confirmation(dialog: AcceptDialog) -> void:
+	if not is_instance_valid(dialog) or not dialog.visible or not get_window().gui_embed_subwindows:
+		return
+	var available: Vector2 = get_viewport_rect().size
+	dialog.size = Vector2i(roundi(minf(340.0, available.x - 24.0)), 0)
+	dialog.position = Vector2i((Vector2i(available) - dialog.size) / 2)
+
 func layout_original_dialog(dialog: AcceptDialog,scroll: ScrollContainer) -> void:
 	if not is_instance_valid(dialog) or not dialog.visible:
 		return
@@ -8512,7 +8522,10 @@ func layout_original_dialog(dialog: AcceptDialog,scroll: ScrollContainer) -> voi
 	dialog.size = Vector2i(roundi(available.x-24.0),0)
 	dialog.reset_size()
 	dialog.size = Vector2i(maxi(dialog.size.x,roundi(available.x-24.0)),dialog.size.y)
-	dialog.position = Vector2i(roundi((available.x-float(dialog.size.x))/2.0),maxi(36,roundi(available.y-float(dialog.size.y)-10.0)))
+	if dialog == lab_update_dialog:
+		dialog.position = Vector2i(roundi((available.x-float(dialog.size.x))/2.0),maxi(36,roundi((available.y-float(dialog.size.y))/2.0)))
+	else:
+		dialog.position = Vector2i(roundi((available.x-float(dialog.size.x))/2.0),maxi(36,roundi(available.y-float(dialog.size.y)-10.0)))
 
 func verify_menu_cards() -> void:
 	var sample := MenuCards.new()
@@ -8554,7 +8567,8 @@ func verify_interior_theme() -> void:
 	assert(catch_sale_confirm.get_cancel_button().custom_minimum_size.y >= 44 and catch_sale_confirm.dialog_autowrap, "Confirmation cancellation and text fit mobile layout")
 	for confirmation: ConfirmationDialog in [home_exit_confirm, catch_sale_confirm]:
 		for action: Button in [confirmation.get_cancel_button(), confirmation.get_ok_button()]:
-			assert(action.autowrap_mode == TextServer.AUTOWRAP_OFF and action.custom_minimum_size.x >= 100 and action.size_flags_vertical == Control.SIZE_SHRINK_CENTER, "Confirmation actions retain readable widths and compact height")
+			assert(action.autowrap_mode == TextServer.AUTOWRAP_OFF and action.custom_minimum_size.x >= 120 and action.size_flags_vertical == Control.SIZE_SHRINK_CENTER, "Confirmation actions retain readable widths and compact height")
+	assert(lab_update_dialog.get_ok_button().autowrap_mode == TextServer.AUTOWRAP_OFF and lab_update_dialog.get_ok_button().size_flags_vertical == Control.SIZE_SHRINK_CENTER, "Update dismissal stays compact")
 	assert(fresh_shop_tabs.size() == 4 and fresh_shop_rows.get_child_count() > 0, "New direct purchase cards")
 	for group in range(4):
 		select_shop_group(group)
