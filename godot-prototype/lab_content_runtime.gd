@@ -50,7 +50,8 @@ static func validate_visual(d: Variant) -> Dictionary:
 	if not (speed is int or speed is float) or not is_finite(float(speed)) or float(speed) < 0.1 or float(speed) > 2.0:
 		return {}
 	var config: Dictionary = {"flow_speed":float(speed)}
-	if d.get("schema") in [2,3]:
+	# JSON numbers are floats in Godot; explicit equality matches both encodings.
+	if d.get("schema") == 2 or d.get("schema") == 3:
 		config["shore_texture"] = "rgb64"
 	if d.get("schema") == 3:
 		config["crown_mesh"] = "tri-f32"
