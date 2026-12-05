@@ -979,6 +979,8 @@ var water_balance: Label
 var water_level: Label
 var water_mode: Label
 var hud_menu_button: Button
+var hud_river_toggle: Button
+var settings_river_toggle: CheckButton
 var hud_depth_row: HBoxContainer
 var hud_depth_value: Label
 var hud_depth_minus: Button
@@ -1154,6 +1156,13 @@ func _ready():
 	if run_model_tests:
 		assert(river_scene_ready and river_scene.verify_geometry(), "Ros geometry and original cast-coordinate projection")
 		print("ROS_NATIVE_GEOMETRY_PASS")
+		var original_snapshot: Dictionary = native_snapshot()
+		set_river_mode(true)
+		assert(river_3d_enabled and settings_river_toggle.button_pressed and hud_river_toggle.text == "Режим: 3D", "Fishing and settings toggles synchronized")
+		set_river_mode(false)
+		assert(not river_3d_enabled and not settings_river_toggle.button_pressed and hud_river_toggle.text == "Режим: 2D", "Classic mode restored")
+		assert(native_snapshot() == original_snapshot, "View mode does not mutate gameplay or saves")
+		print("ROS_MODE_TOGGLE_PASS")
 	if run_model_tests:
 		assert(native_rig_ready and native_rig.verify_models(), "All original GLB tackle models import")
 		print("NATIVE_RIG_IMPORT_PASS 22")
@@ -2452,6 +2461,11 @@ func setup_legacy_import():
 	setup_game_settings(nav)
 	nav.hide()
 	setup_keepnet(quick)
+	hud_river_toggle = Button.new()
+	hud_river_toggle.text = "2D / 3D"
+	hud_river_toggle.custom_minimum_size.y = 44
+	hud_river_toggle.pressed.connect(func(): set_river_mode(not river_3d_enabled))
+	quick.add_child(hud_river_toggle)
 	setup_catch_dialog()
 	hud_menu_button = Button.new()
 	hud_menu_button.text = "☰"
@@ -7214,15 +7228,12 @@ func setup_game_settings(row: HBoxContainer) -> void:
 		apply_game_settings()
 		save_native_progress()
 	)
-	var river_toggle := CheckButton.new()
-	river_toggle.text = "3D Рось · лабораторія"
-	river_toggle.button_pressed = river_3d_enabled
-	river_toggle.custom_minimum_size.y = 44
-	graphics_body.add_child(river_toggle)
-	river_toggle.toggled.connect(func(enabled: bool):
-		river_3d_enabled = enabled
-		queue_redraw()
-	)
+	settings_river_toggle = CheckButton.new()
+	settings_river_toggle.text = "3D Рось · лабораторія"
+	settings_river_toggle.button_pressed = river_3d_enabled
+	settings_river_toggle.custom_minimum_size.y = 44
+	graphics_body.add_child(settings_river_toggle)
+	settings_river_toggle.toggled.connect(set_river_mode)
 	var sound := FreshUI.panel()
 	column.add_child(sound)
 	var sound_body := VBoxContainer.new()
@@ -8487,6 +8498,26 @@ func set_hud_label(label: Label, value: String) -> void:
 	if label.text != value:
 		label.text = value
 
+func river_mode_available() -> bool:
+	return river_scene_ready and active_location_id == 0
+
+func refresh_river_mode_controls() -> void:
+	if is_instance_valid(hud_river_toggle):
+		hud_river_toggle.visible = river_mode_available()
+		hud_river_toggle.disabled = cast_state != CastState.IDLE
+		hud_river_toggle.text = "Режим: 3D" if river_3d_enabled else "Режим: 2D"
+	if is_instance_valid(settings_river_toggle):
+		settings_river_toggle.set_pressed_no_signal(river_3d_enabled)
+		settings_river_toggle.disabled = cast_state != CastState.IDLE or not river_scene_ready
+
+func set_river_mode(enabled: bool) -> void:
+	if cast_state == CastState.IDLE and river_scene_ready:
+		river_3d_enabled = enabled
+		if river_scene.update_view(river_mode_available() and enabled and not home_open and not permit_clock_paused()):
+			queue_redraw()
+		queue_redraw()
+	refresh_river_mode_controls()
+
 func refresh_original_fishing_hud() -> void:
 	if not is_instance_valid(hud_bait):
 		return
@@ -8497,6 +8528,7 @@ func refresh_original_fishing_hud() -> void:
 	set_hud_label(water_level, "Рівень %d" % lab_level(lab_xp))
 	var idle: bool = cast_state == CastState.IDLE
 	hud_menu_button.disabled = not idle
+	refresh_river_mode_controls()
 	hud_depth_row.get_parent().visible = not spin_mode and not feeder_mode
 	hud_depth_minus.disabled = not idle
 	hud_depth_plus.disabled = not idle
