@@ -13,15 +13,15 @@ func _initialize() -> void:
 	var base: int = int(args[0])
 	var revision: int = int(args[1])
 	var speed: float = float(args[2])
-	if args.size() == 6 and not args[5] in ["shore","vegetation","atmosphere"]:
+	if args.size() == 6 and not args[5] in ["shore","vegetation","atmosphere","terrain"]:
 		quit(1)
 		return
-	var ok: bool = build(base,revision,speed,args[3],args[4],args.size() == 6,args.size() == 6 and args[5] != "shore",args.size() == 6 and args[5] == "atmosphere")
+	var ok: bool = build(base,revision,speed,args[3],args[4],args.size() == 6,args.size() == 6 and args[5] != "shore",args.size() == 6 and (args[5] == "atmosphere" or args[5] == "terrain"),args.size() == 6 and args[5] == "terrain")
 	if not ok:
 		push_error("Content build rejected")
 	quit(0 if ok else 1)
 
-func build(base: int, revision: int, speed: float, key_path: String, output: String, with_shore: bool = false, with_crown: bool = false, with_atmosphere: bool = false) -> bool:
+func build(base: int, revision: int, speed: float, key_path: String, output: String, with_shore: bool = false, with_crown: bool = false, with_atmosphere: bool = false, with_terrain: bool = false) -> bool:
 	if not Pack.positive_int(base,2100000000) or not Pack.positive_int(revision,2100000000):
 		return false
 	var visual: Dictionary = {"schema":1,"flow_speed":speed}
@@ -32,6 +32,9 @@ func build(base: int, revision: int, speed: float, key_path: String, output: Str
 	if with_atmosphere:
 		visual["schema"] = 4
 		visual["atmosphere"] = {"sky_top":"#7899bb","sky_horizon":"#d9d5c2","ambient":"#d1e1ef","sun_color":"#ffe5b9","water_deep":"#31555a","water_sky":"#8ba8b7","ambient_energy":0.8,"sun_energy":1.05}
+	if with_terrain:
+		visual["schema"] = 5
+		visual["bank_relief"] = 1.4
 	if Runtime.validate_visual(visual).is_empty() or not output.is_absolute_path() or not key_path.is_absolute_path():
 		return false
 	var key := CryptoKey.new()
@@ -133,6 +136,8 @@ func build(base: int, revision: int, speed: float, key_path: String, output: Str
 	if with_crown and not mounted.get("crown_mesh") is Mesh:
 		return false
 	if with_atmosphere and not mounted.has("atmosphere"):
+		return false
+	if with_terrain and not is_equal_approx(float(mounted.get("bank_relief",-1.0)),1.4):
 		return false
 	print("SIGNED_PCK_BUILD_PASS")
 	return true

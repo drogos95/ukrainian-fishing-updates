@@ -283,9 +283,6 @@ func build_terrain() -> void:
 	for uv in outline:
 		center += uv
 	center /= float(outline.size())
-	var vertices := PackedVector3Array()
-	var colors := PackedColorArray()
-	var normals := PackedVector3Array()
 	var rings: Array[PackedVector3Array] = []
 	rings.append(landscape_water)
 	for band in range(2):
@@ -304,12 +301,26 @@ func build_terrain() -> void:
 	var outer_bank: PackedVector3Array = rings[2]
 	shore_ring = shore.duplicate()
 	outer_bank_ring = outer_bank.duplicate()
+	shore_material = terrain_material(Color.WHITE,true)
+	banks_mesh = MeshInstance3D.new()
+	banks_mesh.name = "ShoreTerrain"
+	banks_mesh.mesh = create_bank_mesh(1.0)
+	world.add_child(banks_mesh)
+
+# Rebuild only the intermediate relief. Keep the shoreline, outer ring,
+# vegetation roots and original water/cast geometry unchanged.
+func create_bank_mesh(relief: float) -> ArrayMesh:
+	if not is_finite(relief) or relief < 0.0 or relief > 2.0 or shore_material == null or shore_ring.size() != landscape_outline.size() or outer_bank_ring.size() != landscape_outline.size() or landscape_water.size() != landscape_outline.size() or landscape_outline.size() < 3:
+		return null
+	var vertices := PackedVector3Array()
+	var colors := PackedColorArray()
+	var normals := PackedVector3Array()
 	var middle := PackedVector3Array()
 	for i in range(landscape_outline.size()):
-		var p: Vector3 = shore[i].lerp(outer_bank[i], 0.5)
-		p.y += bank_height_offset(p, 0.5)
+		var p: Vector3 = shore_ring[i].lerp(outer_bank_ring[i], 0.5)
+		p.y += bank_height_offset(p, 0.5) * relief
 		middle.append(p)
-	rings.insert(2, middle)
+	var rings: Array[PackedVector3Array] = [landscape_water,shore_ring,middle,outer_bank_ring]
 	for band in range(3):
 		var inner: PackedVector3Array = rings[band]
 		var outer: PackedVector3Array = rings[band+1]
@@ -337,12 +348,8 @@ func build_terrain() -> void:
 	arrays[Mesh.ARRAY_COLOR] = colors
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
-	shore_material = terrain_material(Color.WHITE,true)
 	mesh.surface_set_material(0,shore_material)
-	banks_mesh = MeshInstance3D.new()
-	banks_mesh.name = "ShoreTerrain"
-	banks_mesh.mesh = mesh
-	world.add_child(banks_mesh)
+	return mesh
 
 # A small number of instanced meshes, not one node per plant.
 func plant_batch(label: String, mesh: Mesh, transforms: Array[Transform3D], tints: Array[Color]) -> void:

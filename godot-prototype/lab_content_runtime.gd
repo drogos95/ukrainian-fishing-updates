@@ -47,6 +47,9 @@ static func validate_visual(d: Variant) -> Dictionary:
 	elif d.get("schema") == 4:
 		if d.size() != 5 or d.get("shore_texture") != "rgb64" or d.get("crown_mesh") != "tri-f32":
 			return {}
+	elif d.get("schema") == 5:
+		if d.size() != 6 or d.get("shore_texture") != "rgb64" or d.get("crown_mesh") != "tri-f32":
+			return {}
 	else:
 		return {}
 	var speed: Variant = d.get("flow_speed")
@@ -54,15 +57,20 @@ static func validate_visual(d: Variant) -> Dictionary:
 		return {}
 	var config: Dictionary = {"flow_speed":float(speed)}
 	# JSON numbers are floats in Godot; explicit equality matches both encodings.
-	if d.get("schema") == 2 or d.get("schema") == 3 or d.get("schema") == 4:
+	if d.get("schema") == 2 or d.get("schema") == 3 or d.get("schema") == 4 or d.get("schema") == 5:
 		config["shore_texture"] = "rgb64"
-	if d.get("schema") == 3 or d.get("schema") == 4:
+	if d.get("schema") == 3 or d.get("schema") == 4 or d.get("schema") == 5:
 		config["crown_mesh"] = "tri-f32"
-	if d.get("schema") == 4:
+	if d.get("schema") == 4 or d.get("schema") == 5:
 		var atmosphere: Dictionary = validate_atmosphere(d.get("atmosphere"))
 		if atmosphere.is_empty():
 			return {}
 		config["atmosphere"] = atmosphere
+	if d.get("schema") == 5:
+		var relief: Variant = d.get("bank_relief")
+		if not (relief is int or relief is float) or not is_finite(float(relief)) or float(relief) < 0.0 or float(relief) > 2.0:
+			return {}
+		config["bank_relief"] = float(relief)
 	return config
 
 static func default_atmosphere() -> Dictionary:
@@ -180,7 +188,7 @@ static func read_visual(prefix: String) -> Dictionary:
 		config["crown_mesh"] = crown
 	return config
 
-static func apply_visual(config: Dictionary, material: ShaderMaterial, shore: ShaderMaterial = null, crown_batch: MultiMesh = null, base_crown: Mesh = null, env: Environment = null, sun: DirectionalLight3D = null) -> bool:
+static func apply_visual(config: Dictionary, material: ShaderMaterial, shore: ShaderMaterial = null, crown_batch: MultiMesh = null, base_crown: Mesh = null, env: Environment = null, sun: DirectionalLight3D = null, terrain: Node = null) -> bool:
 	if config.is_empty() or material == null or (config.has("shore_texture") and shore == null):
 		return false
 	if config.has("crown_mesh") and (crown_batch == null or base_crown == null or not config["crown_mesh"] is Mesh):
@@ -190,6 +198,15 @@ static func apply_visual(config: Dictionary, material: ShaderMaterial, shore: Sh
 	var atmosphere_ready: bool = atmosphere_targets_ready(env,sun)
 	if (config.has("atmosphere") or env != null or sun != null) and not atmosphere_ready:
 		return false
+	if config.has("bank_relief") and terrain == null:
+		return false
+	var next_bank: ArrayMesh
+	if terrain != null:
+		if not terrain.has_method("create_bank_mesh") or not is_instance_valid(terrain.banks_mesh):
+			return false
+		next_bank = terrain.create_bank_mesh(float(config.get("bank_relief",1.0)))
+		if next_bank == null:
+			return false
 	material.set_shader_parameter("flow_speed",float(config["flow_speed"]))
 	if shore != null:
 		shore.set_shader_parameter("shore_detail",config.get("shore_texture"))
@@ -198,12 +215,14 @@ static func apply_visual(config: Dictionary, material: ShaderMaterial, shore: Sh
 		crown_batch.mesh = config.get("crown_mesh",base_crown)
 	if atmosphere_ready:
 		apply_atmosphere(config.get("atmosphere",default_atmosphere()),material,env,sun)
+	if terrain != null:
+		terrain.banks_mesh.mesh = next_bank
 	return true
 
 # Apply only validated visual resources, not arbitrary scripts or scene files.
 # The boot journal records a trial before mounting. Keep mounted files until exit.
 # On any rejection restore the exact old material value and keep the last good revision.
-func activate_hot(material: ShaderMaterial, shore: ShaderMaterial = null, crown_batch: MultiMesh = null, base_crown: Mesh = null, env: Environment = null, sun: DirectionalLight3D = null) -> bool:
+func activate_hot(material: ShaderMaterial, shore: ShaderMaterial = null, crown_batch: MultiMesh = null, base_crown: Mesh = null, env: Environment = null, sun: DirectionalLight3D = null, terrain: Node = null) -> bool:
 	if boot == null or not boot.ready or material == null:
 		return false
 	var candidate: int = int(boot.state["candidate"])
@@ -227,7 +246,8 @@ func activate_hot(material: ShaderMaterial, shore: ShaderMaterial = null, crown_
 	var old_enabled: Variant = shore.get_shader_parameter("use_shore_detail") if shore != null else false
 	var old_mesh: Mesh = crown_batch.mesh if crown_batch != null else null
 	var old_atmosphere: Dictionary = snapshot_atmosphere(material,env,sun) if atmosphere_targets_ready(env,sun) else {}
-	if not apply_visual(config,material,shore,crown_batch,base_crown,env,sun):
+	var old_bank: Mesh = terrain.banks_mesh.mesh if terrain != null and is_instance_valid(terrain.banks_mesh) else null
+	if not apply_visual(config,material,shore,crown_batch,base_crown,env,sun,terrain):
 		boot.reject_boot(candidate)
 		return false
 	var applied: Variant = material.get_shader_parameter("flow_speed")
@@ -240,6 +260,8 @@ func activate_hot(material: ShaderMaterial, shore: ShaderMaterial = null, crown_
 			crown_batch.mesh = old_mesh
 		if not old_atmosphere.is_empty():
 			apply_atmosphere(old_atmosphere,material,env,sun)
+		if terrain != null and old_bank != null:
+			terrain.banks_mesh.mesh = old_bank
 		boot.reject_boot(candidate)
 		return false
 	revision = candidate

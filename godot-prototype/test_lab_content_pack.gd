@@ -256,8 +256,41 @@ func _initialize() -> void:
 	assert(runtime.boot.offer(reset_atmosphere_rev))
 	assert(runtime.activate_hot(material,shore,crowns,base_mesh,env,sun))
 	assert(is_equal_approx(sun.light_energy,1.1) and env.ambient_light_color.is_equal_approx(Color("#dce6e4")))
+	var river = preload("res://river_scene.gd").new()
+	get_root().add_child(river)
+	assert(river.initialize(PackedVector2Array([Vector2(0.0,0.35),Vector2(1.0,0.35),Vector2(1.0,0.8),Vector2(0.0,0.8)]),Vector2(393,852)))
+	var base_bank: Mesh = river.banks_mesh.mesh
+	var original_water: PackedVector3Array = river.water_points.duplicate()
+	var old_vertices: PackedVector3Array = base_bank.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var relief_rev: int = reset_atmosphere_rev+1
+	assert(make_hot_fixture(relief_rev,1.0,key,public_key,descriptor,7))
+	assert(runtime.boot.offer(relief_rev))
+	assert(runtime.activate_hot(material,shore,crowns,base_mesh,env,sun,river))
+	var updated_bank: Mesh = river.banks_mesh.mesh
+	assert(updated_bank != base_bank)
+	var updated_vertices: PackedVector3Array = updated_bank.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	assert(updated_vertices.size() == old_vertices.size() and river.water_points == original_water)
+	var changed: int = 0
+	for i in range(old_vertices.size()):
+		assert(is_equal_approx(old_vertices[i].x,updated_vertices[i].x) and is_equal_approx(old_vertices[i].z,updated_vertices[i].z))
+		if not is_equal_approx(old_vertices[i].y,updated_vertices[i].y):
+			assert(i >= river.landscape_outline.size()*6 and updated_vertices[i].y > old_vertices[i].y)
+			changed += 1
+	assert(changed > 0)
+	var bad_relief_rev: int = relief_rev+1
+	assert(make_hot_fixture(bad_relief_rev,1.0,key,public_key,descriptor,8))
+	assert(runtime.boot.offer(bad_relief_rev))
+	assert(not runtime.activate_hot(material,shore,crowns,base_mesh,env,sun,river))
+	assert(river.banks_mesh.mesh == updated_bank and runtime.revision == relief_rev)
+	var reset_relief_rev: int = bad_relief_rev+1
+	assert(make_hot_fixture(reset_relief_rev,1.0,key,public_key,descriptor,1))
+	assert(runtime.boot.offer(reset_relief_rev))
+	assert(runtime.activate_hot(material,shore,crowns,base_mesh,env,sun,river))
+	assert(river.banks_mesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX] == old_vertices)
+	river.free()
 	sun.free()
 	assert(DirAccess.remove_absolute(restored.journal_path()) == OK)
+	print("SIGNED_PCK_TERRAIN_PASS")
 	print("SIGNED_PCK_ATMOSPHERE_PASS")
 	print("SIGNED_PCK_MESH_PASS")
 	print("SIGNED_PCK_SHORE_PASS")
@@ -274,7 +307,10 @@ func make_hot_fixture(revision: int, speed: float, key: CryptoKey, public_key: C
 		config = {"schema":3,"flow_speed":speed,"shore_texture":"rgb64","crown_mesh":"tri-f32"}
 	if texture_mode >= 5:
 		config["schema"] = 4
-		config["atmosphere"] = {"sky_top":"#698bb1","sky_horizon":"#c1c8d9","ambient":"#c2d4eb","sun_color":"#ffddaa","water_deep":"#284c57","water_sky":"#799eb9","ambient_energy":0.9,"sun_energy":0.8 if texture_mode == 5 else 99.0}
+		config["atmosphere"] = {"sky_top":"#698bb1","sky_horizon":"#c1c8d9","ambient":"#c2d4eb","sun_color":"#ffddaa","water_deep":"#284c57","water_sky":"#799eb9","ambient_energy":0.9,"sun_energy":99.0 if texture_mode == 6 else 0.8}
+	if texture_mode >= 7:
+		config["schema"] = 5
+		config["bank_relief"] = 1.6 if texture_mode == 7 else 8.0
 	if not Pack.write_bytes(config_path,JSON.stringify(config).to_utf8_buffer()):
 		return false
 	var packer := PCKPacker.new()
