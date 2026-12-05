@@ -13,15 +13,15 @@ func _initialize() -> void:
 	var base: int = int(args[0])
 	var revision: int = int(args[1])
 	var speed: float = float(args[2])
-	if args.size() == 6 and not args[5] in ["shore","vegetation","atmosphere","terrain","architecture"]:
+	if args.size() == 6 and not args[5] in ["shore","vegetation","atmosphere","terrain","architecture","weather"]:
 		quit(1)
 		return
-	var ok: bool = build(base,revision,speed,args[3],args[4],args.size() == 6,args.size() == 6 and args[5] != "shore",args.size() == 6 and (args[5] == "atmosphere" or args[5] == "terrain" or args[5] == "architecture"),args.size() == 6 and (args[5] == "terrain" or args[5] == "architecture"),args.size() == 6 and args[5] == "architecture")
+	var ok: bool = build(base,revision,speed,args[3],args[4],args.size() == 6,args.size() == 6 and args[5] != "shore",args.size() == 6 and (args[5] == "atmosphere" or args[5] == "terrain" or args[5] == "architecture" or args[5] == "weather"),args.size() == 6 and (args[5] == "terrain" or args[5] == "architecture" or args[5] == "weather"),args.size() == 6 and (args[5] == "architecture" or args[5] == "weather"),args.size() == 6 and args[5] == "weather")
 	if not ok:
 		push_error("Content build rejected")
 	quit(0 if ok else 1)
 
-func build(base: int, revision: int, speed: float, key_path: String, output: String, with_shore: bool = false, with_crown: bool = false, with_atmosphere: bool = false, with_terrain: bool = false, with_architecture: bool = false) -> bool:
+func build(base: int, revision: int, speed: float, key_path: String, output: String, with_shore: bool = false, with_crown: bool = false, with_atmosphere: bool = false, with_terrain: bool = false, with_architecture: bool = false, with_weather: bool = false) -> bool:
 	if not Pack.positive_int(base,2100000000) or not Pack.positive_int(revision,2100000000):
 		return false
 	var visual: Dictionary = {"schema":1,"flow_speed":speed}
@@ -39,6 +39,9 @@ func build(base: int, revision: int, speed: float, key_path: String, output: Str
 		visual["schema"] = 6
 		# Keep the existing church/tower until a reviewed replacement is supplied.
 		visual["architecture"] = {"church":[],"bell":[]}
+	if with_weather:
+		visual["schema"] = 7
+		visual["weather"] = {"fog_enabled":true,"fog_density":0.004,"fog_color":"#b4c4cf","sun_pitch":-26.0,"sun_yaw":-36.0}
 	if Runtime.validate_visual(visual).is_empty() or not output.is_absolute_path() or not key_path.is_absolute_path():
 		return false
 	var key := CryptoKey.new()
@@ -144,6 +147,8 @@ func build(base: int, revision: int, speed: float, key_path: String, output: Str
 	if with_terrain and not is_equal_approx(float(mounted.get("bank_relief",-1.0)),1.4):
 		return false
 	if with_architecture and not mounted.has("architecture"):
+		return false
+	if with_weather and not mounted.get("atmosphere",{}).has("weather"):
 		return false
 	print("SIGNED_PCK_BUILD_PASS")
 	return true

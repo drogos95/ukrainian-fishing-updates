@@ -53,6 +53,9 @@ static func validate_visual(d: Variant) -> Dictionary:
 	elif d.get("schema") == 6:
 		if d.size() != 7 or d.get("shore_texture") != "rgb64" or d.get("crown_mesh") != "tri-f32":
 			return {}
+	elif d.get("schema") == 7:
+		if d.size() != 8 or d.get("shore_texture") != "rgb64" or d.get("crown_mesh") != "tri-f32":
+			return {}
 	else:
 		return {}
 	var speed: Variant = d.get("flow_speed")
@@ -60,26 +63,53 @@ static func validate_visual(d: Variant) -> Dictionary:
 		return {}
 	var config: Dictionary = {"flow_speed":float(speed)}
 	# JSON numbers are floats in Godot; explicit equality matches both encodings.
-	if d.get("schema") == 2 or d.get("schema") == 3 or d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6:
+	if d.get("schema") == 2 or d.get("schema") == 3 or d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7:
 		config["shore_texture"] = "rgb64"
-	if d.get("schema") == 3 or d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6:
+	if d.get("schema") == 3 or d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7:
 		config["crown_mesh"] = "tri-f32"
-	if d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6:
+	if d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7:
 		var atmosphere: Dictionary = validate_atmosphere(d.get("atmosphere"))
 		if atmosphere.is_empty():
 			return {}
 		config["atmosphere"] = atmosphere
-	if d.get("schema") == 5 or d.get("schema") == 6:
+	if d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7:
 		var relief: Variant = d.get("bank_relief")
 		if not (relief is int or relief is float) or not is_finite(float(relief)) or float(relief) < 0.0 or float(relief) > 2.0:
 			return {}
 		config["bank_relief"] = float(relief)
-	if d.get("schema") == 6:
+	if d.get("schema") == 6 or d.get("schema") == 7:
 		var architecture: Dictionary = validate_architecture(d.get("architecture"))
 		if architecture.is_empty():
 			return {}
 		config["architecture"] = architecture
+	if d.get("schema") == 7:
+		var weather: Dictionary = validate_weather(d.get("weather"))
+		if weather.is_empty():
+			return {}
+		config["atmosphere"]["weather"] = weather
 	return config
+
+static func default_weather() -> Dictionary:
+	return {"fog_enabled":false,"fog_density":0.01,"fog_color":Color(0.5,0.6,0.7),"sun_pitch":-32.0,"sun_yaw":-36.0}
+
+static func validate_weather(raw: Variant) -> Dictionary:
+	if not raw is Dictionary or raw.size() != 5 or not raw.get("fog_enabled") is bool:
+		return {}
+	var color: Variant = raw.get("fog_color")
+	if not color is String or color.length() != 7 or not color.begins_with("#"):
+		return {}
+	for ch in color.substr(1).to_lower():
+		if not "0123456789abcdef".contains(ch):
+			return {}
+	var result: Dictionary = {"fog_enabled":raw["fog_enabled"],"fog_color":Color(color)}
+	var limits: Dictionary = {"fog_density":Vector2(0.0001,0.08),"sun_pitch":Vector2(-89.0,-2.0),"sun_yaw":Vector2(-180.0,180.0)}
+	for name in limits:
+		var n: Variant = raw.get(name)
+		var bounds: Vector2 = limits[name]
+		if not (n is int or n is float) or not is_finite(float(n)) or float(n) < bounds.x or float(n) > bounds.y:
+			return {}
+		result[name] = float(n)
+	return result
 
 # Recipes contain bounded primitive geometry only, no resource paths or code.
 # Empty lists retain the built-in model for that landmark.
@@ -147,7 +177,7 @@ static func atmosphere_targets_ready(env: Environment, sun: DirectionalLight3D) 
 
 static func snapshot_atmosphere(material: ShaderMaterial, env: Environment, sun: DirectionalLight3D) -> Dictionary:
 	var sky: ProceduralSkyMaterial = env.sky.sky_material
-	return {"sky_top":sky.sky_top_color,"sky_horizon":sky.sky_horizon_color,"ambient":env.ambient_light_color,"sun_color":sun.light_color,"water_deep":material.get_shader_parameter("deep_color"),"water_sky":material.get_shader_parameter("sky_tint"),"ambient_energy":env.ambient_light_energy,"sun_energy":sun.light_energy}
+	return {"sky_top":sky.sky_top_color,"sky_horizon":sky.sky_horizon_color,"ambient":env.ambient_light_color,"sun_color":sun.light_color,"water_deep":material.get_shader_parameter("deep_color"),"water_sky":material.get_shader_parameter("sky_tint"),"ambient_energy":env.ambient_light_energy,"sun_energy":sun.light_energy,"weather":{"fog_enabled":env.fog_enabled,"fog_density":env.fog_density,"fog_color":env.fog_light_color,"sun_pitch":sun.rotation_degrees.x,"sun_yaw":sun.rotation_degrees.y}}
 
 static func apply_atmosphere(config: Dictionary, material: ShaderMaterial, env: Environment, sun: DirectionalLight3D) -> void:
 	var sky: ProceduralSkyMaterial = env.sky.sky_material
@@ -159,6 +189,11 @@ static func apply_atmosphere(config: Dictionary, material: ShaderMaterial, env: 
 	sun.light_energy = config["sun_energy"]
 	material.set_shader_parameter("deep_color",config["water_deep"])
 	material.set_shader_parameter("sky_tint",config["water_sky"])
+	var weather: Dictionary = config.get("weather",default_weather())
+	env.fog_light_color = weather["fog_color"]
+	env.fog_density = weather["fog_density"]
+	env.fog_enabled = weather["fog_enabled"]
+	sun.rotation_degrees = Vector3(float(weather["sun_pitch"]),float(weather["sun_yaw"]),0.0)
 
 # Deliberately accept only bounded triangle coordinates, not executable
 # Godot resources, serialized objects or arbitrary imported scenes.

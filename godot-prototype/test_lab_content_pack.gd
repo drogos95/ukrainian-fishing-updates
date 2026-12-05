@@ -308,6 +308,26 @@ func _initialize() -> void:
 	assert(river.landmark_overrides.is_empty() and river.church_landmark.get_child(0).visible)
 	assert(Boot.new(BASE,public_key).begin_boot() == reset_architecture_rev)
 	print("SIGNED_PCK_ARCHITECTURE_PASS")
+	var weather_rev: int = reset_architecture_rev+1
+	assert(make_hot_fixture(weather_rev,1.0,key,public_key,descriptor,11))
+	assert(runtime.boot.offer(weather_rev))
+	assert(runtime.activate_hot(material,shore,crowns,base_mesh,env,sun,river))
+	assert(env.fog_enabled and is_equal_approx(env.fog_density,0.015))
+	assert(env.fog_light_color.is_equal_approx(Color("#bbc8d2")))
+	assert(is_equal_approx(sun.rotation_degrees.x,-12.0) and is_equal_approx(sun.rotation_degrees.y,30.0))
+	var bad_weather_rev: int = weather_rev+1
+	assert(make_hot_fixture(bad_weather_rev,1.0,key,public_key,descriptor,12))
+	assert(runtime.boot.offer(bad_weather_rev))
+	assert(not runtime.activate_hot(material,shore,crowns,base_mesh,env,sun,river))
+	assert(runtime.revision == weather_rev and env.fog_enabled and is_equal_approx(env.fog_density,0.015))
+	assert(Boot.new(BASE,public_key).begin_boot() == weather_rev)
+	var reset_weather_rev: int = bad_weather_rev+1
+	assert(make_hot_fixture(reset_weather_rev,1.0,key,public_key,descriptor,1))
+	assert(runtime.boot.offer(reset_weather_rev))
+	assert(runtime.activate_hot(material,shore,crowns,base_mesh,env,sun,river))
+	assert(not env.fog_enabled and is_equal_approx(sun.rotation_degrees.x,-32.0) and is_equal_approx(sun.rotation_degrees.y,-36.0))
+	assert(Boot.new(BASE,public_key).begin_boot() == reset_weather_rev)
+	print("SIGNED_PCK_WEATHER_PASS")
 	river.free()
 	sun.free()
 	assert(DirAccess.remove_absolute(restored.journal_path()) == OK)
@@ -334,7 +354,10 @@ func make_hot_fixture(revision: int, speed: float, key: CryptoKey, public_key: C
 		config["bank_relief"] = 8.0 if texture_mode == 8 else 1.6
 	if texture_mode >= 9:
 		config["schema"] = 6
-		config["architecture"] = {"church":[{"shape":"box","position":[0,1,0],"size":[2,2,2] if texture_mode == 9 else [200,2,2],"color":"#f0e0d0"}],"bell":[]}
+		config["architecture"] = {"church":[{"shape":"box","position":[0,1,0],"size":[200,2,2] if texture_mode == 10 else [2,2,2],"color":"#f0e0d0"}],"bell":[]}
+	if texture_mode >= 11:
+		config["schema"] = 7
+		config["weather"] = {"fog_enabled":true,"fog_density":0.015 if texture_mode == 11 else 2.0,"fog_color":"#bbc8d2","sun_pitch":-12.0,"sun_yaw":30.0}
 	if not Pack.write_bytes(config_path,JSON.stringify(config).to_utf8_buffer()):
 		return false
 	var packer := PCKPacker.new()
