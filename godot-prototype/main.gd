@@ -2257,6 +2257,8 @@ func advance_fight(delta: float) -> void:
 		var stored: bool = bool(disposition["stored"])
 		var research_message: String = str(disposition["research_message"])
 		var overflow: Dictionary = disposition["overflow"]
+		# IDLE clears hooked_fish. Retain the landed species for the result dialog.
+		var landed_entry: Dictionary = hooked_fish.duplicate(true)
 		unlock_ready_achievements()
 		set_cast_state(CastState.IDLE)
 		if stored:
@@ -2278,7 +2280,7 @@ func advance_fight(delta: float) -> void:
 			refresh_spin_inventory()
 			refresh_feeder_inventory()
 			cast_button.text += " · Рівень %d!" % lab_level(lab_xp)
-		show_landed_catch(hooked_fish, cast_button.text, stored, overflow)
+		show_landed_catch(landed_entry, cast_button.text, stored, overflow)
 	elif fight_ui_elapsed >= FIGHT_UI_INTERVAL:
 		update_fight_display()
 
@@ -4190,6 +4192,14 @@ func verify_landed_choice() -> void:
 	assert(take_landed_sale(sale_entries, 1, sale_item, {"price": 35}) == 1400, "Direct sale at market price")
 	assert(sale_entries.size() == 1 and int(sale_entries[0]["id"]) == 1, "Other fish preserved")
 	assert(take_landed_sale(sale_entries, 1, sale_item, {"price": 35}) == 0, "No duplicate sale")
+	# Reproduce the IDLE transition: the active catch is cleared before display.
+	var active_entry: Dictionary = {"id": 2, "permit": "release"}
+	var landed_entry: Dictionary = active_entry.duplicate(true)
+	active_entry = {}
+	assert(landed_picture_key(landed_entry, {}, 103) == "f2", "Landed species survives IDLE reset")
+	assert(landed_picture_key(active_entry, {"id": 2}, 103) == "f2", "Stored catch supplies missing picture ID")
+	assert(landed_picture_key({}, {}, 103).is_empty(), "Missing catch metadata cannot break result dialog")
+	assert(landed_picture_key({"id": 103}, {}, 103).is_empty(), "Out-of-range catch ID has no image")
 	print("LANDED_CHOICE_PASS")
 
 func verify_catch_records() -> void:
@@ -5423,6 +5433,10 @@ func release_landed_catch() -> void:
 	catch_summary.text = cast_button.text
 	save_native_progress()
 
+static func landed_picture_key(entry: Dictionary, pending: Dictionary, species_count: int) -> String:
+	var id: int = int(entry.get("id", pending.get("id", -1)))
+	return "f" + str(id) if id >= 0 and id < species_count else ""
+
 func show_landed_catch(entry: Dictionary, result_text: String, stored: bool, overflow: Dictionary = {}) -> void:
 	clear_landed_choice()
 	if stored and entry.get("permit") != "trash" and not keepnet.is_empty():
@@ -5441,7 +5455,8 @@ func show_landed_catch(entry: Dictionary, result_text: String, stored: bool, ove
 	catch_dialog.ok_button_text = "Залишити в садку" if catch_pending_index >= 0 else ("Випустити" if catch_pending_index == -2 else "Продовжити")
 	if catch_pending_index == -2:
 		catch_release_button.hide()
-	catch_picture.texture = menu_icon("f" + str(int(entry["id"])))
+	var picture_key: String = landed_picture_key(entry, catch_pending_entry, catalog.data.fish.size())
+	catch_picture.texture = menu_icon(picture_key) if not picture_key.is_empty() else null
 	catch_picture.visible = catch_picture.texture != null
 	catch_summary.text = result_text
 	catch_dialog.popup_centered()
