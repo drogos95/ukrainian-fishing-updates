@@ -149,11 +149,16 @@ func build(base: int, revision: int, speed: float, key_path: String, output: Str
 			for x in range(Runtime.SHORE_SIDE):
 				var u: float = TAU * float(x) / Runtime.SHORE_SIDE
 				var v: float = TAU * float(y) / Runtime.SHORE_SIDE
-				var grain: float = 0.50 + 0.17*sin(2.0*u+3.0*v+0.8*cos(3.0*u-v)) + 0.13*cos(5.0*u-4.0*v) + 0.08*sin(13.0*u+17.0*v) + 0.045*cos(23.0*u-19.0*v)
+				var broad: float = 0.5 + 0.25*sin(2.0*u+3.0*v+0.8*cos(3.0*u-v)) + 0.20*cos(5.0*u-4.0*v)
+				var grain: float = 0.5 + 0.20*sin(13.0*u+17.0*v) + 0.16*cos(19.0*u-11.0*v)
+				var pebble: float = smoothstep(0.64,0.91,0.5+0.26*cos(14.0*u+9.0*v)*cos(9.0*u-17.0*v)+0.22*sin(21.0*u-13.0*v))
+				var sand: Color = Color(0.65,0.55,0.39).lerp(Color(0.47,0.40,0.30),smoothstep(0.16,0.78,broad))
+				var soil: Color = sand * (0.84+0.32*grain)
+				var rgb: Color = soil.lerp(Color(0.58,0.56,0.50),pebble*0.80)
 				var i: int = (y*Runtime.SHORE_SIDE+x)*3
-				pixels[i] = clampi(roundi(86.0+grain*122.0),0,255)
-				pixels[i+1] = clampi(roundi(78.0+grain*115.0),0,255)
-				pixels[i+2] = clampi(roundi(61.0+grain*104.0),0,255)
+				pixels[i] = clampi(roundi(rgb.r*255.0),0,255)
+				pixels[i+1] = clampi(roundi(rgb.g*255.0),0,255)
+				pixels[i+2] = clampi(roundi(rgb.b*255.0),0,255)
 		if not Pack.write_bytes(shore_path,pixels) or packer.add_file(prefix+"shore.rgb",shore_path) != OK:
 			return false
 	var crown_path: String = "user://content-builder-crown.tri"

@@ -1233,10 +1233,13 @@ func _ready():
 	restore_native_progress()
 	# Visual content cannot change inventory, world coordinates or save schema.
 	lab_content_runtime = LabContentRuntime.new()
-	lab_ambient_player = AudioStreamPlayer.new()
-	lab_music_player = AudioStreamPlayer.new()
-	add_child(lab_ambient_player)
-	add_child(lab_music_player)
+	# Android native WAV decoding crashed even with the Dummy output driver.
+	# Keep actual playback disabled until audio is redesigned and tested.
+	if not OS.has_feature("android"):
+		lab_ambient_player = AudioStreamPlayer.new()
+		lab_music_player = AudioStreamPlayer.new()
+		add_child(lab_ambient_player)
+		add_child(lab_music_player)
 	if river_scene_ready and OS.has_feature("android"):
 		var visual_pack: Dictionary = lab_content_runtime.prepare(lab_updater.current_code,LabContentRuntime.pinned_key())
 		if not visual_pack.is_empty():
@@ -1263,7 +1266,7 @@ func apply_confirmed_presentation() -> void:
 		native_rig.set_reel_body_overrides(lab_content_runtime.visual.get("reel_bodies",{}))
 		native_rig.set_rod_body_overrides(lab_content_runtime.visual.get("rod_bodies",{}))
 	apply_confirmed_menu_icons(lab_content_runtime.visual.get("menu_icons",{}))
-	lab_audio_resources = lab_content_runtime.visual.get("audio",{})
+	lab_audio_resources = {} if OS.has_feature("android") else lab_content_runtime.visual.get("audio",{})
 	lab_home_background = LabContentRuntime.select_home_background(lab_content_runtime.visual,null)
 	if is_instance_valid(home_hero):
 		home_hero.texture = lab_home_background if lab_home_background != null else photo
@@ -9261,7 +9264,7 @@ func initialize_lab_content_ui() -> void:
 	lab_content_downloader.staged.connect(func(revision: int):
 		if lab_content_runtime.boot.offer(revision):
 			lab_content_pending = true
-			lab_content_status.text = "Ресурси r%d готові до оновлення без перезапуску." % revision
+			lab_content_status.text = "Ресурси r%d завантажено. Застосування після нового запуску." % revision
 		else:
 			lab_content_status.text = "Пакет збережено, але активацію не заплановано."
 		refresh_lab_content_controls()
@@ -9277,18 +9280,10 @@ func on_lab_content_action() -> void:
 		if not save_native_progress():
 			lab_content_status.text = "Не вдалося зберегти прогрес. Оновлення відкладено."
 			return
-		if not river_scene_ready or not native_rig_ready:
-			lab_content_status.text = "Сцена ще не готова до оновлення."
-			return
-		if lab_content_runtime.activate_hot(river_scene.water_material,river_scene.shore_material,river_scene.crown_batch,river_scene.base_crown,river_scene.river_environment,river_scene.river_sun,river_scene):
-			apply_confirmed_presentation()
-			lab_content_pending = false
-			lab_content_status.text = "Ресурси r%d оновлено. Перезапуск не потрібен." % lab_content_runtime.revision
-			queue_redraw()
-		else:
-			lab_content_pending = int(lab_content_runtime.boot.state["candidate"]) > 0 and not bool(lab_content_runtime.boot.state["trial"])
-			lab_content_status.text = "Не вдалося застосувати пакет. Залишено попередні ресурси."
-		refresh_lab_content_controls()
+		# The signed candidate is already persisted by boot.offer().
+		# Do not mount another PCK into a running engine; prepare() mounts on next launch.
+		lab_content_status.text = "Прогрес збережено. Відкрийте гру знову для застосування ресурсів."
+		get_tree().quit()
 		return
 	if lab_content_downloader.phase == LabContentDownloader.Phase.OFFER:
 		lab_content_downloader.accept_offer()
@@ -9304,7 +9299,7 @@ func refresh_lab_content_controls() -> void:
 	var offer: bool = phase == LabContentDownloader.Phase.OFFER
 	var idle: bool = phase == LabContentDownloader.Phase.IDLE
 	var downloading: bool = phase == LabContentDownloader.Phase.PACK
-	lab_content_action.text = "Застосувати оновлення" if lab_content_pending else "Завантажити ресурси" if offer else "Перевірити ресурси"
+	lab_content_action.text = "Застосувати і закрити" if lab_content_pending else "Завантажити ресурси" if offer else "Перевірити ресурси"
 	lab_content_action.disabled = (not idle and not offer) or lab_updater.busy or lab_updater.downloading or cast_state != CastState.IDLE
 	lab_content_cancel.visible = not idle
 	lab_content_progress.visible = downloading
