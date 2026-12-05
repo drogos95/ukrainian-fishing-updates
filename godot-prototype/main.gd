@@ -1522,7 +1522,7 @@ func ros_trace_tick(wanted: bool) -> void:
 		var file := FileAccess.open(ROS_TRACE_PATH,FileAccess.WRITE)
 		if file == null:
 			return
-		file.store_line("ROS DIAGNOSTICS | " + Time.get_datetime_string_from_system(true))
+		file.store_line("ROS DIAGNOSTICS | " + Time.get_datetime_string_from_system(true) + " UTC | pid=" + str(OS.get_process_id()))
 		file.store_line("device=%s android=%s gpu=%s api=%s renderer=%s" % [OS.get_model_name(),OS.get_version(),RenderingServer.get_video_adapter_name(),RenderingServer.get_video_adapter_api_version(),str(ProjectSettings.get_setting("rendering/renderer/rendering_method"))])
 		file.store_line("base=%s resources=%s screen=%s" % [str(lab_updater.current_code),str(lab_content_runtime.revision if lab_content_runtime != null else 0),str(get_viewport_rect().size)])
 		file.flush()
@@ -1544,8 +1544,51 @@ func ros_log_tail(path: String, limit: int = 12000) -> String:
 	file.seek(maxi(0,file.get_length()-limit))
 	return file.get_buffer(limit).get_string_from_utf8()
 
+# Ask Android about this package's own recent process deaths, on demand only.
+# Android 11+ supplies these records even when native code died without a Godot log.
+func ros_android_exit_history() -> String:
+	if not OS.has_feature("android") or not Engine.has_singleton("AndroidRuntime"):
+		return "Android exit history unavailable"
+	var runtime = Engine.get_singleton("AndroidRuntime")
+	var version = JavaClassWrapper.wrap("android.os.Build$VERSION")
+	if version == null or int(version.SDK_INT) < 30:
+		return "Android exit history requires API 30+"
+	var context = runtime.getApplicationContext()
+	if context == null:
+		return "Android context unavailable"
+	var manager = context.getSystemService("activity")
+	if JavaClassWrapper.get_exception() != null or manager == null:
+		return "Android ActivityManager unavailable"
+	var package_name = context.getPackageName()
+	if JavaClassWrapper.get_exception() != null:
+		return "Android package lookup failed"
+	var exits = manager.getHistoricalProcessExitReasons(package_name,0,5)
+	if JavaClassWrapper.get_exception() != null or exits == null:
+		return "Android exit history query failed"
+	var count: int = int(exits.size())
+	if JavaClassWrapper.get_exception() != null:
+		return "Android exit history list unavailable"
+	var result: PackedStringArray = ["Current PID: " + str(OS.get_process_id())]
+	for i in range(clampi(count,0,5)):
+		var item = exits.get(i)
+		if JavaClassWrapper.get_exception() != null or item == null:
+			continue
+		result.append("pid=%s timestamp_ms=%s reason=%s status=%s rss_kb=%s pss_kb=%s description=%s" % [str(item.getPid()),str(item.getTimestamp()),str(item.getReason()),str(item.getStatus()),str(item.getRss()),str(item.getPss()),str(item.getDescription()).left(1000)])
+		if JavaClassWrapper.get_exception() != null:
+			result.append("Android record incomplete")
+	if count == 0:
+		result.append("No recent process deaths recorded")
+	return "\n".join(result)
+
 func ros_copy_diagnostics() -> void:
-	var report: String = "ROS diagnostic report\nPrevious session:\n" + ros_log_tail(ROS_PREVIOUS_PATH) + "\nLatest session:\n" + ros_log_tail(ROS_TRACE_PATH)
+	var previous: String = ros_log_tail(ROS_PREVIOUS_PATH)
+	var latest: String = ros_log_tail(ROS_TRACE_PATH)
+	var report: String = "ROS diagnostic report\nPrevious session:\n" + previous
+	if latest != previous:
+		report += "\nLatest session:\n" + latest
+	else:
+		report += "\nLatest session: identical to previous (no new 3D trace)"
+	report += "\nAndroid process exit history:\n" + ros_android_exit_history()
 	var logs := DirAccess.open("user://logs")
 	if logs != null:
 		var names: PackedStringArray = logs.get_files()
