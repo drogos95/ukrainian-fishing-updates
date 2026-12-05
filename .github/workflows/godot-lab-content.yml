@@ -18,15 +18,15 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       LAB_TAG: godot-lab-channel
-      BASE: '190'
+      BASE: '206'
       REVISION: '2'
-      FLOW_SPEED: '1.15'
+      FLOW_SPEED: '0.85'
       LAB_CERT: 93d236d993ac1cbc074b21d4fd48220bf2030615611182692c7506631a98d856
     steps:
       - uses: actions/checkout@v4
         with:
           # Use the builder and validator from the actual installed base.
-          ref: 74825c05abd52c89ccc0a81bd2c60e2e958b7e00
+          ref: 4b831212f261fbd592962d9d867c313909373903
           persist-credentials: false
       - name: Install matching Godot and prepare isolated builder
         run: |
@@ -36,6 +36,25 @@ jobs:
           chmod +x /tmp/godot/Godot*
           mkdir -p "$RUNNER_TEMP/content-builder" "$RUNNER_TEMP/content-output" "$RUNNER_TEMP/content-current"
           cp godot-prototype/{build_lab_content,lab_content_pack,lab_content_runtime,lab_content_boot}.gd "$RUNNER_TEMP/content-builder/"
+          # Customize only resource generation; the installed runtime and schema stay unchanged.
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          p = Path(os.environ["RUNNER_TEMP"]) / "content-builder/build_lab_content.gd"
+          s = p.read_text()
+          changes = {
+              'visual["bank_relief"] = 1.4': 'visual["bank_relief"] = 1.75',
+              'float(mounted.get("bank_relief",-1.0)),1.4': 'float(mounted.get("bank_relief",-1.0)),1.75',
+              '0.5 + 0.19*sin(7.0*u+5.0*v) + 0.15*cos(11.0*u-9.0*v) + 0.12*sin(3.0*u+4.0*v)': '0.50 + 0.17*sin(2.0*u+3.0*v+0.8*cos(3.0*u-v)) + 0.13*cos(5.0*u-4.0*v) + 0.08*sin(13.0*u+17.0*v) + 0.045*cos(23.0*u-19.0*v)',
+              '90.0+grain*120.0': '86.0+grain*122.0',
+              '80.0+grain*115.0': '78.0+grain*115.0',
+              '65.0+grain*105.0': '61.0+grain*104.0',
+          }
+          for old, new in changes.items():
+              assert s.count(old) == 1, old
+              s = s.replace(old, new)
+          p.write_text(s)
+          PY
           printf 'config_version=5\n[application]\nconfig/name="LAB content publisher"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n' > "$RUNNER_TEMP/content-builder/project.godot"
       - name: Verify existing base and published trust anchor
         run: |
@@ -65,7 +84,7 @@ jobs:
           openssl pkey -in "$work/private.pem" -pubout -outform DER -out "$work/public.der"
           openssl pkey -pubin -in "$RUNNER_TEMP/content-current/content-b$BASE.pub" -outform DER -out "$work/published.der"
           cmp "$work/public.der" "$work/published.der"
-          timeout 90 /tmp/godot/Godot* --headless --path "$RUNNER_TEMP/content-builder" --script res://build_lab_content.gd -- "$BASE" "$REVISION" "$FLOW_SPEED" "$work/private.pem" "$RUNNER_TEMP/content-output" 2>&1 | tee "$work/build.log"
+          timeout 90 /tmp/godot/Godot* --headless --path "$RUNNER_TEMP/content-builder" --script res://build_lab_content.gd -- "$BASE" "$REVISION" "$FLOW_SPEED" "$work/private.pem" "$RUNNER_TEMP/content-output" rods 2>&1 | tee "$work/build.log"
           grep -q SIGNED_PCK_BUILD_PASS "$work/build.log"
           if grep -E 'SCRIPT ERROR|Parse Error|Assertion failed|ERROR:' "$work/build.log"; then exit 1; fi
           cd "$RUNNER_TEMP/content-output"
