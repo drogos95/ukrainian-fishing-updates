@@ -121,13 +121,38 @@ func _initialize() -> void:
 	var cold := Boot.new(BASE,public_key)
 	assert(cold.begin_boot() == REV)
 	assert(DirAccess.remove_absolute(cold.journal_path()) == OK)
-	Pack.clear_pending(staged)
+	# Godot retains the mounted pack's backing file until process exit.
+	# Do not delete it or mount another pack over the same virtual paths.
+	# CI uses an isolated XDG_DATA_HOME for these fixtures.
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(prefix+"ros.json"))
+	assert(parsed is Dictionary and parsed.get("title") == "Рось" and parsed.get("revision") == REV)
+	assert(FileAccess.file_exists(staged.path_join("content.pck")))
 	print("SIGNED_PCK_RUNTIME_PASS")
 	print("SIGNED_PCK_BOOT_PASS")
 	print("SIGNED_PCK_TRANSPORT_PASS")
 	print("SIGNED_PCK_STAGING_PASS")
-	assert(Pack.mount_verified_fixture(pack_path,raw,sig,public_key,BASE,2))
-	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(prefix+"ros.json"))
-	assert(parsed is Dictionary and parsed.get("title") == "Рось" and parsed.get("revision") == REV)
+	# Preserve the direct authenticated mounting test with a separate revision.
+	var separate_rev: int = REV + 1
+	var separate_prefix: String = "res://lab_content/b%d/r%d/" % [BASE,separate_rev]
+	var separate_path: String = "user://lab-content-mount-fixture.pck"
+	var separate_packer := PCKPacker.new()
+	assert(separate_packer.pck_start(separate_path) == OK)
+	assert(separate_packer.add_file(separate_prefix+"ros.json",fixture) == OK)
+	assert(separate_packer.flush() == OK)
+	var separate_file := FileAccess.open(separate_path,FileAccess.READ)
+	assert(separate_file != null)
+	var separate_size: int = separate_file.get_length()
+	separate_file.close()
+	var separate_descriptor: Dictionary = descriptor.duplicate()
+	separate_descriptor["revision"] = separate_rev
+	separate_descriptor["prefix"] = separate_prefix
+	separate_descriptor["size_bytes"] = separate_size
+	separate_descriptor["sha256"] = FileAccess.get_sha256(separate_path)
+	var separate_raw: PackedByteArray = JSON.stringify(separate_descriptor).to_utf8_buffer()
+	var separate_sig: PackedByteArray = crypto.sign(HashingContext.HASH_SHA256,JSON.stringify(separate_descriptor).sha256_buffer(),key)
+	assert(Pack.mount_verified_fixture(separate_path,separate_raw,separate_sig,public_key,BASE,REV))
+	var separate_parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(separate_prefix+"ros.json"))
+	assert(separate_parsed is Dictionary and separate_parsed.get("title") == "Рось")
+	assert(FileAccess.get_file_as_string(prefix+"ros.json") == FileAccess.get_file_as_string(separate_prefix+"ros.json"))
 	print("SIGNED_PCK_FOUNDATION_PASS")
 	quit(0)
