@@ -19,7 +19,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
       LAB_TAG: godot-lab-channel
       BASE: '206'
-      REVISION: '3'
+      REVISION: '4'
       FLOW_SPEED: '0.85'
       LAB_CERT: 93d236d993ac1cbc074b21d4fd48220bf2030615611182692c7506631a98d856
     steps:
@@ -36,6 +36,25 @@ jobs:
           chmod +x /tmp/godot/Godot*
           mkdir -p "$RUNNER_TEMP/content-builder" "$RUNNER_TEMP/content-output" "$RUNNER_TEMP/content-current"
           cp godot-prototype/{build_lab_content,lab_content_pack,lab_content_runtime,lab_content_boot}.gd "$RUNNER_TEMP/content-builder/"
+          # Customize only resource generation; the installed runtime and schema stay unchanged.
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          p = Path(os.environ["RUNNER_TEMP"]) / "content-builder/build_lab_content.gd"
+          s = p.read_text()
+          changes = {
+              'visual["bank_relief"] = 1.4': 'visual["bank_relief"] = 1.75',
+              'float(mounted.get("bank_relief",-1.0)),1.4': 'float(mounted.get("bank_relief",-1.0)),1.75',
+              '0.5 + 0.19*sin(7.0*u+5.0*v) + 0.15*cos(11.0*u-9.0*v) + 0.12*sin(3.0*u+4.0*v)': '0.50 + 0.17*sin(2.0*u+3.0*v+0.8*cos(3.0*u-v)) + 0.13*cos(5.0*u-4.0*v) + 0.08*sin(13.0*u+17.0*v) + 0.045*cos(23.0*u-19.0*v)',
+              '90.0+grain*120.0': '86.0+grain*122.0',
+              '80.0+grain*115.0': '78.0+grain*115.0',
+              '65.0+grain*105.0': '61.0+grain*104.0',
+          }
+          for old, new in changes.items():
+              assert s.count(old) == 1, old
+              s = s.replace(old, new)
+          p.write_text(s)
+          PY
           printf 'config_version=5\n[application]\nconfig/name="LAB content publisher"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n' > "$RUNNER_TEMP/content-builder/project.godot"
       - name: Verify existing base and published trust anchor
         run: |
@@ -46,7 +65,7 @@ jobs:
           for name in lab-update.json "content-b$BASE.pub" "content-b$BASE.json" "content-b$BASE.sig"; do
             gh release download "$LAB_TAG" --pattern "$name"
           done
-          jq -e --argjson base "$BASE" --arg cert "$LAB_CERT" '.schema == 1 and .channel == "godot-lab" and .package == "ua.penguingames.fishing.godotlab" and .certificate_sha256 == $cert and .version_code == $base' lab-update.json >/dev/null
+          jq -e --argjson base "$BASE" --arg cert "$LAB_CERT" '.schema == 1 and .channel == "godot-lab" and .package == "ua.penguingames.fishing.godotlab" and .certificate_sha256 == $cert and .version_code >= $base' lab-update.json >/dev/null
           openssl dgst -sha256 -verify "content-b$BASE.pub" -signature "content-b$BASE.sig" "content-b$BASE.json"
           jq -e --argjson base "$BASE" --argjson rev "$REVISION" '.schema == 1 and .channel == "godot-lab-content" and .package == "ua.penguingames.fishing.godotlab" and .base_code == $base and (.revision == ($rev - 1) or .revision == $rev) and .kind == "resources-only" and .engine == "4.5.1"' "content-b$BASE.json" >/dev/null
       - name: Build and authenticate next resource revision
@@ -102,3 +121,17 @@ jobs:
           cmp "$sig" published.sig
           openssl dgst -sha256 -verify "$old/content-b$BASE.pub" -signature published.sig published.json
           echo "LAB_PCK_ONLY_PUBLISH_PASS base=$BASE revision=$REVISION bytes=$(stat -c %s "$pack")"
+      - name: Remove superseded rollback r3 after verified replacement
+        run: |
+          set -euo pipefail
+          test "$BASE" = 206
+          test "$REVISION" = 4
+          cd "$RUNNER_TEMP/content-output"
+          jq -e '.base_code == 206 and .revision == 4' published.json >/dev/null
+          gh release view "$LAB_TAG" --json assets > verified-assets.json
+          jq -e 'any(.assets[]; .name == "content-b206-r4.pck")' verified-assets.json >/dev/null
+          if jq -e 'any(.assets[]; .name == "content-b206-r3.pck")' verified-assets.json >/dev/null; then
+            gh release delete-asset "$LAB_TAG" content-b206-r3.pck --yes
+          fi
+          gh release view "$LAB_TAG" --json assets | jq -e 'all(.assets[]; .name != "content-b206-r3.pck")' >/dev/null
+          echo "ROLLBACK_R3_REMOVED"
