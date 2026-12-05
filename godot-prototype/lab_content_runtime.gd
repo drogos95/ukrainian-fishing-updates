@@ -10,6 +10,8 @@ const SHORE_SIDE: int = 64
 const SHORE_BYTES: int = SHORE_SIDE * SHORE_SIDE * 3
 const MAX_MESH_TRIANGLES: int = 2048
 const TRIANGLE_BYTES: int = 36
+const AUDIO_RATE: int = 22050
+const MAX_AUDIO_BYTES: int = AUDIO_RATE * 2 * 120
 var boot: Boot
 var revision: int = 0
 var visual: Dictionary = {}
@@ -56,6 +58,9 @@ static func validate_visual(d: Variant) -> Dictionary:
 	elif d.get("schema") == 7:
 		if d.size() != 8 or d.get("shore_texture") != "rgb64" or d.get("crown_mesh") != "tri-f32":
 			return {}
+	elif d.get("schema") == 8:
+		if d.size() != 9 or d.get("shore_texture") != "rgb64" or d.get("crown_mesh") != "tri-f32":
+			return {}
 	else:
 		return {}
 	var speed: Variant = d.get("flow_speed")
@@ -63,31 +68,73 @@ static func validate_visual(d: Variant) -> Dictionary:
 		return {}
 	var config: Dictionary = {"flow_speed":float(speed)}
 	# JSON numbers are floats in Godot; explicit equality matches both encodings.
-	if d.get("schema") == 2 or d.get("schema") == 3 or d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7:
+	if d.get("schema") == 2 or d.get("schema") == 3 or d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8:
 		config["shore_texture"] = "rgb64"
-	if d.get("schema") == 3 or d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7:
+	if d.get("schema") == 3 or d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8:
 		config["crown_mesh"] = "tri-f32"
-	if d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7:
+	if d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8:
 		var atmosphere: Dictionary = validate_atmosphere(d.get("atmosphere"))
 		if atmosphere.is_empty():
 			return {}
 		config["atmosphere"] = atmosphere
-	if d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7:
+	if d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8:
 		var relief: Variant = d.get("bank_relief")
 		if not (relief is int or relief is float) or not is_finite(float(relief)) or float(relief) < 0.0 or float(relief) > 2.0:
 			return {}
 		config["bank_relief"] = float(relief)
-	if d.get("schema") == 6 or d.get("schema") == 7:
+	if d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8:
 		var architecture: Dictionary = validate_architecture(d.get("architecture"))
 		if architecture.is_empty():
 			return {}
 		config["architecture"] = architecture
-	if d.get("schema") == 7:
+	if d.get("schema") == 7 or d.get("schema") == 8:
 		var weather: Dictionary = validate_weather(d.get("weather"))
 		if weather.is_empty():
 			return {}
 		config["atmosphere"]["weather"] = weather
+	if d.get("schema") == 8:
+		var audio: Variant = d.get("audio")
+		if not audio is Dictionary or audio.size() != 2 or not audio.get("ambient") is bool or not audio.get("music") is bool:
+			return {}
+		config["audio"] = audio.duplicate()
 	return config
+
+# Fixed signed raw PCM: no arbitrary resource loader or codec dependencies.
+static func read_loop(prefix: String, name: String) -> AudioStreamWAV:
+	var file := FileAccess.open(prefix+name+".pcm",FileAccess.READ)
+	if file == null:
+		return null
+	var length: int = file.get_length()
+	if length < AUDIO_RATE*2 or length > MAX_AUDIO_BYTES or length % 2 != 0:
+		file.close()
+		return null
+	var bytes: PackedByteArray = file.get_buffer(length)
+	file.close()
+	if bytes.size() != length:
+		return null
+	var stream := AudioStreamWAV.new()
+	stream.format = AudioStreamWAV.FORMAT_16_BITS
+	stream.mix_rate = AUDIO_RATE
+	stream.stereo = false
+	stream.data = bytes
+	stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	stream.loop_begin = 0
+	stream.loop_end = length >> 1
+	return stream
+
+# Only called after a revision has been confirmed; a rejected revision never
+# reaches either audio player. Muted/hidden playback stops rather than looping.
+static func sync_loop(player: AudioStreamPlayer, stream: AudioStream, audible: bool, volume: float) -> void:
+	if player.stream != stream:
+		player.stop()
+		player.stream = stream
+	var gain: float = clampf(volume,0.0,100.0)/100.0
+	player.volume_db = linear_to_db(maxf(gain,0.0001))
+	if stream != null and audible and gain > 0.0:
+		if not player.playing:
+			player.play()
+	elif player.playing:
+		player.stop()
 
 static func default_weather() -> Dictionary:
 	return {"fog_enabled":false,"fog_density":0.01,"fog_color":Color(0.5,0.6,0.7),"sun_pitch":-32.0,"sun_yaw":-36.0}
@@ -268,6 +315,16 @@ static func read_visual(prefix: String) -> Dictionary:
 		if crown == null:
 			return {}
 		config["crown_mesh"] = crown
+	if config.has("audio"):
+		var flags: Dictionary = config["audio"]
+		var streams: Dictionary = {}
+		for name in ["ambient","music"]:
+			if flags[name]:
+				var stream: AudioStreamWAV = read_loop(prefix,name)
+				if stream == null:
+					return {}
+				streams[name] = stream
+		config["audio"] = streams
 	return config
 
 static func apply_visual(config: Dictionary, material: ShaderMaterial, shore: ShaderMaterial = null, crown_batch: MultiMesh = null, base_crown: Mesh = null, env: Environment = null, sun: DirectionalLight3D = null, terrain: Node = null) -> bool:

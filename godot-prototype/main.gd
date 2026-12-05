@@ -943,6 +943,9 @@ var river_scene_ready: bool = false
 var river_3d_enabled: bool = false
 const LabContentRuntime = preload("res://lab_content_runtime.gd")
 var lab_content_runtime: LabContentRuntime
+var lab_ambient_player: AudioStreamPlayer
+var lab_music_player: AudioStreamPlayer
+var lab_audio_resources: Dictionary = {}
 const LabContentDownloader = preload("res://lab_content_downloader.gd")
 var lab_content_downloader: LabContentDownloader
 var lab_content_panel: VBoxContainer
@@ -1210,6 +1213,10 @@ func _ready():
 	restore_native_progress()
 	# Visual content cannot change inventory, world coordinates or save schema.
 	lab_content_runtime = LabContentRuntime.new()
+	lab_ambient_player = AudioStreamPlayer.new()
+	lab_music_player = AudioStreamPlayer.new()
+	add_child(lab_ambient_player)
+	add_child(lab_music_player)
 	if river_scene_ready and OS.has_feature("android"):
 		var visual_pack: Dictionary = lab_content_runtime.prepare(lab_updater.current_code,LabContentRuntime.pinned_key())
 		if not visual_pack.is_empty():
@@ -1228,7 +1235,8 @@ func confirm_lab_visual_ready() -> void:
 	# Wait until the initial scene has actually completed a frame.
 	await get_tree().process_frame
 	if river_scene_ready and native_rig_ready and lab_content_runtime != null:
-		lab_content_runtime.confirm_ready()
+		if lab_content_runtime.confirm_ready():
+			lab_audio_resources = lab_content_runtime.visual.get("audio",{})
 
 func capture_home_preview(path: String) -> void:
 	await get_tree().create_timer(0.7).timeout
@@ -1469,6 +1477,9 @@ func _process(delta: float):
 		queue_redraw()
 	if river_scene_ready and river_scene.update_view(active_location_id == 0 and river_3d_enabled and rig_visible):
 		queue_redraw()
+	if is_instance_valid(lab_ambient_player) and is_instance_valid(lab_music_player):
+		LabContentRuntime.sync_loop(lab_ambient_player,lab_audio_resources.get("ambient"),river_scene_ready and active_location_id == 0 and river_3d_enabled and rig_visible,float(game_settings.get("ambientVolume",0.0)))
+		LabContentRuntime.sync_loop(lab_music_player,lab_audio_resources.get("music"),home_open and not menu_open,float(game_settings.get("musicVolume",0.0)))
 	if native_rig_ready:
 		var mode: String = "spin" if spin_mode else "feeder" if feeder_mode else "float"
 		var rod_index: int = spin_rod_index if spin_mode else feeder_rod_index if feeder_mode else int(tackle_selection["rod"])
@@ -7288,7 +7299,7 @@ func setup_game_settings(row: HBoxContainer) -> void:
 		sound_body.add_child(toggle)
 		settings_preferences[key] = toggle
 		toggle.toggled.connect(set_saved_preference.bind(key))
-	sound_body.add_child(FreshUI.label("Параметри зберігаються; звук, вібрація та підказки запрацюють після перенесення відповідних модулів.", 11, Color("#bfc4c1")))
+	sound_body.add_child(FreshUI.label("Музика меню та звуки 3D-Росі доступні за наявності звукового пакета. Ефекти, вібрація та підказки ще переносяться.", 11, Color("#bfc4c1")))
 	var saves := FreshUI.panel()
 	column.add_child(saves)
 	var save_body := VBoxContainer.new()
@@ -8922,6 +8933,7 @@ func on_lab_content_action() -> void:
 			lab_content_status.text = "Сцена ще не готова до оновлення."
 			return
 		if lab_content_runtime.activate_hot(river_scene.water_material,river_scene.shore_material,river_scene.crown_batch,river_scene.base_crown,river_scene.river_environment,river_scene.river_sun,river_scene):
+			lab_audio_resources = lab_content_runtime.visual.get("audio",{})
 			lab_content_pending = false
 			lab_content_status.text = "Ресурси r%d оновлено. Перезапуск не потрібен." % lab_content_runtime.revision
 			queue_redraw()

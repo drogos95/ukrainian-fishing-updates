@@ -13,15 +13,15 @@ func _initialize() -> void:
 	var base: int = int(args[0])
 	var revision: int = int(args[1])
 	var speed: float = float(args[2])
-	if args.size() == 6 and not args[5] in ["shore","vegetation","atmosphere","terrain","architecture","weather"]:
+	if args.size() == 6 and not args[5] in ["shore","vegetation","atmosphere","terrain","architecture","weather","audio"]:
 		quit(1)
 		return
-	var ok: bool = build(base,revision,speed,args[3],args[4],args.size() == 6,args.size() == 6 and args[5] != "shore",args.size() == 6 and (args[5] == "atmosphere" or args[5] == "terrain" or args[5] == "architecture" or args[5] == "weather"),args.size() == 6 and (args[5] == "terrain" or args[5] == "architecture" or args[5] == "weather"),args.size() == 6 and (args[5] == "architecture" or args[5] == "weather"),args.size() == 6 and args[5] == "weather")
+	var ok: bool = build(base,revision,speed,args[3],args[4],args.size() == 6,args.size() == 6 and args[5] != "shore",args.size() == 6 and (args[5] == "atmosphere" or args[5] == "terrain" or args[5] == "architecture" or args[5] == "weather" or args[5] == "audio"),args.size() == 6 and (args[5] == "terrain" or args[5] == "architecture" or args[5] == "weather" or args[5] == "audio"),args.size() == 6 and (args[5] == "architecture" or args[5] == "weather" or args[5] == "audio"),args.size() == 6 and (args[5] == "weather" or args[5] == "audio"),args.size() == 6 and args[5] == "audio")
 	if not ok:
 		push_error("Content build rejected")
 	quit(0 if ok else 1)
 
-func build(base: int, revision: int, speed: float, key_path: String, output: String, with_shore: bool = false, with_crown: bool = false, with_atmosphere: bool = false, with_terrain: bool = false, with_architecture: bool = false, with_weather: bool = false) -> bool:
+func build(base: int, revision: int, speed: float, key_path: String, output: String, with_shore: bool = false, with_crown: bool = false, with_atmosphere: bool = false, with_terrain: bool = false, with_architecture: bool = false, with_weather: bool = false, with_audio: bool = false) -> bool:
 	if not Pack.positive_int(base,2100000000) or not Pack.positive_int(revision,2100000000):
 		return false
 	var visual: Dictionary = {"schema":1,"flow_speed":speed}
@@ -42,6 +42,11 @@ func build(base: int, revision: int, speed: float, key_path: String, output: Str
 	if with_weather:
 		visual["schema"] = 7
 		visual["weather"] = {"fog_enabled":true,"fog_density":0.004,"fog_color":"#b4c4cf","sun_pitch":-26.0,"sun_yaw":-36.0}
+	if with_audio:
+		visual["schema"] = 8
+		# Quiet procedural river ambience only. Preserve silence in the menu
+		# until the original/approved music has been prepared separately.
+		visual["audio"] = {"ambient":true,"music":false}
 	if Runtime.validate_visual(visual).is_empty() or not output.is_absolute_path() or not key_path.is_absolute_path():
 		return false
 	var key := CryptoKey.new()
@@ -110,8 +115,26 @@ func build(base: int, revision: int, speed: float, key_path: String, output: Str
 				coords.append(p.z)
 		if Runtime.mesh_from_bytes(coords.to_byte_array()) == null or not Pack.write_bytes(crown_path,coords.to_byte_array()) or packer.add_file(prefix+"crown.tri",crown_path) != OK:
 			return false
+	var ambient_path: String = "user://content-builder-ambient.pcm"
+	if with_audio:
+		var frames: int = Runtime.AUDIO_RATE*4
+		var pcm := PackedByteArray()
+		pcm.resize(frames*2)
+		# Filter deterministic noise and fade both edges for a seamless quiet loop.
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 172048
+		var filtered: float = 0.0
+		for i in range(frames):
+			filtered = 0.94*filtered+0.06*rng.randf_range(-1.0,1.0)
+			var fade: float = minf(1.0,minf(float(i),float(frames-1-i))/512.0)
+			var ripple: float = 0.65+0.35*sin(TAU*float(i)/float(frames)*3.0)
+			pcm.encode_s16(i*2,roundi(filtered*fade*ripple*4200.0))
+		if not Pack.write_bytes(ambient_path,pcm) or packer.add_file(prefix+"ambient.pcm",ambient_path) != OK:
+			return false
 	if packer.flush() != OK:
 		return false
+	if with_audio:
+		DirAccess.remove_absolute(ambient_path)
 	if with_crown:
 		DirAccess.remove_absolute(crown_path)
 	DirAccess.remove_absolute(visual_path)
@@ -149,6 +172,8 @@ func build(base: int, revision: int, speed: float, key_path: String, output: Str
 	if with_architecture and not mounted.has("architecture"):
 		return false
 	if with_weather and not mounted.get("atmosphere",{}).has("weather"):
+		return false
+	if with_audio and not mounted.get("audio",{}).get("ambient") is AudioStreamWAV:
 		return false
 	print("SIGNED_PCK_BUILD_PASS")
 	return true

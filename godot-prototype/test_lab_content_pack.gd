@@ -328,6 +328,37 @@ func _initialize() -> void:
 	assert(not env.fog_enabled and is_equal_approx(sun.rotation_degrees.x,-32.0) and is_equal_approx(sun.rotation_degrees.y,-36.0))
 	assert(Boot.new(BASE,public_key).begin_boot() == reset_weather_rev)
 	print("SIGNED_PCK_WEATHER_PASS")
+	var audio_rev: int = reset_weather_rev+1
+	assert(make_hot_fixture(audio_rev,1.0,key,public_key,descriptor,13))
+	assert(runtime.boot.offer(audio_rev))
+	assert(runtime.activate_hot(material,shore,crowns,base_mesh,env,sun,river))
+	var audio: Dictionary = runtime.visual["audio"]
+	assert(audio.size() == 2)
+	var ambient: AudioStreamWAV = audio["ambient"]
+	var music: AudioStreamWAV = audio["music"]
+	assert(ambient.mix_rate == Runtime.AUDIO_RATE and ambient.loop_mode == AudioStreamWAV.LOOP_FORWARD)
+	assert(ambient.loop_end == Runtime.AUDIO_RATE and music.data.size() == Runtime.AUDIO_RATE*2)
+	var player := AudioStreamPlayer.new()
+	get_root().add_child(player)
+	Runtime.sync_loop(player,ambient,false,50.0)
+	assert(player.stream == ambient and not player.playing and is_equal_approx(player.volume_db,linear_to_db(0.5)))
+	Runtime.sync_loop(player,music,false,0.0)
+	assert(player.stream == music and not player.playing)
+	var bad_audio_rev: int = audio_rev+1
+	assert(make_hot_fixture(bad_audio_rev,1.0,key,public_key,descriptor,14))
+	assert(runtime.boot.offer(bad_audio_rev))
+	assert(not runtime.activate_hot(material,shore,crowns,base_mesh,env,sun,river))
+	assert(runtime.revision == audio_rev and runtime.visual["audio"]["ambient"] == ambient)
+	assert(Boot.new(BASE,public_key).begin_boot() == audio_rev)
+	var reset_audio_rev: int = bad_audio_rev+1
+	assert(make_hot_fixture(reset_audio_rev,1.0,key,public_key,descriptor,1))
+	assert(runtime.boot.offer(reset_audio_rev))
+	assert(runtime.activate_hot(material,shore,crowns,base_mesh,env,sun,river))
+	assert(not runtime.visual.has("audio"))
+	Runtime.sync_loop(player,null,false,0.0)
+	assert(player.stream == null and not player.playing)
+	player.free()
+	print("SIGNED_PCK_AUDIO_PASS")
 	river.free()
 	sun.free()
 	assert(DirAccess.remove_absolute(restored.journal_path()) == OK)
@@ -357,7 +388,10 @@ func make_hot_fixture(revision: int, speed: float, key: CryptoKey, public_key: C
 		config["architecture"] = {"church":[{"shape":"box","position":[0,1,0],"size":[200,2,2] if texture_mode == 10 else [2,2,2],"color":"#f0e0d0"}],"bell":[]}
 	if texture_mode >= 11:
 		config["schema"] = 7
-		config["weather"] = {"fog_enabled":true,"fog_density":0.015 if texture_mode == 11 else 2.0,"fog_color":"#bbc8d2","sun_pitch":-12.0,"sun_yaw":30.0}
+		config["weather"] = {"fog_enabled":true,"fog_density":2.0 if texture_mode == 12 else 0.015,"fog_color":"#bbc8d2","sun_pitch":-12.0,"sun_yaw":30.0}
+	if texture_mode >= 13:
+		config["schema"] = 8
+		config["audio"] = {"ambient":true,"music":true}
 	if not Pack.write_bytes(config_path,JSON.stringify(config).to_utf8_buffer()):
 		return false
 	var packer := PCKPacker.new()
@@ -375,6 +409,14 @@ func make_hot_fixture(revision: int, speed: float, key: CryptoKey, public_key: C
 		var model_path: String = "user://hot-crown-%d.tri" % revision
 		if not Pack.write_bytes(model_path,coords.to_byte_array()) or packer.add_file(prefix+"crown.tri",model_path) != OK:
 			return false
+	if texture_mode >= 13:
+		for name in ["ambient","music"]:
+			var pcm := PackedByteArray()
+			pcm.resize(3 if texture_mode == 14 and name == "music" else Runtime.AUDIO_RATE*2)
+			pcm.fill(0)
+			var pcm_path: String = "user://hot-%s-%d.pcm" % [name,revision]
+			if not Pack.write_bytes(pcm_path,pcm) or packer.add_file(prefix+name+".pcm",pcm_path) != OK:
+				return false
 	if packer.flush() != OK:
 		return false
 	var file := FileAccess.open(path,FileAccess.READ)
