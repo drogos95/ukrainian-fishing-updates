@@ -579,7 +579,7 @@ class MenuCards extends VBoxContainer:
 				picture.custom_minimum_size = Vector2(90, 0) if wide_cards else Vector2(0, 66)
 				picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
 				if bool(row.get("dimmed",false)):
-					picture.modulate = Color(0.25,0.25,0.25,0.9)
+					picture.modulate = Color(0.78, 0.78, 0.78, 1.0)
 				content.add_child(picture)
 			var details := VBoxContainer.new()
 			details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -8596,10 +8596,16 @@ func layout_original_dialog(dialog: AcceptDialog,scroll: ScrollContainer) -> voi
 func verify_menu_cards() -> void:
 	var sample := MenuCards.new()
 	add_child(sample)
+	var test_image := ImageTexture.create_from_image(Image.create(4, 4, false, Image.FORMAT_RGBA8))
 	for i in range(9):
-		sample.add_item("Тест %d" % i)
+		sample.add_item("Тест %d" % i, test_image)
 		sample.set_item_metadata(i, i + 100)
+	sample.set_item_dimmed(0, true)
 	sample.rebuild()
+	var dimmed_picture := sample.tiles[0].get_child(0).get_child(0) as TextureRect
+	var normal_picture := sample.tiles[1].get_child(0).get_child(0) as TextureRect
+	assert(dimmed_picture != null and dimmed_picture.modulate.is_equal_approx(Color(0.78, 0.78, 0.78, 1.0)), "Undiscovered fish remain readable")
+	assert(normal_picture != null and normal_picture.modulate.is_equal_approx(Color.WHITE), "Discovered fish retain full color")
 	assert(sample.item_count == 9 and sample.tiles.size() == 9, "Continuous scroll contains every card")
 	sample.select(5)
 	assert(sample.get_selected_items()[0] == 5 and sample.get_item_metadata(5) == 105, "Card identity")
