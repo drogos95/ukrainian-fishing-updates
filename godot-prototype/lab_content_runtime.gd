@@ -12,6 +12,9 @@ const MAX_MESH_TRIANGLES: int = 2048
 const TRIANGLE_BYTES: int = 36
 const AUDIO_RATE: int = 22050
 const MAX_AUDIO_BYTES: int = AUDIO_RATE * 2 * 120
+const HOME_WIDTH: int = 512
+const HOME_HEIGHT: int = 1024
+const HOME_BYTES: int = HOME_WIDTH * HOME_HEIGHT * 3
 var boot: Boot
 var revision: int = 0
 var visual: Dictionary = {}
@@ -61,6 +64,9 @@ static func validate_visual(d: Variant) -> Dictionary:
 	elif d.get("schema") == 8:
 		if d.size() != 9 or d.get("shore_texture") != "rgb64" or d.get("crown_mesh") != "tri-f32":
 			return {}
+	elif d.get("schema") == 9:
+		if d.size() != 10 or d.get("shore_texture") != "rgb64" or d.get("crown_mesh") != "tri-f32":
+			return {}
 	else:
 		return {}
 	var speed: Variant = d.get("flow_speed")
@@ -68,36 +74,61 @@ static func validate_visual(d: Variant) -> Dictionary:
 		return {}
 	var config: Dictionary = {"flow_speed":float(speed)}
 	# JSON numbers are floats in Godot; explicit equality matches both encodings.
-	if d.get("schema") == 2 or d.get("schema") == 3 or d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8:
+	if d.get("schema") == 2 or d.get("schema") == 3 or d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9:
 		config["shore_texture"] = "rgb64"
-	if d.get("schema") == 3 or d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8:
+	if d.get("schema") == 3 or d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9:
 		config["crown_mesh"] = "tri-f32"
-	if d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8:
+	if d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9:
 		var atmosphere: Dictionary = validate_atmosphere(d.get("atmosphere"))
 		if atmosphere.is_empty():
 			return {}
 		config["atmosphere"] = atmosphere
-	if d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8:
+	if d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9:
 		var relief: Variant = d.get("bank_relief")
 		if not (relief is int or relief is float) or not is_finite(float(relief)) or float(relief) < 0.0 or float(relief) > 2.0:
 			return {}
 		config["bank_relief"] = float(relief)
-	if d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8:
+	if d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9:
 		var architecture: Dictionary = validate_architecture(d.get("architecture"))
 		if architecture.is_empty():
 			return {}
 		config["architecture"] = architecture
-	if d.get("schema") == 7 or d.get("schema") == 8:
+	if d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9:
 		var weather: Dictionary = validate_weather(d.get("weather"))
 		if weather.is_empty():
 			return {}
 		config["atmosphere"]["weather"] = weather
-	if d.get("schema") == 8:
+	if d.get("schema") == 8 or d.get("schema") == 9:
 		var audio: Variant = d.get("audio")
 		if not audio is Dictionary or audio.size() != 2 or not audio.get("ambient") is bool or not audio.get("music") is bool:
 			return {}
 		config["audio"] = audio.duplicate()
+	if d.get("schema") == 9:
+		if not d.get("home_background") is bool:
+			return {}
+		config["home_background"] = d["home_background"]
 	return config
+
+# A bounded raw RGB image avoids arbitrary resources and unbounded decoders.
+static func read_home_background(prefix: String) -> ImageTexture:
+	var file := FileAccess.open(prefix+"home.rgb",FileAccess.READ)
+	if file == null:
+		return null
+	if file.get_length() != HOME_BYTES:
+		file.close()
+		return null
+	var pixels: PackedByteArray = file.get_buffer(HOME_BYTES)
+	file.close()
+	if pixels.size() != HOME_BYTES:
+		return null
+	var image := Image.create_from_data(HOME_WIDTH,HOME_HEIGHT,false,Image.FORMAT_RGB8,pixels)
+	if image == null or image.is_empty():
+		return null
+	return ImageTexture.create_from_image(image)
+
+static func select_home_background(config: Dictionary, fallback: Texture2D) -> Texture2D:
+	var candidate: Variant = config.get("home_background")
+	return candidate if candidate is Texture2D else fallback
 
 # Fixed signed raw PCM: no arbitrary resource loader or codec dependencies.
 static func read_loop(prefix: String, name: String) -> AudioStreamWAV:
@@ -325,6 +356,14 @@ static func read_visual(prefix: String) -> Dictionary:
 					return {}
 				streams[name] = stream
 		config["audio"] = streams
+	if config.has("home_background"):
+		if config["home_background"]:
+			var background: ImageTexture = read_home_background(prefix)
+			if background == null:
+				return {}
+			config["home_background"] = background
+		else:
+			config.erase("home_background")
 	return config
 
 static func apply_visual(config: Dictionary, material: ShaderMaterial, shore: ShaderMaterial = null, crown_batch: MultiMesh = null, base_crown: Mesh = null, env: Environment = null, sun: DirectionalLight3D = null, terrain: Node = null) -> bool:

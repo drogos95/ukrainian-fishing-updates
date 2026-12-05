@@ -359,6 +359,25 @@ func _initialize() -> void:
 	assert(player.stream == null and not player.playing)
 	player.free()
 	print("SIGNED_PCK_AUDIO_PASS")
+	var ui_rev: int = reset_audio_rev+1
+	assert(make_hot_fixture(ui_rev,1.0,key,public_key,descriptor,15))
+	assert(runtime.boot.offer(ui_rev))
+	assert(runtime.activate_hot(material,shore,crowns,base_mesh,env,sun,river))
+	var background: Texture2D = Runtime.select_home_background(runtime.visual,null)
+	assert(background != null and background.get_width() == Runtime.HOME_WIDTH and background.get_height() == Runtime.HOME_HEIGHT)
+	var bad_ui_rev: int = ui_rev+1
+	assert(make_hot_fixture(bad_ui_rev,1.0,key,public_key,descriptor,16))
+	assert(runtime.boot.offer(bad_ui_rev))
+	assert(not runtime.activate_hot(material,shore,crowns,base_mesh,env,sun,river))
+	assert(runtime.revision == ui_rev and Runtime.select_home_background(runtime.visual,null) == background)
+	assert(Boot.new(BASE,public_key).begin_boot() == ui_rev)
+	var reset_ui_rev: int = bad_ui_rev+1
+	assert(make_hot_fixture(reset_ui_rev,1.0,key,public_key,descriptor,1))
+	assert(runtime.boot.offer(reset_ui_rev))
+	assert(runtime.activate_hot(material,shore,crowns,base_mesh,env,sun,river))
+	assert(Runtime.select_home_background(runtime.visual,null) == null)
+	assert(Runtime.select_home_background(runtime.visual,background) == background)
+	print("SIGNED_PCK_HOME_BACKGROUND_PASS")
 	river.free()
 	sun.free()
 	assert(DirAccess.remove_absolute(restored.journal_path()) == OK)
@@ -392,6 +411,9 @@ func make_hot_fixture(revision: int, speed: float, key: CryptoKey, public_key: C
 	if texture_mode >= 13:
 		config["schema"] = 8
 		config["audio"] = {"ambient":true,"music":true}
+	if texture_mode >= 15:
+		config["schema"] = 9
+		config["home_background"] = true
 	if not Pack.write_bytes(config_path,JSON.stringify(config).to_utf8_buffer()):
 		return false
 	var packer := PCKPacker.new()
@@ -417,6 +439,13 @@ func make_hot_fixture(revision: int, speed: float, key: CryptoKey, public_key: C
 			var pcm_path: String = "user://hot-%s-%d.pcm" % [name,revision]
 			if not Pack.write_bytes(pcm_path,pcm) or packer.add_file(prefix+name+".pcm",pcm_path) != OK:
 				return false
+	if texture_mode >= 15:
+		var rgb := PackedByteArray()
+		rgb.resize(3 if texture_mode == 16 else Runtime.HOME_BYTES)
+		rgb.fill(90)
+		var rgb_path: String = "user://hot-home-%d.rgb" % revision
+		if not Pack.write_bytes(rgb_path,rgb) or packer.add_file(prefix+"home.rgb",rgb_path) != OK:
+			return false
 	if packer.flush() != OK:
 		return false
 	var file := FileAccess.open(path,FileAccess.READ)

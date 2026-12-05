@@ -6,22 +6,28 @@ const Runtime = preload("res://lab_content_runtime.gd")
 
 func _initialize() -> void:
 	var args: PackedStringArray = OS.get_cmdline_user_args()
-	if (args.size() != 5 and args.size() != 6) or not args[0].is_valid_int() or not args[1].is_valid_int() or not args[2].is_valid_float():
+	if (args.size() < 5 or args.size() > 7) or not args[0].is_valid_int() or not args[1].is_valid_int() or not args[2].is_valid_float():
 		push_error("Usage: base revision flow_speed private_key_path output_directory")
 		quit(1)
 		return
 	var base: int = int(args[0])
 	var revision: int = int(args[1])
 	var speed: float = float(args[2])
-	if args.size() == 6 and not args[5] in ["shore","vegetation","atmosphere","terrain","architecture","weather","audio"]:
+	if args.size() >= 6 and not args[5] in ["shore","vegetation","atmosphere","terrain","architecture","weather","audio","interface"]:
 		quit(1)
 		return
-	var ok: bool = build(base,revision,speed,args[3],args[4],args.size() == 6,args.size() == 6 and args[5] != "shore",args.size() == 6 and (args[5] == "atmosphere" or args[5] == "terrain" or args[5] == "architecture" or args[5] == "weather" or args[5] == "audio"),args.size() == 6 and (args[5] == "terrain" or args[5] == "architecture" or args[5] == "weather" or args[5] == "audio"),args.size() == 6 and (args[5] == "architecture" or args[5] == "weather" or args[5] == "audio"),args.size() == 6 and (args[5] == "weather" or args[5] == "audio"),args.size() == 6 and args[5] == "audio")
+	var modes: Array[String] = ["shore","vegetation","atmosphere","terrain","architecture","weather","audio","interface"]
+	var mode: int = modes.find(args[5]) if args.size() >= 6 else -1
+	if args.size() == 7 and (mode != 7 or not args[6].is_absolute_path()):
+		quit(1)
+		return
+	var background_path: String = args[6] if args.size() == 7 else ""
+	var ok: bool = build(base,revision,speed,args[3],args[4],mode >= 0,mode >= 1,mode >= 2,mode >= 3,mode >= 4,mode >= 5,mode >= 6,mode >= 7,background_path)
 	if not ok:
 		push_error("Content build rejected")
 	quit(0 if ok else 1)
 
-func build(base: int, revision: int, speed: float, key_path: String, output: String, with_shore: bool = false, with_crown: bool = false, with_atmosphere: bool = false, with_terrain: bool = false, with_architecture: bool = false, with_weather: bool = false, with_audio: bool = false) -> bool:
+func build(base: int, revision: int, speed: float, key_path: String, output: String, with_shore: bool = false, with_crown: bool = false, with_atmosphere: bool = false, with_terrain: bool = false, with_architecture: bool = false, with_weather: bool = false, with_audio: bool = false, with_interface: bool = false, background_path: String = "") -> bool:
 	if not Pack.positive_int(base,2100000000) or not Pack.positive_int(revision,2100000000):
 		return false
 	var visual: Dictionary = {"schema":1,"flow_speed":speed}
@@ -47,6 +53,10 @@ func build(base: int, revision: int, speed: float, key_path: String, output: Str
 		# Quiet procedural river ambience only. Preserve silence in the menu
 		# until the original/approved music has been prepared separately.
 		visual["audio"] = {"ambient":true,"music":false}
+	if with_interface:
+		visual["schema"] = 9
+		# No replacement by default: the approved original photo stays in use.
+		visual["home_background"] = not background_path.is_empty()
 	if Runtime.validate_visual(visual).is_empty() or not output.is_absolute_path() or not key_path.is_absolute_path():
 		return false
 	var key := CryptoKey.new()
@@ -131,6 +141,14 @@ func build(base: int, revision: int, speed: float, key_path: String, output: Str
 			pcm.encode_s16(i*2,roundi(filtered*fade*ripple*4200.0))
 		if not Pack.write_bytes(ambient_path,pcm) or packer.add_file(prefix+"ambient.pcm",ambient_path) != OK:
 			return false
+	if with_interface and not background_path.is_empty():
+		var background_file := FileAccess.open(background_path,FileAccess.READ)
+		if background_file == null:
+			return false
+		var background_size: int = background_file.get_length()
+		background_file.close()
+		if background_size != Runtime.HOME_BYTES or packer.add_file(prefix+"home.rgb",background_path) != OK:
+			return false
 	if packer.flush() != OK:
 		return false
 	if with_audio:
@@ -174,6 +192,8 @@ func build(base: int, revision: int, speed: float, key_path: String, output: Str
 	if with_weather and not mounted.get("atmosphere",{}).has("weather"):
 		return false
 	if with_audio and not mounted.get("audio",{}).get("ambient") is AudioStreamWAV:
+		return false
+	if with_interface and not background_path.is_empty() and not mounted.get("home_background") is Texture2D:
 		return false
 	print("SIGNED_PCK_BUILD_PASS")
 	return true

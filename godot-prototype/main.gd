@@ -946,6 +946,7 @@ var lab_content_runtime: LabContentRuntime
 var lab_ambient_player: AudioStreamPlayer
 var lab_music_player: AudioStreamPlayer
 var lab_audio_resources: Dictionary = {}
+var lab_home_background: Texture2D
 const LabContentDownloader = preload("res://lab_content_downloader.gd")
 var lab_content_downloader: LabContentDownloader
 var lab_content_panel: VBoxContainer
@@ -1236,7 +1237,13 @@ func confirm_lab_visual_ready() -> void:
 	await get_tree().process_frame
 	if river_scene_ready and native_rig_ready and lab_content_runtime != null:
 		if lab_content_runtime.confirm_ready():
-			lab_audio_resources = lab_content_runtime.visual.get("audio",{})
+			apply_confirmed_presentation()
+
+func apply_confirmed_presentation() -> void:
+	lab_audio_resources = lab_content_runtime.visual.get("audio",{})
+	lab_home_background = LabContentRuntime.select_home_background(lab_content_runtime.visual,null)
+	if is_instance_valid(home_hero):
+		home_hero.texture = lab_home_background if lab_home_background != null else photo
 
 func capture_home_preview(path: String) -> void:
 	await get_tree().create_timer(0.7).timeout
@@ -8130,8 +8137,9 @@ func refresh_home_header() -> void:
 	home_xp_bar.max_value = maxi(1, goal - base)
 	home_xp_bar.value = goal - base if level >= LAB_MAX_LEVEL else lab_xp - base
 	home_balance.text = "%.2f грн" % (float(lab_money_cents) / 100.0)
-	if home_hero.texture != photo:
-		home_hero.texture = photo
+	var background: Texture2D = lab_home_background if lab_home_background != null else photo
+	if home_hero.texture != background:
+		home_hero.texture = background
 
 func open_home_exit() -> void:
 	home_exit_confirm.dialog_text = "Зберегти прогрес і вийти з гри?"
@@ -8933,7 +8941,7 @@ func on_lab_content_action() -> void:
 			lab_content_status.text = "Сцена ще не готова до оновлення."
 			return
 		if lab_content_runtime.activate_hot(river_scene.water_material,river_scene.shore_material,river_scene.crown_batch,river_scene.base_crown,river_scene.river_environment,river_scene.river_sun,river_scene):
-			lab_audio_resources = lab_content_runtime.visual.get("audio",{})
+			apply_confirmed_presentation()
 			lab_content_pending = false
 			lab_content_status.text = "Ресурси r%d оновлено. Перезапуск не потрібен." % lab_content_runtime.revision
 			queue_redraw()
