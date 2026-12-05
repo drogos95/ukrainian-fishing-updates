@@ -947,6 +947,7 @@ var lab_ambient_player: AudioStreamPlayer
 var lab_music_player: AudioStreamPlayer
 var lab_audio_resources: Dictionary = {}
 var lab_home_background: Texture2D
+var lab_home_atlas: Texture2D
 const LabContentDownloader = preload("res://lab_content_downloader.gd")
 var lab_content_downloader: LabContentDownloader
 var lab_content_panel: VBoxContainer
@@ -1244,6 +1245,10 @@ func apply_confirmed_presentation() -> void:
 	lab_home_background = LabContentRuntime.select_home_background(lab_content_runtime.visual,null)
 	if is_instance_valid(home_hero):
 		home_hero.texture = lab_home_background if lab_home_background != null else photo
+	lab_home_atlas = lab_content_runtime.visual.get("home_atlas")
+	for banner in home_banners:
+		if is_instance_valid(banner):
+			banner.texture = home_banner_texture(str(banner.get_meta("home_banner_key")))
 
 func capture_home_preview(path: String) -> void:
 	await get_tree().create_timer(0.7).timeout
@@ -8160,12 +8165,9 @@ const HOME_BASE_ART = preload("res://assets/fishing-base.webp")
 func home_banner_texture(key: String) -> Texture2D:
 	if key == "base":
 		return HOME_BASE_ART
-	var index: int = ["shop", "gear", "journal", "book", "water", "lock", "settings", "exit"].find(key)
-	assert(index >= 0, "Known home menu artwork")
-	var slice := AtlasTexture.new()
-	slice.atlas = HOME_MENU_ATLAS
-	slice.region = Rect2(0, index * 124, 720, 124)
-	slice.filter_clip = true
+	var config: Dictionary = {"home_atlas":lab_home_atlas}
+	var slice: AtlasTexture = LabContentRuntime.banner_texture(config,key,HOME_MENU_ATLAS)
+	assert(slice != null, "Known home menu artwork")
 	return slice
 
 func add_home_tile(grid: GridContainer, heading: String, subtitle: String, action: Callable, _image: Texture2D = null, glyph: String = "book") -> Button:
@@ -8228,6 +8230,7 @@ func add_home_tile(grid: GridContainer, heading: String, subtitle: String, actio
 		title.autowrap_mode = TextServer.AUTOWRAP_OFF
 		labels.add_child(title)
 		labels.add_child(FreshUI.label(subtitle, 11, Color("#e5d8b6")))
+	art.set_meta("home_banner_key",glyph)
 	home_banners.append(art)
 	var rim := Panel.new()
 	var rim_style := FreshUI.surface(Color.TRANSPARENT, Color("#b49a56"), 10, 0)

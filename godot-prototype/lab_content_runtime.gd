@@ -15,6 +15,11 @@ const MAX_AUDIO_BYTES: int = AUDIO_RATE * 2 * 120
 const HOME_WIDTH: int = 512
 const HOME_HEIGHT: int = 1024
 const HOME_BYTES: int = HOME_WIDTH * HOME_HEIGHT * 3
+const BANNER_WIDTH: int = 720
+const BANNER_HEIGHT: int = 124
+const BANNER_KEYS: Array[String] = ["shop","gear","journal","book","water","lock","settings","exit"]
+const ATLAS_HEIGHT: int = BANNER_HEIGHT * 8
+const ATLAS_BYTES: int = BANNER_WIDTH * ATLAS_HEIGHT * 3
 var boot: Boot
 var revision: int = 0
 var visual: Dictionary = {}
@@ -67,6 +72,9 @@ static func validate_visual(d: Variant) -> Dictionary:
 	elif d.get("schema") == 9:
 		if d.size() != 10 or d.get("shore_texture") != "rgb64" or d.get("crown_mesh") != "tri-f32":
 			return {}
+	elif d.get("schema") == 10:
+		if d.size() != 11 or d.get("shore_texture") != "rgb64" or d.get("crown_mesh") != "tri-f32":
+			return {}
 	else:
 		return {}
 	var speed: Variant = d.get("flow_speed")
@@ -74,40 +82,74 @@ static func validate_visual(d: Variant) -> Dictionary:
 		return {}
 	var config: Dictionary = {"flow_speed":float(speed)}
 	# JSON numbers are floats in Godot; explicit equality matches both encodings.
-	if d.get("schema") == 2 or d.get("schema") == 3 or d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9:
+	if d.get("schema") == 2 or d.get("schema") == 3 or d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10:
 		config["shore_texture"] = "rgb64"
-	if d.get("schema") == 3 or d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9:
+	if d.get("schema") == 3 or d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10:
 		config["crown_mesh"] = "tri-f32"
-	if d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9:
+	if d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10:
 		var atmosphere: Dictionary = validate_atmosphere(d.get("atmosphere"))
 		if atmosphere.is_empty():
 			return {}
 		config["atmosphere"] = atmosphere
-	if d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9:
+	if d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10:
 		var relief: Variant = d.get("bank_relief")
 		if not (relief is int or relief is float) or not is_finite(float(relief)) or float(relief) < 0.0 or float(relief) > 2.0:
 			return {}
 		config["bank_relief"] = float(relief)
-	if d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9:
+	if d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10:
 		var architecture: Dictionary = validate_architecture(d.get("architecture"))
 		if architecture.is_empty():
 			return {}
 		config["architecture"] = architecture
-	if d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9:
+	if d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10:
 		var weather: Dictionary = validate_weather(d.get("weather"))
 		if weather.is_empty():
 			return {}
 		config["atmosphere"]["weather"] = weather
-	if d.get("schema") == 8 or d.get("schema") == 9:
+	if d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10:
 		var audio: Variant = d.get("audio")
 		if not audio is Dictionary or audio.size() != 2 or not audio.get("ambient") is bool or not audio.get("music") is bool:
 			return {}
 		config["audio"] = audio.duplicate()
-	if d.get("schema") == 9:
+	if d.get("schema") == 9 or d.get("schema") == 10:
 		if not d.get("home_background") is bool:
 			return {}
 		config["home_background"] = d["home_background"]
+	if d.get("schema") == 10:
+		if not d.get("home_atlas") is bool:
+			return {}
+		config["home_atlas"] = d["home_atlas"]
 	return config
+
+static func read_home_atlas(prefix: String) -> ImageTexture:
+	var file := FileAccess.open(prefix+"banners.rgb",FileAccess.READ)
+	if file == null:
+		return null
+	if file.get_length() != ATLAS_BYTES:
+		file.close()
+		return null
+	var pixels: PackedByteArray = file.get_buffer(ATLAS_BYTES)
+	file.close()
+	if pixels.size() != ATLAS_BYTES:
+		return null
+	var image := Image.create_from_data(BANNER_WIDTH,ATLAS_HEIGHT,false,Image.FORMAT_RGB8,pixels)
+	if image == null or image.is_empty():
+		return null
+	return ImageTexture.create_from_image(image)
+
+static func banner_texture(config: Dictionary, key: String, fallback: Texture2D) -> AtlasTexture:
+	var index: int = BANNER_KEYS.find(key)
+	if index < 0:
+		return null
+	var replacement: Variant = config.get("home_atlas")
+	var atlas: Texture2D = replacement if replacement is Texture2D else fallback
+	if atlas == null or atlas.get_width() < BANNER_WIDTH or atlas.get_height() < ATLAS_HEIGHT:
+		return null
+	var slice := AtlasTexture.new()
+	slice.atlas = atlas
+	slice.region = Rect2(0,index*BANNER_HEIGHT,BANNER_WIDTH,BANNER_HEIGHT)
+	slice.filter_clip = true
+	return slice
 
 # A bounded raw RGB image avoids arbitrary resources and unbounded decoders.
 static func read_home_background(prefix: String) -> ImageTexture:
@@ -364,6 +406,14 @@ static func read_visual(prefix: String) -> Dictionary:
 			config["home_background"] = background
 		else:
 			config.erase("home_background")
+	if config.has("home_atlas"):
+		if config["home_atlas"]:
+			var atlas: ImageTexture = read_home_atlas(prefix)
+			if atlas == null:
+				return {}
+			config["home_atlas"] = atlas
+		else:
+			config.erase("home_atlas")
 	return config
 
 static func apply_visual(config: Dictionary, material: ShaderMaterial, shore: ShaderMaterial = null, crown_batch: MultiMesh = null, base_crown: Mesh = null, env: Environment = null, sun: DirectionalLight3D = null, terrain: Node = null) -> bool:

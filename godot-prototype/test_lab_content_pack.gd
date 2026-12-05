@@ -378,6 +378,30 @@ func _initialize() -> void:
 	assert(Runtime.select_home_background(runtime.visual,null) == null)
 	assert(Runtime.select_home_background(runtime.visual,background) == background)
 	print("SIGNED_PCK_HOME_BACKGROUND_PASS")
+	var atlas_rev: int = reset_ui_rev+1
+	assert(make_hot_fixture(atlas_rev,1.0,key,public_key,descriptor,17))
+	assert(runtime.boot.offer(atlas_rev))
+	assert(runtime.activate_hot(material,shore,crowns,base_mesh,env,sun,river))
+	var atlas: Texture2D = runtime.visual["home_atlas"]
+	assert(atlas.get_width() == Runtime.BANNER_WIDTH and atlas.get_height() == Runtime.ATLAS_HEIGHT)
+	for key_name in Runtime.BANNER_KEYS:
+		var banner: AtlasTexture = Runtime.banner_texture(runtime.visual,key_name,null)
+		assert(banner != null and banner.atlas == atlas)
+		assert(banner.region == Rect2(0,Runtime.BANNER_KEYS.find(key_name)*Runtime.BANNER_HEIGHT,Runtime.BANNER_WIDTH,Runtime.BANNER_HEIGHT))
+	assert(Runtime.banner_texture(runtime.visual,"unknown",null) == null)
+	var bad_atlas_rev: int = atlas_rev+1
+	assert(make_hot_fixture(bad_atlas_rev,1.0,key,public_key,descriptor,18))
+	assert(runtime.boot.offer(bad_atlas_rev))
+	assert(not runtime.activate_hot(material,shore,crowns,base_mesh,env,sun,river))
+	assert(runtime.revision == atlas_rev and runtime.visual["home_atlas"] == atlas)
+	assert(Boot.new(BASE,public_key).begin_boot() == atlas_rev)
+	var reset_atlas_rev: int = bad_atlas_rev+1
+	assert(make_hot_fixture(reset_atlas_rev,1.0,key,public_key,descriptor,1))
+	assert(runtime.boot.offer(reset_atlas_rev))
+	assert(runtime.activate_hot(material,shore,crowns,base_mesh,env,sun,river))
+	assert(not runtime.visual.has("home_atlas"))
+	assert(Runtime.banner_texture(runtime.visual,"settings",atlas).atlas == atlas)
+	print("SIGNED_PCK_HOME_ATLAS_PASS")
 	river.free()
 	sun.free()
 	assert(DirAccess.remove_absolute(restored.journal_path()) == OK)
@@ -414,6 +438,9 @@ func make_hot_fixture(revision: int, speed: float, key: CryptoKey, public_key: C
 	if texture_mode >= 15:
 		config["schema"] = 9
 		config["home_background"] = true
+	if texture_mode >= 17:
+		config["schema"] = 10
+		config["home_atlas"] = true
 	if not Pack.write_bytes(config_path,JSON.stringify(config).to_utf8_buffer()):
 		return false
 	var packer := PCKPacker.new()
@@ -445,6 +472,13 @@ func make_hot_fixture(revision: int, speed: float, key: CryptoKey, public_key: C
 		rgb.fill(90)
 		var rgb_path: String = "user://hot-home-%d.rgb" % revision
 		if not Pack.write_bytes(rgb_path,rgb) or packer.add_file(prefix+"home.rgb",rgb_path) != OK:
+			return false
+	if texture_mode >= 17:
+		var atlas_data := PackedByteArray()
+		atlas_data.resize(3 if texture_mode == 18 else Runtime.ATLAS_BYTES)
+		atlas_data.fill(100)
+		var atlas_path: String = "user://hot-atlas-%d.rgb" % revision
+		if not Pack.write_bytes(atlas_path,atlas_data) or packer.add_file(prefix+"banners.rgb",atlas_path) != OK:
 			return false
 	if packer.flush() != OK:
 		return false
