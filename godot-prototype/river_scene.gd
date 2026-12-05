@@ -22,6 +22,10 @@ var shore_ring: PackedVector3Array
 var outer_bank_ring: PackedVector3Array
 var vegetation_batches: Array[MultiMeshInstance3D] = []
 var vegetation_roots: PackedVector3Array = []
+var church_landmark: Node3D
+var bell_landmark: Node3D
+var landmark_hill: MeshInstance3D
+var landmark_tips: PackedVector3Array = []
 
 func initialize(poly: PackedVector2Array,source_size: Vector2) -> bool:
 	if poly.size() < 3 or source_size.x <= 0.0 or source_size.y <= 0.0:
@@ -61,6 +65,7 @@ func initialize(poly: PackedVector2Array,source_size: Vector2) -> bool:
 	build_lighting()
 	build_terrain()
 	build_water()
+	build_landmarks()
 	build_vegetation()
 	return river_mesh != null and banks_mesh != null
 
@@ -309,6 +314,106 @@ func is_dry_root(p: Vector3) -> bool:
 	var uv: Vector2 = world_to_uv(flat)
 	return uv.is_finite() and not Geometry2D.is_point_in_polygon(uv, outline)
 
+# Architectural silhouettes inspired by the original Ros photograph.
+# Screen composition is converted to real world coordinates at a fixed dry depth.
+func landmark_point(uv: Vector2, z: float) -> Vector3:
+	var half_fov: float = tan(deg_to_rad(FOV * 0.5))
+	var ray: Vector3 = camera_basis * Vector3((2.0 * uv.x - 1.0) * source_aspect * half_fov, (1.0 - 2.0 * uv.y) * half_fov, -1.0)
+	return Vector3(0.0, EYE_HEIGHT, 0.0) + ray * (z / ray.z)
+
+func landmark_part(parent: Node3D, mesh: Mesh, center: Vector3, dimensions: Vector3, mat: Material) -> MeshInstance3D:
+	var part := MeshInstance3D.new()
+	part.mesh = mesh
+	part.material_override = mat
+	part.position = center
+	part.scale = dimensions
+	parent.add_child(part)
+	return part
+
+func landmark_dome(parent: Node3D, x: float, y: float, z: float, radius: float, gold: Material, wall: Material) -> void:
+	var drum := CylinderMesh.new()
+	drum.height = 1.0
+	drum.top_radius = 0.5
+	drum.bottom_radius = 0.5
+	drum.radial_segments = 12
+	landmark_part(parent, drum, Vector3(x, y + radius * 0.35, z), Vector3(radius * 1.45, radius * 0.70, radius * 1.45), wall)
+	# Lathed onion-shaped dome rather than a plain sphere.
+	var profile: Array[Vector2] = [Vector2(0.0,0.0), Vector2(0.63,0.0), Vector2(0.92,0.25), Vector2(1.0,0.52), Vector2(0.82,0.85), Vector2(0.42,1.12), Vector2(0.15,1.4), Vector2(0.0,1.52)]
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	for band in range(profile.size() - 1):
+		for segment in range(16):
+			var a: float = float(segment) * TAU / 16.0
+			var b: float = float(segment + 1) * TAU / 16.0
+			var lo: Vector2 = profile[band]
+			var hi: Vector2 = profile[band+1]
+			var p0 := Vector3(cos(a)*lo.x, lo.y, sin(a)*lo.x)
+			var p1 := Vector3(cos(b)*lo.x, lo.y, sin(b)*lo.x)
+			var p2 := Vector3(cos(b)*hi.x, hi.y, sin(b)*hi.x)
+			var p3 := Vector3(cos(a)*hi.x, hi.y, sin(a)*hi.x)
+			for p in [p0,p1,p2,p0,p2,p3]:
+				verts.append(p)
+				norms.append(Vector3(p.x, 0.45, p.z).normalized())
+	var arrays: Array = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = norms
+	var dome := ArrayMesh.new()
+	dome.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	landmark_part(parent, dome, Vector3(x, y + radius * 0.7, z), Vector3.ONE * radius, gold)
+	var cross_y: float = y + radius * 2.22
+	landmark_part(parent, BoxMesh.new(), Vector3(x, cross_y + radius * 0.20, z), Vector3(radius * 0.07, radius * 0.44, radius * 0.07), gold)
+	landmark_part(parent, BoxMesh.new(), Vector3(x, cross_y + radius * 0.27, z), Vector3(radius * 0.28, radius * 0.065, radius * 0.07), gold)
+
+func build_landmarks() -> void:
+	var far_z: float = 0.0
+	for p in water_points:
+		far_z = minf(far_z, p.z)
+	var z: float = far_z - 19.0
+	var church_base: Vector3 = landmark_point(Vector2(0.29, 0.18), z)
+	var bell_base: Vector3 = landmark_point(Vector2(0.61, 0.18), z)
+	var target_height: float = landmark_point(Vector2(0.29, 0.035), z).y - church_base.y
+	var unit: float = target_height / 4.0
+	var white: StandardMaterial3D = material_for(Color("#e7e3d4"))
+	var trim: StandardMaterial3D = material_for(Color("#b8b4a3"))
+	var dark: StandardMaterial3D = material_for(Color("#333a35"))
+	var gold: StandardMaterial3D = material_for(Color("#c6a449"))
+	gold.metallic = 0.32
+	gold.roughness = 0.38
+	var hill := CylinderMesh.new()
+	hill.top_radius = 0.72
+	hill.bottom_radius = 1.0
+	hill.height = 1.0
+	hill.radial_segments = 24
+	var hill_center: Vector3 = (church_base + bell_base) * 0.5
+	var hill_height: float = hill_center.y + 0.12
+	landmark_hill = landmark_part(world, hill, Vector3(hill_center.x, -0.12 + hill_height * 0.5, z), Vector3(absf(bell_base.x - church_base.x) * 1.2 + unit * 4.0, hill_height, 8.0), terrain_material(Color("#53633b"), false))
+	landmark_hill.name = "ChurchHill"
+	church_landmark = Node3D.new()
+	church_landmark.name = "RosChurch"
+	world.add_child(church_landmark)
+	church_landmark.position = church_base
+	church_landmark.scale = Vector3.ONE * unit
+	landmark_part(church_landmark, BoxMesh.new(), Vector3(0, 1.0, 0), Vector3(2.9, 2.0, 2.0), white)
+	landmark_part(church_landmark, BoxMesh.new(), Vector3(0, 2.04, 0), Vector3(3.08, 0.13, 2.18), trim)
+	landmark_part(church_landmark, BoxMesh.new(), Vector3(0, 0.43, 1.02), Vector3(0.38, 0.82, 0.05), dark)
+	for x in [-0.95, 0.95]:
+		landmark_part(church_landmark, BoxMesh.new(), Vector3(x, 1.22, 1.02), Vector3(0.17, 0.67, 0.06), dark)
+	landmark_dome(church_landmark, 0.0, 2.1, 0.0, 0.70, gold, white)
+	landmark_dome(church_landmark, -1.05, 2.1, 0.12, 0.39, gold, white)
+	landmark_dome(church_landmark, 1.05, 2.1, 0.12, 0.39, gold, white)
+	bell_landmark = Node3D.new()
+	bell_landmark.name = "RosBellTower"
+	world.add_child(bell_landmark)
+	bell_landmark.position = bell_base
+	bell_landmark.scale = Vector3.ONE * unit
+	landmark_part(bell_landmark, BoxMesh.new(), Vector3(0, 1.20, 0), Vector3(0.85, 2.4, 0.85), white)
+	landmark_part(bell_landmark, BoxMesh.new(), Vector3(0, 2.4, 0), Vector3(1.03, 0.13, 1.03), trim)
+	landmark_part(bell_landmark, BoxMesh.new(), Vector3(0, 2.78, 0), Vector3(0.67, 0.68, 0.67), white)
+	landmark_part(bell_landmark, BoxMesh.new(), Vector3(0, 2.77, 0.35), Vector3(0.23, 0.42, 0.05), dark)
+	landmark_dome(bell_landmark, 0.0, 3.12, 0.0, 0.32, gold, white)
+	landmark_tips = PackedVector3Array([church_base + Vector3.UP * unit * 3.95, bell_base + Vector3.UP * unit * 3.95])
+
 func build_vegetation() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 172047
@@ -332,6 +437,11 @@ func build_vegetation() -> void:
 				continue
 			vegetation_roots.append(root)
 			var h: float = rng.randf_range(3.8, 7.6)
+			# Keep openings in the canopy where the two landmarks rise above it.
+			var projected_x: float = world_to_uv(root + Vector3.UP * h * 0.7).x
+			if absf(projected_x - 0.29) < 0.15 or absf(projected_x - 0.61) < 0.08:
+				var canopy_limit: float = landmark_point(Vector2(0.5, 0.14), root.z).y - root.y
+				h = minf(h, maxf(2.0, canopy_limit * 0.96))
 			var w: float = rng.randf_range(1.15, 1.9)
 			trunks.append(plant_transform(root + Vector3.UP * h * 0.37, Vector3(h * 0.055, h * 0.74, h * 0.055)))
 			trunk_colors.append(Color("#5d4832").lerp(Color("#85684a"), rng.randf()))
@@ -438,6 +548,15 @@ func verify_geometry() -> bool:
 		return false
 	for root in vegetation_roots:
 		if not root.is_finite() or not is_dry_root(root):
+			return false
+	if church_landmark == null or bell_landmark == null or landmark_hill == null or landmark_tips.size() != 2:
+		return false
+	for landmark: Node3D in [church_landmark, bell_landmark]:
+		if landmark.position.y <= 0.0 or not is_dry_root(landmark.position) or landmark.get_child_count() < 5:
+			return false
+	for tip in landmark_tips:
+		var projected: Vector2 = world_to_uv(tip)
+		if not projected.is_finite() or projected.y < 0.0 or projected.y > 0.10:
 			return false
 	var was_active: bool = active
 	update_view(true)
