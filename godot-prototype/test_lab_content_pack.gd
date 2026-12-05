@@ -1,5 +1,6 @@
 extends SceneTree
 const Pack = preload("res://lab_content_pack.gd")
+const Downloader = preload("res://lab_content_downloader.gd")
 const BASE: int = 100
 const REV: int = 3
 
@@ -63,6 +64,19 @@ func _initialize() -> void:
 	assert(Pack.inspect_staged(BASE,REV,public_key,2).is_empty())
 	Pack.clear_pending(staged)
 	assert(not DirAccess.dir_exists_absolute(staged))
+	assert(Downloader.descriptor_url(BASE).ends_with("content-b100.json"))
+	assert(Downloader.signature_url(BASE).ends_with("content-b100.sig"))
+	assert(Downloader.verified_pack_url(raw,sig,public_key,BASE,2).ends_with("content-b100-r3.pck"))
+	assert(Downloader.verified_pack_url(raw,foreign_signature,public_key,BASE,2).is_empty())
+	assert(Downloader.verified_pack_url(raw,sig,public_key,BASE,REV).is_empty())
+	assert(not Downloader.finish_download(pack_path,HTTPRequest.RESULT_CANT_CONNECT,0,raw,sig,public_key,BASE,2))
+	assert(not Downloader.finish_download(pack_path,HTTPRequest.RESULT_SUCCESS,404,raw,sig,public_key,BASE,2))
+	assert(not Downloader.finish_download("user://lab-content-corrupt.pck",HTTPRequest.RESULT_SUCCESS,200,raw,sig,public_key,BASE,2))
+	assert(not DirAccess.dir_exists_absolute(staged))
+	assert(Downloader.finish_download(pack_path,HTTPRequest.RESULT_SUCCESS,200,raw,sig,public_key,BASE,2))
+	assert(not Pack.inspect_staged(BASE,REV,public_key,2).is_empty())
+	Pack.clear_pending(staged)
+	print("SIGNED_PCK_TRANSPORT_PASS")
 	print("SIGNED_PCK_STAGING_PASS")
 	assert(Pack.mount_verified_fixture(pack_path,raw,sig,public_key,BASE,2))
 	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(prefix+"ros.json"))
