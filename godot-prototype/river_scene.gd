@@ -152,6 +152,8 @@ void fragment() {
 """
 	water_material = ShaderMaterial.new()
 	water_material.shader = shader
+	# Explicit material value is available even in headless tests where shader defaults are not reflected.
+	water_material.set_shader_parameter("flow_speed", 0.65)
 	mesh.surface_set_material(0,water_material)
 	river_mesh = MeshInstance3D.new()
 	river_mesh.name = "OriginalCastWaterSurface"
@@ -240,7 +242,8 @@ func verify_geometry() -> bool:
 		return false
 	if water_material == null or water_material.shader == null or river_mesh.mesh.surface_get_material(0) != water_material:
 		return false
-	if not is_equal_approx(float(water_material.get_shader_parameter("flow_speed")), 0.65):
+	var configured_speed: Variant = water_material.get_shader_parameter("flow_speed")
+	if not configured_speed is float or not is_equal_approx(configured_speed, 0.65):
 		return false
 	var was_active: bool = active
 	update_view(true)
