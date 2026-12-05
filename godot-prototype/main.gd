@@ -942,6 +942,13 @@ const RiverScene = preload("res://river_scene.gd")
 var river_scene: RiverScene
 var river_scene_ready: bool = false
 var river_3d_enabled: bool = false
+const ROS_TRACE_PATH: String = "user://ros-diagnostic.log"
+const ROS_PREVIOUS_PATH: String = "user://ros-diagnostic-previous.log"
+var ros_trace_active: bool = false
+var ros_trace_start: int = 0
+var ros_trace_next: int = 0
+var ros_trace_sample: bool = false
+var ros_trace_count: int = 0
 const LabContentRuntime = preload("res://lab_content_runtime.gd")
 var lab_content_runtime: LabContentRuntime
 var lab_ambient_player: AudioStreamPlayer
@@ -1057,6 +1064,11 @@ var water_outline: PackedVector2Array = PackedVector2Array()
 var cast_button: Button
 var import_button: Button
 func _ready():
+	if OS.has_feature("android") and FileAccess.file_exists(ROS_TRACE_PATH):
+		var previous := FileAccess.open(ROS_PREVIOUS_PATH,FileAccess.WRITE)
+		if previous != null:
+			previous.store_string(FileAccess.get_file_as_string(ROS_TRACE_PATH))
+			previous.flush()
 	if not catalog.load_catalog():
 		push_error("Catalog or locations missing")
 		get_tree().quit(1)
@@ -1484,6 +1496,69 @@ func capture_home_preview(path: String) -> void:
 	print("JOURNAL_DETAIL_VISUAL_CAPTURE_PASS")
 	get_tree().quit()
 
+# Diagnostic data is local, bounded and independent of the save system.
+func ros_trace_mark(stage: String) -> void:
+	if not ros_trace_active or ros_trace_count >= 240:
+		return
+	var file := FileAccess.open(ROS_TRACE_PATH,FileAccess.READ_WRITE)
+	if file == null:
+		return
+	file.seek_end()
+	file.store_line("%d ms | %s" % [Time.get_ticks_msec()-ros_trace_start,stage])
+	file.flush()
+	ros_trace_count += 1
+
+func ros_trace_tick(wanted: bool) -> void:
+	ros_trace_sample = false
+	if not OS.has_feature("android"):
+		return
+	if not wanted:
+		if ros_trace_active:
+			ros_trace_mark("3D scene left or hidden")
+			ros_trace_active = false
+		return
+	var now: int = Time.get_ticks_msec()
+	if not ros_trace_active:
+		var file := FileAccess.open(ROS_TRACE_PATH,FileAccess.WRITE)
+		if file == null:
+			return
+		file.store_line("ROS DIAGNOSTICS | " + Time.get_datetime_string_from_system(true))
+		file.store_line("device=%s android=%s gpu=%s api=%s renderer=%s" % [OS.get_model_name(),OS.get_version(),RenderingServer.get_video_adapter_name(),RenderingServer.get_video_adapter_api_version(),str(ProjectSettings.get_setting("rendering/renderer/rendering_method"))])
+		file.store_line("base=%s resources=%s screen=%s" % [str(lab_updater.current_code),str(lab_content_runtime.revision if lab_content_runtime != null else 0),str(get_viewport_rect().size)])
+		file.flush()
+		file.close()
+		ros_trace_active = true
+		ros_trace_count = 0
+		ros_trace_start = now
+		ros_trace_next = now
+	if now < ros_trace_next or ros_trace_count >= 230:
+		return
+	ros_trace_next = now + (500 if now-ros_trace_start < 15000 else 5000)
+	ros_trace_sample = true
+	ros_trace_mark("frame begin fps=%s static_mem=%s render_mem=%s system_mem=%s" % [str(Engine.get_frames_per_second()),str(Performance.get_monitor(Performance.MEMORY_STATIC)),str(Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED)),str(OS.get_memory_info())])
+
+func ros_log_tail(path: String, limit: int = 12000) -> String:
+	var file := FileAccess.open(path,FileAccess.READ)
+	if file == null:
+		return ""
+	file.seek(maxi(0,file.get_length()-limit))
+	return file.get_buffer(limit).get_string_from_utf8()
+
+func ros_copy_diagnostics() -> void:
+	var report: String = "ROS diagnostic report\nPrevious session:\n" + ros_log_tail(ROS_PREVIOUS_PATH) + "\nLatest session:\n" + ros_log_tail(ROS_TRACE_PATH)
+	var logs := DirAccess.open("user://logs")
+	if logs != null:
+		var names: PackedStringArray = logs.get_files()
+		names.sort()
+		var previous_log: String = ""
+		for filename in names:
+			if filename.begins_with("godot") and filename.ends_with(".log") and filename != "godot.log":
+				previous_log = filename
+		if not previous_log.is_empty():
+			report += "\nPrevious engine log:\n" + ros_log_tail("user://logs/"+previous_log)
+	report += "\nCurrent engine log:\n" + ros_log_tail("user://logs/godot.log",6000)
+	DisplayServer.clipboard_set(report)
+
 func _process(delta: float):
 	fight_ui_elapsed += maxf(delta, 0.0)
 	var menu_open: bool = permit_clock_paused()
@@ -1494,11 +1569,18 @@ func _process(delta: float):
 	if rig_visible and reeling and (cast_state == CastState.HOOKED or (spin_mode and cast_state == CastState.IN_WATER)):
 		reel_visual_angle = fposmod(reel_visual_angle + deg_to_rad(520.0 + 65.0 * int(tackle_selection["reel"])) * delta, TAU * 5.0)
 		queue_redraw()
+	ros_trace_tick(river_scene_ready and active_location_id == 0 and river_3d_enabled and rig_visible)
+	if ros_trace_sample:
+		ros_trace_mark("river viewport begin")
 	if river_scene_ready and river_scene.update_view(active_location_id == 0 and river_3d_enabled and rig_visible):
 		queue_redraw()
+	if ros_trace_sample:
+		ros_trace_mark("river viewport complete; audio begin")
 	if is_instance_valid(lab_ambient_player) and is_instance_valid(lab_music_player):
 		LabContentRuntime.sync_loop(lab_ambient_player,lab_audio_resources.get("ambient"),river_scene_ready and active_location_id == 0 and river_3d_enabled and rig_visible,float(game_settings.get("ambientVolume",0.0)))
 		LabContentRuntime.sync_loop(lab_music_player,lab_audio_resources.get("music"),home_open and not menu_open,float(game_settings.get("musicVolume",0.0)))
+	if ros_trace_sample:
+		ros_trace_mark("audio complete; native rig begin")
 	if native_rig_ready:
 		var mode: String = "spin" if spin_mode else "feeder" if feeder_mode else "float"
 		var rod_index: int = spin_rod_index if spin_mode else feeder_rod_index if feeder_mode else int(tackle_selection["rod"])
@@ -1508,6 +1590,8 @@ func _process(delta: float):
 			bend = 5.0 + 2.0*sin(bite_time_left*16.0)
 		if native_rig.update_view(mode, rod_index, int(tackle_selection["reel"]), reel_visual_angle, get_viewport_rect().size, rig_visible, bend):
 			queue_redraw()
+	if ros_trace_sample:
+		ros_trace_mark("native rig complete")
 	if is_instance_valid(lab_content_downloader):
 		refresh_lab_content_controls()
 	if is_instance_valid(lab_update_dialog):
@@ -2222,6 +2306,7 @@ func update_fight_display() -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_APPLICATION_PAUSED:
+		ros_trace_mark("application focus lost or paused")
 		reeling = false
 		save_native_progress()
 	elif what == NOTIFICATION_WM_CLOSE_REQUEST:
@@ -7292,6 +7377,13 @@ func setup_game_settings(row: HBoxContainer) -> void:
 	settings_river_toggle.custom_minimum_size.y = 44
 	graphics_body.add_child(settings_river_toggle)
 	settings_river_toggle.toggled.connect(set_river_mode)
+	if OS.has_feature("android"):
+		var diagnostic := FreshUI.button("Копіювати звіт про виліт", false, 44)
+		graphics_body.add_child(diagnostic)
+		diagnostic.pressed.connect(func():
+			ros_copy_diagnostics()
+			diagnostic.text = "Звіт скопійовано"
+		)
 	var sound := FreshUI.panel()
 	column.add_child(sound)
 	var sound_body := VBoxContainer.new()

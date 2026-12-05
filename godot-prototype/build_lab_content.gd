@@ -52,7 +52,7 @@ func build(base: int, revision: int, speed: float, key_path: String, output: Str
 		visual["atmosphere"] = {"sky_top":"#7899bb","sky_horizon":"#d9d5c2","ambient":"#d1e1ef","sun_color":"#ffe5b9","water_deep":"#31555a","water_sky":"#8ba8b7","ambient_energy":0.8,"sun_energy":1.05}
 	if with_terrain:
 		visual["schema"] = 5
-		visual["bank_relief"] = 1.4
+		visual["bank_relief"] = 1.75
 	if with_architecture:
 		visual["schema"] = 6
 		# Keep the existing church/tower until a reviewed replacement is supplied.
@@ -149,11 +149,11 @@ func build(base: int, revision: int, speed: float, key_path: String, output: Str
 			for x in range(Runtime.SHORE_SIDE):
 				var u: float = TAU * float(x) / Runtime.SHORE_SIDE
 				var v: float = TAU * float(y) / Runtime.SHORE_SIDE
-				var grain: float = 0.5 + 0.19*sin(7.0*u+5.0*v) + 0.15*cos(11.0*u-9.0*v) + 0.12*sin(3.0*u+4.0*v)
+				var grain: float = 0.50 + 0.17*sin(2.0*u+3.0*v+0.8*cos(3.0*u-v)) + 0.13*cos(5.0*u-4.0*v) + 0.08*sin(13.0*u+17.0*v) + 0.045*cos(23.0*u-19.0*v)
 				var i: int = (y*Runtime.SHORE_SIDE+x)*3
-				pixels[i] = clampi(roundi(90.0+grain*120.0),0,255)
-				pixels[i+1] = clampi(roundi(80.0+grain*115.0),0,255)
-				pixels[i+2] = clampi(roundi(65.0+grain*105.0),0,255)
+				pixels[i] = clampi(roundi(86.0+grain*122.0),0,255)
+				pixels[i+1] = clampi(roundi(78.0+grain*115.0),0,255)
+				pixels[i+2] = clampi(roundi(61.0+grain*104.0),0,255)
 		if not Pack.write_bytes(shore_path,pixels) or packer.add_file(prefix+"shore.rgb",shore_path) != OK:
 			return false
 	var crown_path: String = "user://content-builder-crown.tri"
@@ -275,7 +275,7 @@ func build(base: int, revision: int, speed: float, key_path: String, output: Str
 		return false
 	if with_atmosphere and not mounted.has("atmosphere"):
 		return false
-	if with_terrain and not is_equal_approx(float(mounted.get("bank_relief",-1.0)),1.4):
+	if with_terrain and not is_equal_approx(float(mounted.get("bank_relief",-1.0)),1.75):
 		return false
 	if with_architecture and not mounted.has("architecture"):
 		return false

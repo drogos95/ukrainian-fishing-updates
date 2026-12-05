@@ -15,3 +15,7 @@ textures/vram_compression/import_etc2_astc=true
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
 textures/default_filters/use_nearest_mipmap_filter=false
+
+[debug]
+file_logging/enable_file_logging=true
+file_logging/max_log_files=5
