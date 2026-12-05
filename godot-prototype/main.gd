@@ -1039,6 +1039,7 @@ var fishing_setup_dialog: MenuPage
 var fishing_setup_button: Button
 var mobile_ui_theme: Theme
 var interior_ui_theme: Theme
+var lab_original_interior_theme: Theme
 var settings_content: VBoxContainer
 var fishing_status: Label
 var last_fishing_status: String = ""
@@ -1245,6 +1246,7 @@ func apply_confirmed_presentation() -> void:
 	lab_home_background = LabContentRuntime.select_home_background(lab_content_runtime.visual,null)
 	if is_instance_valid(home_hero):
 		home_hero.texture = lab_home_background if lab_home_background != null else photo
+	LabContentRuntime.apply_menu_palette(interior_ui_theme,lab_original_interior_theme,lab_content_runtime.visual)
 	lab_home_atlas = lab_content_runtime.visual.get("home_atlas")
 	for banner in home_banners:
 		if is_instance_valid(banner):
@@ -2341,6 +2343,7 @@ func setup_legacy_import():
 	panel.grow_vertical = Control.GROW_DIRECTION_END
 	mobile_ui_theme = build_mobile_theme()
 	interior_ui_theme = build_original_interior_theme()
+	lab_original_interior_theme = interior_ui_theme.duplicate(true)
 	panel.theme = build_fishing_hud_theme()
 	panel.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
 	var hud := VBoxContainer.new()

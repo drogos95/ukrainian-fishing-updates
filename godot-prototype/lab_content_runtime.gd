@@ -75,6 +75,9 @@ static func validate_visual(d: Variant) -> Dictionary:
 	elif d.get("schema") == 10:
 		if d.size() != 11 or d.get("shore_texture") != "rgb64" or d.get("crown_mesh") != "tri-f32":
 			return {}
+	elif d.get("schema") == 11:
+		if d.size() != 12 or d.get("shore_texture") != "rgb64" or d.get("crown_mesh") != "tri-f32":
+			return {}
 	else:
 		return {}
 	var speed: Variant = d.get("flow_speed")
@@ -82,44 +85,102 @@ static func validate_visual(d: Variant) -> Dictionary:
 		return {}
 	var config: Dictionary = {"flow_speed":float(speed)}
 	# JSON numbers are floats in Godot; explicit equality matches both encodings.
-	if d.get("schema") == 2 or d.get("schema") == 3 or d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10:
+	if d.get("schema") == 2 or d.get("schema") == 3 or d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10 or d.get("schema") == 11:
 		config["shore_texture"] = "rgb64"
-	if d.get("schema") == 3 or d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10:
+	if d.get("schema") == 3 or d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10 or d.get("schema") == 11:
 		config["crown_mesh"] = "tri-f32"
-	if d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10:
+	if d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10 or d.get("schema") == 11:
 		var atmosphere: Dictionary = validate_atmosphere(d.get("atmosphere"))
 		if atmosphere.is_empty():
 			return {}
 		config["atmosphere"] = atmosphere
-	if d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10:
+	if d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10 or d.get("schema") == 11:
 		var relief: Variant = d.get("bank_relief")
 		if not (relief is int or relief is float) or not is_finite(float(relief)) or float(relief) < 0.0 or float(relief) > 2.0:
 			return {}
 		config["bank_relief"] = float(relief)
-	if d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10:
+	if d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10 or d.get("schema") == 11:
 		var architecture: Dictionary = validate_architecture(d.get("architecture"))
 		if architecture.is_empty():
 			return {}
 		config["architecture"] = architecture
-	if d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10:
+	if d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10 or d.get("schema") == 11:
 		var weather: Dictionary = validate_weather(d.get("weather"))
 		if weather.is_empty():
 			return {}
 		config["atmosphere"]["weather"] = weather
-	if d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10:
+	if d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10 or d.get("schema") == 11:
 		var audio: Variant = d.get("audio")
 		if not audio is Dictionary or audio.size() != 2 or not audio.get("ambient") is bool or not audio.get("music") is bool:
 			return {}
 		config["audio"] = audio.duplicate()
-	if d.get("schema") == 9 or d.get("schema") == 10:
+	if d.get("schema") == 9 or d.get("schema") == 10 or d.get("schema") == 11:
 		if not d.get("home_background") is bool:
 			return {}
 		config["home_background"] = d["home_background"]
-	if d.get("schema") == 10:
+	if d.get("schema") == 10 or d.get("schema") == 11:
 		if not d.get("home_atlas") is bool:
 			return {}
 		config["home_atlas"] = d["home_atlas"]
+	if d.get("schema") == 11:
+		var palette: Dictionary = validate_menu_palette(d.get("menu_palette"))
+		if palette.is_empty():
+			return {}
+		config["menu_palette"] = palette
 	return config
+
+# The palette is deliberately narrow: inherited surfaces only. Geometry,
+# font metrics, per-control overrides and interaction semantics stay intact.
+static func validate_menu_palette(raw: Variant) -> Dictionary:
+	if not raw is Dictionary or raw.size() != 4:
+		return {}
+	var result: Dictionary = {}
+	for name in ["panel","button","edge"]:
+		var code: Variant = raw.get(name)
+		if not code is String or code.length() != 7 or not code.begins_with("#"):
+			return {}
+		for ch in code.substr(1).to_lower():
+			if not "0123456789abcdef".contains(ch):
+				return {}
+		var color := Color(code)
+		# Preserve contrast with the existing cream-colored text.
+		if name != "edge" and maxf(color.r,maxf(color.g,color.b)) > 0.35:
+			return {}
+		result[name] = color
+	var opacity: Variant = raw.get("opacity")
+	if not (opacity is int or opacity is float) or not is_finite(float(opacity)) or float(opacity) < 0.55 or float(opacity) > 1.0:
+		return {}
+	result["opacity"] = float(opacity)
+	return result
+
+# Reuse the actual Theme object shared by open and future menu pages.
+# Clone pristine styleboxes on every application, including reset.
+static func apply_menu_palette(target: Theme, original: Theme, config: Dictionary) -> void:
+	if target == null or original == null:
+		return
+	var palette: Dictionary = config.get("menu_palette",{})
+	var slots: Dictionary = {"AcceptDialog":["panel"],"PanelContainer":["panel"],"Button":["normal","hover","pressed","disabled","focus"],"OptionButton":["normal","hover","pressed","disabled","focus"],"CheckButton":["normal","hover","pressed","disabled","focus"],"ItemList":["panel","selected","selected_focus"],"PopupMenu":["panel","hover"]}
+	for kind in slots:
+		for state in slots[kind]:
+			var base: StyleBoxFlat = original.get_stylebox(state,kind) as StyleBoxFlat
+			if base == null:
+				continue
+			var style: StyleBoxFlat = base.duplicate()
+			if not palette.is_empty():
+				var is_panel: bool = state == "panel"
+				var shade: Color = palette["panel"] if is_panel else palette["button"]
+				if state == "hover":
+					shade = shade.lightened(0.08)
+				elif state in ["pressed","selected","selected_focus"]:
+					shade = shade.lightened(0.12)
+				elif state == "disabled":
+					shade = shade.darkened(0.18)
+				shade.a = 0.0 if state == "focus" else float(palette["opacity"])
+				style.bg_color = shade
+				var border: Color = palette["edge"]
+				border.a = base.border_color.a
+				style.border_color = border
+			target.set_stylebox(state,kind,style)
 
 static func read_home_atlas(prefix: String) -> ImageTexture:
 	var file := FileAccess.open(prefix+"banners.rgb",FileAccess.READ)

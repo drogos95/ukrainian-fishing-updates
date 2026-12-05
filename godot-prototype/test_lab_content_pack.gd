@@ -402,6 +402,44 @@ func _initialize() -> void:
 	assert(not runtime.visual.has("home_atlas"))
 	assert(Runtime.banner_texture(runtime.visual,"settings",atlas).atlas == atlas)
 	print("SIGNED_PCK_HOME_ATLAS_PASS")
+	var palette_rev: int = reset_atlas_rev+1
+	assert(make_hot_fixture(palette_rev,1.0,key,public_key,descriptor,19))
+	assert(runtime.boot.offer(palette_rev))
+	assert(runtime.activate_hot(material,shore,crowns,base_mesh,env,sun,river))
+	var original := Theme.new()
+	var original_style := StyleBoxFlat.new()
+	original_style.bg_color = Color("#142119ed")
+	original_style.border_color = Color("#b49a56")
+	original_style.content_margin_left = 12
+	original_style.set_corner_radius_all(8)
+	for kind in ["AcceptDialog","PanelContainer","ItemList","PopupMenu"]:
+		original.set_stylebox("panel",kind,original_style)
+	for kind in ["Button","OptionButton","CheckButton"]:
+		for state in ["normal","hover","pressed","disabled","focus"]:
+			original.set_stylebox(state,kind,original_style)
+	for slot in ["selected","selected_focus"]:
+		original.set_stylebox(slot,"ItemList",original_style)
+	original.set_stylebox("hover","PopupMenu",original_style)
+	var target: Theme = original.duplicate(true)
+	Runtime.apply_menu_palette(target,original,runtime.visual)
+	var styled: StyleBoxFlat = target.get_stylebox("panel","AcceptDialog")
+	assert(is_equal_approx(styled.bg_color.a,0.72) and styled.bg_color.r < 0.2)
+	assert(styled.content_margin_left == 12 and styled.corner_radius_top_left == 8)
+	assert(original_style.bg_color == Color("#142119ed"))
+	assert(is_zero_approx((target.get_stylebox("focus","Button") as StyleBoxFlat).bg_color.a))
+	var bad_palette_rev: int = palette_rev+1
+	assert(make_hot_fixture(bad_palette_rev,1.0,key,public_key,descriptor,20))
+	assert(runtime.boot.offer(bad_palette_rev))
+	assert(not runtime.activate_hot(material,shore,crowns,base_mesh,env,sun,river))
+	assert(runtime.revision == palette_rev)
+	assert(Boot.new(BASE,public_key).begin_boot() == palette_rev)
+	var reset_palette_rev: int = bad_palette_rev+1
+	assert(make_hot_fixture(reset_palette_rev,1.0,key,public_key,descriptor,1))
+	assert(runtime.boot.offer(reset_palette_rev))
+	assert(runtime.activate_hot(material,shore,crowns,base_mesh,env,sun,river))
+	Runtime.apply_menu_palette(target,original,runtime.visual)
+	assert((target.get_stylebox("panel","AcceptDialog") as StyleBoxFlat).bg_color == original_style.bg_color)
+	print("SIGNED_PCK_MENU_PALETTE_PASS")
 	river.free()
 	sun.free()
 	assert(DirAccess.remove_absolute(restored.journal_path()) == OK)
@@ -441,6 +479,9 @@ func make_hot_fixture(revision: int, speed: float, key: CryptoKey, public_key: C
 	if texture_mode >= 17:
 		config["schema"] = 10
 		config["home_atlas"] = true
+	if texture_mode >= 19:
+		config["schema"] = 11
+		config["menu_palette"] = {"panel":"#16251d","button":"#223629","edge":"#b49a56","opacity":0.72 if texture_mode == 19 else 0.01}
 	if not Pack.write_bytes(config_path,JSON.stringify(config).to_utf8_buffer()):
 		return false
 	var packer := PCKPacker.new()
