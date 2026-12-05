@@ -205,7 +205,34 @@ func _initialize() -> void:
 	assert(runtime.revision == tex_rev and is_equal_approx(float(material.get_shader_parameter("flow_speed")),1.2))
 	assert(shore.get_shader_parameter("use_shore_detail") == true)
 	assert(Boot.new(BASE,public_key).begin_boot() == tex_rev)
+	var base_mesh := SphereMesh.new()
+	var crowns := MultiMesh.new()
+	crowns.transform_format = MultiMesh.TRANSFORM_3D
+	crowns.mesh = base_mesh
+	crowns.instance_count = 2
+	crowns.set_instance_transform(1,Transform3D(Basis.IDENTITY,Vector3(2,3,4)))
+	var old_transform: Transform3D = crowns.get_instance_transform(1)
+	var model_rev: int = broken_rev+1
+	assert(make_hot_fixture(model_rev,1.25,key,public_key,descriptor,3))
+	assert(runtime.boot.offer(model_rev))
+	assert(runtime.activate_hot(material,shore,crowns,base_mesh))
+	assert(crowns.mesh is ArrayMesh and crowns.mesh != base_mesh)
+	assert(crowns.instance_count == 2 and crowns.get_instance_transform(1).is_equal_approx(old_transform))
+	var accepted_mesh: Mesh = crowns.mesh
+	var invalid_rev: int = model_rev+1
+	assert(make_hot_fixture(invalid_rev,1.3,key,public_key,descriptor,4))
+	assert(runtime.boot.offer(invalid_rev))
+	assert(not runtime.activate_hot(material,shore,crowns,base_mesh))
+	assert(crowns.mesh == accepted_mesh and runtime.revision == model_rev)
+	assert(Boot.new(BASE,public_key).begin_boot() == model_rev)
+	var reset_rev: int = invalid_rev+1
+	assert(make_hot_fixture(reset_rev,1.0,key,public_key,descriptor,1))
+	assert(runtime.boot.offer(reset_rev))
+	assert(runtime.activate_hot(material,shore,crowns,base_mesh))
+	assert(crowns.mesh == base_mesh and crowns.get_instance_transform(1).is_equal_approx(old_transform))
+	assert(Boot.new(BASE,public_key).begin_boot() == reset_rev)
 	assert(DirAccess.remove_absolute(restored.journal_path()) == OK)
+	print("SIGNED_PCK_MESH_PASS")
 	print("SIGNED_PCK_SHORE_PASS")
 	print("SIGNED_PCK_HOT_PASS")
 	print("SIGNED_PCK_FOUNDATION_PASS")
@@ -216,6 +243,8 @@ func make_hot_fixture(revision: int, speed: float, key: CryptoKey, public_key: C
 	var path: String = "user://hot-fixture-%d.pck" % revision
 	var config_path: String = "user://hot-visual-%d.json" % revision
 	var config: Dictionary = {"schema":1,"flow_speed":speed} if texture_mode == 0 else {"schema":2,"flow_speed":speed,"shore_texture":"rgb64"}
+	if texture_mode >= 3:
+		config = {"schema":3,"flow_speed":speed,"shore_texture":"rgb64","crown_mesh":"tri-f32"}
 	if not Pack.write_bytes(config_path,JSON.stringify(config).to_utf8_buffer()):
 		return false
 	var packer := PCKPacker.new()
@@ -223,10 +252,15 @@ func make_hot_fixture(revision: int, speed: float, key: CryptoKey, public_key: C
 		return false
 	if texture_mode != 0:
 		var data := PackedByteArray()
-		data.resize(Runtime.SHORE_BYTES if texture_mode == 1 else 12)
+		data.resize(12 if texture_mode == 2 else Runtime.SHORE_BYTES)
 		data.fill(180)
 		var texture_path: String = "user://hot-shore-%d.rgb" % revision
 		if not Pack.write_bytes(texture_path,data) or packer.add_file(prefix+"shore.rgb",texture_path) != OK:
+			return false
+	if texture_mode >= 3:
+		var coords := PackedFloat32Array([0.0,0.0,0.0,0.5,0.0,0.0,0.0,0.5 if texture_mode == 3 else 2.0,0.0])
+		var model_path: String = "user://hot-crown-%d.tri" % revision
+		if not Pack.write_bytes(model_path,coords.to_byte_array()) or packer.add_file(prefix+"crown.tri",model_path) != OK:
 			return false
 	if packer.flush() != OK:
 		return false

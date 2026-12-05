@@ -1213,7 +1213,7 @@ func _ready():
 	if river_scene_ready and OS.has_feature("android"):
 		var visual_pack: Dictionary = lab_content_runtime.prepare(lab_updater.current_code,LabContentRuntime.pinned_key())
 		if not visual_pack.is_empty():
-			if LabContentRuntime.apply_visual(visual_pack,river_scene.water_material,river_scene.shore_material):
+			if LabContentRuntime.apply_visual(visual_pack,river_scene.water_material,river_scene.shore_material,river_scene.crown_batch,river_scene.base_crown):
 				confirm_lab_visual_ready.call_deferred()
 	initialize_lab_content_ui()
 	if OS.has_feature("android"):
@@ -8921,7 +8921,7 @@ func on_lab_content_action() -> void:
 		if not river_scene_ready or not native_rig_ready:
 			lab_content_status.text = "Сцена ще не готова до оновлення."
 			return
-		if lab_content_runtime.activate_hot(river_scene.water_material,river_scene.shore_material):
+		if lab_content_runtime.activate_hot(river_scene.water_material,river_scene.shore_material,river_scene.crown_batch,river_scene.base_crown):
 			lab_content_pending = false
 			lab_content_status.text = "Ресурси r%d оновлено. Перезапуск не потрібен." % lab_content_runtime.revision
 			queue_redraw()

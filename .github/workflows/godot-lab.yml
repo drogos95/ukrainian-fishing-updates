@@ -81,7 +81,7 @@ jobs:
           work="$(mktemp -d)"
           trap 'rm -rf "$work" "$XDG_DATA_HOME"' EXIT
           openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$work/private.pem" 2>/dev/null
-          timeout 90 /tmp/godot/Godot* --headless --path godot-prototype --script res://build_lab_content.gd -- 100 1 0.85 "$work/private.pem" "$work/output" shore 2>&1 | tee /tmp/pck-builder.log
+          timeout 90 /tmp/godot/Godot* --headless --path godot-prototype --script res://build_lab_content.gd -- 100 1 0.85 "$work/private.pem" "$work/output" vegetation 2>&1 | tee /tmp/pck-builder.log
           grep -q SIGNED_PCK_BUILD_PASS /tmp/pck-builder.log
           ! grep -E 'SCRIPT ERROR|Parse Error|Assertion failed|ERROR:' /tmp/pck-builder.log
           openssl dgst -sha256 -verify "$work/output/content-public.pem" -signature "$work/output/content-b100.sig" "$work/output/content-b100.json"
@@ -254,7 +254,7 @@ jobs:
           printf '%s\n' "$PCK_PRIVATE_KEY" > "$work/private.pem"
           unset PCK_PRIVATE_KEY
           mkdir -p "$RUNNER_TEMP/lab-apk/content"
-          timeout 90 /tmp/godot/Godot* --headless --path godot-prototype --script res://build_lab_content.gd -- "$GITHUB_RUN_NUMBER" 1 0.85 "$work/private.pem" "$RUNNER_TEMP/lab-apk/content" shore 2>&1 | tee /tmp/pck-release.log
+          timeout 90 /tmp/godot/Godot* --headless --path godot-prototype --script res://build_lab_content.gd -- "$GITHUB_RUN_NUMBER" 1 0.85 "$work/private.pem" "$RUNNER_TEMP/lab-apk/content" vegetation 2>&1 | tee /tmp/pck-release.log
           grep -q SIGNED_PCK_BUILD_PASS /tmp/pck-release.log
           ! grep -E 'SCRIPT ERROR|Parse Error|Assertion failed|ERROR:' /tmp/pck-release.log
           openssl pkey -in "$work/private.pem" -pubout -out "$work/public.pem"

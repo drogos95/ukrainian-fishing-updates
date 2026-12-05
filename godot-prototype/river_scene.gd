@@ -27,6 +27,8 @@ var shore_material: ShaderMaterial
 var shore_ring: PackedVector3Array
 var outer_bank_ring: PackedVector3Array
 var vegetation_batches: Array[MultiMeshInstance3D] = []
+var crown_batch: MultiMesh
+var base_crown: Mesh
 var vegetation_roots: PackedVector3Array = []
 var church_landmark: Node3D
 var bell_landmark: Node3D
@@ -356,6 +358,9 @@ func plant_batch(label: String, mesh: Mesh, transforms: Array[Transform3D], tint
 	instance.material_override = mat
 	world.add_child(instance)
 	vegetation_batches.append(instance)
+	if label == "TreeAndShrubCrowns":
+		crown_batch = batch
+		base_crown = mesh
 
 func plant_transform(center: Vector3, dimensions: Vector3, yaw: float = 0.0) -> Transform3D:
 	return Transform3D(Basis(Vector3.UP, yaw).scaled(dimensions), center)

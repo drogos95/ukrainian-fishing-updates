@@ -13,20 +13,22 @@ func _initialize() -> void:
 	var base: int = int(args[0])
 	var revision: int = int(args[1])
 	var speed: float = float(args[2])
-	if args.size() == 6 and args[5] != "shore":
+	if args.size() == 6 and not args[5] in ["shore","vegetation"]:
 		quit(1)
 		return
-	var ok: bool = build(base,revision,speed,args[3],args[4],args.size() == 6)
+	var ok: bool = build(base,revision,speed,args[3],args[4],args.size() == 6,args.size() == 6 and args[5] == "vegetation")
 	if not ok:
 		push_error("Content build rejected")
 	quit(0 if ok else 1)
 
-func build(base: int, revision: int, speed: float, key_path: String, output: String, with_shore: bool = false) -> bool:
+func build(base: int, revision: int, speed: float, key_path: String, output: String, with_shore: bool = false, with_crown: bool = false) -> bool:
 	if not Pack.positive_int(base,2100000000) or not Pack.positive_int(revision,2100000000):
 		return false
 	var visual: Dictionary = {"schema":1,"flow_speed":speed}
 	if with_shore:
 		visual = {"schema":2,"flow_speed":speed,"shore_texture":"rgb64"}
+	if with_crown:
+		visual = {"schema":3,"flow_speed":speed,"shore_texture":"rgb64","crown_mesh":"tri-f32"}
 	if Runtime.validate_visual(visual).is_empty() or not output.is_absolute_path() or not key_path.is_absolute_path():
 		return false
 	var key := CryptoKey.new()
@@ -68,8 +70,37 @@ func build(base: int, revision: int, speed: float, key_path: String, output: Str
 				pixels[i+2] = clampi(roundi(65.0+grain*105.0),0,255)
 		if not Pack.write_bytes(shore_path,pixels) or packer.add_file(prefix+"shore.rgb",shore_path) != OK:
 			return false
+	var crown_path: String = "user://content-builder-crown.tri"
+	if with_crown:
+		# Use a small irregular sphere. A future publisher can replace this
+		# triangle payload while the existing instance transforms remain fixed.
+		var source := SphereMesh.new()
+		source.radius = 0.5
+		source.height = 1.0
+		source.radial_segments = 14
+		source.rings = 8
+		var arrays: Array = source.get_mesh_arrays()
+		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+		var coords := PackedFloat32Array()
+		for i in range(0,indices.size(),3):
+			var tri := PackedVector3Array()
+			for j in range(3):
+				var p: Vector3 = vertices[indices[i+j]]
+				p *= 1.0 + 0.12*sin(p.x*13.0+p.z*8.0)*cos(p.y*15.0)
+				tri.append(p)
+			if (tri[2]-tri[0]).cross(tri[1]-tri[0]).length_squared() < 0.0000000001:
+				continue
+			for p in tri:
+				coords.append(p.x)
+				coords.append(p.y)
+				coords.append(p.z)
+		if Runtime.mesh_from_bytes(coords.to_byte_array()) == null or not Pack.write_bytes(crown_path,coords.to_byte_array()) or packer.add_file(prefix+"crown.tri",crown_path) != OK:
+			return false
 	if packer.flush() != OK:
 		return false
+	if with_crown:
+		DirAccess.remove_absolute(crown_path)
 	DirAccess.remove_absolute(visual_path)
 	if with_shore:
 		DirAccess.remove_absolute(shore_path)
@@ -95,6 +126,8 @@ func build(base: int, revision: int, speed: float, key_path: String, output: Str
 	if mounted.is_empty() or not is_equal_approx(float(mounted["flow_speed"]),speed):
 		return false
 	if with_shore and not mounted.has("shore_texture"):
+		return false
+	if with_crown and not mounted.get("crown_mesh") is Mesh:
 		return false
 	print("SIGNED_PCK_BUILD_PASS")
 	return true
