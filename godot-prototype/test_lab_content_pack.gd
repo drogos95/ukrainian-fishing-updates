@@ -7,6 +7,10 @@ const BASE: int = 100
 const REV: int = 3
 
 func _initialize() -> void:
+	# Camera projection requires the viewport and rig to be inside the active tree.
+	call_deferred("_run_tests")
+
+func _run_tests() -> void:
 	var crypto := Crypto.new()
 	var key: CryptoKey = crypto.generate_rsa(2048)
 	var foreign_key: CryptoKey = crypto.generate_rsa(2048)
