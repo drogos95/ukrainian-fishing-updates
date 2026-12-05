@@ -588,11 +588,22 @@ func build_vegetation() -> void:
 				continue
 			if reeds.size() < 240:
 				vegetation_roots.append(root)
+				# Four varied stems per clump, using the existing single instanced batch.
+				# Short green grass fills the base; taller reeds fan away from it.
 				for blade in range(4):
-					var height: float = rng.randf_range(0.45, 1.1)
+					var height: float = rng.randf_range(0.22, 0.48) if blade == 0 else rng.randf_range(0.55, 1.25)
 					var shift := Vector3(rng.randf_range(-0.12, 0.12), 0.0, rng.randf_range(-0.12, 0.12))
-					reeds.append(plant_transform(root + shift + Vector3.UP * height * 0.5, Vector3(0.045, height, 0.045), rng.randf_range(0.0, TAU)))
-					reed_colors.append(Color("#66743b").lerp(Color("#b1a665"), rng.randf()))
+					var stem_root: Vector3 = root + shift
+					if not is_dry_root(stem_root):
+						stem_root = root
+					var yaw: float = rng.randf_range(0.0, TAU)
+					var lean: float = 0.10 + 0.09 * float(blade)
+					var orientation: Basis = Basis(Vector3.UP,yaw) * Basis(Vector3.FORWARD,lean)
+					var width: float = 0.075 if blade == 0 else 0.045
+					var shape: Basis = orientation * Basis.from_scale(Vector3(width,height,width*0.55))
+					reeds.append(Transform3D(shape,stem_root + orientation.y * height * 0.5))
+					var tint: float = rng.randf()
+					reed_colors.append(Color("#3d632d").lerp(Color("#829747"),tint) if blade == 0 else Color("#597535").lerp(Color("#adab61"),tint))
 			if k % 3 == 0 and crowns.size() < 150:
 				var shrub: Vector3 = edge.lerp(outer, 0.65)
 				if not is_dry_root(shrub):
