@@ -1,8 +1,8 @@
 extends RefCounted
 # Runtime consumer of versioned, signed visual resources only.
-# Provision a separate content public key in the signed APK before enabling.
-# Empty by design until the publisher is configured; never fetch a trust key.
-const PINNED_PUBLIC_KEY: String = ""
+# CI embeds only the content public key into the APK build metadata.
+# Never fetch a trust key from the network or user storage.
+const BASE_METADATA: String = "res://assets/lab-build.json"
 const Pack = preload("res://lab_content_pack.gd")
 const Boot = preload("res://lab_content_boot.gd")
 const MAX_VISUAL_BYTES: int = 2048
@@ -11,10 +11,20 @@ var revision: int = 0
 var visual: Dictionary = {}
 
 static func pinned_key() -> CryptoKey:
-	if PINNED_PUBLIC_KEY.is_empty():
+	if not FileAccess.file_exists(BASE_METADATA):
+		return null
+	var file := FileAccess.open(BASE_METADATA,FileAccess.READ)
+	if file == null or file.get_length() > 8192:
+		return null
+	var info: Variant = JSON.parse_string(file.get_as_text())
+	file.close()
+	if not info is Dictionary or not info.get("content_public_key") is String:
+		return null
+	var pem: String = info["content_public_key"]
+	if pem.length() > 2048 or not pem.begins_with("-----BEGIN PUBLIC KEY-----"):
 		return null
 	var key := CryptoKey.new()
-	if key.load_from_string(PINNED_PUBLIC_KEY,true) != OK:
+	if key.load_from_string(pem,true) != OK:
 		return null
 	return key
 

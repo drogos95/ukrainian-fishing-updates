@@ -238,6 +238,31 @@ jobs:
           unzip -q /tmp/godot-templates.tpz 'templates/android_debug.apk' 'templates/android_release.apk' 'templates/version.txt' -d /tmp/godot-templates
           cp /tmp/godot-templates/templates/* "$HOME/.local/share/godot/export_templates/4.5.1.stable/"
           printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/java_sdk_path = "%s"\nexport/android/android_sdk_path = "%s"\n' "$JAVA_HOME" "$sdk" > "$HOME/.config/godot/editor_settings-4.5.tres"
+      - name: Build first signed visual pack with permanent content key
+        env:
+          PCK_PRIVATE_KEY: ${{ secrets.GODOT_LAB_PCK_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if [ -z "$PCK_PRIVATE_KEY" ]; then
+            echo "::error::Missing GODOT_LAB_PCK_PRIVATE_KEY secret"
+            exit 1
+          fi
+          work="$(mktemp -d)"
+          export XDG_DATA_HOME="$(mktemp -d)"
+          trap 'rm -rf "$work" "$XDG_DATA_HOME"' EXIT
+          printf '%s\n' "$PCK_PRIVATE_KEY" > "$work/private.pem"
+          unset PCK_PRIVATE_KEY
+          mkdir -p "$RUNNER_TEMP/lab-apk/content"
+          timeout 90 /tmp/godot/Godot* --headless --path godot-prototype --script res://build_lab_content.gd -- "$GITHUB_RUN_NUMBER" 1 0.85 "$work/private.pem" "$RUNNER_TEMP/lab-apk/content" 2>&1 | tee /tmp/pck-release.log
+          grep -q SIGNED_PCK_BUILD_PASS /tmp/pck-release.log
+          ! grep -E 'SCRIPT ERROR|Parse Error|Assertion failed|ERROR:' /tmp/pck-release.log
+          openssl pkey -in "$work/private.pem" -pubout -out "$work/public.pem"
+          openssl pkey -pubin -in "$work/public.pem" -outform DER -out "$work/public.der"
+          openssl pkey -pubin -in "$RUNNER_TEMP/lab-apk/content/content-public.pem" -outform DER -out "$work/pack-public.der"
+          cmp "$work/public.der" "$work/pack-public.der"
+          openssl dgst -sha256 -verify "$work/public.pem" -signature "$RUNNER_TEMP/lab-apk/content/content-b$GITHUB_RUN_NUMBER.sig" "$RUNNER_TEMP/lab-apk/content/content-b$GITHUB_RUN_NUMBER.json"
+          echo "Permanent content key verified; private material excluded from artifacts."
       - name: Export signed ARM64 laboratory APK
         env:
           LAB_KEYSTORE_B64: ${{ secrets.GODOT_LAB_KEYSTORE_B64 }}
@@ -264,7 +289,7 @@ jobs:
           export GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD="$password"
           sed -i "s/^version\/code=.*/version\/code=$GITHUB_RUN_NUMBER/" godot-prototype/export_presets.cfg
           sed -i "s/^version\/name=.*/version\/name=\"0.1.$GITHUB_RUN_NUMBER-lab\"/" godot-prototype/export_presets.cfg
-          jq -n --argjson code "$GITHUB_RUN_NUMBER" --arg name "0.1.$GITHUB_RUN_NUMBER-lab" '{version_code:$code,version_name:$name}' > godot-prototype/assets/lab-build.json
+          jq -n --argjson code "$GITHUB_RUN_NUMBER" --arg name "0.1.$GITHUB_RUN_NUMBER-lab" --rawfile content_key "$RUNNER_TEMP/lab-apk/content/content-public.pem" '{version_code:$code,version_name:$name,content_public_key:$content_key}' > godot-prototype/assets/lab-build.json
           /tmp/godot/Godot* --headless --path godot-prototype --export-debug "Android LAB" "$RUNNER_TEMP/lab-apk/fishing-godot-lab.apk" 2>&1 | tee /tmp/android-export.log
           ! grep -E 'SCRIPT ERROR|Parse Error|ERROR:' /tmp/android-export.log
           test -s "$RUNNER_TEMP/lab-apk/fishing-godot-lab.apk"
@@ -358,7 +383,33 @@ jobs:
           bytes="$(stat -c %s "$apk")"
           url="https://github.com/$GH_REPO/releases/download/$LAB_TAG/$apk"
           jq -n --arg channel godot-lab --arg package ua.penguingames.fishing.godotlab --arg version "0.1.$GITHUB_RUN_NUMBER-lab" --argjson code "$GITHUB_RUN_NUMBER" --arg url "$url" --arg hash "$digest" --arg cert "$LAB_CERT" --arg commit "$GITHUB_SHA" --argjson size "$bytes" '{schema:1,channel:$channel,package:$package,version_name:$version,version_code:$code,apk_url:$url,sha256:$hash,certificate_sha256:$cert,commit:$commit,size_bytes:$size}' > lab-update.json
-          # A versioned APK is uploaded first. Only then advertise the new version.
+          # Authenticate the exact resource package again before publishing it.
+          base="$GITHUB_RUN_NUMBER"
+          pack="content-b$base-r1.pck"
+          desc="content-b$base.json"
+          sig="content-b$base.sig"
+          pub="content-b$base.pub"
+          cp content/content-public.pem "content/$pub"
+          openssl dgst -sha256 -verify "content/$pub" -signature "content/$sig" "content/$desc"
+          jq -e --argjson base "$base" '.schema == 1 and .channel == "godot-lab-content" and .package == "ua.penguingames.fishing.godotlab" and .base_code == $base and .revision == 1 and .kind == "resources-only" and .engine == "4.5.1"' "content/$desc" >/dev/null
+          test "$(sha256sum "content/$pack" | cut -d ' ' -f1)" = "$(jq -r .sha256 "content/$desc")"
+          test "$(stat -c %s "content/$pack")" = "$(jq -r .size_bytes "content/$desc")"
+          # Do not overwrite existing versioned content assets.
+          publish_immutable() {
+            local file="$1" name
+            name="$(basename "$file")"
+            if jq -e --arg name "$name" '.assets[] | select(.name == $name)' release.json >/dev/null; then
+              gh release download "$LAB_TAG" --pattern "$name" --output "published-$name"
+              cmp "$file" "published-$name"
+            else
+              gh release upload "$LAB_TAG" "$file"
+            fi
+          }
+          publish_immutable "content/$pack"
+          publish_immutable "content/$pub"
+          publish_immutable "content/$sig"
+          publish_immutable "content/$desc"
+          # Advertise the APK only after all its signed content files are available.
           gh release upload "$LAB_TAG" "$apk" --clobber
           gh release upload "$LAB_TAG" lab-update.json --clobber
           gh release download "$LAB_TAG" --pattern lab-update.json --output published.json
