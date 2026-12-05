@@ -124,7 +124,7 @@ func _initialize() -> void:
 	assert(runtime.confirm_ready())
 	var cold := Boot.new(BASE,public_key)
 	assert(cold.begin_boot() == REV)
-	assert(DirAccess.remove_absolute(cold.journal_path()) == OK)
+	# Keep the confirmed journal for a live update to the next distinct revision.
 	# Godot retains the mounted pack's backing file until process exit.
 	# Do not delete it or mount another pack over the same virtual paths.
 	# CI uses an isolated XDG_DATA_HOME for these fixtures.
@@ -158,5 +158,52 @@ func _initialize() -> void:
 	var separate_parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(separate_prefix+"ros.json"))
 	assert(separate_parsed is Dictionary and separate_parsed.get("title") == "Рось")
 	assert(FileAccess.get_file_as_string(prefix+"ros.json") == FileAccess.get_file_as_string(separate_prefix+"ros.json"))
+	# A hot update mounts a new namespace, changes just the existing shader,
+	# and commits the same journal that will be used at the next cold start.
+	var material := ShaderMaterial.new()
+	var shader := Shader.new()
+	shader.code = "shader_type spatial; uniform float flow_speed = 0.85;"
+	material.shader = shader
+	material.set_shader_parameter("flow_speed",0.85)
+	var hot_rev: int = REV + 2
+	assert(make_hot_fixture(hot_rev,1.1,key,public_key,descriptor))
+	assert(runtime.boot.offer(hot_rev))
+	assert(runtime.activate_hot(material))
+	assert(runtime.revision == hot_rev and is_equal_approx(float(material.get_shader_parameter("flow_speed")),1.1))
+	assert(Boot.new(BASE,public_key).begin_boot() == hot_rev)
+	assert(not runtime.activate_hot(material))
+	var bad_rev: int = hot_rev + 1
+	assert(make_hot_fixture(bad_rev,9.0,key,public_key,descriptor))
+	assert(runtime.boot.offer(bad_rev))
+	assert(not runtime.activate_hot(material))
+	assert(runtime.revision == hot_rev and is_equal_approx(float(material.get_shader_parameter("flow_speed")),1.1))
+	var restored := Boot.new(BASE,public_key)
+	assert(restored.begin_boot() == hot_rev and restored.highest_seen() == bad_rev)
+	assert(not restored.offer(bad_rev))
+	assert(DirAccess.remove_absolute(restored.journal_path()) == OK)
+	print("SIGNED_PCK_HOT_PASS")
 	print("SIGNED_PCK_FOUNDATION_PASS")
 	quit(0)
+
+func make_hot_fixture(revision: int, speed: float, key: CryptoKey, public_key: CryptoKey, template: Dictionary) -> bool:
+	var prefix: String = "res://lab_content/b%d/r%d/" % [BASE,revision]
+	var path: String = "user://hot-fixture-%d.pck" % revision
+	var config_path: String = "user://hot-visual-%d.json" % revision
+	if not Pack.write_bytes(config_path,JSON.stringify({"schema":1,"flow_speed":speed}).to_utf8_buffer()):
+		return false
+	var packer := PCKPacker.new()
+	if packer.pck_start(path) != OK or packer.add_file(prefix+"ros-visual.json",config_path) != OK or packer.flush() != OK:
+		return false
+	var file := FileAccess.open(path,FileAccess.READ)
+	if file == null:
+		return false
+	var size: int = file.get_length()
+	file.close()
+	var d: Dictionary = template.duplicate()
+	d["revision"] = revision
+	d["prefix"] = prefix
+	d["size_bytes"] = size
+	d["sha256"] = FileAccess.get_sha256(path)
+	var raw: PackedByteArray = JSON.stringify(d).to_utf8_buffer()
+	var sig: PackedByteArray = Crypto.new().sign(HashingContext.HASH_SHA256,JSON.stringify(d).sha256_buffer(),key)
+	return Pack.stage_verified(path,raw,sig,public_key,BASE,0)

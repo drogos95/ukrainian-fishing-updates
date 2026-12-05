@@ -47,6 +47,39 @@ static func read_visual(prefix: String) -> Dictionary:
 	file.close()
 	return validate_visual(parsed)
 
+# Apply only the validated shader parameter, not arbitrary scripts or scene files.
+# The boot journal records a trial before mounting. Keep mounted files until exit.
+# On any rejection restore the exact old material value and keep the last good revision.
+func activate_hot(material: ShaderMaterial) -> bool:
+	if boot == null or not boot.ready or material == null:
+		return false
+	var candidate: int = int(boot.state["candidate"])
+	if candidate <= revision or bool(boot.state["trial"]):
+		return false
+	var old_speed: Variant = material.get_shader_parameter("flow_speed")
+	if not (old_speed is float or old_speed is int) or not is_finite(float(old_speed)):
+		return false
+	if boot.begin_boot() != candidate:
+		return false
+	var d: Dictionary = Pack.inspect_staged(boot.base_code,candidate,boot.trusted_key,0)
+	var config: Dictionary = {}
+	if not d.is_empty():
+		var path: String = Pack.revision_directory(boot.base_code,candidate).path_join("content.pck")
+		if ProjectSettings.load_resource_pack(path,false):
+			config = read_visual(str(d["prefix"]))
+	if config.is_empty():
+		boot.reject_boot(candidate)
+		return false
+	material.set_shader_parameter("flow_speed",float(config["flow_speed"]))
+	var applied: Variant = material.get_shader_parameter("flow_speed")
+	if not (applied is float or applied is int) or not is_equal_approx(float(applied),float(config["flow_speed"])) or not boot.confirm_boot(candidate):
+		material.set_shader_parameter("flow_speed",old_speed)
+		boot.reject_boot(candidate)
+		return false
+	revision = candidate
+	visual = config
+	return true
+
 func prepare(base: int, key: CryptoKey) -> Dictionary:
 	revision = 0
 	visual.clear()

@@ -8902,7 +8902,7 @@ func initialize_lab_content_ui() -> void:
 	lab_content_downloader.staged.connect(func(revision: int):
 		if lab_content_runtime.boot.offer(revision):
 			lab_content_pending = true
-			lab_content_status.text = "Ресурси r%d готові. Закрий та відкрий гру для активації." % revision
+			lab_content_status.text = "Ресурси r%d готові до оновлення без перезапуску." % revision
 		else:
 			lab_content_status.text = "Пакет збережено, але активацію не заплановано."
 		refresh_lab_content_controls()
@@ -8916,10 +8916,19 @@ func on_lab_content_action() -> void:
 		return
 	if lab_content_pending:
 		if not save_native_progress():
-			lab_content_status.text = "Не вдалося зберегти прогрес. Вихід скасовано."
+			lab_content_status.text = "Не вдалося зберегти прогрес. Оновлення відкладено."
 			return
-		# Android can reopen the same APK; never invoke its package installer for PCK.
-		get_tree().quit()
+		if not river_scene_ready or not native_rig_ready:
+			lab_content_status.text = "Сцена ще не готова до оновлення."
+			return
+		if lab_content_runtime.activate_hot(river_scene.water_material):
+			lab_content_pending = false
+			lab_content_status.text = "Ресурси r%d оновлено. Перезапуск не потрібен." % lab_content_runtime.revision
+			queue_redraw()
+		else:
+			lab_content_pending = int(lab_content_runtime.boot.state["candidate"]) > 0 and not bool(lab_content_runtime.boot.state["trial"])
+			lab_content_status.text = "Не вдалося застосувати пакет. Залишено попередні ресурси."
+		refresh_lab_content_controls()
 		return
 	if lab_content_downloader.phase == LabContentDownloader.Phase.OFFER:
 		lab_content_downloader.accept_offer()
@@ -8935,7 +8944,7 @@ func refresh_lab_content_controls() -> void:
 	var offer: bool = phase == LabContentDownloader.Phase.OFFER
 	var idle: bool = phase == LabContentDownloader.Phase.IDLE
 	var downloading: bool = phase == LabContentDownloader.Phase.PACK
-	lab_content_action.text = "Зберегти та закрити гру" if lab_content_pending else "Завантажити ресурси" if offer else "Перевірити ресурси"
+	lab_content_action.text = "Застосувати оновлення" if lab_content_pending else "Завантажити ресурси" if offer else "Перевірити ресурси"
 	lab_content_action.disabled = (not idle and not offer) or lab_updater.busy or lab_updater.downloading or cast_state != CastState.IDLE
 	lab_content_cancel.visible = not idle
 	lab_content_progress.visible = downloading
