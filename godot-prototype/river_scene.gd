@@ -1,5 +1,5 @@
 extends Node
-# Static native river foundation. Source UV is authoritative for gameplay.
+# Native river foundation with animated water shading. Source UV is authoritative for gameplay.
 # This is a constructed scene inspired by the original photograph, not a survey.
 const FOV: float = 58.0
 const EYE_HEIGHT: float = 3.4
@@ -17,6 +17,7 @@ var camera: Camera3D
 var river_mesh: MeshInstance3D
 var banks_mesh: MeshInstance3D
 var active: bool = false
+var water_material: ShaderMaterial
 
 func initialize(poly: PackedVector2Array,source_size: Vector2) -> bool:
 	if poly.size() < 3 or source_size.x <= 0.0 or source_size.y <= 0.0:
@@ -116,10 +117,42 @@ func build_water() -> void:
 	arrays[Mesh.ARRAY_NORMAL] = normals
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
-	var water_mat: StandardMaterial3D = material_for(Color("#4f737a"))
-	water_mat.roughness = 0.28
-	water_mat.metallic = 0.12
-	mesh.surface_set_material(0,water_mat)
+	# Surface appearance only: keep the triangulated cast plane exactly at y=0.
+	# No screen/depth sampling, reflection buffers or extra geometry on mobile.
+	var shader := Shader.new()
+	shader.code = """shader_type spatial;
+render_mode cull_disabled;
+uniform vec2 flow_direction = vec2(0.8, -0.6);
+uniform float flow_speed = 0.65;
+uniform vec4 deep_color : source_color = vec4(0.19, 0.34, 0.36, 1.0);
+uniform vec4 sky_tint : source_color = vec4(0.56, 0.68, 0.72, 1.0);
+varying vec2 water_xz;
+void vertex() {
+	water_xz = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
+}
+void fragment() {
+	vec2 p = water_xz;
+	vec2 d = normalize(flow_direction);
+	vec2 cross_flow = vec2(-d.y, d.x);
+	float a = dot(p, d) * 3.6 - TIME * flow_speed * 3.6;
+	float b = dot(p, normalize(d + cross_flow * 0.72)) * 6.4 - TIME * flow_speed * 2.5;
+	float c = dot(p, cross_flow) * 9.0 + TIME * 0.7;
+	vec2 slope = d * cos(a) * 0.075
+		+ normalize(d + cross_flow * 0.72) * cos(b) * 0.045
+		+ cross_flow * cos(c) * 0.018;
+	vec3 world_n = normalize(vec3(-slope.x, 1.0, -slope.y));
+	NORMAL = normalize((VIEW_MATRIX * vec4(world_n, 0.0)).xyz);
+	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
+	float ripple = 0.5 + 0.5 * sin(a + sin(b) * 0.6);
+	ALBEDO = mix(deep_color.rgb * (0.92 + 0.16 * ripple), sky_tint.rgb, fresnel * 0.72);
+	ROUGHNESS = 0.30 + 0.09 * ripple;
+	METALLIC = 0.05;
+	SPECULAR = 0.5;
+}
+"""
+	water_material = ShaderMaterial.new()
+	water_material.shader = shader
+	mesh.surface_set_material(0,water_material)
 	river_mesh = MeshInstance3D.new()
 	river_mesh.name = "OriginalCastWaterSurface"
 	river_mesh.mesh = mesh
@@ -184,8 +217,8 @@ func update_view(visible_now: bool) -> bool:
 	if active == visible_now:
 		return false
 	active = visible_now
-	# Static foundation renders just once when entering the location.
-	view.render_target_update_mode = SubViewport.UPDATE_ONCE if active else SubViewport.UPDATE_DISABLED
+	# Animate only the visible experimental river, never while in menus.
+	view.render_target_update_mode = SubViewport.UPDATE_ALWAYS if active else SubViewport.UPDATE_DISABLED
 	return true
 
 func texture() -> Texture2D:
@@ -203,4 +236,16 @@ func verify_geometry() -> bool:
 		var camera_uv: Vector2 = camera.unproject_position(water_points[i])/Vector2(view.size)
 		if camera_uv.distance_to(outline[i]) > 0.003:
 			return false
-	return river_mesh.mesh.get_surface_count() == 1 and banks_mesh.mesh.get_surface_count() == 1
+	if river_mesh.mesh.get_surface_count() != 1 or banks_mesh.mesh.get_surface_count() != 1:
+		return false
+	if water_material == null or water_material.shader == null or river_mesh.mesh.surface_get_material(0) != water_material:
+		return false
+	if not is_equal_approx(float(water_material.get_shader_parameter("flow_speed")), 0.65):
+		return false
+	var was_active: bool = active
+	update_view(true)
+	var running: bool = view.render_target_update_mode == SubViewport.UPDATE_ALWAYS
+	update_view(false)
+	var stopped: bool = view.render_target_update_mode == SubViewport.UPDATE_DISABLED
+	update_view(was_active)
+	return running and stopped
