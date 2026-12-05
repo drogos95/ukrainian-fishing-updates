@@ -87,7 +87,8 @@ jobs:
           for icon in f0 b0 grod-0; do head -c 65536 /dev/zero > "$work/icons/$icon.rgba"; done
           mkdir -p "$work/bodies"
           python3 -c 'import struct,sys; v=[0,0,0,.5,0,0,0,.5,0,0,0,0,0,0,.5,.5,0,0,0,0,0,0,.5,0,0,0,.5,.5,0,0,0,0,.5,0,.5,0]; open(sys.argv[1],"wb").write(struct.pack("<36f",*v))' "$work/bodies/reel-0.tri"
-          timeout 90 /tmp/godot/Godot* --headless --path godot-prototype --script res://build_lab_content.gd -- 100 1 0.85 "$work/private.pem" "$work/output" rig "$work/home.rgb" "$work/banners.rgb" "$work/icons" "$work/bodies" 2>&1 | tee /tmp/pck-builder.log
+          cp "$work/bodies/reel-0.tri" "$work/bodies/rod-float-0.tri"
+          timeout 90 /tmp/godot/Godot* --headless --path godot-prototype --script res://build_lab_content.gd -- 100 1 0.85 "$work/private.pem" "$work/output" rods "$work/home.rgb" "$work/banners.rgb" "$work/icons" "$work/bodies" 2>&1 | tee /tmp/pck-builder.log
           grep -q SIGNED_PCK_BUILD_PASS /tmp/pck-builder.log
           ! grep -E 'SCRIPT ERROR|Parse Error|Assertion failed|ERROR:' /tmp/pck-builder.log
           openssl dgst -sha256 -verify "$work/output/content-public.pem" -signature "$work/output/content-b100.sig" "$work/output/content-b100.json"
@@ -260,7 +261,7 @@ jobs:
           printf '%s\n' "$PCK_PRIVATE_KEY" > "$work/private.pem"
           unset PCK_PRIVATE_KEY
           mkdir -p "$RUNNER_TEMP/lab-apk/content"
-          timeout 90 /tmp/godot/Godot* --headless --path godot-prototype --script res://build_lab_content.gd -- "$GITHUB_RUN_NUMBER" 1 0.85 "$work/private.pem" "$RUNNER_TEMP/lab-apk/content" rig 2>&1 | tee /tmp/pck-release.log
+          timeout 90 /tmp/godot/Godot* --headless --path godot-prototype --script res://build_lab_content.gd -- "$GITHUB_RUN_NUMBER" 1 0.85 "$work/private.pem" "$RUNNER_TEMP/lab-apk/content" rods 2>&1 | tee /tmp/pck-release.log
           grep -q SIGNED_PCK_BUILD_PASS /tmp/pck-release.log
           ! grep -E 'SCRIPT ERROR|Parse Error|Assertion failed|ERROR:' /tmp/pck-release.log
           openssl pkey -in "$work/private.pem" -pubout -out "$work/public.pem"

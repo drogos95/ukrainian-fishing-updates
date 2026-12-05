@@ -1245,6 +1245,7 @@ func confirm_lab_visual_ready() -> void:
 func apply_confirmed_presentation() -> void:
 	if native_rig_ready:
 		native_rig.set_reel_body_overrides(lab_content_runtime.visual.get("reel_bodies",{}))
+		native_rig.set_rod_body_overrides(lab_content_runtime.visual.get("rod_bodies",{}))
 	apply_confirmed_menu_icons(lab_content_runtime.visual.get("menu_icons",{}))
 	lab_audio_resources = lab_content_runtime.visual.get("audio",{})
 	lab_home_background = LabContentRuntime.select_home_background(lab_content_runtime.visual,null)

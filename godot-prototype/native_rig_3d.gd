@@ -26,6 +26,11 @@ var last_angle: float = -1.0
 var last_screen: Vector2 = Vector2.ZERO
 var last_visible: bool = false
 var reel_body_overrides: Dictionary = {}
+var rod_body_overrides: Dictionary = {}
+
+func set_rod_body_overrides(bodies: Dictionary) -> void:
+	rod_body_overrides = bodies.duplicate()
+	active_key = ""
 
 # Keep the imported assembly, pivots and animated parts. Only the static
 # body mesh is replaced, fitted to its original local-space bounds.
@@ -56,7 +61,14 @@ static func fit_body_mesh(source: ArrayMesh, bounds: AABB) -> ArrayMesh:
 	return fitted
 
 func apply_reel_body(node: Node3D, index: int) -> void:
-	var source: ArrayMesh = reel_body_overrides.get("reel-%d" % index)
+	apply_static_body(node,reel_body_overrides.get("reel-%d" % index))
+
+func apply_rod_body(node: Node3D, mode: String, index: int) -> void:
+	# The artist must preserve visual guide placement in the normalized mesh.
+	# The physical/line anchors are always taken from the original manifest.
+	apply_static_body(node,rod_body_overrides.get("rod-%s-%d" % [mode,index]))
+
+func apply_static_body(node: Node3D, source: ArrayMesh) -> void:
 	if source == null:
 		return
 	var body: MeshInstance3D = node.find_child("static",true,false) as MeshInstance3D
@@ -213,6 +225,7 @@ func equip(mode: String, r: int, e: int) -> bool:
 	flex_start = 0.54 if mode == "feeder" else 0.34
 	flex_materials.clear()
 	apply_reel_body(reel,e)
+	apply_rod_body(rod,mode,r)
 	install_flex_materials(rod)
 	install_flex_materials(reel)
 	motion = rl["motionRig"]

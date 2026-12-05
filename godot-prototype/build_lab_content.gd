@@ -13,10 +13,10 @@ func _initialize() -> void:
 	var base: int = int(args[0])
 	var revision: int = int(args[1])
 	var speed: float = float(args[2])
-	if args.size() >= 6 and not args[5] in ["shore","vegetation","atmosphere","terrain","architecture","weather","audio","interface","banners","palette","icons","rig"]:
+	if args.size() >= 6 and not args[5] in ["shore","vegetation","atmosphere","terrain","architecture","weather","audio","interface","banners","palette","icons","rig","rods"]:
 		quit(1)
 		return
-	var modes: Array[String] = ["shore","vegetation","atmosphere","terrain","architecture","weather","audio","interface","banners","palette","icons","rig"]
+	var modes: Array[String] = ["shore","vegetation","atmosphere","terrain","architecture","weather","audio","interface","banners","palette","icons","rig","rods"]
 	var mode: int = modes.find(args[5]) if args.size() >= 6 else -1
 	if args.size() >= 7 and (mode < 7 or (args[6] != "-" and not args[6].is_absolute_path())):
 		quit(1)
@@ -27,19 +27,19 @@ func _initialize() -> void:
 	if args.size() >= 9 and (mode < 10 or (args[8] != "-" and not args[8].is_absolute_path())):
 		quit(1)
 		return
-	if args.size() == 10 and (mode != 11 or not args[9].is_absolute_path()):
+	if args.size() == 10 and (mode < 11 or not args[9].is_absolute_path()):
 		quit(1)
 		return
 	var background_path: String = args[6] if args.size() >= 7 and args[6] != "-" else ""
 	var atlas_path: String = args[7] if args.size() >= 8 and args[7] != "-" else ""
 	var icons_dir: String = args[8] if args.size() >= 9 and args[8] != "-" else ""
 	var bodies_dir: String = args[9] if args.size() == 10 else ""
-	var ok: bool = build(base,revision,speed,args[3],args[4],mode >= 0,mode >= 1,mode >= 2,mode >= 3,mode >= 4,mode >= 5,mode >= 6,mode >= 7,background_path,mode >= 8,atlas_path,mode >= 9,mode >= 10,icons_dir,mode >= 11,bodies_dir)
+	var ok: bool = build(base,revision,speed,args[3],args[4],mode >= 0,mode >= 1,mode >= 2,mode >= 3,mode >= 4,mode >= 5,mode >= 6,mode >= 7,background_path,mode >= 8,atlas_path,mode >= 9,mode >= 10,icons_dir,mode >= 11,bodies_dir,mode >= 12)
 	if not ok:
 		push_error("Content build rejected")
 	quit(0 if ok else 1)
 
-func build(base: int, revision: int, speed: float, key_path: String, output: String, with_shore: bool = false, with_crown: bool = false, with_atmosphere: bool = false, with_terrain: bool = false, with_architecture: bool = false, with_weather: bool = false, with_audio: bool = false, with_interface: bool = false, background_path: String = "", with_banners: bool = false, atlas_path: String = "", with_palette: bool = false, with_icons: bool = false, icons_dir: String = "", with_rig: bool = false, bodies_dir: String = "") -> bool:
+func build(base: int, revision: int, speed: float, key_path: String, output: String, with_shore: bool = false, with_crown: bool = false, with_atmosphere: bool = false, with_terrain: bool = false, with_architecture: bool = false, with_weather: bool = false, with_audio: bool = false, with_interface: bool = false, background_path: String = "", with_banners: bool = false, atlas_path: String = "", with_palette: bool = false, with_icons: bool = false, icons_dir: String = "", with_rig: bool = false, bodies_dir: String = "", with_rods: bool = false) -> bool:
 	if not Pack.positive_int(base,2100000000) or not Pack.positive_int(revision,2100000000):
 		return false
 	var visual: Dictionary = {"schema":1,"flow_speed":speed}
@@ -92,6 +92,7 @@ func build(base: int, revision: int, speed: float, key_path: String, output: Str
 			icon_keys.sort()
 		visual["menu_icons"] = icon_keys
 	var body_keys: Array[String] = []
+	var rod_keys: Array[String] = []
 	if with_rig:
 		visual["schema"] = 13
 		if not bodies_dir.is_empty():
@@ -102,11 +103,18 @@ func build(base: int, revision: int, speed: float, key_path: String, output: Str
 				if not filename.ends_with(".tri"):
 					return false
 				var body_key: String = filename.trim_suffix(".tri")
-				if not Runtime.valid_reel_body_key(body_key):
+				if Runtime.valid_reel_body_key(body_key):
+					body_keys.append(body_key)
+				elif with_rods and Runtime.valid_rod_body_key(body_key):
+					rod_keys.append(body_key)
+				else:
 					return false
-				body_keys.append(body_key)
 			body_keys.sort()
 		visual["reel_bodies"] = body_keys
+	if with_rods:
+		visual["schema"] = 14
+		rod_keys.sort()
+		visual["rod_bodies"] = rod_keys
 	if Runtime.validate_visual(visual).is_empty() or not output.is_absolute_path() or not key_path.is_absolute_path():
 		return false
 	var key := CryptoKey.new()
@@ -216,7 +224,9 @@ func build(base: int, revision: int, speed: float, key_path: String, output: Str
 		icon_file.close()
 		if icon_size != Runtime.ICON_BYTES or packer.add_file(prefix+"icon-"+icon_key+".rgba",icon_path) != OK:
 			return false
-	for body_key in body_keys:
+	var mesh_keys: Array[String] = body_keys.duplicate()
+	mesh_keys.append_array(rod_keys)
+	for body_key in mesh_keys:
 		var body_path: String = bodies_dir.path_join(body_key+".tri")
 		var body_file := FileAccess.open(body_path,FileAccess.READ)
 		if body_file == null:
@@ -282,6 +292,8 @@ func build(base: int, revision: int, speed: float, key_path: String, output: Str
 	if with_icons and mounted.get("menu_icons",{}).size() != icon_keys.size():
 		return false
 	if with_rig and mounted.get("reel_bodies",{}).size() != body_keys.size():
+		return false
+	if with_rods and mounted.get("rod_bodies",{}).size() != rod_keys.size():
 		return false
 	print("SIGNED_PCK_BUILD_PASS")
 	return true

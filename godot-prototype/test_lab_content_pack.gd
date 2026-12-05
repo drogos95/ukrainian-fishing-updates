@@ -504,8 +504,41 @@ func _initialize() -> void:
 	assert(runtime.activate_hot(material,shore,crowns,base_mesh,env,sun,river))
 	rig.set_reel_body_overrides(runtime.visual.get("reel_bodies",{}))
 	assert(rig.equip("float",0,0) and rig.reel_body_overrides.is_empty())
-	rig.free()
 	print("SIGNED_PCK_REEL_BODY_PASS")
+	var rod_rev: int = reset_body_rev+1
+	assert(make_hot_fixture(rod_rev,1.0,key,public_key,descriptor,25))
+	assert(runtime.boot.offer(rod_rev))
+	assert(runtime.activate_hot(material,shore,crowns,base_mesh,env,sun,river))
+	var rod_meshes: Dictionary = runtime.visual["rod_bodies"]
+	assert(rod_meshes.size() == 1 and rod_meshes["rod-float-0"] is ArrayMesh)
+	var original_rod: MeshInstance3D = rig.rod.find_child("static",true,false)
+	var rod_bounds: AABB = original_rod.mesh.get_aabb()
+	var original_guides: Array = rig.guide_points.duplicate()
+	var original_length: float = rig.rod_length
+	rig.set_rod_body_overrides(rod_meshes)
+	assert(rig.equip("float",0,0))
+	var changed_rod: MeshInstance3D = rig.rod.find_child("static",true,false)
+	assert(changed_rod.mesh is ArrayMesh and changed_rod.mesh.get_surface_count() == 1)
+	assert(changed_rod.mesh.get_aabb().position.is_equal_approx(rod_bounds.position))
+	assert(changed_rod.mesh.get_aabb().size.is_equal_approx(rod_bounds.size))
+	assert(rig.guide_points == original_guides and rig.rod_length == original_length and rig.reel_mount == old_mount)
+	rig.update_camera(Vector2(393,852))
+	rig.update_flex(38.0)
+	assert(rig.line_route(Vector2(393,852)).size() == original_guides.size()+1 and not rig.flex_materials.is_empty())
+	var bad_rod_rev: int = rod_rev+1
+	assert(make_hot_fixture(bad_rod_rev,1.0,key,public_key,descriptor,26))
+	assert(runtime.boot.offer(bad_rod_rev))
+	assert(not runtime.activate_hot(material,shore,crowns,base_mesh,env,sun,river))
+	assert(runtime.revision == rod_rev and runtime.visual["rod_bodies"]["rod-float-0"] == rod_meshes["rod-float-0"])
+	assert(Runtime.valid_rod_body_key("rod-feeder-3") and not Runtime.valid_rod_body_key("rod-feeder-4"))
+	var reset_rod_rev: int = bad_rod_rev+1
+	assert(make_hot_fixture(reset_rod_rev,1.0,key,public_key,descriptor,1))
+	assert(runtime.boot.offer(reset_rod_rev))
+	assert(runtime.activate_hot(material,shore,crowns,base_mesh,env,sun,river))
+	rig.set_rod_body_overrides(runtime.visual.get("rod_bodies",{}))
+	assert(rig.equip("float",0,0) and rig.rod_body_overrides.is_empty())
+	rig.free()
+	print("SIGNED_PCK_ROD_BODY_PASS")
 	river.free()
 	sun.free()
 	assert(DirAccess.remove_absolute(restored.journal_path()) == OK)
@@ -554,6 +587,9 @@ func make_hot_fixture(revision: int, speed: float, key: CryptoKey, public_key: C
 	if texture_mode >= 23:
 		config["schema"] = 13
 		config["reel_bodies"] = ["reel-0"]
+	if texture_mode >= 25:
+		config["schema"] = 14
+		config["rod_bodies"] = ["rod-float-0"]
 	if not Pack.write_bytes(config_path,JSON.stringify(config).to_utf8_buffer()):
 		return false
 	var packer := PCKPacker.new()
@@ -604,9 +640,14 @@ func make_hot_fixture(revision: int, speed: float, key: CryptoKey, public_key: C
 	if texture_mode >= 23:
 		var tetra := PackedFloat32Array([0,0,0,0.5,0,0,0,0.5,0,0,0,0,0,0,0.5,0.5,0,0,0,0,0,0,0.5,0,0,0,0.5,0.5,0,0,0,0,0.5,0,0.5,0])
 		var body_path: String = "user://hot-body-%d.tri" % revision
-		var body_bytes: PackedByteArray = tetra.to_byte_array() if texture_mode == 23 else PackedByteArray([1,2,3])
+		var body_bytes: PackedByteArray = PackedByteArray([1,2,3]) if texture_mode == 24 else tetra.to_byte_array()
 		if not Pack.write_bytes(body_path,body_bytes) or packer.add_file(prefix+"reel-0.tri",body_path) != OK:
 			return false
+		if texture_mode >= 25:
+			var rod_path: String = "user://hot-rod-%d.tri" % revision
+			var rod_bytes: PackedByteArray = tetra.to_byte_array() if texture_mode == 25 else PackedByteArray([1,2,3])
+			if not Pack.write_bytes(rod_path,rod_bytes) or packer.add_file(prefix+"rod-float-0.tri",rod_path) != OK:
+				return false
 	if packer.flush() != OK:
 		return false
 	var file := FileAccess.open(path,FileAccess.READ)

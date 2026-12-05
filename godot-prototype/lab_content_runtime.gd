@@ -87,6 +87,9 @@ static func validate_visual(d: Variant) -> Dictionary:
 	elif d.get("schema") == 13:
 		if d.size() != 14 or d.get("shore_texture") != "rgb64" or d.get("crown_mesh") != "tri-f32":
 			return {}
+	elif d.get("schema") == 14:
+		if d.size() != 15 or d.get("shore_texture") != "rgb64" or d.get("crown_mesh") != "tri-f32":
+			return {}
 	else:
 		return {}
 	var speed: Variant = d.get("flow_speed")
@@ -94,49 +97,49 @@ static func validate_visual(d: Variant) -> Dictionary:
 		return {}
 	var config: Dictionary = {"flow_speed":float(speed)}
 	# JSON numbers are floats in Godot; explicit equality matches both encodings.
-	if d.get("schema") == 2 or d.get("schema") == 3 or d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10 or d.get("schema") == 11 or d.get("schema") == 12 or d.get("schema") == 13:
+	if d.get("schema") == 2 or d.get("schema") == 3 or d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10 or d.get("schema") == 11 or d.get("schema") == 12 or d.get("schema") == 13 or d.get("schema") == 14:
 		config["shore_texture"] = "rgb64"
-	if d.get("schema") == 3 or d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10 or d.get("schema") == 11 or d.get("schema") == 12 or d.get("schema") == 13:
+	if d.get("schema") == 3 or d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10 or d.get("schema") == 11 or d.get("schema") == 12 or d.get("schema") == 13 or d.get("schema") == 14:
 		config["crown_mesh"] = "tri-f32"
-	if d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10 or d.get("schema") == 11 or d.get("schema") == 12 or d.get("schema") == 13:
+	if d.get("schema") == 4 or d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10 or d.get("schema") == 11 or d.get("schema") == 12 or d.get("schema") == 13 or d.get("schema") == 14:
 		var atmosphere: Dictionary = validate_atmosphere(d.get("atmosphere"))
 		if atmosphere.is_empty():
 			return {}
 		config["atmosphere"] = atmosphere
-	if d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10 or d.get("schema") == 11 or d.get("schema") == 12 or d.get("schema") == 13:
+	if d.get("schema") == 5 or d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10 or d.get("schema") == 11 or d.get("schema") == 12 or d.get("schema") == 13 or d.get("schema") == 14:
 		var relief: Variant = d.get("bank_relief")
 		if not (relief is int or relief is float) or not is_finite(float(relief)) or float(relief) < 0.0 or float(relief) > 2.0:
 			return {}
 		config["bank_relief"] = float(relief)
-	if d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10 or d.get("schema") == 11 or d.get("schema") == 12 or d.get("schema") == 13:
+	if d.get("schema") == 6 or d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10 or d.get("schema") == 11 or d.get("schema") == 12 or d.get("schema") == 13 or d.get("schema") == 14:
 		var architecture: Dictionary = validate_architecture(d.get("architecture"))
 		if architecture.is_empty():
 			return {}
 		config["architecture"] = architecture
-	if d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10 or d.get("schema") == 11 or d.get("schema") == 12 or d.get("schema") == 13:
+	if d.get("schema") == 7 or d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10 or d.get("schema") == 11 or d.get("schema") == 12 or d.get("schema") == 13 or d.get("schema") == 14:
 		var weather: Dictionary = validate_weather(d.get("weather"))
 		if weather.is_empty():
 			return {}
 		config["atmosphere"]["weather"] = weather
-	if d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10 or d.get("schema") == 11 or d.get("schema") == 12 or d.get("schema") == 13:
+	if d.get("schema") == 8 or d.get("schema") == 9 or d.get("schema") == 10 or d.get("schema") == 11 or d.get("schema") == 12 or d.get("schema") == 13 or d.get("schema") == 14:
 		var audio: Variant = d.get("audio")
 		if not audio is Dictionary or audio.size() != 2 or not audio.get("ambient") is bool or not audio.get("music") is bool:
 			return {}
 		config["audio"] = audio.duplicate()
-	if d.get("schema") == 9 or d.get("schema") == 10 or d.get("schema") == 11 or d.get("schema") == 12 or d.get("schema") == 13:
+	if d.get("schema") == 9 or d.get("schema") == 10 or d.get("schema") == 11 or d.get("schema") == 12 or d.get("schema") == 13 or d.get("schema") == 14:
 		if not d.get("home_background") is bool:
 			return {}
 		config["home_background"] = d["home_background"]
-	if d.get("schema") == 10 or d.get("schema") == 11 or d.get("schema") == 12 or d.get("schema") == 13:
+	if d.get("schema") == 10 or d.get("schema") == 11 or d.get("schema") == 12 or d.get("schema") == 13 or d.get("schema") == 14:
 		if not d.get("home_atlas") is bool:
 			return {}
 		config["home_atlas"] = d["home_atlas"]
-	if d.get("schema") == 11 or d.get("schema") == 12 or d.get("schema") == 13:
+	if d.get("schema") == 11 or d.get("schema") == 12 or d.get("schema") == 13 or d.get("schema") == 14:
 		var palette: Dictionary = validate_menu_palette(d.get("menu_palette"))
 		if palette.is_empty():
 			return {}
 		config["menu_palette"] = palette
-	if d.get("schema") == 12 or d.get("schema") == 13:
+	if d.get("schema") == 12 or d.get("schema") == 13 or d.get("schema") == 14:
 		var icons: Variant = d.get("menu_icons")
 		if not icons is Array or icons.size() > MAX_ICONS:
 			return {}
@@ -146,7 +149,7 @@ static func validate_visual(d: Variant) -> Dictionary:
 				return {}
 			seen[key] = true
 		config["menu_icons"] = icons.duplicate()
-	if d.get("schema") == 13:
+	if d.get("schema") == 13 or d.get("schema") == 14:
 		var bodies: Variant = d.get("reel_bodies")
 		if not bodies is Array or bodies.size() > 6:
 			return {}
@@ -156,7 +159,42 @@ static func validate_visual(d: Variant) -> Dictionary:
 				return {}
 			used[name] = true
 		config["reel_bodies"] = bodies.duplicate()
+	if d.get("schema") == 14:
+		var rods: Variant = d.get("rod_bodies")
+		if not rods is Array or rods.size() > 16:
+			return {}
+		var used_rods: Dictionary = {}
+		for name in rods:
+			if not valid_rod_body_key(name) or used_rods.has(name):
+				return {}
+			used_rods[name] = true
+		config["rod_bodies"] = rods.duplicate()
 	return config
+
+static func valid_rod_body_key(key: Variant) -> bool:
+	if not key is String:
+		return false
+	for mode in ["float","spin","feeder"]:
+		for i in range(4 if mode == "feeder" else 6):
+			if key == "rod-%s-%d" % [mode,i]:
+				return true
+	return false
+
+static func read_rod_body(prefix: String, key: String) -> ArrayMesh:
+	if not valid_rod_body_key(key):
+		return null
+	var file := FileAccess.open(prefix+key+".tri",FileAccess.READ)
+	if file == null:
+		return null
+	var length: int = file.get_length()
+	if length <= 0 or length > MAX_MESH_TRIANGLES*TRIANGLE_BYTES or length % TRIANGLE_BYTES != 0:
+		file.close()
+		return null
+	var bytes: PackedByteArray = file.get_buffer(length)
+	file.close()
+	if bytes.size() != length:
+		return null
+	return reel_body_from_bytes(bytes)
 
 static func valid_reel_body_key(key: Variant) -> bool:
 	return key is String and key in ["reel-0","reel-1","reel-2","reel-3","reel-4","reel-5"]
@@ -579,6 +617,14 @@ static func read_visual(prefix: String) -> Dictionary:
 				return {}
 			bodies[key] = body
 		config["reel_bodies"] = bodies
+	if config.has("rod_bodies"):
+		var rod_meshes: Dictionary = {}
+		for key in config["rod_bodies"]:
+			var body: ArrayMesh = read_rod_body(prefix,str(key))
+			if body == null:
+				return {}
+			rod_meshes[key] = body
+		config["rod_bodies"] = rod_meshes
 	return config
 
 static func apply_visual(config: Dictionary, material: ShaderMaterial, shore: ShaderMaterial = null, crown_batch: MultiMesh = null, base_crown: Mesh = null, env: Environment = null, sun: DirectionalLight3D = null, terrain: Node = null) -> bool:
