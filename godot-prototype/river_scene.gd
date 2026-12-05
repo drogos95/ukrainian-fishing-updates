@@ -160,16 +160,57 @@ void fragment() {
 	river_mesh.mesh = mesh
 	world.add_child(river_mesh)
 
+# Lightweight, deterministic terrain detail; the water contour remains immutable.
+static func bank_height_offset(point: Vector3, across: float) -> float:
+	var envelope: float = sin(clampf(across, 0.0, 1.0) * PI)
+	return envelope * (0.10 + 0.055 * sin(point.x * 0.53 + point.z * 0.29) + 0.035 * cos(point.z * 0.71 - point.x * 0.38))
+
+func terrain_material(base: Color, use_vertex_color: bool) -> ShaderMaterial:
+	var shader := Shader.new()
+	shader.code = """shader_type spatial;
+render_mode cull_disabled;
+uniform vec4 terrain_tint : source_color = vec4(1.0);
+uniform bool use_vertex_color = false;
+varying vec3 terrain_world;
+void vertex() {
+	terrain_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+float hash2(vec2 p) {
+	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+float terrain_noise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash2(i), hash2(i + vec2(1.0, 0.0)), u.x),
+		mix(hash2(i + vec2(0.0, 1.0)), hash2(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+void fragment() {
+	vec2 p = terrain_world.xz;
+	float broad = terrain_noise(p * 0.48);
+	float grain = terrain_noise(p * 7.0);
+	float detail_fade = 1.0 - smoothstep(12.0, 65.0, length(VERTEX));
+	vec3 base = use_vertex_color ? COLOR.rgb : terrain_tint.rgb;
+	ALBEDO = base * (0.76 + broad * 0.44 + (grain - 0.5) * 0.28 * detail_fade);
+	ROUGHNESS = 0.94;
+	SPECULAR = 0.12;
+}
+"""
+	var mat := ShaderMaterial.new()
+	mat.shader = shader
+	mat.set_shader_parameter("terrain_tint", base)
+	mat.set_shader_parameter("use_vertex_color", use_vertex_color)
+	return mat
+
 func build_terrain() -> void:
 	var ground := MeshInstance3D.new()
 	var ground_mesh := PlaneMesh.new()
 	ground_mesh.size = Vector2(1400,1400)
-	ground_mesh.material = material_for(Color("#53633b"))
+	ground_mesh.material = terrain_material(Color("#53633b"), false)
 	ground.mesh = ground_mesh
 	ground.position = Vector3(0,-0.12,-350)
 	world.add_child(ground)
-	# Two continuous strips around the source river contour. First strip is
-	# shallow gravel, second strip rises gently into grassy banks.
+	# Keep the original shoreline and outer footprint, add intermediate grassy relief.
 	var center := Vector2.ZERO
 	for uv in outline:
 		center += uv
@@ -191,17 +232,34 @@ func build_terrain() -> void:
 			p.y = 0.06 if band == 0 else 0.36+0.12*sin(float(i)*2.17)
 			ring.append(p)
 		rings.append(ring)
-	for band in range(2):
+	var shore: PackedVector3Array = rings[1]
+	var outer_bank: PackedVector3Array = rings[2]
+	var middle := PackedVector3Array()
+	for i in range(outline.size()):
+		var p: Vector3 = shore[i].lerp(outer_bank[i], 0.5)
+		p.y += bank_height_offset(p, 0.5)
+		middle.append(p)
+	rings.insert(2, middle)
+	for band in range(3):
 		var inner: PackedVector3Array = rings[band]
 		var outer: PackedVector3Array = rings[band+1]
 		for i in range(outline.size()):
 			var j: int = (i+1)%outline.size()
-			var shade: Color = Color("#96876b").lerp(Color("#81795d"),0.5+0.5*sin(float(i)*2.4)) if band == 0 else Color("#617540").lerp(Color("#435b32"),0.5+0.5*sin(float(i)*1.9))
+			var inner_color: Color = Color("#96876b") if band == 0 else Color("#617540")
+			var outer_color: Color = Color("#81795d") if band == 0 else Color("#435b32")
 			var tri: Array[Vector3] = [inner[i],inner[j],outer[j],inner[i],outer[j],outer[i]]
-			for p in tri:
-				vertices.append(p)
-				normals.append(Vector3.UP)
-				colors.append(shade)
+			var tints: Array[Color] = [inner_color,inner_color,outer_color,inner_color,outer_color,outer_color]
+			for face in range(2):
+				var k: int = face * 3
+				var normal: Vector3 = (tri[k+1]-tri[k]).cross(tri[k+2]-tri[k]).normalized()
+				if normal.y < 0.0:
+					normal = -normal
+				if normal.length_squared() < 0.001:
+					normal = Vector3.UP
+				for v in range(3):
+					vertices.append(tri[k+v])
+					normals.append(normal)
+					colors.append(tints[k+v])
 	var arrays: Array = []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = vertices
@@ -209,7 +267,7 @@ func build_terrain() -> void:
 	arrays[Mesh.ARRAY_COLOR] = colors
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
-	mesh.surface_set_material(0,material_for(Color.WHITE,true))
+	mesh.surface_set_material(0,terrain_material(Color.WHITE,true))
 	banks_mesh = MeshInstance3D.new()
 	banks_mesh.name = "ShoreTerrain"
 	banks_mesh.mesh = mesh
@@ -239,6 +297,15 @@ func verify_geometry() -> bool:
 		if camera_uv.distance_to(outline[i]) > 0.003:
 			return false
 	if river_mesh.mesh.get_surface_count() != 1 or banks_mesh.mesh.get_surface_count() != 1:
+		return false
+	# Relief must never move the original shore or the outer edge.
+	var sample: Vector3 = Vector3(2.5, 0.0, -8.0)
+	if not is_zero_approx(bank_height_offset(sample, 0.0)) or not is_zero_approx(bank_height_offset(sample, 1.0)):
+		return false
+	if bank_height_offset(sample, 0.5) <= 0.0 or bank_height_offset(sample, 0.5) > 0.2:
+		return false
+	var bank_mat := banks_mesh.mesh.surface_get_material(0) as ShaderMaterial
+	if bank_mat == null or bank_mat.shader == null:
 		return false
 	if water_material == null or water_material.shader == null or river_mesh.mesh.surface_get_material(0) != water_material:
 		return false
