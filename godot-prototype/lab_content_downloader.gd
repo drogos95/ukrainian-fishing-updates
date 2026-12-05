@@ -30,6 +30,13 @@ func _ready() -> void:
 	add_child(pack_request)
 	pack_request.request_completed.connect(on_pack)
 
+static func format_size(bytes: int) -> String:
+	if bytes < 1000:
+		return "%d Б" % maxi(0,bytes)
+	if bytes < 1000000:
+		return "%.2f КБ" % (float(bytes)/1000.0)
+	return "%.2f МБ" % (float(bytes)/1000000.0)
+
 static func descriptor_url(base: int) -> String:
 	return ROOT + "content-b%d.json" % base
 
@@ -101,7 +108,7 @@ func on_metadata(result: int, response_code: int, _headers: PackedStringArray, b
 		return
 	descriptor = Pack.verify_descriptor(raw,signature,trusted_key,base_code,installed_revision)
 	phase = Phase.OFFER
-	status_changed.emit("Ресурси r%d · %.2f МБ" % [int(descriptor["revision"]),float(descriptor["size_bytes"])/1000000.0])
+	status_changed.emit("Ресурси r%d · %s" % [int(descriptor["revision"]),format_size(int(descriptor["size_bytes"]))])
 
 func accept_offer() -> bool:
 	if phase != Phase.OFFER or pack_request == null:
