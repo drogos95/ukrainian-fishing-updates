@@ -1,6 +1,7 @@
 extends SceneTree
 const Pack = preload("res://lab_content_pack.gd")
 const Downloader = preload("res://lab_content_downloader.gd")
+const Boot = preload("res://lab_content_boot.gd")
 const BASE: int = 100
 const REV: int = 3
 
@@ -76,6 +77,30 @@ func _initialize() -> void:
 	assert(Downloader.finish_download(pack_path,HTTPRequest.RESULT_SUCCESS,200,raw,sig,public_key,BASE,2))
 	assert(not Pack.inspect_staged(BASE,REV,public_key,2).is_empty())
 	Pack.clear_pending(staged)
+	assert(Pack.stage_verified(pack_path,raw,sig,public_key,BASE,2))
+	var boot := Boot.new(BASE,public_key)
+	for suffix in ["",".pending"]:
+		var path: String = boot.journal_path()+suffix
+		if FileAccess.file_exists(path):
+			assert(DirAccess.remove_absolute(path) == OK)
+	boot = Boot.new(BASE,public_key)
+	assert(boot.ready and boot.begin_boot() == 0)
+	assert(not boot.offer(REV+1) and boot.offer(REV))
+	assert(boot.begin_boot() == REV)
+	assert(not boot.confirm_boot(REV+1))
+	var recovered := Boot.new(BASE,public_key)
+	assert(recovered.begin_boot() == 0 and recovered.highest_seen() == REV)
+	assert(not recovered.offer(REV))
+	assert(DirAccess.remove_absolute(recovered.journal_path()) == OK)
+	boot = Boot.new(BASE,public_key)
+	assert(boot.offer(REV) and boot.begin_boot() == REV and boot.confirm_boot(REV))
+	var confirmed := Boot.new(BASE,public_key)
+	assert(confirmed.begin_boot() == REV)
+	assert(Pack.write_bytes(staged.path_join("content.pck"),corrupted))
+	assert(confirmed.begin_boot() == 0 and confirmed.highest_seen() == REV)
+	assert(DirAccess.remove_absolute(confirmed.journal_path()) == OK)
+	Pack.clear_pending(staged)
+	print("SIGNED_PCK_BOOT_PASS")
 	print("SIGNED_PCK_TRANSPORT_PASS")
 	print("SIGNED_PCK_STAGING_PASS")
 	assert(Pack.mount_verified_fixture(pack_path,raw,sig,public_key,BASE,2))
