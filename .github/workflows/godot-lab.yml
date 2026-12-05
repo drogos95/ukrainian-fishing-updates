@@ -73,6 +73,21 @@ jobs:
           timeout 90 /tmp/godot/Godot* --headless --path godot-prototype --script res://test_lab_content_pack.gd 2>&1 | tee /tmp/content-pack.log
           grep -q SIGNED_PCK_FOUNDATION_PASS /tmp/content-pack.log
           ! grep -E 'SCRIPT ERROR|Parse Error|Assertion failed|ERROR:' /tmp/content-pack.log
+      - name: Verify production PCK builder using isolated ephemeral key
+        run: |
+          set -euo pipefail
+          umask 077
+          export XDG_DATA_HOME="$(mktemp -d)"
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work" "$XDG_DATA_HOME"' EXIT
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$work/private.pem" 2>/dev/null
+          timeout 90 /tmp/godot/Godot* --headless --path godot-prototype --script res://build_lab_content.gd -- 100 1 0.85 "$work/private.pem" "$work/output" 2>&1 | tee /tmp/pck-builder.log
+          grep -q SIGNED_PCK_BUILD_PASS /tmp/pck-builder.log
+          ! grep -E 'SCRIPT ERROR|Parse Error|Assertion failed|ERROR:' /tmp/pck-builder.log
+          openssl dgst -sha256 -verify "$work/output/content-public.pem" -signature "$work/output/content-b100.sig" "$work/output/content-b100.json"
+          test "$(sha256sum "$work/output/content-b100-r1.pck" | cut -d ' ' -f1)" = "$(jq -r .sha256 "$work/output/content-b100.json")"
+          test "$(stat -c %s "$work/output/content-b100-r1.pck")" = "$(jq -r .size_bytes "$work/output/content-b100.json")"
+          test "$(find "$work/output" -maxdepth 1 -type f | wc -l)" -eq 4
       - name: Verify all 20 locations and native catalog
         run: |
           set -euo pipefail
