@@ -3517,7 +3517,7 @@ func render_fresh_shop_product(product: Dictionary) -> void:
 	var row_data := {"key":str(product["key"]), "index":int(product["index"])}
 	var card := FreshUI.panel(Color("#887747"))
 	card.add_theme_stylebox_override("panel", FreshUI.surface(Color("#19291f"), Color("#887747"), 9, 6))
-	card.custom_minimum_size = Vector2(160, 103)
+	card.custom_minimum_size = Vector2(160, 122)
 	fresh_shop_rows.add_child(card)
 	var content := VBoxContainer.new()
 	content.add_theme_constant_override("separation", 3)
@@ -3527,7 +3527,7 @@ func render_fresh_shop_product(product: Dictionary) -> void:
 	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	content.add_child(row)
 	var art: Texture2D = product["art"] as Texture2D
-	var picture := FreshUI.picture(art, 47, 52)
+	var picture := FreshUI.picture(art, 56, 64)
 	row.add_child(picture)
 	if art == null:
 		var glyph := HomeGlyph.new()
@@ -3556,11 +3556,14 @@ func render_fresh_shop_product(product: Dictionary) -> void:
 	price.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	price.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	bottom.add_child(price)
-	var buy := FreshUI.button("Купити", true, 30)
+	var buy := FreshUI.button("Купити", true, 44)
 	buy.autowrap_mode = TextServer.AUTOWRAP_OFF
 	buy.custom_minimum_size.x = 60
 	buy.add_theme_font_size_override("font_size", 11)
 	buy.disabled = not can_buy_shop_row(row_data)
+	if buy.disabled:
+		buy.text = "—"
+		buy.tooltip_text = "Покупка недоступна"
 	bottom.add_child(buy)
 	fresh_shop_actions.append(buy)
 	buy.pressed.connect(buy_shop_product.bind(row_data))
@@ -8590,6 +8593,9 @@ func verify_interior_theme() -> void:
 			for product in fresh_shop_products:
 				assert(shop_category_matches(category, str(product["key"])), "Exact product subcategory")
 			assert(fresh_shop_actions.size() == fresh_shop_products.size(), "No products hidden by pagination")
+			for i in range(fresh_shop_actions.size()):
+				var action: Button = fresh_shop_actions[i]
+				assert(action.custom_minimum_size.y >= 44 and action.disabled == not can_buy_shop_row(fresh_shop_products[i]), "Shop touch targets preserve purchase eligibility")
 	select_shop_group(0)
 	assert(home_banners.size() == 8, "Eight independent home banners")
 	assert(HOME_MENU_ATLAS.get_size() == Vector2(720, 992), "Approved menu atlas dimensions")
