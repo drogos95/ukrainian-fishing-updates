@@ -2838,6 +2838,19 @@ func open_equipment_items(key: String) -> void:
 	show_equipment_items(true)
 	render_equipment_items()
 
+func equipment_has_item(key: String, index: int) -> bool:
+	if TACKLE_KEYS.has(key):
+		return owned_tackle[key].has(index)
+	if SPIN_KEYS.has(key):
+		return spin_owned[key].has(index)
+	if FEEDER_KEYS.has(key):
+		return feeder_owned[key].has(index)
+	if key == "bait":
+		return int(bait_stock.get(str(catalog.data.baits[index][0]), 0)) > 0
+	if key == "feed":
+		return int(feed_stock[index]) > 0
+	return false
+
 func render_equipment_items() -> void:
 	var key: String = equipment_active_key
 	var picker := equipment_item_picker(key)
@@ -2846,6 +2859,8 @@ func render_equipment_items() -> void:
 		equipment_item_list.remove_child(child)
 		child.queue_free()
 	for i in range(picker.item_count):
+		if not equipment_has_item(key, i):
+			continue
 		var card := FreshUI.panel(Color("#91a95b") if i == picker.selected else Color("#887747"))
 		equipment_item_list.add_child(card)
 		var row := HBoxContainer.new()
@@ -2863,6 +2878,8 @@ func render_equipment_items() -> void:
 		button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		row.add_child(button)
 		button.pressed.connect(apply_equipment_item.bind(key, i))
+	if equipment_item_list.get_child_count() == 0:
+		equipment_item_list.add_child(FreshUI.label("Немає в наявності. Завітай до магазину.", 13))
 	allow_menu_drag(equipment_item_list)
 
 func apply_equipment_item(key: String, index: int) -> void:
@@ -3549,7 +3566,7 @@ func render_fresh_shop_product(product: Dictionary) -> void:
 			price_text = parts[i]
 		else:
 			details.add_child(FreshUI.label(parts[i], 10, Color("#bdc4be")))
-	var bottom := HBoxContainer.new()
+	var bottom := VBoxContainer.new()
 	bottom.add_theme_constant_override("separation", 3)
 	content.add_child(bottom)
 	var price := FreshUI.label(price_text, 11, Color("#f4d76b"))
@@ -3561,13 +3578,53 @@ func render_fresh_shop_product(product: Dictionary) -> void:
 	buy.custom_minimum_size.x = 60
 	buy.add_theme_font_size_override("font_size", 11)
 	buy.disabled = not can_buy_shop_row(row_data)
-	if buy.disabled:
-		buy.text = "—"
-		buy.tooltip_text = "Покупка недоступна"
+	buy.text = shop_action_caption(row_data)
+	buy.tooltip_text = buy.text
 	bottom.add_child(buy)
 	fresh_shop_actions.append(buy)
 	buy.pressed.connect(buy_shop_product.bind(row_data))
 
+
+func shop_action_caption(row: Dictionary) -> String:
+	if can_buy_shop_row(row):
+		return "Купити"
+	var key: String = str(row["key"])
+	var index: int = int(row["index"])
+	var required: int = 0
+	var cost: int = 0
+	if TACKLE_KEYS.has(key):
+		if owned_tackle[key].has(index):
+			return "Уже є"
+		required = tackle_required_level(key, index)
+		cost = discounted_price(gear_price_cents(key, index))
+	elif SPIN_KEYS.has(key):
+		if spin_owned[key].has(index):
+			return "Уже є"
+		required = spin_required_level(key, index)
+		cost = discounted_price(spin_price_cents(key, index))
+	elif FEEDER_KEYS.has(key):
+		if feeder_owned[key].has(index):
+			return "Уже є"
+		required = feeder_required_level(key, index)
+		cost = discounted_price(feeder_price_cents(key, index))
+	elif key == "keepnet":
+		if index <= keepnet_tier:
+			return "Уже є"
+		required = int(catalog.data.keepnetLevels[index])
+		cost = discounted_price(keepnet_price_cents(index))
+	elif key == "permit":
+		if has_permit(permit_until, PERMIT_NAMES[index], permit_clock):
+			return "Активний"
+		cost = PERMIT_PRICES[index]
+	elif key == "bait":
+		cost = bait_pack_price_cents(index)
+	elif key == "feed":
+		cost = discounted_price(feed_price_cents(index))
+	if lab_level(lab_xp) < required:
+		return "Рівень %d" % required
+	if lab_money_cents < cost:
+		return "Бракує коштів"
+	return "Недоступно"
 
 static func shop_category_matches(category: int, key: String) -> bool:
 	return category >= 0 and category < SHOP_CATEGORY_KEYS.size() and SHOP_CATEGORY_KEYS[category] == key
@@ -8596,7 +8653,18 @@ func verify_interior_theme() -> void:
 			for i in range(fresh_shop_actions.size()):
 				var action: Button = fresh_shop_actions[i]
 				assert(action.custom_minimum_size.y >= 44 and action.disabled == not can_buy_shop_row(fresh_shop_products[i]), "Shop touch targets preserve purchase eligibility")
+				assert(action.text == shop_action_caption(fresh_shop_products[i]) and action.text != "—" and (action.text == "Купити") == not action.disabled, "Shop action explains availability")
 	select_shop_group(0)
+	for key: String in ["rod", "reel", "line", "hook", "float", "spinRod", "spinLure", "feederRod", "basket", "bait", "feed"]:
+		equipment_active_key = key
+		var picker := equipment_item_picker(key)
+		var count: int = 0
+		for i in range(picker.item_count):
+			if equipment_has_item(key, i):
+				count += 1
+		render_equipment_items()
+		assert(equipment_item_list.get_child_count() == maxi(1, count), "Equipment shows owned stock only")
+	equipment_active_key = ""
 	assert(home_banners.size() == 8, "Eight independent home banners")
 	assert(HOME_MENU_ATLAS.get_size() == Vector2(720, 992), "Approved menu atlas dimensions")
 	assert(HOME_BASE_ART.get_size() == Vector2(900, 210), "Dedicated fishing base artwork dimensions")
