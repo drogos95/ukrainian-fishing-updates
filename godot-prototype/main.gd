@@ -223,12 +223,16 @@ class SwipeWaterPicker extends PanelContainer:
 			draw_polyline(PackedVector2Array([center + Vector2(-7,-3), center + Vector2(0,9), center + Vector2(7,-3)]), gold, 1.7, true)
 			draw_circle(center + Vector2(0,-3), 2.3, gold)
 
+	# Reserve a fixed readable information/action area and give remaining height to the photo.
+	static func photo_height_for_card(height: float) -> float:
+		return maxf(168.0, height - 270.0)
+
 	func draw_photo_cards() -> void:
 		var width: float = size.x * card_fraction()
 		var step: float = width + 8.0
 		var font: Font = get_theme_default_font()
 		var retained: Dictionary = {}
-		var picture_height: float = maxf(168.0, size.y * 0.46)
+		var picture_height: float = photo_height_for_card(size.y)
 		var content_y: float = 9.0 + picture_height
 		for offset in [-2, -1, 0, 1, 2]:
 			if names.size() == 1 and offset != 0:
@@ -8671,6 +8675,10 @@ func verify_interior_theme() -> void:
 		render_equipment_items()
 		assert(equipment_item_list.get_child_count() == maxi(1, count), "Equipment shows owned stock only")
 	equipment_active_key = ""
+	for height: float in [480.0, 600.0, 720.0, 900.0]:
+		var picture_height: float = SwipeWaterPicker.photo_height_for_card(height)
+		var last_info_baseline: float = 9.0 + picture_height + 156.0
+		assert(picture_height >= 168.0 and height - 82.0 - last_info_baseline >= 16.0 and height - 82.0 - last_info_baseline <= 32.0, "Water photo fills spare space without overlapping action or information")
 	assert(home_banners.size() == 8, "Eight independent home banners")
 	assert(HOME_MENU_ATLAS.get_size() == Vector2(720, 992), "Approved menu atlas dimensions")
 	assert(HOME_BASE_ART.get_size() == Vector2(900, 210), "Dedicated fishing base artwork dimensions")
