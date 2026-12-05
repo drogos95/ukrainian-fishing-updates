@@ -227,6 +227,9 @@ class SwipeWaterPicker extends PanelContainer:
 	static func photo_height_for_card(height: float) -> float:
 		return maxf(168.0, height - 270.0)
 
+	static func photo_inner_rect(x: float, width: float, height: float) -> Rect2:
+		return Rect2(x + 12.0, 15.0, width - 24.0, photo_height_for_card(height) - 8.0)
+
 	func draw_photo_cards() -> void:
 		var width: float = size.x * card_fraction()
 		var step: float = width + 8.0
@@ -246,7 +249,7 @@ class SwipeWaterPicker extends PanelContainer:
 			var texture: Texture2D = photo_cache.get(index) as Texture2D
 			if texture == null and index < photo_paths.size():
 				texture = load(photo_paths[index]) as Texture2D
-			var target := Rect2(x + 3.0, 7.0, width - 6.0, picture_height)
+			var target := photo_inner_rect(x, width, size.y)
 			if texture != null:
 				retained[index] = texture
 				var source_size: Vector2 = texture.get_size()
@@ -7844,7 +7847,7 @@ func setup_original_home(overlay: CanvasLayer) -> void:
 	add_home_tile(tiles, "Щоденник", "Досягнення, замовлення, дослідження", func(): home_journal_dialog.popup_centered(), null, "journal")
 	setup_home_journal()
 	add_home_tile(tiles, "Енциклопедія", "Види риб та інформація", func(): encyclopedia_button.pressed.emit(), menu_icon("f0"), "book")
-	add_home_tile(tiles, "Водойми", "Озера, річки та ставки", open_home_waters, null, "water")
+	add_home_tile(tiles, "Водойми", "Обирай локацію для риболовлі", open_home_waters, null, "water")
 	setup_ranking_page()
 	home_base_tile = add_home_tile(tiles, "Рибальська база", "Незабаром", func(): pass, null, "base")
 	home_base_tile.disabled = true
@@ -8082,6 +8085,26 @@ func add_home_tile(grid: GridContainer, heading: String, subtitle: String, actio
 	art.stretch_mode = TextureRect.STRETCH_SCALE
 	tile.add_child(art)
 	art.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	if glyph == "water":
+		# The atlas has a baked-in typo. Cover its subtitle and render real Ukrainian text.
+		var patch := Panel.new()
+		patch.name = "WaterSubtitleCorrection"
+		patch.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var patch_style := StyleBoxFlat.new()
+		patch_style.bg_color = Color("#10201d")
+		patch.add_theme_stylebox_override("panel", patch_style)
+		tile.add_child(patch)
+		patch.anchor_left = 0.145
+		patch.anchor_right = 0.65
+		patch.anchor_top = 0.54
+		patch.anchor_bottom = 0.86
+		var corrected := FreshUI.label(subtitle, 10, Color("#e6e8df"))
+		corrected.name = "CorrectedWaterSubtitle"
+		corrected.autowrap_mode = TextServer.AUTOWRAP_OFF
+		corrected.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		corrected.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		patch.add_child(corrected)
+		corrected.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	if glyph == "base":
 		art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 		var fade := FreshUI.picture(home_fade(true), 0, 0)
@@ -8679,6 +8702,10 @@ func verify_interior_theme() -> void:
 		var picture_height: float = SwipeWaterPicker.photo_height_for_card(height)
 		var last_info_baseline: float = 9.0 + picture_height + 156.0
 		assert(picture_height >= 168.0 and height - 82.0 - last_info_baseline >= 16.0 and height - 82.0 - last_info_baseline <= 32.0, "Water photo fills spare space without overlapping action or information")
+	var corrected_subtitle := home_buttons[4].get_node("WaterSubtitleCorrection/CorrectedWaterSubtitle") as Label
+	assert(corrected_subtitle != null and corrected_subtitle.text == "Обирай локацію для риболовлі", "Water banner uses corrected live text")
+	var inner_photo: Rect2 = SwipeWaterPicker.photo_inner_rect(0.0, 350.0, 600.0)
+	assert(inner_photo.position.x >= 12.0 and inner_photo.position.y >= 15.0 and inner_photo.end.x <= 338.0, "Water photograph stays inside rounded card corners")
 	assert(home_banners.size() == 8, "Eight independent home banners")
 	assert(HOME_MENU_ATLAS.get_size() == Vector2(720, 992), "Approved menu atlas dimensions")
 	assert(HOME_BASE_ART.get_size() == Vector2(900, 210), "Dedicated fishing base artwork dimensions")
