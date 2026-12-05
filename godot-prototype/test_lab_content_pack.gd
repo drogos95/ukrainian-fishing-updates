@@ -186,19 +186,49 @@ func _initialize() -> void:
 	var restored := Boot.new(BASE,public_key)
 	assert(restored.begin_boot() == hot_rev and restored.highest_seen() == bad_rev)
 	assert(not restored.offer(bad_rev))
+	var shore := ShaderMaterial.new()
+	var shore_shader := Shader.new()
+	shore_shader.code = "shader_type spatial; uniform bool use_shore_detail = false; uniform sampler2D shore_detail;"
+	shore.shader = shore_shader
+	shore.set_shader_parameter("use_shore_detail",false)
+	var tex_rev: int = bad_rev + 1
+	assert(make_hot_fixture(tex_rev,1.2,key,public_key,descriptor,1))
+	assert(runtime.boot.offer(tex_rev))
+	assert(runtime.activate_hot(material,shore))
+	assert(runtime.revision == tex_rev and shore.get_shader_parameter("use_shore_detail") == true)
+	var texture: Texture2D = runtime.visual["shore_texture"]
+	assert(texture.get_width() == 64 and texture.get_height() == 64)
+	var broken_rev: int = tex_rev + 1
+	assert(make_hot_fixture(broken_rev,1.3,key,public_key,descriptor,2))
+	assert(runtime.boot.offer(broken_rev))
+	assert(not runtime.activate_hot(material,shore))
+	assert(runtime.revision == tex_rev and is_equal_approx(float(material.get_shader_parameter("flow_speed")),1.2))
+	assert(shore.get_shader_parameter("use_shore_detail") == true)
+	assert(Boot.new(BASE,public_key).begin_boot() == tex_rev)
 	assert(DirAccess.remove_absolute(restored.journal_path()) == OK)
+	print("SIGNED_PCK_SHORE_PASS")
 	print("SIGNED_PCK_HOT_PASS")
 	print("SIGNED_PCK_FOUNDATION_PASS")
 	quit(0)
 
-func make_hot_fixture(revision: int, speed: float, key: CryptoKey, public_key: CryptoKey, template: Dictionary) -> bool:
+func make_hot_fixture(revision: int, speed: float, key: CryptoKey, public_key: CryptoKey, template: Dictionary, texture_mode: int = 0) -> bool:
 	var prefix: String = "res://lab_content/b%d/r%d/" % [BASE,revision]
 	var path: String = "user://hot-fixture-%d.pck" % revision
 	var config_path: String = "user://hot-visual-%d.json" % revision
-	if not Pack.write_bytes(config_path,JSON.stringify({"schema":1,"flow_speed":speed}).to_utf8_buffer()):
+	var config: Dictionary = {"schema":1,"flow_speed":speed} if texture_mode == 0 else {"schema":2,"flow_speed":speed,"shore_texture":"rgb64"}
+	if not Pack.write_bytes(config_path,JSON.stringify(config).to_utf8_buffer()):
 		return false
 	var packer := PCKPacker.new()
-	if packer.pck_start(path) != OK or packer.add_file(prefix+"ros-visual.json",config_path) != OK or packer.flush() != OK:
+	if packer.pck_start(path) != OK or packer.add_file(prefix+"ros-visual.json",config_path) != OK:
+		return false
+	if texture_mode != 0:
+		var data := PackedByteArray()
+		data.resize(Runtime.SHORE_BYTES if texture_mode == 1 else 12)
+		data.fill(180)
+		var texture_path: String = "user://hot-shore-%d.rgb" % revision
+		if not Pack.write_bytes(texture_path,data) or packer.add_file(prefix+"shore.rgb",texture_path) != OK:
+			return false
+	if packer.flush() != OK:
 		return false
 	var file := FileAccess.open(path,FileAccess.READ)
 	if file == null:

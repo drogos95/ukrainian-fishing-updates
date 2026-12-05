@@ -23,6 +23,7 @@ var river_mesh: MeshInstance3D
 var banks_mesh: MeshInstance3D
 var active: bool = false
 var water_material: ShaderMaterial
+var shore_material: ShaderMaterial
 var shore_ring: PackedVector3Array
 var outer_bank_ring: PackedVector3Array
 var vegetation_batches: Array[MultiMeshInstance3D] = []
@@ -223,6 +224,8 @@ func terrain_material(base: Color, use_vertex_color: bool) -> ShaderMaterial:
 render_mode cull_disabled;
 uniform vec4 terrain_tint : source_color = vec4(1.0);
 uniform bool use_vertex_color = false;
+uniform bool use_shore_detail = false;
+uniform sampler2D shore_detail : source_color, filter_linear, repeat_enable;
 varying vec3 terrain_world;
 void vertex() {
 	terrain_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -244,6 +247,10 @@ void fragment() {
 	float detail_fade = 1.0 - smoothstep(12.0, 65.0, length(VERTEX));
 	vec3 base = use_vertex_color ? COLOR.rgb : terrain_tint.rgb;
 	ALBEDO = base * (0.76 + broad * 0.44 + (grain - 0.5) * 0.28 * detail_fade);
+	if (use_shore_detail) {
+		vec3 detail = texture(shore_detail, p * 0.65).rgb;
+		ALBEDO *= mix(vec3(1.0), 0.65 + detail * 0.7, detail_fade * 0.8);
+	}
 	ROUGHNESS = 0.94;
 	SPECULAR = 0.12;
 }
@@ -252,6 +259,7 @@ void fragment() {
 	mat.shader = shader
 	mat.set_shader_parameter("terrain_tint", base)
 	mat.set_shader_parameter("use_vertex_color", use_vertex_color)
+	mat.set_shader_parameter("use_shore_detail", false)
 	return mat
 
 func build_terrain() -> void:
@@ -321,7 +329,8 @@ func build_terrain() -> void:
 	arrays[Mesh.ARRAY_COLOR] = colors
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
-	mesh.surface_set_material(0,terrain_material(Color.WHITE,true))
+	shore_material = terrain_material(Color.WHITE,true)
+	mesh.surface_set_material(0,shore_material)
 	banks_mesh = MeshInstance3D.new()
 	banks_mesh.name = "ShoreTerrain"
 	banks_mesh.mesh = mesh

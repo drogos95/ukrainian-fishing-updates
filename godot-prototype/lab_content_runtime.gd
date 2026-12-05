@@ -6,6 +6,8 @@ const BASE_METADATA: String = "res://assets/lab-build.json"
 const Pack = preload("res://lab_content_pack.gd")
 const Boot = preload("res://lab_content_boot.gd")
 const MAX_VISUAL_BYTES: int = 2048
+const SHORE_SIDE: int = 64
+const SHORE_BYTES: int = SHORE_SIDE * SHORE_SIDE * 3
 var boot: Boot
 var revision: int = 0
 var visual: Dictionary = {}
@@ -29,12 +31,23 @@ static func pinned_key() -> CryptoKey:
 	return key
 
 static func validate_visual(d: Variant) -> Dictionary:
-	if not d is Dictionary or d.size() != 2 or d.get("schema") != 1:
+	if not d is Dictionary:
+		return {}
+	if d.get("schema") == 1:
+		if d.size() != 2:
+			return {}
+	elif d.get("schema") == 2:
+		if d.size() != 3 or d.get("shore_texture") != "rgb64":
+			return {}
+	else:
 		return {}
 	var speed: Variant = d.get("flow_speed")
 	if not (speed is int or speed is float) or not is_finite(float(speed)) or float(speed) < 0.1 or float(speed) > 2.0:
 		return {}
-	return {"flow_speed":float(speed)}
+	var config: Dictionary = {"flow_speed":float(speed)}
+	if d.get("schema") == 2:
+		config["shore_texture"] = "rgb64"
+	return config
 
 static func read_visual(prefix: String) -> Dictionary:
 	var file := FileAccess.open(prefix+"ros-visual.json",FileAccess.READ)
@@ -45,12 +58,39 @@ static func read_visual(prefix: String) -> Dictionary:
 		return {}
 	var parsed: Variant = JSON.parse_string(file.get_as_text())
 	file.close()
-	return validate_visual(parsed)
+	var config: Dictionary = validate_visual(parsed)
+	if config.has("shore_texture"):
+		var texture_file := FileAccess.open(prefix+"shore.rgb",FileAccess.READ)
+		if texture_file == null:
+			return {}
+		if texture_file.get_length() != SHORE_BYTES:
+			texture_file.close()
+			return {}
+		var data: PackedByteArray = texture_file.get_buffer(SHORE_BYTES)
+		texture_file.close()
+		if data.size() != SHORE_BYTES:
+			return {}
+		var image := Image.create_from_data(SHORE_SIDE,SHORE_SIDE,false,Image.FORMAT_RGB8,data)
+		if image == null or image.is_empty():
+			return {}
+		config["shore_texture"] = ImageTexture.create_from_image(image)
+		if config["shore_texture"] == null:
+			return {}
+	return config
+
+static func apply_visual(config: Dictionary, material: ShaderMaterial, shore: ShaderMaterial = null) -> bool:
+	if config.is_empty() or material == null or (config.has("shore_texture") and shore == null):
+		return false
+	material.set_shader_parameter("flow_speed",float(config["flow_speed"]))
+	if shore != null:
+		shore.set_shader_parameter("shore_detail",config.get("shore_texture"))
+		shore.set_shader_parameter("use_shore_detail",config.has("shore_texture"))
+	return true
 
 # Apply only the validated shader parameter, not arbitrary scripts or scene files.
 # The boot journal records a trial before mounting. Keep mounted files until exit.
 # On any rejection restore the exact old material value and keep the last good revision.
-func activate_hot(material: ShaderMaterial) -> bool:
+func activate_hot(material: ShaderMaterial, shore: ShaderMaterial = null) -> bool:
 	if boot == null or not boot.ready or material == null:
 		return false
 	var candidate: int = int(boot.state["candidate"])
@@ -70,10 +110,17 @@ func activate_hot(material: ShaderMaterial) -> bool:
 	if config.is_empty():
 		boot.reject_boot(candidate)
 		return false
-	material.set_shader_parameter("flow_speed",float(config["flow_speed"]))
+	var old_texture: Variant = shore.get_shader_parameter("shore_detail") if shore != null else null
+	var old_enabled: Variant = shore.get_shader_parameter("use_shore_detail") if shore != null else false
+	if not apply_visual(config,material,shore):
+		boot.reject_boot(candidate)
+		return false
 	var applied: Variant = material.get_shader_parameter("flow_speed")
 	if not (applied is float or applied is int) or not is_equal_approx(float(applied),float(config["flow_speed"])) or not boot.confirm_boot(candidate):
 		material.set_shader_parameter("flow_speed",old_speed)
+		if shore != null:
+			shore.set_shader_parameter("shore_detail",old_texture)
+			shore.set_shader_parameter("use_shore_detail",old_enabled)
 		boot.reject_boot(candidate)
 		return false
 	revision = candidate

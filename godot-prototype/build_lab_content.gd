@@ -6,22 +6,27 @@ const Runtime = preload("res://lab_content_runtime.gd")
 
 func _initialize() -> void:
 	var args: PackedStringArray = OS.get_cmdline_user_args()
-	if args.size() != 5 or not args[0].is_valid_int() or not args[1].is_valid_int() or not args[2].is_valid_float():
+	if (args.size() != 5 and args.size() != 6) or not args[0].is_valid_int() or not args[1].is_valid_int() or not args[2].is_valid_float():
 		push_error("Usage: base revision flow_speed private_key_path output_directory")
 		quit(1)
 		return
 	var base: int = int(args[0])
 	var revision: int = int(args[1])
 	var speed: float = float(args[2])
-	var ok: bool = build(base,revision,speed,args[3],args[4])
+	if args.size() == 6 and args[5] != "shore":
+		quit(1)
+		return
+	var ok: bool = build(base,revision,speed,args[3],args[4],args.size() == 6)
 	if not ok:
 		push_error("Content build rejected")
 	quit(0 if ok else 1)
 
-func build(base: int, revision: int, speed: float, key_path: String, output: String) -> bool:
+func build(base: int, revision: int, speed: float, key_path: String, output: String, with_shore: bool = false) -> bool:
 	if not Pack.positive_int(base,2100000000) or not Pack.positive_int(revision,2100000000):
 		return false
 	var visual: Dictionary = {"schema":1,"flow_speed":speed}
+	if with_shore:
+		visual = {"schema":2,"flow_speed":speed,"shore_texture":"rgb64"}
 	if Runtime.validate_visual(visual).is_empty() or not output.is_absolute_path() or not key_path.is_absolute_path():
 		return false
 	var key := CryptoKey.new()
@@ -46,9 +51,28 @@ func build(base: int, revision: int, speed: float, key_path: String, output: Str
 		return false
 	var prefix: String = "res://lab_content/b%d/r%d/" % [base,revision]
 	var packer := PCKPacker.new()
-	if packer.pck_start(pack_path) != OK or packer.add_file(prefix+"ros-visual.json",visual_path) != OK or packer.flush() != OK:
+	if packer.pck_start(pack_path) != OK or packer.add_file(prefix+"ros-visual.json",visual_path) != OK:
+		return false
+	var shore_path: String = "user://content-builder-shore.rgb"
+	if with_shore:
+		var pixels := PackedByteArray()
+		pixels.resize(Runtime.SHORE_BYTES)
+		for y in range(Runtime.SHORE_SIDE):
+			for x in range(Runtime.SHORE_SIDE):
+				var u: float = TAU * float(x) / Runtime.SHORE_SIDE
+				var v: float = TAU * float(y) / Runtime.SHORE_SIDE
+				var grain: float = 0.5 + 0.19*sin(7.0*u+5.0*v) + 0.15*cos(11.0*u-9.0*v) + 0.12*sin(3.0*u+4.0*v)
+				var i: int = (y*Runtime.SHORE_SIDE+x)*3
+				pixels[i] = clampi(roundi(90.0+grain*120.0),0,255)
+				pixels[i+1] = clampi(roundi(80.0+grain*115.0),0,255)
+				pixels[i+2] = clampi(roundi(65.0+grain*105.0),0,255)
+		if not Pack.write_bytes(shore_path,pixels) or packer.add_file(prefix+"shore.rgb",shore_path) != OK:
+			return false
+	if packer.flush() != OK:
 		return false
 	DirAccess.remove_absolute(visual_path)
+	if with_shore:
+		DirAccess.remove_absolute(shore_path)
 	var file := FileAccess.open(pack_path,FileAccess.READ)
 	if file == null:
 		return false
@@ -69,6 +93,8 @@ func build(base: int, revision: int, speed: float, key_path: String, output: Str
 		return false
 	var mounted: Dictionary = Runtime.read_visual(prefix)
 	if mounted.is_empty() or not is_equal_approx(float(mounted["flow_speed"]),speed):
+		return false
+	if with_shore and not mounted.has("shore_texture"):
 		return false
 	print("SIGNED_PCK_BUILD_PASS")
 	return true
