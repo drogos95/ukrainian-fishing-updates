@@ -230,6 +230,20 @@ class SwipeWaterPicker extends PanelContainer:
 	static func photo_inner_rect(x: float, width: float, height: float) -> Rect2:
 		return Rect2(x + 12.0, 15.0, width - 24.0, photo_height_for_card(height) - 8.0)
 
+	static func rounded_photo_points(target: Rect2, radius: float) -> PackedVector2Array:
+		var r: float = minf(radius, minf(target.size.x, target.size.y) * 0.5)
+		var centers: Array[Vector2] = [
+			target.position + Vector2(r, r),
+			Vector2(target.end.x - r, target.position.y + r),
+			target.end - Vector2(r, r),
+			Vector2(target.position.x + r, target.end.y - r)]
+		var points := PackedVector2Array()
+		for corner in range(4):
+			for segment in range(9):
+				var angle: float = PI + (float(corner) + float(segment) / 8.0) * PI * 0.5
+				points.append(centers[corner] + Vector2.from_angle(angle) * r)
+		return points
+
 	func draw_photo_cards() -> void:
 		var width: float = size.x * card_fraction()
 		var step: float = width + 8.0
@@ -257,7 +271,11 @@ class SwipeWaterPicker extends PanelContainer:
 				var crop: Vector2 = target.size / factor
 				# Original portrait scenes: keep the shore and horizon in the landscape crop.
 				var crop_origin := Vector2((source_size.x - crop.x) * 0.5, (source_size.y - crop.y) * 0.18)
-				draw_texture_rect_region(texture, target, Rect2(crop_origin, crop))
+				var points: PackedVector2Array = rounded_photo_points(target, 12.0)
+				var uvs := PackedVector2Array()
+				for point in points:
+					uvs.append((crop_origin + (point - target.position) / target.size * crop) / source_size)
+				draw_colored_polygon(points, Color.WHITE, uvs, texture)
 			var info: Dictionary = card_info[index] if index < card_info.size() else {}
 			draw_string(font, Vector2(x + 16.0, content_y + 30.0), names[index], HORIZONTAL_ALIGNMENT_LEFT, width - 32.0, 25, Color("#f2f3ed"))
 			draw_string(font, Vector2(x + 16.0, content_y + 58.0), str(info.get("subtitle", "")), HORIZONTAL_ALIGNMENT_LEFT, width - 32.0, 14, Color("#aab2ab"))
@@ -8087,17 +8105,14 @@ func add_home_tile(grid: GridContainer, heading: String, subtitle: String, actio
 	art.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	if glyph == "water":
 		# The atlas has a baked-in typo. Cover its subtitle and render real Ukrainian text.
-		var patch := Panel.new()
+		var patch := FreshUI.picture(water_subtitle_fade(), 0, 0)
 		patch.name = "WaterSubtitleCorrection"
-		patch.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var patch_style := StyleBoxFlat.new()
-		patch_style.bg_color = Color("#10201d")
-		patch.add_theme_stylebox_override("panel", patch_style)
+		patch.stretch_mode = TextureRect.STRETCH_SCALE
 		tile.add_child(patch)
-		patch.anchor_left = 0.145
-		patch.anchor_right = 0.65
-		patch.anchor_top = 0.54
-		patch.anchor_bottom = 0.86
+		patch.anchor_left = 0.135
+		patch.anchor_right = 0.80
+		patch.anchor_top = 0.49
+		patch.anchor_bottom = 0.93
 		var corrected := FreshUI.label(subtitle, 10, Color("#e6e8df"))
 		corrected.name = "CorrectedWaterSubtitle"
 		corrected.autowrap_mode = TextServer.AUTOWRAP_OFF
@@ -8105,6 +8120,9 @@ func add_home_tile(grid: GridContainer, heading: String, subtitle: String, actio
 		corrected.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		patch.add_child(corrected)
 		corrected.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		corrected.anchor_left = 0.023
+		corrected.anchor_top = 0.05
+		corrected.anchor_bottom = 0.95
 	if glyph == "base":
 		art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 		var fade := FreshUI.picture(home_fade(true), 0, 0)
@@ -8144,6 +8162,18 @@ func add_home_tile(grid: GridContainer, heading: String, subtitle: String, actio
 	tile.pressed.connect(action)
 	home_buttons.append(tile)
 	return tile
+
+func water_subtitle_fade() -> ImageTexture:
+	# Feather every edge; fully hide the original letters in the center.
+	var mask := Image.create(256, 64, false, Image.FORMAT_RGBA8)
+	for y in range(64):
+		var v: float = float(y) / 63.0
+		var vertical: float = smoothstep(0.0, 0.17, v) * (1.0 - smoothstep(0.76, 1.0, v))
+		for x in range(256):
+			var u: float = float(x) / 255.0
+			var horizontal: float = smoothstep(0.0, 0.018, u) * (1.0 - smoothstep(0.68, 1.0, u))
+			mask.set_pixel(x, y, Color(0.063, 0.125, 0.114, horizontal * vertical))
+	return ImageTexture.create_from_image(mask)
 
 func home_bold_font() -> SystemFont:
 	var font := SystemFont.new()
@@ -8706,6 +8736,12 @@ func verify_interior_theme() -> void:
 	assert(corrected_subtitle != null and corrected_subtitle.text == "Обирай локацію для риболовлі", "Water banner uses corrected live text")
 	var inner_photo: Rect2 = SwipeWaterPicker.photo_inner_rect(0.0, 350.0, 600.0)
 	assert(inner_photo.position.x >= 12.0 and inner_photo.position.y >= 15.0 and inner_photo.end.x <= 338.0, "Water photograph stays inside rounded card corners")
+	var fade_image: Image = water_subtitle_fade().get_image()
+	assert(fade_image.get_pixel(0, 32).a < 0.01 and fade_image.get_pixel(255, 32).a < 0.01 and fade_image.get_pixel(128, 0).a < 0.01 and fade_image.get_pixel(128, 32).a > 0.99, "Subtitle cover has transparent edges and opaque center")
+	var rounded_points: PackedVector2Array = SwipeWaterPicker.rounded_photo_points(inner_photo, 12.0)
+	assert(rounded_points.size() == 36 and rounded_points[0].is_equal_approx(inner_photo.position + Vector2(0, 12)) and rounded_points[8].is_equal_approx(inner_photo.position + Vector2(12, 0)), "Photo corners are rounded")
+	for point in rounded_points:
+		assert(point.x >= inner_photo.position.x - 0.01 and point.x <= inner_photo.end.x + 0.01 and point.y >= inner_photo.position.y - 0.01 and point.y <= inner_photo.end.y + 0.01, "Rounded photo stays inside its bounds")
 	assert(home_banners.size() == 8, "Eight independent home banners")
 	assert(HOME_MENU_ATLAS.get_size() == Vector2(720, 992), "Approved menu atlas dimensions")
 	assert(HOME_BASE_ART.get_size() == Vector2(900, 210), "Dedicated fishing base artwork dimensions")
