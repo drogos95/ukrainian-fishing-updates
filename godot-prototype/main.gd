@@ -941,6 +941,8 @@ const RiverScene = preload("res://river_scene.gd")
 var river_scene: RiverScene
 var river_scene_ready: bool = false
 var river_3d_enabled: bool = false
+const LabContentRuntime = preload("res://lab_content_runtime.gd")
+var lab_content_runtime: LabContentRuntime
 const LabUpdater = preload("res://lab_updater.gd")
 var lab_updater: LabUpdater
 var lab_update_status: Label
@@ -1197,6 +1199,13 @@ func _ready():
 	if run_model_tests:
 		verify_extended_save_compatibility()
 	restore_native_progress()
+	# Visual content cannot change inventory, world coordinates or save schema.
+	lab_content_runtime = LabContentRuntime.new()
+	if river_scene_ready and OS.has_feature("android"):
+		var visual_pack: Dictionary = lab_content_runtime.prepare(lab_updater.current_code,LabContentRuntime.pinned_key())
+		if not visual_pack.is_empty():
+			river_scene.water_material.set_shader_parameter("flow_speed",float(visual_pack["flow_speed"]))
+			confirm_lab_visual_ready.call_deferred()
 	if OS.has_feature("android"):
 		lab_updater.check.call_deferred()
 	get_viewport().size_changed.connect(queue_redraw)
@@ -1204,6 +1213,12 @@ func _ready():
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--capture-home="):
 			capture_home_preview.call_deferred(arg.trim_prefix("--capture-home="))
+
+func confirm_lab_visual_ready() -> void:
+	# Wait until the initial scene has actually completed a frame.
+	await get_tree().process_frame
+	if river_scene_ready and native_rig_ready and lab_content_runtime != null:
+		lab_content_runtime.confirm_ready()
 
 func capture_home_preview(path: String) -> void:
 	await get_tree().create_timer(0.7).timeout

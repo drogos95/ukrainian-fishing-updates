@@ -99,5 +99,20 @@ func confirm_boot(revision: int) -> bool:
 	next["trial"] = false
 	return persist(next)
 
+# Reject a signed revision whose actual payload cannot be used.
+func reject_boot(revision: int) -> bool:
+	if not ready or revision <= 0:
+		return false
+	var next: Dictionary = state.duplicate()
+	if int(next["candidate"]) == revision:
+		next["candidate"] = 0
+		next["trial"] = false
+	elif int(next["active"]) == revision:
+		next["active"] = int(next["previous"]) if available(int(next["previous"])) else 0
+		next["previous"] = 0
+	else:
+		return false
+	return persist(next)
+
 func highest_seen() -> int:
 	return int(state["highest"]) if ready else MAX_REV

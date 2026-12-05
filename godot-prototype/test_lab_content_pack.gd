@@ -2,6 +2,7 @@ extends SceneTree
 const Pack = preload("res://lab_content_pack.gd")
 const Downloader = preload("res://lab_content_downloader.gd")
 const Boot = preload("res://lab_content_boot.gd")
+const Runtime = preload("res://lab_content_runtime.gd")
 const BASE: int = 100
 const REV: int = 3
 
@@ -21,6 +22,9 @@ func _initialize() -> void:
 	assert(packer.pck_start(pack_path) == OK)
 	var prefix: String = "res://lab_content/b100/r3/"
 	assert(packer.add_file(prefix+"ros.json",fixture) == OK)
+	var visual_fixture: String = "user://lab-content-visual-fixture.json"
+	assert(Pack.write_bytes(visual_fixture,'{"schema":1,"flow_speed":0.85}'.to_utf8_buffer()))
+	assert(packer.add_file(prefix+"ros-visual.json",visual_fixture) == OK)
 	assert(packer.flush() == OK)
 	var packed := FileAccess.open(pack_path,FileAccess.READ)
 	assert(packed != null)
@@ -100,6 +104,25 @@ func _initialize() -> void:
 	assert(confirmed.begin_boot() == 0 and confirmed.highest_seen() == REV)
 	assert(DirAccess.remove_absolute(confirmed.journal_path()) == OK)
 	Pack.clear_pending(staged)
+	assert(Pack.stage_verified(pack_path,raw,sig,public_key,BASE,2))
+	boot = Boot.new(BASE,public_key)
+	assert(boot.offer(REV) and boot.begin_boot() == REV)
+	assert(boot.reject_boot(REV) and boot.begin_boot() == 0 and boot.highest_seen() == REV)
+	assert(DirAccess.remove_absolute(boot.journal_path()) == OK)
+	boot = Boot.new(BASE,public_key)
+	assert(boot.offer(REV))
+	var runtime := Runtime.new()
+	assert(runtime.prepare(BASE,null).is_empty())
+	assert(Runtime.validate_visual({"schema":1,"flow_speed":3.0}).is_empty())
+	assert(Runtime.validate_visual({"schema":1,"flow_speed":0.8,"script":"bad"}).is_empty())
+	var visual_config: Dictionary = runtime.prepare(BASE,public_key)
+	assert(runtime.revision == REV and is_equal_approx(float(visual_config.get("flow_speed",0)),0.85))
+	assert(runtime.confirm_ready())
+	var cold := Boot.new(BASE,public_key)
+	assert(cold.begin_boot() == REV)
+	assert(DirAccess.remove_absolute(cold.journal_path()) == OK)
+	Pack.clear_pending(staged)
+	print("SIGNED_PCK_RUNTIME_PASS")
 	print("SIGNED_PCK_BOOT_PASS")
 	print("SIGNED_PCK_TRANSPORT_PASS")
 	print("SIGNED_PCK_STAGING_PASS")
