@@ -18,6 +18,10 @@ var river_mesh: MeshInstance3D
 var banks_mesh: MeshInstance3D
 var active: bool = false
 var water_material: ShaderMaterial
+var shore_ring: PackedVector3Array
+var outer_bank_ring: PackedVector3Array
+var vegetation_batches: Array[MultiMeshInstance3D] = []
+var vegetation_roots: PackedVector3Array = []
 
 func initialize(poly: PackedVector2Array,source_size: Vector2) -> bool:
 	if poly.size() < 3 or source_size.x <= 0.0 or source_size.y <= 0.0:
@@ -57,6 +61,7 @@ func initialize(poly: PackedVector2Array,source_size: Vector2) -> bool:
 	build_lighting()
 	build_terrain()
 	build_water()
+	build_vegetation()
 	return river_mesh != null and banks_mesh != null
 
 # Ray-plane intersection matches the perspective camera. Existing normalized
@@ -234,6 +239,8 @@ func build_terrain() -> void:
 		rings.append(ring)
 	var shore: PackedVector3Array = rings[1]
 	var outer_bank: PackedVector3Array = rings[2]
+	shore_ring = shore.duplicate()
+	outer_bank_ring = outer_bank.duplicate()
 	var middle := PackedVector3Array()
 	for i in range(outline.size()):
 		var p: Vector3 = shore[i].lerp(outer_bank[i], 0.5)
@@ -272,6 +279,114 @@ func build_terrain() -> void:
 	banks_mesh.name = "ShoreTerrain"
 	banks_mesh.mesh = mesh
 	world.add_child(banks_mesh)
+
+# A small number of instanced meshes, not one node per plant.
+func plant_batch(label: String, mesh: Mesh, transforms: Array[Transform3D], tints: Array[Color]) -> void:
+	if transforms.is_empty():
+		return
+	var mat: StandardMaterial3D = material_for(Color.WHITE, true)
+	mat.cull_mode = BaseMaterial3D.CULL_BACK
+	var batch := MultiMesh.new()
+	batch.transform_format = MultiMesh.TRANSFORM_3D
+	batch.use_colors = true
+	batch.mesh = mesh
+	batch.instance_count = transforms.size()
+	for i in range(transforms.size()):
+		batch.set_instance_transform(i, transforms[i])
+		batch.set_instance_color(i, tints[i])
+	var instance := MultiMeshInstance3D.new()
+	instance.name = label
+	instance.multimesh = batch
+	instance.material_override = mat
+	world.add_child(instance)
+	vegetation_batches.append(instance)
+
+func plant_transform(center: Vector3, dimensions: Vector3, yaw: float = 0.0) -> Transform3D:
+	return Transform3D(Basis(Vector3.UP, yaw).scaled(dimensions), center)
+
+func is_dry_root(p: Vector3) -> bool:
+	var flat := Vector3(p.x, 0.0, p.z)
+	var uv: Vector2 = world_to_uv(flat)
+	return uv.is_finite() and not Geometry2D.is_point_in_polygon(uv, outline)
+
+func build_vegetation() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 172047
+	var trunks: Array[Transform3D] = []
+	var trunk_colors: Array[Color] = []
+	var crowns: Array[Transform3D] = []
+	var crown_colors: Array[Color] = []
+	var reeds: Array[Transform3D] = []
+	var reed_colors: Array[Color] = []
+	var far_z: float = 0.0
+	for p in water_points:
+		far_z = minf(far_z, p.z)
+	# Forest behind the far bank. Keep the original cast surface unobstructed.
+	for row in range(2):
+		var z: float = far_z - 3.0 - float(row) * 5.0
+		var half_width: float = maxf(10.0, absf(z) * source_aspect * 0.75)
+		for i in range(18):
+			var x: float = lerpf(-half_width, half_width, float(i) / 17.0) + rng.randf_range(-0.7, 0.7)
+			var root := Vector3(x, -0.12, z - rng.randf_range(0.0, 1.7))
+			if not is_dry_root(root):
+				continue
+			vegetation_roots.append(root)
+			var h: float = rng.randf_range(3.8, 7.6)
+			var w: float = rng.randf_range(1.15, 1.9)
+			trunks.append(plant_transform(root + Vector3.UP * h * 0.37, Vector3(h * 0.055, h * 0.74, h * 0.055)))
+			trunk_colors.append(Color("#5d4832").lerp(Color("#85684a"), rng.randf()))
+			for lobe in range(3):
+				var angle: float = float(lobe) * TAU / 3.0 + rng.randf_range(-0.3, 0.3)
+				var center: Vector3 = root + Vector3(cos(angle) * w * 0.38, h * (0.68 + 0.08 * float(lobe)), sin(angle) * w * 0.38)
+				crowns.append(plant_transform(center, Vector3(w * 1.5, h * 0.53, w * 1.5)))
+				crown_colors.append(Color("#304b24").lerp(Color("#82914b"), rng.randf()))
+	# Plants are attached to the existing bank strips; skip points inside water.
+	for i in range(shore_ring.size()):
+		var j: int = (i + 1) % shore_ring.size()
+		var edge_length: float = shore_ring[i].distance_to(shore_ring[j])
+		var count: int = clampi(ceili(edge_length * 1.4), 1, 12)
+		for k in range(count):
+			var t: float = (float(k) + 0.5) / float(count)
+			var edge: Vector3 = shore_ring[i].lerp(shore_ring[j], t)
+			var outer: Vector3 = outer_bank_ring[i].lerp(outer_bank_ring[j], t)
+			var root: Vector3 = edge.lerp(outer, 0.14)
+			if root.z > -4.0 or not is_dry_root(root):
+				continue
+			if reeds.size() < 240:
+				vegetation_roots.append(root)
+				for blade in range(4):
+					var height: float = rng.randf_range(0.45, 1.1)
+					var shift := Vector3(rng.randf_range(-0.12, 0.12), 0.0, rng.randf_range(-0.12, 0.12))
+					reeds.append(plant_transform(root + shift + Vector3.UP * height * 0.5, Vector3(0.045, height, 0.045), rng.randf_range(0.0, TAU)))
+					reed_colors.append(Color("#66743b").lerp(Color("#b1a665"), rng.randf()))
+			if k % 3 == 0 and crowns.size() < 150:
+				var shrub: Vector3 = edge.lerp(outer, 0.65)
+				if not is_dry_root(shrub):
+					continue
+				vegetation_roots.append(shrub)
+				var radius: float = rng.randf_range(0.55, 1.15)
+				crowns.append(plant_transform(shrub + Vector3.UP * radius * 0.42, Vector3(radius * 1.6, radius, radius * 1.4)))
+				crown_colors.append(Color("#3e582b").lerp(Color("#778b42"), rng.randf()))
+	var trunk_mesh := CylinderMesh.new()
+	trunk_mesh.top_radius = 0.32
+	trunk_mesh.bottom_radius = 0.5
+	trunk_mesh.height = 1.0
+	trunk_mesh.radial_segments = 6
+	trunk_mesh.rings = 0
+	var crown_mesh := SphereMesh.new()
+	crown_mesh.radius = 0.5
+	crown_mesh.height = 1.0
+	crown_mesh.radial_segments = 10
+	crown_mesh.rings = 5
+	var reed_mesh := CylinderMesh.new()
+	reed_mesh.top_radius = 0.05
+	reed_mesh.bottom_radius = 0.5
+	reed_mesh.height = 1.0
+	reed_mesh.radial_segments = 4
+	reed_mesh.rings = 0
+	plant_batch("TreeTrunks", trunk_mesh, trunks, trunk_colors)
+	plant_batch("TreeAndShrubCrowns", crown_mesh, crowns, crown_colors)
+	plant_batch("ShoreReeds", reed_mesh, reeds, reed_colors)
 
 func update_view(visible_now: bool) -> bool:
 	if active == visible_now:
@@ -312,6 +427,18 @@ func verify_geometry() -> bool:
 	var configured_speed: Variant = water_material.get_shader_parameter("flow_speed")
 	if not configured_speed is float or not is_equal_approx(configured_speed, 0.65):
 		return false
+	if vegetation_batches.size() < 2 or vegetation_batches.size() > 3 or vegetation_roots.is_empty():
+		return false
+	var plant_count: int = 0
+	for batch in vegetation_batches:
+		if batch.multimesh == null or not batch.multimesh.use_colors:
+			return false
+		plant_count += batch.multimesh.instance_count
+	if plant_count < 12 or plant_count > 426:
+		return false
+	for root in vegetation_roots:
+		if not root.is_finite() or not is_dry_root(root):
+			return false
 	var was_active: bool = active
 	update_view(true)
 	var running: bool = view.render_target_update_mode == SubViewport.UPDATE_ALWAYS
