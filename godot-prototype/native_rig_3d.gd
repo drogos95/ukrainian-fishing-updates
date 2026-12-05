@@ -25,6 +25,49 @@ var active_key: String = ""
 var last_angle: float = -1.0
 var last_screen: Vector2 = Vector2.ZERO
 var last_visible: bool = false
+var reel_body_overrides: Dictionary = {}
+
+# Keep the imported assembly, pivots and animated parts. Only the static
+# body mesh is replaced, fitted to its original local-space bounds.
+func set_reel_body_overrides(bodies: Dictionary) -> void:
+	reel_body_overrides = bodies.duplicate()
+	active_key = ""
+
+static func fit_body_mesh(source: ArrayMesh, bounds: AABB) -> ArrayMesh:
+	if source == null or source.get_surface_count() != 1:
+		return null
+	var original: AABB = source.get_aabb()
+	if original.size.x <= 0.0 or original.size.y <= 0.0 or original.size.z <= 0.0 or bounds.size.x <= 0.0 or bounds.size.y <= 0.0 or bounds.size.z <= 0.0:
+		return null
+	var vertices: PackedVector3Array = source.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var normals := PackedVector3Array()
+	for i in range(vertices.size()):
+		vertices[i] = bounds.position + (vertices[i]-original.position)/original.size*bounds.size
+	for i in range(0,vertices.size(),3):
+		var normal: Vector3 = (vertices[i+2]-vertices[i]).cross(vertices[i+1]-vertices[i]).normalized()
+		for j in range(3):
+			normals.append(normal)
+	var arrays: Array = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	var fitted := ArrayMesh.new()
+	fitted.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+	return fitted
+
+func apply_reel_body(node: Node3D, index: int) -> void:
+	var source: ArrayMesh = reel_body_overrides.get("reel-%d" % index)
+	if source == null:
+		return
+	var body: MeshInstance3D = node.find_child("static",true,false) as MeshInstance3D
+	if body == null or body.mesh == null or body.mesh.get_surface_count() == 0:
+		return
+	var fitted: ArrayMesh = fit_body_mesh(source,body.mesh.get_aabb())
+	if fitted == null:
+		return
+	var material: Material = body.get_active_material(0)
+	fitted.surface_set_material(0,material)
+	body.mesh = fitted
 
 func initialize() -> bool:
 	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(MODEL_ROOT + "manifest.json"))
@@ -169,6 +212,7 @@ func equip(mode: String, r: int, e: int) -> bool:
 	guide_tip = guide_points.back()
 	flex_start = 0.54 if mode == "feeder" else 0.34
 	flex_materials.clear()
+	apply_reel_body(reel,e)
 	install_flex_materials(rod)
 	install_flex_materials(reel)
 	motion = rl["motionRig"]

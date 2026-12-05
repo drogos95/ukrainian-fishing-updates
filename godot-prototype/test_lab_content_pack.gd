@@ -471,6 +471,41 @@ func _initialize() -> void:
 	assert(icon_rect.texture == proxy and proxy.get_width() == 16)
 	icon_rect.free()
 	print("SIGNED_PCK_MENU_ICONS_PASS")
+	var body_rev: int = reset_icon_rev+1
+	assert(make_hot_fixture(body_rev,1.0,key,public_key,descriptor,23))
+	assert(runtime.boot.offer(body_rev))
+	assert(runtime.activate_hot(material,shore,crowns,base_mesh,env,sun,river))
+	var bodies: Dictionary = runtime.visual["reel_bodies"]
+	assert(bodies.size() == 1 and bodies["reel-0"] is ArrayMesh)
+	var rig = preload("res://native_rig_3d.gd").new()
+	get_root().add_child(rig)
+	assert(rig.initialize())
+	assert(rig.equip("float",0,0))
+	var original_body: MeshInstance3D = rig.reel.find_child("static",true,false)
+	var original_bounds: AABB = original_body.mesh.get_aabb()
+	var old_tip: Vector3 = rig.guide_tip
+	var old_mount: Vector3 = rig.reel_mount
+	var old_handle: Transform3D = rig.parts["handle"]["rest"]
+	rig.set_reel_body_overrides(bodies)
+	assert(rig.equip("float",0,0))
+	var changed_body: MeshInstance3D = rig.reel.find_child("static",true,false)
+	assert(changed_body.mesh is ArrayMesh and changed_body.mesh.get_surface_count() == 1)
+	assert(changed_body.mesh.get_aabb().position.is_equal_approx(original_bounds.position))
+	assert(changed_body.mesh.get_aabb().size.is_equal_approx(original_bounds.size))
+	assert(rig.guide_tip == old_tip and rig.reel_mount == old_mount and rig.parts["handle"]["rest"] == old_handle)
+	var bad_body_rev: int = body_rev+1
+	assert(make_hot_fixture(bad_body_rev,1.0,key,public_key,descriptor,24))
+	assert(runtime.boot.offer(bad_body_rev))
+	assert(not runtime.activate_hot(material,shore,crowns,base_mesh,env,sun,river))
+	assert(runtime.revision == body_rev and runtime.visual["reel_bodies"]["reel-0"] == bodies["reel-0"])
+	var reset_body_rev: int = bad_body_rev+1
+	assert(make_hot_fixture(reset_body_rev,1.0,key,public_key,descriptor,1))
+	assert(runtime.boot.offer(reset_body_rev))
+	assert(runtime.activate_hot(material,shore,crowns,base_mesh,env,sun,river))
+	rig.set_reel_body_overrides(runtime.visual.get("reel_bodies",{}))
+	assert(rig.equip("float",0,0) and rig.reel_body_overrides.is_empty())
+	rig.free()
+	print("SIGNED_PCK_REEL_BODY_PASS")
 	river.free()
 	sun.free()
 	assert(DirAccess.remove_absolute(restored.journal_path()) == OK)
@@ -516,6 +551,9 @@ func make_hot_fixture(revision: int, speed: float, key: CryptoKey, public_key: C
 	if texture_mode >= 21:
 		config["schema"] = 12
 		config["menu_icons"] = ["f0","b0","grod-0"]
+	if texture_mode >= 23:
+		config["schema"] = 13
+		config["reel_bodies"] = ["reel-0"]
 	if not Pack.write_bytes(config_path,JSON.stringify(config).to_utf8_buffer()):
 		return false
 	var packer := PCKPacker.new()
@@ -563,6 +601,12 @@ func make_hot_fixture(revision: int, speed: float, key: CryptoKey, public_key: C
 			var icon_path: String = "user://hot-icon-%s-%d.rgba" % [icon_key,revision]
 			if not Pack.write_bytes(icon_path,icon_bytes) or packer.add_file(prefix+"icon-"+icon_key+".rgba",icon_path) != OK:
 				return false
+	if texture_mode >= 23:
+		var tetra := PackedFloat32Array([0,0,0,0.5,0,0,0,0.5,0,0,0,0,0,0,0.5,0.5,0,0,0,0,0,0,0.5,0,0,0,0.5,0.5,0,0,0,0,0.5,0,0.5,0])
+		var body_path: String = "user://hot-body-%d.tri" % revision
+		var body_bytes: PackedByteArray = tetra.to_byte_array() if texture_mode == 23 else PackedByteArray([1,2,3])
+		if not Pack.write_bytes(body_path,body_bytes) or packer.add_file(prefix+"reel-0.tri",body_path) != OK:
+			return false
 	if packer.flush() != OK:
 		return false
 	var file := FileAccess.open(path,FileAccess.READ)
