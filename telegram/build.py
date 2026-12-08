@@ -92,6 +92,12 @@ def build(out):
     patched = source.replace(anchor, hook + anchor, 1)
     assert patched.replace(hook, b"", 1) == source
     test_restore(patched)
+    # Only a completed, newly landed catch is recorded; keep/release/sale never add it again.
+    catch_anchor = b"s.pendingCatch=pending;s.caught++;if(f.permit!=='trash'){s.total+=w;s.records[f.id]=Math.max(s.records[f.id]||0,w)}"
+    assert patched.count(catch_anchor) == 1
+    catch_hook = b"try{window.TelegramLocalCatch?.(f,w,pending.xpAward)}catch(_){}"
+    patched = patched.replace(catch_anchor, catch_anchor + catch_hook, 1)
+    assert patched.count(catch_hook) == 1
     html = patched[:at] + injection + patched[at:]
     assert html[:at] + html[at+len(injection):] == patched
     out.mkdir(parents=True, exist_ok=False)

@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),vm=require('node:vm');
-const {parseSave,api,formatValue,demoRows,isGameUpdateButton}=require('./player-ui.js');
+const {parseSave,api,formatValue,localLedger,isGameUpdateButton}=require('./player-ui.js');
 async function main(){
   assert.deepEqual(parseSave('{"xp":4}'),{xp:4});
   for(const value of ['[]','null','7','bad','{"x":"'+ 'a'.repeat(260000)+'"}'])assert.throws(()=>parseSave(value));
@@ -21,9 +21,20 @@ async function main(){
   const document={readyState:'complete',querySelector(s){assert.equal(s,'#intro .homegrid');return grid;},getElementById(){return null;},createElement:element,head:element('head'),body:element('body')};
   vm.runInNewContext(script,{window:{},document});
   assert.deepEqual(grid.children.map(n=>n.id),['tgRankingButton']);
-  assert.equal(demoRows('xp','all').length,3);
-  assert.ok(demoRows('weight','week')[0].value<demoRows('weight','month')[0].value);
-  assert.equal(demoRows('trophy','all')[0].name,'Тестовий рибалка 1');
+  const ledger=localLedger(),t=Date.parse('2026-12-09T12:00:00Z');
+  assert.equal(ledger.rows('count','all',t)[0].value,0);
+  assert.equal(ledger.record({id:21,n:'Сміття',permit:'trash'},1,{parts:[['x',1]]},t),false);
+  assert.equal(ledger.record({id:0,n:'Карась'},1.25,{gain:0,parts:[['Улов',20],['Рекорд',25]]},t),true);
+  ledger.record({id:0,n:'Карась'},2,{parts:[['Улов',30]]},t-8*86400000);
+  ledger.record({id:1,n:'Короп'},3,{parts:[['Улов',40]]},t-2*86400000);
+  assert.equal(ledger.rows('count','all',t)[0].value,3);
+  assert.equal(ledger.rows('count','week',t)[0].value,2);
+  assert.equal(ledger.rows('weight','all',t)[0].value,6250);
+  assert.equal(ledger.rows('trophy','all',t)[0].value,3000);
+  assert.equal(ledger.rows('xp','week',t)[0].value,85);
+  assert.equal(ledger.rows('species','all',t)[1].value,2000);
+  assert.equal(ledger.rows('species','week',t)[1].value,1250);
+  assert.equal(formatValue('species',1250),'1,25 кг');
   grid.children.length=0;
   vm.runInNewContext(script,{window:{Telegram:{WebApp:{initData:'signed'}}},document});
   assert.deepEqual(grid.children.map(n=>n.id),['tgRankingButton','tgImportButton']);

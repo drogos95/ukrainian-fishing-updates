@@ -23,17 +23,39 @@
   }
   function formatValue(metric,value){
     if(!Number.isSafeInteger(value)||value<0)return '—';
-    return metric==='weight'||metric==='trophy'
+    return metric==='weight'||metric==='trophy'||metric==='species'
       ?new Intl.NumberFormat('uk-UA',{maximumFractionDigits:3}).format(value/1000)+' кг'
       :new Intl.NumberFormat('uk-UA').format(value)+(metric==='xp'?' XP':'');
   }
-  // Offline LAB examples are synthetic, never submitted or mixed with online ranks.
-  function demoRows(metric,period){
-    const values={xp:[4200,3100,1900],count:[240,180,95],weight:[142500,91000,58400],trophy:[8400,7200,5100]};
-    const factor=period==='week'?0.15:period==='month'?0.45:1;
-    return (values[metric]||[]).map((value,i)=>({rank:i+1,name:'Тестовий рибалка '+(i+1),value:Math.round(value*factor)}));
+  // Session-only, untrusted local statistics. Never submit these to the leaderboard.
+  function localLedger(){
+    const events=[];
+    return {
+      record(f,kg,award,at=Date.now()){
+        if(!f||f.permit==='trash'||!Number.isInteger(f.id)||typeof f.n!=='string'||!Number.isFinite(kg)||kg<=0||!Number.isFinite(at))return false;
+        const grams=Math.round(kg*1000);
+        if(!Number.isSafeInteger(grams)||grams<1)return false;
+        const xp=Array.isArray(award?.parts)?award.parts.reduce((a,p)=>a+(Number.isSafeInteger(p?.[1])&&p[1]>0?p[1]:0),0):0;
+        events.push({id:f.id,name:f.n,grams,xp,at});return true;
+      },
+      rows(metric,period,now=Date.now()){
+        const begin=new Date(now);begin.setUTCHours(0,0,0,0);
+        if(period==='week')begin.setUTCDate(begin.getUTCDate()-((begin.getUTCDay()+6)%7));
+        if(period==='month')begin.setUTCDate(1);
+        const selected=events.filter(e=>e.at<=now&&(period==='all'||e.at>=begin.getTime()));
+        if(metric==='species'){
+          const best=new Map();
+          for(const e of selected){if(!best.has(e.id)||best.get(e.id).grams<e.grams)best.set(e.id,e);}
+          return [...best.values()].sort((a,b)=>b.grams-a.grams||a.id-b.id).map((e,i)=>({rank:i+1,name:e.name,value:e.grams}));
+        }
+        const value=metric==='count'?selected.length:metric==='weight'?selected.reduce((a,e)=>a+e.grams,0):metric==='trophy'?selected.reduce((a,e)=>Math.max(a,e.grams),0):selected.reduce((a,e)=>a+e.xp,0);
+        return [{rank:'—',name:'Мій результат',value,self:true}];
+      }
+    };
   }
-  if(typeof module!=='undefined'&&module.exports){module.exports={parseSave,api,formatValue,demoRows,isGameUpdateButton};return;}
+  if(typeof module!=='undefined'&&module.exports){module.exports={parseSave,api,formatValue,localLedger,isGameUpdateButton};return;}
+  const ledger=localLedger();
+  window.TelegramLocalCatch=(f,kg,award)=>ledger.record(f,kg,award);
   function isGameUpdateButton(button){
     const title=button.querySelector?.('.homeBtnT')?.textContent||button.textContent||'';
     return /^(оновлення|оновити|перевірити оновлення)(\s|$)/iu.test(title.trim())||
@@ -76,7 +98,9 @@
         });
         return group;
       }
-      const metric=tabs([['xp','Досвід'],['count','Кількість'],['weight','Вага улову'],['trophy','Трофей']],selectedMetric,k=>selectedMetric=k,'Категорія рейтингу','');
+      const categories=[['xp','Досвід'],['count','Кількість'],['weight','Вага улову'],['trophy','Трофей']];
+      if(demo)categories.push(['species','Рекорди за видами']);
+      const metric=tabs(categories,selectedMetric,k=>selectedMetric=k,'Категорія рейтингу','');
       const period=tabs([['all','Увесь час'],['week','Тиждень'],['month','Місяць']],selectedPeriod,k=>selectedPeriod=k,'Період рейтингу (UTC)','tgPeriods');
       const rows=el('div',undefined,'tgTable'),alias=el('input');alias.maxLength=40;alias.placeholder='Ім’я в рейтингу';alias.setAttribute('aria-label','Ім’я в рейтингу');
       let optIn=false, requestNumber=0;
@@ -87,20 +111,20 @@
           await load();
         }catch(e){if(active())status.textContent=e.message;}finally{toggle.disabled=false;}
       });toggle.disabled=true;
-      content.append(el('p',demo?'LAB · Тестові дані, не онлайн':'Підтверджені сервером результати','tgDemo'),metric,period,rows);
+      content.append(el('p',demo?'LAB · Ваші улови за цей сеанс. Не онлайн. XP розраховано до обмеження рівня.':'Підтверджені сервером результати','tgDemo'),metric,period,rows);
       if(!demo)content.append(alias,toggle);
       async function load(){
         const n=++requestNumber;status.textContent='Завантаження…';rows.replaceChildren();
         try{
-          const selected=selectedMetric,p=selectedPeriod,data=demo?{rows:demoRows(selected,p)}:await call('leaderboard?metric='+encodeURIComponent(selected)+'&period='+encodeURIComponent(p));
+          const selected=selectedMetric,p=selectedPeriod,data=demo?{rows:ledger.rows(selected,p)}:await call('leaderboard?metric='+encodeURIComponent(selected)+'&period='+encodeURIComponent(p));
           if(!active()||n!==requestNumber)return;
           const list=data.rows||[];
-          const header=el('div',undefined,'tgRow tgHeader');header.append(el('span','№'),el('span','Рибалка'),el('span',METRICS[selected]));rows.append(header);
+          const header=el('div',undefined,'tgRow tgHeader');header.append(el('span','№'),el('span',selected==='species'?'Вид риби':'Рибалка'),el('span',selected==='species'?'Рекорд':METRICS[selected]));rows.append(header);
           for(const r of list){
             const row=el('div',undefined,'tgRow'+(r.self?' tgSelf':''));
             row.append(el('span',String(r.rank),'tgRank'+r.rank),el('span',r.name+(r.self?' (ви)':'')),el('span',formatValue(selected,r.value)));rows.append(row);
           }
-          status.textContent=list.length?'':'Поки немає підтверджених результатів.';
+          status.textContent=list.length?'':demo?'Ще немає спійманої риби.':'Поки немає підтверджених результатів.';
         }catch(e){if(active()&&n===requestNumber)status.textContent=e.message;}
       }
       if(demo){await load();return;}
@@ -154,7 +178,7 @@
       }
       grid.append(button);
     };
-    add('tgRankingButton','Рейтинг',demo?'Тестова таблиця':'Результати рибалок',ranking);
+    add('tgRankingButton','Рейтинг',demo?'Мої улови':'Результати рибалок',ranking);
     // The original lab opens directly in the fishing scene. Add a shortcut to its test panel.
     if(demo&&window.__fishingLabIsolated){
       const attach=()=>{
