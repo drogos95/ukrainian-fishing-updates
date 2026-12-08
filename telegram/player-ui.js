@@ -27,10 +27,16 @@
       ?new Intl.NumberFormat('uk-UA',{maximumFractionDigits:3}).format(value/1000)+' кг'
       :new Intl.NumberFormat('uk-UA').format(value)+(metric==='xp'?' XP':'');
   }
-  if(typeof module!=='undefined'&&module.exports){module.exports={parseSave,api,formatValue};return;}
-  const app=window.Telegram?.WebApp;
-  if(!app?.initData)return;
+  // Offline LAB examples are synthetic, never submitted or mixed with online ranks.
+  function demoRows(metric,period){
+    const values={xp:[4200,3100,1900],count:[240,180,95],weight:[142500,91000,58400],trophy:[8400,7200,5100]};
+    const factor=period==='week'?0.15:period==='month'?0.45:1;
+    return (values[metric]||[]).map((value,i)=>({rank:i+1,name:'Тестовий рибалка '+(i+1),value:Math.round(value*factor)}));
+  }
+  if(typeof module!=='undefined'&&module.exports){module.exports={parseSave,api,formatValue,demoRows};return;}
   function init(){
+    const app=window.Telegram?.WebApp;
+    const demo=!app?.initData;
     const grid=document.querySelector('#intro .homegrid');
     if(!grid||document.getElementById('tgRankingButton'))return;
     const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
@@ -69,11 +75,12 @@
           await load();
         }catch(e){if(active())status.textContent=e.message;}finally{toggle.disabled=false;}
       });toggle.disabled=true;
-      content.append(el('p','Рейтинг враховує лише підтверджені сервером результати. Старий прогрес не додається до балів.'),metric,period,rows,alias,toggle);
+      content.append(el('p',demo?'ЛАБОРАТОРІЯ • Демонстраційні дані. Це не реальні гравці; онлайн-рейтинг ще не підключений.':'Рейтинг враховує лише підтверджені сервером результати. Старий прогрес не додається до балів.'),metric,period,rows);
+      if(!demo)content.append(alias,toggle);
       async function load(){
         const n=++requestNumber;status.textContent='Завантаження…';rows.replaceChildren();
         try{
-          const selected=metric.value,data=await call('leaderboard?metric='+encodeURIComponent(selected)+'&period='+encodeURIComponent(period.value));
+          const selected=metric.value||'xp',data=demo?{rows:demoRows(selected,period.value||'all')}:await call('leaderboard?metric='+encodeURIComponent(selected)+'&period='+encodeURIComponent(period.value));
           if(!active()||n!==requestNumber)return;
           for(const r of data.rows||[]){
             const row=el('div',undefined,'tgRow');
@@ -84,6 +91,7 @@
       }
       metric.addEventListener('change',load);
       period.addEventListener('change',load);
+      if(demo){await load();return;}
       try{
         const me=await call('me');if(!active())return;
         optIn=me.rankingOptIn;alias.value=optIn?me.name:'';
@@ -116,8 +124,8 @@
     const add=(id,label,sub,action)=>{
       const button=btn('',action);button.id=id;button.append(el('span',label,'homeBtnT'),el('small',sub));grid.append(button);
     };
-    add('tgRankingButton','Рейтинг','Результати рибалок',ranking);
-    add('tgImportButton','Перенесення','З Android',transfer);
+    add('tgRankingButton','Рейтинг',demo?'Тестова таблиця':'Результати рибалок',ranking);
+    if(!demo)add('tgImportButton','Перенесення','З Android',transfer);
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
 })();

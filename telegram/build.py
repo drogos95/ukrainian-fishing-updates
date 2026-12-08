@@ -73,7 +73,11 @@ def build(out):
     heads = list(re.finditer(br"<head(?:\s[^>]*)?>", source, re.I))
     assert len(heads) == 1, "Expected a single HTML head"
     at = heads[0].end()
-    injection = b'\n<script src="https://telegram.org/js/telegram-web-app.js" defer></script>\n<script src="./bridge.js" defer></script>\n<script src="./player-ui.js" defer></script>\n'
+    # Android content:// viewers may not permit loading sibling JS files.
+    # Embed the ranking UI so the local index.html is independently testable.
+    ui = (ROOT / "telegram/player-ui.js").read_bytes()
+    assert b"</script" not in ui.lower()
+    injection = b'\n<script src="https://telegram.org/js/telegram-web-app.js" defer></script>\n<script src="./bridge.js" defer></script>\n<script>\n' + ui + b'\n</script>\n'
     # Reuse the signed game's actual parser and import flow without touching its release.
     anchor = b"function importSave(){"
     assert source.count(anchor) == 1, "Unexpected native import entry point"

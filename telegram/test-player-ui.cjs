@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),vm=require('node:vm');
-const {parseSave,api,formatValue}=require('./player-ui.js');
+const {parseSave,api,formatValue,demoRows}=require('./player-ui.js');
 async function main(){
   assert.deepEqual(parseSave('{"xp":4}'),{xp:4});
   for(const value of ['[]','null','7','bad','{"x":"'+ 'a'.repeat(260000)+'"}'])assert.throws(()=>parseSave(value));
@@ -17,7 +17,11 @@ async function main(){
   const grid=element('div');
   const document={readyState:'complete',querySelector(s){assert.equal(s,'#intro .homegrid');return grid;},getElementById(){return null;},createElement:element,head:element('head'),body:element('body')};
   vm.runInNewContext(script,{window:{},document});
-  assert.equal(grid.children.length,0);
+  assert.deepEqual(grid.children.map(n=>n.id),['tgRankingButton']);
+  assert.equal(demoRows('xp','all').length,3);
+  assert.ok(demoRows('weight','week')[0].value<demoRows('weight','month')[0].value);
+  assert.equal(demoRows('trophy','all')[0].name,'Тестовий рибалка 1');
+  grid.children.length=0;
   vm.runInNewContext(script,{window:{Telegram:{WebApp:{initData:'signed'}}},document});
   assert.deepEqual(grid.children.map(n=>n.id),['tgRankingButton','tgImportButton']);
   console.log('PASS Telegram player UI: browser isolation, menu insertion, file limits and API requests');
