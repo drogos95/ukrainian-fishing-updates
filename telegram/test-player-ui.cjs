@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),vm=require('node:vm');
-const {parseSave,api,formatValue,demoRows}=require('./player-ui.js');
+const {parseSave,api,formatValue,demoRows,isGameUpdateButton}=require('./player-ui.js');
 async function main(){
   assert.deepEqual(parseSave('{"xp":4}'),{xp:4});
   for(const value of ['[]','null','7','bad','{"x":"'+ 'a'.repeat(260000)+'"}'])assert.throws(()=>parseSave(value));
@@ -12,6 +12,9 @@ async function main(){
   await assert.rejects(api('import','',{},send),/Telegram/);assert.equal(calls,1);
   await assert.rejects(api('me','signed',{},async()=>new Response('{}',{status:503})),/не підключений/);
   const script=fs.readFileSync(__dirname+'/player-ui.js','utf8');
+  assert.equal(isGameUpdateButton({textContent:'Оновлення Перевірити версію'}),true);
+  assert.equal(isGameUpdateButton({textContent:'Збереження'}),false);
+  assert.equal(isGameUpdateButton({id:'homeUpdateBtn'}),true);
   const nodes=[];
   function element(tag){return {tag,children:[],append(...n){this.children.push(...n);},setAttribute(){},addEventListener(){}};}
   const grid=element('div');

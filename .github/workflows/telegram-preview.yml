@@ -46,7 +46,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  publish-legacy-beta-r248:
+  publish-legacy-beta-r249:
     needs: preview
     if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/telegram-mini-app'
     runs-on: ubuntu-latest
@@ -86,7 +86,7 @@ jobs:
           git -C "$dir" sparse-checkout init --no-cone
           git -C "$dir" sparse-checkout set --no-cone '/manifest.json'
           git -C "$dir" checkout -q -B lab-beta FETCH_HEAD
-          if [ "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["revision"])' "$dir/manifest.json")" != "247" ]; then
+          if [ "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["revision"])' "$dir/manifest.json")" != "248" ]; then
             echo 'Legacy beta has already advanced; leaving it untouched.'
             exit 0
           fi
@@ -94,5 +94,5 @@ jobs:
           cp "$RUNNER_TEMP"/legacy-payload/* "$dir/"
           git -C "$dir" add manifest.json
           git -C "$dir" add --sparse game-*.html
-          git -C "$dir" commit -qm 'Publish tested Telegram ranking to isolated legacy BETA r248'
+          git -C "$dir" commit -qm 'Publish tested Telegram ranking to isolated legacy BETA r249'
           git -C "$dir" push origin HEAD:refs/heads/lab-beta
