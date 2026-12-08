@@ -27,6 +27,14 @@ async function main(){
   grid.children.length=0;
   vm.runInNewContext(script,{window:{Telegram:{WebApp:{initData:'signed'}}},document});
   assert.deepEqual(grid.children.map(n=>n.id),['tgRankingButton','tgImportButton']);
+  grid.children.length=0;
+  const native=element('button');native.id='homeUpdateBtn';native.textContent='Оновлення';native.parentElement=grid;
+  native.setAttribute=()=>{throw Error('Native update button must not be modified');};
+  grid.children.push(native);grid.querySelectorAll=()=>[native];
+  grid.insertBefore=(node,before)=>{const i=grid.children.indexOf(before);if(i<0)grid.children.push(node);else grid.children.splice(i,0,node);};
+  vm.runInNewContext(script,{window:{},document});
+  assert.deepEqual(grid.children.map(n=>n.id),['homeUpdateBtn','tgRankingButton']);
+  assert.equal(grid.children[0],native);
   console.log('PASS Telegram player UI: browser isolation, menu insertion, file limits and API requests');
 }
 

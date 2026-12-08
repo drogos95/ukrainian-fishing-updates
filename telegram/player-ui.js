@@ -48,7 +48,7 @@
     const btn=(label,action)=>{const n=el('button',label);n.type='button';n.addEventListener('click',action);return n;};
     const call=(path,options)=>api(path,app.initData,options);
     const style=el('style');
-    style.textContent="#tgPlayerDialog{box-sizing:border-box;width:min(96vw,540px);max-height:92dvh;overflow:auto;border:1px solid #b9aa71;border-radius:16px;background:#172b23;color:#f6f3e5;padding:12px;box-shadow:0 8px 30px #0009;font:14px/1.35 system-ui,sans-serif}#tgPlayerDialog::backdrop{background:#06150fbd}#tgPlayerDialog *{box-sizing:border-box}#tgPlayerDialog button,#tgPlayerDialog input{min-height:38px;border:1px solid #a79f6680;border-radius:8px;background:#254632;color:#f6f3e5;padding:7px;font:inherit;max-width:100%}#tgPlayerDialog h2{font:700 20px/1.2 system-ui;margin:0}#tgPlayerDialog p{font:13px/1.4 system-ui;margin:0}#tgPlayerDialog .tgHead{display:flex;gap:8px;align-items:center;justify-content:space-between;margin-bottom:12px}#tgPlayerDialog .tgStack{display:grid;gap:10px}#tgPlayerDialog .tgTabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}#tgPlayerDialog .tgPeriods{grid-template-columns:repeat(3,minmax(0,1fr))}#tgPlayerDialog .tgTabs button{font-size:13px;min-width:0;white-space:normal}#tgPlayerDialog .tgTabs button[aria-pressed=true]{background:#b4d78c;color:#183021;font-weight:700;border-color:#c9dcaa}#tgPlayerDialog .tgTable{background:#11231c;border-radius:10px;overflow:auto;max-height:46dvh}#tgPlayerDialog .tgRow{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:8px;align-items:center;padding:10px 8px;border-bottom:1px solid #52675a;font-variant-numeric:tabular-nums}#tgPlayerDialog .tgRow span:nth-child(2){overflow-wrap:anywhere}#tgPlayerDialog .tgRow span:last-child{text-align:right;font-weight:650;white-space:nowrap}#tgPlayerDialog .tgHeader{font-size:11px;color:#b4c8b9;background:#1d3429;position:sticky;top:0}#tgPlayerDialog .tgSelf{background:#36513c}#tgPlayerDialog .tgStatus{font-size:12px;color:#d4e8ac;margin-top:8px}#tgPlayerDialog .tgStatus:empty{display:none}#tgPlayerDialog .tgDemo{font-size:12px;color:#d4e8ac}#tgPlayerDialog .tgRank1{color:#efd081;font-weight:700}#tgPlayerDialog .tgRank2{color:#d7dedc;font-weight:700}#tgPlayerDialog .tgRank3{color:#d9ab84;font-weight:700}[data-tg-replaced-update]{display:none!important}";
+    style.textContent="#tgPlayerDialog{box-sizing:border-box;width:min(96vw,540px);max-height:92dvh;overflow:auto;border:1px solid #b9aa71;border-radius:16px;background:#172b23;color:#f6f3e5;padding:12px;box-shadow:0 8px 30px #0009;font:14px/1.35 system-ui,sans-serif}#tgPlayerDialog::backdrop{background:#06150fbd}#tgPlayerDialog *{box-sizing:border-box}#tgPlayerDialog button,#tgPlayerDialog input{min-height:38px;border:1px solid #a79f6680;border-radius:8px;background:#254632;color:#f6f3e5;padding:7px;font:inherit;max-width:100%}#tgPlayerDialog h2{font:700 20px/1.2 system-ui;margin:0}#tgPlayerDialog p{font:13px/1.4 system-ui;margin:0}#tgPlayerDialog .tgHead{display:flex;gap:8px;align-items:center;justify-content:space-between;margin-bottom:12px}#tgPlayerDialog .tgStack{display:grid;gap:10px}#tgPlayerDialog .tgTabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}#tgPlayerDialog .tgPeriods{grid-template-columns:repeat(3,minmax(0,1fr))}#tgPlayerDialog .tgTabs button{font-size:13px;min-width:0;white-space:normal}#tgPlayerDialog .tgTabs button[aria-pressed=true]{background:#b4d78c;color:#183021;font-weight:700;border-color:#c9dcaa}#tgPlayerDialog .tgTable{background:#11231c;border-radius:10px;overflow:auto;max-height:46dvh}#tgPlayerDialog .tgRow{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:8px;align-items:center;padding:10px 8px;border-bottom:1px solid #52675a;font-variant-numeric:tabular-nums}#tgPlayerDialog .tgRow span:nth-child(2){overflow-wrap:anywhere}#tgPlayerDialog .tgRow span:last-child{text-align:right;font-weight:650;white-space:nowrap}#tgPlayerDialog .tgHeader{font-size:11px;color:#b4c8b9;background:#1d3429;position:sticky;top:0}#tgPlayerDialog .tgSelf{background:#36513c}#tgPlayerDialog .tgStatus{font-size:12px;color:#d4e8ac;margin-top:8px}#tgPlayerDialog .tgStatus:empty{display:none}#tgPlayerDialog .tgDemo{font-size:12px;color:#d4e8ac}#tgPlayerDialog .tgRank1{color:#efd081;font-weight:700}#tgPlayerDialog .tgRank2{color:#d7dedc;font-weight:700}#tgPlayerDialog .tgRank3{color:#d9ab84;font-weight:700}";
     document.head.append(style);
     const dialog=el('dialog');dialog.id='tgPlayerDialog';dialog.setAttribute('aria-labelledby','tgPlayerTitle');
     document.body.append(dialog);
@@ -136,12 +136,20 @@
     const add=(id,label,sub,action)=>{
       const button=btn('',action);button.id=id;button.append(el('span',label,'homeBtnT'),el('small',sub));
       if(id==='tgRankingButton'){
-        const updates=Array.from(grid.querySelectorAll?.('button')||[]).filter(isGameUpdateButton);
-        if(updates.length){
-          const original=updates[0];button.className=original.className;
-          if(original.parentElement===grid)grid.insertBefore(button,original);else grid.append(button);
-          for(const old of updates)old.setAttribute('data-tg-replaced-update','');
-          return;
+        const original=Array.from(grid.querySelectorAll?.('button')||[]).find(isGameUpdateButton);
+        if(original){
+          button.className=original.className;
+          if(original.parentElement===grid){grid.insertBefore(button,original.nextSibling);return;}
+        }
+        // Some web builds omit the native Android update tile. In LAB use the
+        // existing weather panel update action, which communicates with its host.
+        if(demo&&window.__fishingLabIsolated&&!original){
+          const update=btn('',()=>{
+            const existing=document.getElementById('weatherLabUpdate');
+            if(existing){existing.click();return;}
+            window.parent.postMessage({type:'fishing-lab-check',nonce:window.__fishingLabNonce},'*');
+          });
+          update.id='tgLabHomeUpdate';update.append(el('span','Оновлення','homeBtnT'),el('small','Перевірити версію'));grid.append(update);
         }
       }
       grid.append(button);
