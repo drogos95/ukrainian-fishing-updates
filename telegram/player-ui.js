@@ -125,6 +125,21 @@
       const button=btn('',action);button.id=id;button.append(el('span',label,'homeBtnT'),el('small',sub));grid.append(button);
     };
     add('tgRankingButton','Рейтинг',demo?'Тестова таблиця':'Результати рибалок',ranking);
+    // The original lab opens directly in the fishing scene. Add a shortcut to its test panel.
+    if(demo&&window.__fishingLabIsolated){
+      const attach=()=>{
+        const panel=document.getElementById('weatherLabPanel');
+        if(!panel)return false;
+        if(!document.getElementById('tgLabRankingButton')){
+          const shortcut=btn('Рейтинг (тест)',ranking);shortcut.id='tgLabRankingButton';panel.append(shortcut);
+        }
+        return true;
+      };
+      if(!attach()){
+        const observer=new MutationObserver(()=>{if(attach())observer.disconnect();});
+        observer.observe(document.body,{childList:true,subtree:true});
+      }
+    }
     if(!demo)add('tgImportButton','Перенесення','З Android',transfer);
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();

@@ -45,3 +45,54 @@ jobs:
           path: /tmp/telegram-preview/
           if-no-files-found: error
           retention-days: 7
+
+  publish-legacy-beta-r248:
+    needs: preview
+    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/telegram-mini-app'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    concurrency:
+      group: isolated-lab-beta-channel
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /telegram/publish_legacy_beta.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: telegram-mini-app-preview-UNRELEASED
+          path: ${{ runner.temp }}/telegram-tested
+      - name: Publish only to existing isolated BETA channel
+        env:
+          BETA_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/legacy-beta"
+          git init -q "$dir"
+          git -C "$dir" remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git -C "$dir" config http.https://github.com/.extraheader "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$BETA_TOKEN" | base64 -w0)"
+          unset BETA_TOKEN
+          git -C "$dir" config user.name 'github-actions[bot]'
+          git -C "$dir" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          # A blob-filtered checkout avoids downloading all historical game assets.
+          git -C "$dir" config remote.origin.promisor true
+          git -C "$dir" config remote.origin.partialclonefilter blob:none
+          git -C "$dir" fetch --depth=1 --filter=blob:none origin refs/heads/lab-beta
+          git -C "$dir" sparse-checkout init --no-cone
+          git -C "$dir" sparse-checkout set --no-cone '/manifest.json'
+          git -C "$dir" checkout -q -B lab-beta FETCH_HEAD
+          if [ "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["revision"])' "$dir/manifest.json")" != "247" ]; then
+            echo 'Legacy beta has already advanced; leaving it untouched.'
+            exit 0
+          fi
+          python3 telegram/publish_legacy_beta.py "$RUNNER_TEMP/telegram-tested" "$RUNNER_TEMP/legacy-payload" "$dir/manifest.json"
+          cp "$RUNNER_TEMP"/legacy-payload/* "$dir/"
+          git -C "$dir" add manifest.json
+          git -C "$dir" add --sparse game-*.html
+          git -C "$dir" commit -qm 'Publish tested Telegram ranking to isolated legacy BETA r248'
+          git -C "$dir" push origin HEAD:refs/heads/lab-beta
