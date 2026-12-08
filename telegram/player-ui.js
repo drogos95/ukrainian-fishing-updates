@@ -27,17 +27,22 @@
       ?new Intl.NumberFormat('uk-UA',{maximumFractionDigits:3}).format(value/1000)+' кг'
       :new Intl.NumberFormat('uk-UA').format(value)+(metric==='xp'?' XP':'');
   }
-  // Session-only, untrusted local statistics. Never submit these to the leaderboard.
+  // Local, untrusted statistics. Never submit these to the leaderboard.
+  const LEDGER_LIMIT=20000;
+  function validEvent(e){return e&&Number.isInteger(e.id)&&e.id>=0&&typeof e.name==='string'&&e.name.length<=160&&Number.isSafeInteger(e.grams)&&e.grams>0&&Number.isSafeInteger(e.xp)&&e.xp>=0&&Number.isFinite(e.at)&&e.at>=0&&e.at<=8640000000000000;}
   function localLedger(){
-    const events=[];
+    let events=[];
     return {
       record(f,kg,award,at=Date.now()){
         if(!f||f.permit==='trash'||!Number.isInteger(f.id)||typeof f.n!=='string'||!Number.isFinite(kg)||kg<=0||!Number.isFinite(at))return false;
         const grams=Math.round(kg*1000);
         if(!Number.isSafeInteger(grams)||grams<1)return false;
         const xp=Array.isArray(award?.parts)?award.parts.reduce((a,p)=>a+(Number.isSafeInteger(p?.[1])&&p[1]>0?p[1]:0),0):0;
-        events.push({id:f.id,name:f.n,grams,xp,at});return true;
+        const event={id:f.id,name:f.n,grams,xp,at};if(events.length>=LEDGER_LIMIT||!validEvent(event))return false;
+        events.push(event);return true;
       },
+      snapshot(){return events.map(e=>({...e}));},
+      restore(data){if(!Array.isArray(data)||data.length>LEDGER_LIMIT||!data.every(validEvent))return false;events=data.map(e=>({...e}));return true;},
       rows(metric,period,now=Date.now()){
         const begin=new Date(now);begin.setUTCHours(0,0,0,0);
         if(period==='week')begin.setUTCDate(begin.getUTCDate()-((begin.getUTCDay()+6)%7));
@@ -55,7 +60,38 @@
   }
   if(typeof module!=='undefined'&&module.exports){module.exports={parseSave,api,formatValue,localLedger,isGameUpdateButton};return;}
   const ledger=localLedger();
-  window.TelegramLocalCatch=(f,kg,award)=>ledger.record(f,kg,award);
+  let storageState='session',storageReady=false,writeId=0;
+  const labBridge=window.__fishingLabIsolated&&window.__fishingLabRankingStorage===1&&window.__fishingLabChannel==='beta';
+  const send=(type,data={})=>window.parent.postMessage({type,nonce:window.__fishingLabNonce,...data},'*');
+  const storageLabel=()=>storageState==='saved'?'Локально збережено':storageState==='loading'?'Завантаження статистики…':storageState==='saving'?'Збереження…':storageState==='error'?'Не вдалося зберегти статистику':storageState==='full'?'Сховище заповнене (20 000 уловів)':'Лише цей сеанс · потрібна нова оболонка LAB';
+  let onStorageChange=()=>{};
+  const setStorage=state=>{storageState=state;onStorageChange();};
+  function persistLedger(){
+    if(!labBridge||!storageReady)return;
+    setStorage('saving');send('fishing-lab-ranking-save',{events:ledger.snapshot(),writeId:++writeId});
+  }
+  if(labBridge){
+    setStorage('loading');
+    window.addEventListener('message',e=>{
+      if(e.source!==window.parent||e.data?.nonce!==window.__fishingLabNonce)return;
+      const d=e.data;
+      if(d.type==='fishing-lab-ranking-loaded'&&!storageReady){
+        const recent=ledger.snapshot();
+        if(!ledger.restore(d.events)||d.events.length+recent.length>LEDGER_LIMIT){setStorage('error');return;}
+        ledger.restore([...d.events,...recent]);storageReady=true;
+        setStorage('saved');if(recent.length)persistLedger();
+      }
+      if(d.type==='fishing-lab-ranking-ack'&&d.writeId===writeId)setStorage(d.ok?'saved':'error');
+      if(d.type==='fishing-lab-ranking-error')setStorage('error');
+    });
+    send('fishing-lab-ranking-load');
+    setTimeout(()=>{if(!storageReady)setStorage('error');},10000);
+  }
+  window.TelegramLocalCatch=(f,kg,award)=>{
+    const ok=ledger.record(f,kg,award);
+    if(ok)persistLedger();else if(ledger.snapshot().length>=LEDGER_LIMIT)setStorage('full');
+    return ok;
+  };
   function isGameUpdateButton(button){
     const title=button.querySelector?.('.homeBtnT')?.textContent||button.textContent||'';
     return /^(оновлення|оновити|перевірити оновлення)(\s|$)/iu.test(title.trim())||
@@ -111,7 +147,9 @@
           await load();
         }catch(e){if(active())status.textContent=e.message;}finally{toggle.disabled=false;}
       });toggle.disabled=true;
-      content.append(el('p',demo?'LAB · Ваші улови за цей сеанс. Не онлайн. XP розраховано до обмеження рівня.':'Підтверджені сервером результати','tgDemo'),metric,period,rows);
+      const storageNote=el('p',demo?storageLabel()+' · Не онлайн. XP до обмеження рівня.':'Підтверджені сервером результати','tgDemo');
+      content.append(storageNote,metric,period,rows);
+      if(demo){onStorageChange=()=>{if(active()){storageNote.textContent=storageLabel()+' · Не онлайн. XP до обмеження рівня.';load();}};}
       if(!demo)content.append(alias,toggle);
       async function load(){
         const n=++requestNumber;status.textContent='Завантаження…';rows.replaceChildren();

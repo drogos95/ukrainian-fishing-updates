@@ -35,6 +35,14 @@ async function main(){
   assert.equal(ledger.rows('species','all',t)[1].value,2000);
   assert.equal(ledger.rows('species','week',t)[1].value,1250);
   assert.equal(formatValue('species',1250),'1,25 кг');
+  const restored=localLedger();assert.equal(restored.restore(JSON.parse(JSON.stringify(ledger.snapshot()))),true);
+  assert.deepEqual(restored.rows('species','all',t),ledger.rows('species','all',t));
+  assert.equal(restored.rows('weight','all',t)[0].value,6250);
+  assert.equal(restored.restore([{id:0,name:'x',grams:-1,xp:0,at:t}]),false);
+  assert.equal(restored.rows('count','all',t)[0].value,3);
+  restored.record({id:0,n:'Карась'},.75,{parts:[]},t);
+  assert.equal(restored.rows('count','all',t)[0].value,4);
+  assert.equal(restored.rows('weight','all',t)[0].value,7000);
   grid.children.length=0;
   vm.runInNewContext(script,{window:{Telegram:{WebApp:{initData:'signed'}}},document});
   assert.deepEqual(grid.children.map(n=>n.id),['tgRankingButton','tgImportButton']);
