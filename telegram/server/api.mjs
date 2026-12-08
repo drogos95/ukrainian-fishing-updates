@@ -3,6 +3,20 @@ const enc = new TextEncoder();
 const MAX_BODY = 256 * 1024;
 const MAX_AGE = 3600;
 const metrics = Object.freeze({xp:'xp',count:'catch_count',weight:'catch_grams',trophy:'trophy_grams'});
+const periodMetrics=Object.freeze({xp:'SUM(c.xp)',count:'COUNT(*)',weight:'SUM(c.grams)',trophy:'MAX(c.grams)'});
+// UTC calendar periods, Monday start; end is exclusive.
+export function rankingWindow(period,now){
+  if(period==='all')return null;
+  if(period!=='week'&&period!=='month')throw new HttpError(400,'invalid_period');
+  const start=new Date(now*1000);
+  start.setUTCHours(0,0,0,0);
+  if(period==='week')start.setUTCDate(start.getUTCDate()-((start.getUTCDay()+6)%7));
+  else start.setUTCDate(1);
+  const end=new Date(start);
+  if(period==='week')end.setUTCDate(end.getUTCDate()+7);
+  else end.setUTCMonth(end.getUTCMonth()+1);
+  return {start:start.getTime()/1000,end:end.getTime()/1000};
+}
 const json = (value,status=200) => new Response(JSON.stringify(value),{status,headers:{
   'content-type':'application/json; charset=utf-8','cache-control':'no-store',
   'x-content-type-options':'nosniff'
@@ -89,9 +103,21 @@ export default {async fetch(req,env){
     if(req.method==='GET'&&path==='/api/leaderboard'){
       const metric=url.searchParams.get('metric')||'xp';
       if(!Object.hasOwn(metrics,metric))throw new HttpError(400,'invalid_metric');
+      const period=url.searchParams.get('period')||'all';
+      const window=rankingWindow(period,now);
+      const species=url.searchParams.get('species');
+      if(species!==null&&(!/^[a-zA-Z0-9_-]{1,80}$/.test(species)||metric!=='trophy'))throw new HttpError(400,'invalid_species');
       const column=metrics[metric];
-      const rows=await q('SELECT p.display_name AS name,s.'+column+' AS value,CASE WHEN p.telegram_id=? THEN 1 ELSE 0 END AS self FROM verified_scores s JOIN players p ON p.telegram_id=s.telegram_id WHERE p.ranking_opt_in=1 ORDER BY s.'+column+' DESC,s.telegram_id ASC LIMIT 100',id).all();
-      return json({metric,rows:rows.results.map((r,i)=>({rank:i+1,name:r.name,value:r.value,self:!!r.self}))});
+      let rows;
+      if(!window&&species===null){
+        rows=await q('SELECT p.display_name AS name,s.'+column+' AS value,CASE WHEN p.telegram_id=? THEN 1 ELSE 0 END AS self FROM verified_scores s JOIN players p ON p.telegram_id=s.telegram_id WHERE p.ranking_opt_in=1 ORDER BY s.'+column+' DESC,s.telegram_id ASC LIMIT 100',id).all();
+      }else{
+        const conditions=['p.ranking_opt_in=1'],args=[id];
+        if(window){conditions.push('c.caught_at>=? AND c.caught_at<?');args.push(window.start,Math.min(window.end,now+1));}
+        if(species!==null){conditions.push('c.species_id=?');args.push(species);}
+        rows=await q('SELECT p.display_name AS name,'+periodMetrics[metric]+' AS value,CASE WHEN p.telegram_id=? THEN 1 ELSE 0 END AS self FROM verified_catches c JOIN players p ON p.telegram_id=c.telegram_id WHERE '+conditions.join(' AND ')+' GROUP BY p.telegram_id,p.display_name ORDER BY value DESC,p.telegram_id ASC LIMIT 100',...args).all();
+      }
+      return json({metric,period,species,window,rows:rows.results.map((r,i)=>({rank:i+1,name:r.name,value:r.value,self:!!r.self}))});
     }
     if(req.method==='GET'&&path==='/api/save'){
       const row=await q('SELECT revision,payload,updated_at FROM saves WHERE telegram_id=?',id).first();

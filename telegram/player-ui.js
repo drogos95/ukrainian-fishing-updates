@@ -58,6 +58,8 @@
       const {content,status,active}=open('Рейтинг рибалок');
       const metric=el('select');metric.setAttribute('aria-label','Категорія рейтингу');
       for(const [key,label] of Object.entries(METRICS)){const opt=el('option',label);opt.value=key;metric.append(opt);}
+      const period=el('select');period.setAttribute('aria-label','Період рейтингу');
+      for(const [key,label] of [['all','За весь час'],['week','Цей тиждень (UTC)'],['month','Цей місяць (UTC)']]){const opt=el('option',label);opt.value=key;period.append(opt);}
       const rows=el('div'),alias=el('input');alias.maxLength=40;alias.placeholder='Ім’я в рейтингу';alias.setAttribute('aria-label','Ім’я в рейтингу');
       let optIn=false, requestNumber=0;
       const toggle=btn('Участь у рейтингу',async()=>{
@@ -67,11 +69,11 @@
           await load();
         }catch(e){if(active())status.textContent=e.message;}finally{toggle.disabled=false;}
       });toggle.disabled=true;
-      content.append(el('p','Рейтинг враховує лише підтверджені сервером результати. Старий прогрес не додається до балів.'),metric,rows,alias,toggle);
+      content.append(el('p','Рейтинг враховує лише підтверджені сервером результати. Старий прогрес не додається до балів.'),metric,period,rows,alias,toggle);
       async function load(){
         const n=++requestNumber;status.textContent='Завантаження…';rows.replaceChildren();
         try{
-          const selected=metric.value,data=await call('leaderboard?metric='+encodeURIComponent(selected));
+          const selected=metric.value,data=await call('leaderboard?metric='+encodeURIComponent(selected)+'&period='+encodeURIComponent(period.value));
           if(!active()||n!==requestNumber)return;
           for(const r of data.rows||[]){
             const row=el('div',undefined,'tgRow');
@@ -81,6 +83,7 @@
         }catch(e){if(active()&&n===requestNumber)status.textContent=e.message;}
       }
       metric.addEventListener('change',load);
+      period.addEventListener('change',load);
       try{
         const me=await call('me');if(!active())return;
         optIn=me.rankingOptIn;alias.value=optIn?me.name:'';
