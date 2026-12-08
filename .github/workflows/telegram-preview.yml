@@ -20,8 +20,7 @@ jobs:
             /telegram/
             /tools/release_universal.py
             /tools/update-public-key.b64
-            /game-0.42.8.html
-            /update.json
+            /game-0.42.11.html
       - name: Verify signed baseline and generate web preview
         run: python3 telegram/build.py /tmp/telegram-preview
       - name: Test Telegram compatibility bridge

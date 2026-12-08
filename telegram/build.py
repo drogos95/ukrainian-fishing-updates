@@ -62,13 +62,13 @@ const file=(value)=>({size:100,text:async()=>JSON.stringify(value)});
     subprocess.run(["node", "-"], input=harness+code+checks, text=True, encoding="utf-8", check=True)
 
 def build(out):
-    envelope = json.loads((ROOT / "update.json").read_bytes())
+    envelope = json.loads((ROOT / "telegram/baseline.json").read_bytes())
     payload = base64.b64decode(envelope["payload"], validate=True)
     verify_signature(public_key(), payload, base64.b64decode(envelope["signature"], validate=True))
     manifest = json.loads(payload)
-    assert manifest["version"] == "0.42.8"
-    source = (ROOT / "game-0.42.8.html").read_bytes()
-    assert hashlib.sha256(source).hexdigest() == manifest["sha256"] == "f6cd145b364e15809336731fb99f0932ffae77cf206713680c6b996ba73d7536"
+    assert manifest["version"] == "0.42.11"
+    source = (ROOT / "game-0.42.11.html").read_bytes()
+    assert hashlib.sha256(source).hexdigest() == manifest["sha256"] == "11303310d84049cae04da7d6ef4ad9424d7f0768289bb007be46dffbb3386c"
     source.decode("utf-8", errors="strict")
     heads = list(re.finditer(br"<head(?:\s[^>]*)?>", source, re.I))
     assert len(heads) == 1, "Expected a single HTML head"
