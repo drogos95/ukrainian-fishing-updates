@@ -68,7 +68,7 @@ def build(out):
     manifest = json.loads(payload)
     assert manifest["version"] == "0.42.11"
     source = (ROOT / "game-0.42.11.html").read_bytes()
-    assert hashlib.sha256(source).hexdigest() == manifest["sha256"] == "11303310d84049cae04da7d6ef4ad9424d7f0768289bb007be46dffbb3386c"
+    assert hashlib.sha256(source).hexdigest() == manifest["sha256"] == "11303310d840496cae04da7d6ef44ad9424d7f0768289bb007be46dfbfb3386c"
     source.decode("utf-8", errors="strict")
     heads = list(re.finditer(br"<head(?:\s[^>]*)?>", source, re.I))
     assert len(heads) == 1, "Expected a single HTML head"

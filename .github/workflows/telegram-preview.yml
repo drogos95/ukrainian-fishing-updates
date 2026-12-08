@@ -21,6 +21,10 @@ jobs:
             /tools/release_universal.py
             /tools/update-public-key.b64
             /game-0.42.11.html
+      - name: Check legacy laboratory wrapper syntax
+        run: |
+          python3 -c 'from pathlib import Path; s=Path("telegram/laboratory-auto-v7-ranking.html").read_text(); Path("/tmp/legacy-lab.js").write_text(s.split("<script>",1)[1].rsplit("</script>",1)[0])'
+          node --check /tmp/legacy-lab.js
       - name: Verify signed baseline and generate web preview
         run: python3 telegram/build.py /tmp/telegram-preview
       - name: Test Telegram compatibility bridge
