@@ -359,12 +359,15 @@ static func select_home_background(config: Dictionary, fallback: Texture2D) -> T
 	return candidate if candidate is Texture2D else fallback
 
 # Fixed signed raw PCM: no arbitrary resource loader or codec dependencies.
+static func valid_pcm_length(length: int) -> bool:
+	return length >= AUDIO_RATE*2 and length <= MAX_AUDIO_BYTES and length % 2 == 0
+
 static func read_loop(prefix: String, name: String) -> AudioStreamWAV:
 	var file := FileAccess.open(prefix+name+".pcm",FileAccess.READ)
 	if file == null:
 		return null
 	var length: int = file.get_length()
-	if length < AUDIO_RATE*2 or length > MAX_AUDIO_BYTES or length % 2 != 0:
+	if not valid_pcm_length(length):
 		file.close()
 		return null
 	var bytes: PackedByteArray = file.get_buffer(length)
@@ -531,7 +534,7 @@ static func mesh_from_bytes(data: PackedByteArray) -> ArrayMesh:
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
 	return mesh if mesh.get_surface_count() == 1 else null
 
-static func read_visual(prefix: String) -> Dictionary:
+static func read_visual(prefix: String, decode_audio: bool = not OS.has_feature("android")) -> Dictionary:
 	var file := FileAccess.open(prefix+"ros-visual.json",FileAccess.READ)
 	if file == null:
 		return {}
@@ -579,6 +582,14 @@ static func read_visual(prefix: String) -> Dictionary:
 		var streams: Dictionary = {}
 		for name in ["ambient","music"]:
 			if flags[name]:
+				if not decode_audio:
+					# The PCK hash covers the bytes. Check structure without allocating
+					# audio buffers or invoking the Android WAV resource path.
+					var pcm := FileAccess.open(prefix+name+".pcm",FileAccess.READ)
+					if pcm == null or not valid_pcm_length(pcm.get_length()):
+						return {}
+					pcm.close()
+					continue
 				var stream: AudioStreamWAV = read_loop(prefix,name)
 				if stream == null:
 					return {}

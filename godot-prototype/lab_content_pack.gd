@@ -7,6 +7,10 @@ const PACKAGE: String = "ua.penguingames.fishing.godotlab"
 const MAX_BYTES: int = 134217728
 const MAX_DESCRIPTOR: int = 8192
 
+static func engine_version() -> String:
+	var version: Dictionary = Engine.get_version_info()
+	return "%d.%d.%d" % [version.major,version.minor,version.patch]
+
 static func positive_int(v: Variant, upper: int) -> bool:
 	return (v is int or v is float) and is_finite(float(v)) and float(v) == floor(float(v)) and v >= 1 and v <= upper
 
@@ -38,7 +42,7 @@ static func verify_descriptor(raw: PackedByteArray, signature: PackedByteArray, 
 		return {}
 	if not positive_int(d.get("size_bytes"),MAX_BYTES) or not hex_hash(d.get("sha256")):
 		return {}
-	if d.get("kind") != "resources-only" or d.get("engine") != "4.5.1":
+	if d.get("kind") != "resources-only" or d.get("engine") != engine_version():
 		return {}
 	var prefix: String = "res://lab_content/b%d/r%d/" % [base_code,int(d["revision"])]
 	if d.get("prefix") != prefix:
@@ -53,9 +57,13 @@ static func authenticate_pack(path: String, raw: PackedByteArray, signature: Pac
 	if file == null:
 		return {}
 	var size: int = file.get_length()
-	var magic: PackedByteArray = file.get_buffer(4)
+	var header: PackedByteArray = file.get_buffer(20)
 	file.close()
-	if size != int(descriptor["size_bytes"]) or magic.get_string_from_ascii() != "GDPC":
+	if size != int(descriptor["size_bytes"]) or header.size() != 20 or header.slice(0,4).get_string_from_ascii() != "GDPC":
+		return {}
+	# GDPC + format, then three little-endian uint32 engine components.
+	var producer: String = "%d.%d.%d" % [header.decode_u32(8),header.decode_u32(12),header.decode_u32(16)]
+	if producer != descriptor["engine"]:
 		return {}
 	if FileAccess.get_sha256(path) != descriptor["sha256"]:
 		return {}

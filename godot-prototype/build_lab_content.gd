@@ -258,7 +258,7 @@ func build(base: int, revision: int, speed: float, key_path: String, output: Str
 		return false
 	var size: int = file.get_length()
 	file.close()
-	var descriptor: Dictionary = {"schema":1,"channel":Pack.CHANNEL,"package":Pack.PACKAGE,"base_code":base,"revision":revision,"size_bytes":size,"sha256":FileAccess.get_sha256(pack_path),"kind":"resources-only","engine":"4.5.1","prefix":prefix}
+	var descriptor: Dictionary = {"schema":1,"channel":Pack.CHANNEL,"package":Pack.PACKAGE,"base_code":base,"revision":revision,"size_bytes":size,"sha256":FileAccess.get_sha256(pack_path),"kind":"resources-only","engine":Pack.engine_version(),"prefix":prefix}
 	var raw: PackedByteArray = JSON.stringify(descriptor).to_utf8_buffer()
 	var hash := HashingContext.new()
 	if hash.start(HashingContext.HASH_SHA256) != OK or hash.update(raw) != OK:

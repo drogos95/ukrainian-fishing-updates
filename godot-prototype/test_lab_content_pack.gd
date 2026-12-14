@@ -34,7 +34,7 @@ func _run_tests() -> void:
 	assert(packed != null)
 	var size: int = packed.get_length()
 	packed.close()
-	var descriptor: Dictionary = {"schema":1,"channel":Pack.CHANNEL,"package":Pack.PACKAGE,"base_code":BASE,"revision":REV,"size_bytes":size,"sha256":FileAccess.get_sha256(pack_path),"kind":"resources-only","engine":"4.5.1","prefix":prefix}
+	var descriptor: Dictionary = {"schema":1,"channel":Pack.CHANNEL,"package":Pack.PACKAGE,"base_code":BASE,"revision":REV,"size_bytes":size,"sha256":FileAccess.get_sha256(pack_path),"kind":"resources-only","engine":Pack.engine_version(),"prefix":prefix}
 	var raw: PackedByteArray = JSON.stringify(descriptor).to_utf8_buffer()
 	var sig: PackedByteArray = crypto.sign(HashingContext.HASH_SHA256,JSON.stringify(descriptor).sha256_buffer(),key)
 	assert(not Pack.authenticate_pack(pack_path,raw,sig,public_key,BASE,2).is_empty())
@@ -54,6 +54,19 @@ func _run_tests() -> void:
 	bad_file.store_buffer(corrupted)
 	bad_file.close()
 	assert(Pack.authenticate_pack("user://lab-content-corrupt.pck",raw,sig,public_key,BASE,2).is_empty())
+	# Even correctly signed data must match both host and actual PCK producer.
+	var mismatch: Dictionary = descriptor.duplicate()
+	mismatch["engine"] = "99.0.0"
+	var mismatched_json: String = JSON.stringify(mismatch)
+	assert(Pack.verify_descriptor(mismatched_json.to_utf8_buffer(),crypto.sign(HashingContext.HASH_SHA256,mismatched_json.sha256_buffer(),key),public_key,BASE,2).is_empty())
+	var wrong_header := FileAccess.get_file_as_bytes(pack_path)
+	wrong_header.encode_u32(12,999)
+	var wrong_path: String = "user://wrong-header.pck"
+	assert(Pack.write_bytes(wrong_path,wrong_header))
+	mismatch = descriptor.duplicate()
+	mismatch["sha256"] = FileAccess.get_sha256(wrong_path)
+	mismatched_json = JSON.stringify(mismatch)
+	assert(Pack.authenticate_pack(wrong_path,mismatched_json.to_utf8_buffer(),crypto.sign(HashingContext.HASH_SHA256,mismatched_json.sha256_buffer(),key),public_key,BASE,2).is_empty())
 	var staged: String = Pack.revision_directory(BASE,REV)
 	# Fixtures use the isolated test user directory; clear only our test files.
 	Pack.clear_pending(staged)
@@ -92,6 +105,10 @@ func _run_tests() -> void:
 	assert(not Downloader.finish_download(pack_path,HTTPRequest.RESULT_SUCCESS,404,raw,sig,public_key,BASE,2))
 	assert(not Downloader.finish_download("user://lab-content-corrupt.pck",HTTPRequest.RESULT_SUCCESS,200,raw,sig,public_key,BASE,2))
 	assert(not DirAccess.dir_exists_absolute(staged))
+	assert(Downloader.finish_download(pack_path,HTTPRequest.RESULT_SUCCESS,200,raw,sig,public_key,BASE,2))
+	assert(Downloader.finish_download(pack_path,HTTPRequest.RESULT_SUCCESS,200,raw,sig,public_key,BASE,2))
+	assert(not Downloader.finish_download("user://lab-content-corrupt.pck",HTTPRequest.RESULT_SUCCESS,200,raw,sig,public_key,BASE,2))
+	assert(Pack.write_bytes(staged.path_join("content.pck"),corrupted))
 	assert(Downloader.finish_download(pack_path,HTTPRequest.RESULT_SUCCESS,200,raw,sig,public_key,BASE,2))
 	assert(not Pack.inspect_staged(BASE,REV,public_key,2).is_empty())
 	Pack.clear_pending(staged)
@@ -336,6 +353,8 @@ func _run_tests() -> void:
 	assert(make_hot_fixture(audio_rev,1.0,key,public_key,descriptor,13))
 	assert(runtime.boot.offer(audio_rev))
 	assert(runtime.activate_hot(material,shore,crowns,base_mesh,env,sun,river))
+	var silent: Dictionary = Runtime.read_visual("res://lab_content/b%d/r%d/" % [BASE,audio_rev],false)
+	assert(silent.has("audio") and silent["audio"].is_empty())
 	var audio: Dictionary = runtime.visual["audio"]
 	assert(audio.size() == 2)
 	var ambient: AudioStreamWAV = audio["ambient"]
@@ -352,6 +371,7 @@ func _run_tests() -> void:
 	assert(make_hot_fixture(bad_audio_rev,1.0,key,public_key,descriptor,14))
 	assert(runtime.boot.offer(bad_audio_rev))
 	assert(not runtime.activate_hot(material,shore,crowns,base_mesh,env,sun,river))
+	assert(Runtime.read_visual("res://lab_content/b%d/r%d/" % [BASE,bad_audio_rev],false).is_empty())
 	assert(runtime.revision == audio_rev and runtime.visual["audio"]["ambient"] == ambient)
 	assert(Boot.new(BASE,public_key).begin_boot() == audio_rev)
 	var reset_audio_rev: int = bad_audio_rev+1

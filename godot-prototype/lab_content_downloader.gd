@@ -134,6 +134,20 @@ func download_percent() -> float:
 static func finish_download(path: String, result: int, response_code: int, bytes: PackedByteArray, sig: PackedByteArray, key: CryptoKey, base: int, previous: int) -> bool:
 	if result != HTTPRequest.RESULT_SUCCESS or response_code != 200:
 		return false
+	var d: Dictionary = Pack.verify_descriptor(bytes,sig,key,base,previous)
+	if d.is_empty():
+		return false
+	var revision: int = int(d["revision"])
+	var directory: String = Pack.revision_directory(base,revision)
+	if DirAccess.dir_exists_absolute(directory):
+		# A stop between atomic staging and scheduling must be retryable.
+		if Pack.authenticate_pack(path,bytes,sig,key,base,previous).is_empty():
+			return false
+		var existing: Dictionary = Pack.inspect_staged(base,revision,key,previous)
+		if not existing.is_empty():
+			return existing == d
+		# Only an invalid orphan above the high-water mark can be discarded.
+		Pack.clear_pending(directory)
 	return Pack.stage_verified(path,bytes,sig,key,base,previous)
 
 func on_pack(result: int, response_code: int, _headers: PackedStringArray, _body: PackedByteArray) -> void:
