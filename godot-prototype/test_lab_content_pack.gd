@@ -318,6 +318,14 @@ func _run_tests() -> void:
 	get_root().add_child(river)
 	assert(river.initialize(PackedVector2Array([Vector2(0.0,0.35),Vector2(1.0,0.35),Vector2(1.0,0.8),Vector2(0.0,0.8)]),Vector2(393,852)))
 	var base_bank: Mesh = river.banks_mesh.mesh
+	var initial_nodes: int = river.world.get_child_count()
+	for cycle in range(20):
+		assert(river.update_view(true) and not river.update_view(true))
+		assert(river.view.render_target_update_mode == SubViewport.UPDATE_ALWAYS)
+		assert(river.update_view(false) and not river.update_view(false))
+		assert(river.view.render_target_update_mode == SubViewport.UPDATE_DISABLED)
+		assert(river.create_bank_mesh(1.0) == base_bank and river.world.get_child_count() == initial_nodes)
+	print("LAB_RIVER_RESUME_PASS")
 	var original_water: PackedVector3Array = river.water_points.duplicate()
 	var old_vertices: PackedVector3Array = base_bank.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
 	var relief_rev: int = reset_atmosphere_rev+1
@@ -542,6 +550,15 @@ func _run_tests() -> void:
 	get_root().add_child(rig)
 	assert(rig.initialize())
 	assert(rig.equip("float",0,0))
+	var equipped_rod: Node3D = rig.rod
+	var equipped_reel: Node3D = rig.reel
+	for cycle in range(20):
+		assert(rig.update_view("float",0,0,0.0,Vector2(393,852),true))
+		assert(rig.view.render_target_update_mode == SubViewport.UPDATE_ONCE)
+		assert(rig.update_view("",0,0,0.0,Vector2.ZERO,false))
+		assert(rig.view.render_target_update_mode == SubViewport.UPDATE_DISABLED)
+		assert(rig.rod == equipped_rod and rig.reel == equipped_reel)
+	print("LAB_RIG_RESUME_PASS")
 	var original_body: MeshInstance3D = rig.reel.find_child("static",true,false)
 	var original_bounds: AABB = original_body.mesh.get_aabb()
 	var old_tip: Vector3 = rig.guide_tip

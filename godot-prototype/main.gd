@@ -143,7 +143,13 @@ class SwipeWaterPicker extends PanelContainer:
 		resized.connect(queue_redraw)
 
 	func show_hint() -> void:
-		if not is_visible_in_tree() or hinted:
+		if not is_visible_in_tree():
+			# A closed selector must not hold full-size neighbouring waters.
+			photo_cache.clear()
+			return
+		if not photo_paths.is_empty():
+			queue_redraw()
+		if hinted:
 			return
 		hinted = true
 		motion = create_tween()
@@ -1372,6 +1378,7 @@ func capture_home_preview(path: String) -> void:
 	back_from_menu(home_water_dialog)
 	assert(not home_water_stage and active_location_id == previous_location and lab_money_cents == previous_money, "Browsing never charges travel")
 	home_water_dialog.hide()
+	assert(home_water_carousel.photo_cache.is_empty(), "Release hidden water previews")
 	print("WATER_CAROUSEL_VISUAL_CAPTURE_PASS ", covered)
 	open_home_shop()
 	await get_tree().create_timer(0.5).timeout
@@ -1581,6 +1588,7 @@ func ros_trace_tick(wanted: bool) -> void:
 	ros_trace_next = now + (500 if now-ros_trace_start < 15000 else 5000)
 	ros_trace_sample = true
 	ros_trace_mark("frame begin fps=%s static_mem=%s render_mem=%s system_mem=%s" % [str(Engine.get_frames_per_second()),str(Performance.get_monitor(Performance.MEMORY_STATIC)),str(Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED)),str(OS.get_memory_info())])
+	ros_trace_mark("textures=%d buffers=%d resources=%d orphans=%d" % [Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED),Performance.get_monitor(Performance.RENDER_BUFFER_MEM_USED),Performance.get_monitor(Performance.OBJECT_RESOURCE_COUNT),Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)])
 
 func ros_log_tail(path: String, limit: int = 12000) -> String:
 	var file := FileAccess.open(path,FileAccess.READ)
@@ -1805,7 +1813,7 @@ func _process(delta: float):
 		LabContentRuntime.sync_loop(lab_music_player,lab_audio_resources.get("music"),home_open and not menu_open,float(game_settings.get("musicVolume",0.0)))
 	if ros_trace_sample:
 		ros_trace_mark("audio complete; native rig begin")
-	if native_rig_ready:
+	if native_rig_ready and (rig_visible or native_rig.last_visible):
 		var mode: String = "spin" if spin_mode else "feeder" if feeder_mode else "float"
 		var rod_index: int = spin_rod_index if spin_mode else feeder_rod_index if feeder_mode else int(tackle_selection["rod"])
 		# Preview mapping from LAB tension to original screen-space bend pixels.
@@ -1816,7 +1824,7 @@ func _process(delta: float):
 			queue_redraw()
 	if ros_trace_sample:
 		ros_trace_mark("native rig complete")
-	if is_instance_valid(lab_content_downloader):
+	if is_instance_valid(lab_content_downloader) and lab_content_panel.is_visible_in_tree():
 		refresh_lab_content_controls()
 	if is_instance_valid(lab_update_dialog):
 		if lab_update_dialog.visible and lab_updater.downloading:
@@ -5924,8 +5932,9 @@ func archive_legacy_import():
 	save_native_progress()
 	import_status.text = "Підтримуваний прогрес перенесено. Решта даних збережена в архіві."
 
-func show_location_preview(id: int):
-	var texture: Texture2D = catalog.location_texture(id)
+func show_location_preview(id: int, texture: Texture2D = null):
+	if texture == null:
+		texture = catalog.location_texture(id)
 	if texture != null:
 		photo = texture
 		for backdrop in menu_backdrops:
@@ -7442,14 +7451,16 @@ func select_fishing_location(id: int) -> void:
 		location_picker.select(active_location_id)
 		cast_button.text = "Недостатньо грошей на поїздку"
 		return
-	if catalog.location_texture(id) == null:
+	# Retain the checked texture across charging and switching the background.
+	var destination: Texture2D = catalog.location_texture(id)
+	if destination == null:
 		location_picker.select(active_location_id)
 		return
 	var same_water: bool = int(catalog.data.locations[id]["water"]) == int(catalog.data.locations[active_location_id]["water"])
 	lab_money_cents -= cost
 	permit_clock += 15.0 if same_water else 90.0
 	player_stats["visited_" + str(id)] = 1
-	show_location_preview(id)
+	show_location_preview(id,destination)
 	unlock_ready_achievements()
 	refresh_location_unlocks()
 	update_keepnet()
@@ -8936,8 +8947,8 @@ func refresh_river_mode_controls() -> void:
 func set_river_mode(enabled: bool) -> void:
 	if cast_state == CastState.IDLE and river_scene_ready:
 		river_3d_enabled = enabled
-		if river_scene.update_view(android_render_allowed() and river_mode_available() and enabled and not home_open and not permit_clock_paused()):
-			queue_redraw()
+		var wanted: bool = android_render_allowed() and river_mode_available() and enabled and not home_open and not permit_clock_paused()
+		river_scene.update_view(guard_lab_scene(wanted))
 		queue_redraw()
 	refresh_river_mode_controls()
 

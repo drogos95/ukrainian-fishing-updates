@@ -314,6 +314,10 @@ func build_terrain() -> void:
 func create_bank_mesh(relief: float) -> ArrayMesh:
 	if not is_finite(relief) or relief < 0.0 or relief > 2.0 or shore_material == null or shore_ring.size() != landscape_outline.size() or outer_bank_ring.size() != landscape_outline.size() or landscape_water.size() != landscape_outline.size() or landscape_outline.size() < 3:
 		return null
+	# Reuse only the current mesh for the same relief. No growing mesh cache.
+	var current: ArrayMesh = banks_mesh.mesh as ArrayMesh if is_instance_valid(banks_mesh) else null
+	if current != null and current.get_meta("bank_relief",-1.0) == relief and current.surface_get_material(0) == shore_material:
+		return current
 	var vertices := PackedVector3Array()
 	var colors := PackedColorArray()
 	var normals := PackedVector3Array()
@@ -351,6 +355,7 @@ func create_bank_mesh(relief: float) -> ArrayMesh:
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
 	mesh.surface_set_material(0,shore_material)
+	mesh.set_meta("bank_relief",relief)
 	return mesh
 
 # A small number of instanced meshes, not one node per plant.
