@@ -6,6 +6,7 @@ const ROOT: String = "https://github.com/drogos95/ukrainian-fishing-updates/rele
 const PART: String = "user://lab-content-download.pck.part"
 signal status_changed(message: String)
 signal staged(revision: int)
+signal failed(revision: int, reason: String)
 enum Phase { IDLE, DESCRIPTOR, SIGNATURE, OFFER, PACK }
 var phase: Phase = Phase.IDLE
 var metadata_request: HTTPRequest
@@ -73,6 +74,7 @@ func start(key: CryptoKey, base: int, previous: int) -> bool:
 	return true
 
 func fail(message: String) -> void:
+	failed.emit(int(descriptor.get("revision",0)),message)
 	phase = Phase.IDLE
 	remove_part()
 	descriptor.clear()

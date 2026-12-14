@@ -968,6 +968,9 @@ var lab_content_action: Button
 var lab_content_cancel: Button
 var lab_content_progress: ProgressBar
 var lab_content_pending: bool = false
+var lab_starting: bool = false
+var lab_guard_active: bool = false
+var lab_visual_failed: bool = false
 const LabUpdater = preload("res://lab_updater.gd")
 var lab_updater: LabUpdater
 var lab_update_status: Label
@@ -1244,7 +1247,10 @@ func _ready():
 		var visual_pack: Dictionary = lab_content_runtime.prepare(lab_updater.current_code,LabContentRuntime.pinned_key())
 		if not visual_pack.is_empty():
 			if LabContentRuntime.apply_visual(visual_pack,river_scene.water_material,river_scene.shore_material,river_scene.crown_batch,river_scene.base_crown,river_scene.river_environment,river_scene.river_sun,river_scene):
+				lab_starting = true
 				confirm_lab_visual_ready.call_deferred()
+			else:
+				reject_lab_visual("visual application failed")
 	initialize_lab_content_ui()
 	if OS.has_feature("android"):
 		lab_updater.check.call_deferred()
@@ -1255,13 +1261,45 @@ func _ready():
 			capture_home_preview.call_deferred(arg.trim_prefix("--capture-home="))
 
 func confirm_lab_visual_ready() -> void:
-	# Wait until the initial scene has actually completed a frame.
-	await get_tree().process_frame
-	if river_scene_ready and native_rig_ready and lab_content_runtime != null:
-		if lab_content_runtime.confirm_ready():
-			apply_confirmed_presentation()
+	# Keep the trial marker through menu/rig setup and real foreground draws.
+	if not river_scene_ready or not native_rig_ready:
+		reject_lab_visual("scene or tackle unavailable")
+		return
+	apply_lab_presentation()
+	var draws: int = 0
+	while draws < 3:
+		await RenderingServer.frame_post_draw
+		if not is_inside_tree():
+			return
+		draws = draws + 1 if android_render_allowed() else 0
+	if not lab_content_runtime.confirm_ready(true):
+		reject_lab_visual("startup confirmation failed")
+		return
+	lab_starting = false
+	lab_guard_active = lab_content_runtime.boot.scene_phase() == LabContentRuntime.Boot.Scene.WAITING
+	if lab_guard_active:
+		lab_content_runtime.boot.record(lab_content_runtime.revision,"menu drawn, awaiting 3D")
 
-func apply_confirmed_presentation() -> void:
+func reject_lab_visual(reason: String) -> void:
+	lab_visual_failed = true
+	lab_starting = false
+	lab_guard_active = false
+	lab_content_runtime.boot.record(lab_content_runtime.revision,reason)
+	lab_content_runtime.boot.reject_boot(lab_content_runtime.revision)
+	lab_content_status.text = "Збій ресурсів. Відкрийте гру знову для відновлення."
+
+func guard_lab_scene(wanted: bool) -> bool:
+	if lab_guard_active:
+		if not lab_content_runtime.observe_scene(wanted,Engine.get_frames_drawn()):
+			reject_lab_visual("3D guard unavailable")
+		elif lab_content_runtime.boot.scene_phase() == LabContentRuntime.Boot.Scene.VERIFIED:
+			lab_guard_active = false
+	return wanted and not lab_starting and not lab_visual_failed
+
+func _exit_tree() -> void:
+	guard_lab_scene(false)
+
+func apply_lab_presentation() -> void:
 	if native_rig_ready:
 		native_rig.set_reel_body_overrides(lab_content_runtime.visual.get("reel_bodies",{}))
 		native_rig.set_rod_body_overrides(lab_content_runtime.visual.get("rod_bodies",{}))
@@ -1701,6 +1739,7 @@ func ros_copy_diagnostics() -> void:
 	else:
 		report += "\nLatest session: identical to previous (no new 3D trace)"
 	report += "\nAudio driver: " + AudioServer.get_driver_name() + "\nAndroid process exit history:\n" + ros_android_exit_history()
+	report += "\nResource update journal:\n" + ros_log_tail(LabContentRuntime.Boot.HEALTH_LOG,5000)
 	var logs := DirAccess.open("user://logs")
 	if logs != null:
 		var names: PackedStringArray = logs.get_files()
@@ -1721,6 +1760,7 @@ func suspend_android_rendering() -> void:
 	if android_render_suspended:
 		return
 	android_render_suspended = true
+	guard_lab_scene(false)
 	ros_trace_mark("suspending render targets")
 	if river_scene_ready:
 		river_scene.update_view(false)
@@ -1752,10 +1792,11 @@ func _process(delta: float):
 	if rig_visible and reeling and (cast_state == CastState.HOOKED or (spin_mode and cast_state == CastState.IN_WATER)):
 		reel_visual_angle = fposmod(reel_visual_angle + deg_to_rad(520.0 + 65.0 * int(tackle_selection["reel"])) * delta, TAU * 5.0)
 		queue_redraw()
-	ros_trace_tick(river_scene_ready and active_location_id == 0 and river_3d_enabled and rig_visible)
+	var render_river: bool = guard_lab_scene(river_scene_ready and active_location_id == 0 and river_3d_enabled and rig_visible)
+	ros_trace_tick(render_river)
 	if ros_trace_sample:
 		ros_trace_mark("river viewport begin")
-	if river_scene_ready and river_scene.update_view(active_location_id == 0 and river_3d_enabled and rig_visible):
+	if river_scene_ready and river_scene.update_view(render_river):
 		queue_redraw()
 	if ros_trace_sample:
 		ros_trace_mark("river viewport complete; audio begin")
@@ -9257,6 +9298,7 @@ func initialize_lab_content_ui() -> void:
 		return
 	lab_content_downloader = LabContentDownloader.new()
 	add_child(lab_content_downloader)
+	lab_content_downloader.failed.connect(lab_content_runtime.boot.record)
 	lab_content_downloader.status_changed.connect(func(message: String):
 		lab_content_status.text = message
 		refresh_lab_content_controls()
@@ -9269,12 +9311,14 @@ func initialize_lab_content_ui() -> void:
 			lab_content_status.text = "Пакет збережено, але активацію не заплановано."
 		refresh_lab_content_controls()
 	)
-	lab_content_status.text = "Ресурси r%d" % lab_content_runtime.revision if lab_content_runtime.revision > 0 else "Ресурси вбудовані в APK."
+	if not lab_visual_failed:
+		var version_label: String = "Ресурси r%d" % lab_content_runtime.revision if lab_content_runtime.revision > 0 else "Ресурси вбудовані в APK."
+		lab_content_status.text = lab_content_runtime.boot.recovery_message + version_label
 	lab_content_panel.show()
 	refresh_lab_content_controls()
 
 func on_lab_content_action() -> void:
-	if not is_instance_valid(lab_content_downloader) or cast_state != CastState.IDLE or lab_updater.busy or lab_updater.downloading:
+	if lab_starting or lab_visual_failed or not is_instance_valid(lab_content_downloader) or cast_state != CastState.IDLE or lab_updater.busy or lab_updater.downloading:
 		return
 	if lab_content_pending:
 		if not save_native_progress():
@@ -9300,7 +9344,7 @@ func refresh_lab_content_controls() -> void:
 	var idle: bool = phase == LabContentDownloader.Phase.IDLE
 	var downloading: bool = phase == LabContentDownloader.Phase.PACK
 	lab_content_action.text = "Застосувати і закрити" if lab_content_pending else "Завантажити ресурси" if offer else "Перевірити ресурси"
-	lab_content_action.disabled = (not idle and not offer) or lab_updater.busy or lab_updater.downloading or cast_state != CastState.IDLE
+	lab_content_action.disabled = lab_starting or lab_visual_failed or (not idle and not offer) or lab_updater.busy or lab_updater.downloading or cast_state != CastState.IDLE
 	lab_content_cancel.visible = not idle
 	lab_content_progress.visible = downloading
 	if downloading:

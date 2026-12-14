@@ -751,9 +751,29 @@ func prepare(base: int, key: CryptoKey) -> Dictionary:
 
 # Called by the main scene only after the selected content was applied and
 # startup finished. Confirming the already active revision is a no-op.
-func confirm_ready() -> bool:
+func confirm_ready(guard_scene: bool = false) -> bool:
 	if boot == null or revision <= 0 or visual.is_empty():
 		return false
 	if int(boot.state["active"]) == revision and not boot.state["trial"]:
 		return true
-	return boot.confirm_boot(revision)
+	return boot.confirm_boot(revision,guard_scene)
+
+const TRIAL_FRAMES: int = 60
+var first_frame: int = -1
+
+# Call before enabling the river viewport, and on focus loss or scene exit.
+# Count drawn frames rather than CPU ticks. Never start an unjournalled trial.
+func observe_scene(visible: bool, frames_drawn: int) -> bool:
+	if boot == null or revision <= 0 or boot.scene_phase() == Boot.Scene.VERIFIED:
+		return true
+	if boot.scene_phase() == Boot.Scene.WAITING:
+		if not visible:
+			return true
+		if not boot.transition_scene(revision,Boot.Scene.DRAWING):
+			return false
+		first_frame = frames_drawn
+	elif not visible:
+		return boot.transition_scene(revision,Boot.Scene.WAITING)
+	elif first_frame >= 0 and frames_drawn-first_frame >= TRIAL_FRAMES:
+		return boot.transition_scene(revision,Boot.Scene.VERIFIED)
+	return true
