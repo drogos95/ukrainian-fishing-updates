@@ -1,10 +1,13 @@
 extends SceneTree
 const Store = preload("res://native_save.gd")
+const Bridge = preload("res://save_bridge.gd")
 
 func _initialize() -> void:
 	assert(Store.load()["status"] == "missing", "Isolated test directory")
 	var owned: Array[int] = [0, 2]
 	var first: Dictionary = {"money": 12345, "records": {9: {"max_grams": 2500}}, "owned": owned}
+	first["achievements"] = {8:true}
+	assert(not Store.checkpoint(), "No checkpoint without a valid primary")
 	var second: Dictionary = first.duplicate(true)
 	second["money"] = 45678
 	assert(Store.decode(Store.encode(first)) == first, "Round trip")
@@ -16,6 +19,8 @@ func _initialize() -> void:
 	assert(Store.decode(JSON.stringify(envelope)).is_empty(), "Checksum mismatch")
 	assert(Store.save(first), "Initial save")
 	assert(Store.load()["state"] == first, "Initial load")
+	assert(Store.checkpoint() and Store.checkpoint(), "Repeatable verified snapshot")
+	assert(Store.decode(Store.read_raw(Store.UPDATE_PATH)) == first)
 	assert(Store.save(second), "Second save")
 	assert(Store.load()["state"] == second, "Latest state")
 	assert(Store.decode(Store.read_raw(Store.BACKUP_PATH)) == first, "Previous version backup")
@@ -24,10 +29,20 @@ func _initialize() -> void:
 	assert(file != null)
 	file.store_string("{corrupt")
 	file.close()
+	assert(not Store.checkpoint(), "A damaged save must not replace the update snapshot")
 	var restored: Dictionary = Store.load()
 	assert(restored["status"] == "backup" and restored["state"] == first, "Recover backup")
 	assert(Store.save(second), "Repair primary")
 	assert(Store.decode(Store.read_raw(Store.BACKUP_PATH)) == first, "Preserve valid backup")
+	assert(Store.checkpoint())
+	for broken_path in [Store.SAVE_PATH,Store.BACKUP_PATH]:
+		file = FileAccess.open(broken_path, FileAccess.WRITE)
+		assert(file != null)
+		file.store_string("{corrupt")
+		file.close()
+	assert(Store.load() == {"status":"checkpoint","state":second}, "Recovery after both rolling files were damaged")
+	assert(Store.save(second))
+	assert(Store.load()["status"] == "primary")
 	envelope = JSON.parse_string(Store.encode(second))
 	envelope["version"] = 2
 	file = FileAccess.open(Store.SAVE_PATH, FileAccess.WRITE)
@@ -35,5 +50,15 @@ func _initialize() -> void:
 	file.close()
 	assert(Store.load()["status"] == "newer_version", "Version gate")
 	assert(not Store.save(first), "No downgrade overwrite")
+	assert(not Store.checkpoint())
+	assert(Store.decode(Store.read_raw(Store.UPDATE_PATH)) == second)
+	var legacy := Bridge.new()
+	var exported: String = '{"money":123.50,"loc":0,"owned":{"rod":[0,1]},"items":{},"wear":{},"bait":{},"bag":[],"permits":[],"records":{"2":1.7},"future":{"flag":true}}'
+	assert(legacy.import_json(exported) and legacy.export_json() == exported)
+	assert(legacy.save_progress())
+	var reloaded := Bridge.new()
+	assert(reloaded.load_progress() and reloaded.export_json() == exported)
+	assert(not reloaded.import_json("{broken") and reloaded.export_json() == exported)
+	print("LAB_UPDATE_CHECKPOINT_PASS")
 	print("NATIVE_SAVE_PASS")
 	quit()

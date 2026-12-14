@@ -3,6 +3,7 @@ extends RefCounted
 ## Binary Variant payload retains integer dictionary keys and typed arrays.
 const SAVE_PATH = "user://native-lab-progress.json"
 const BACKUP_PATH = "user://native-lab-progress.backup.json"
+const UPDATE_PATH = "user://native-lab-progress.before-update.json"
 const FORMAT = "ua-fishing-godot-lab"
 const VERSION: int = 1
 const MAX_BYTES: int = 16777216
@@ -95,6 +96,18 @@ static func save(state: Dictionary) -> bool:
 	# A damaged primary must never overwrite a known-good backup.
 	return replace_file(tmp, SAVE_PATH)
 
+# Independent of the rolling backup. Never promote a corrupt primary or
+# replace a snapshot written by a newer APK. Only invoked at update boundaries.
+static func checkpoint() -> bool:
+	var raw: String = read_raw(SAVE_PATH)
+	var existing: String = read_raw(UPDATE_PATH)
+	if decode(raw).is_empty() or future_version(existing) or future_version(read_raw(BACKUP_PATH)):
+		return false
+	if raw == existing:
+		return true
+	var tmp: String = UPDATE_PATH + ".tmp"
+	return write_verified(tmp,raw) and replace_file(tmp,UPDATE_PATH) and read_raw(UPDATE_PATH) == raw
+
 static func load() -> Dictionary:
 	var primary: String = read_raw(SAVE_PATH)
 	var backup: String = read_raw(BACKUP_PATH)
@@ -103,7 +116,15 @@ static func load() -> Dictionary:
 	var state: Dictionary = decode(primary)
 	if not state.is_empty():
 		return {"status": "primary", "state": state}
+	# Ordinary autosaves after the update take precedence over this snapshot.
+	var snapshot: String = read_raw(UPDATE_PATH)
+	if future_version(snapshot):
+		return {"status": "newer_version", "state": {}}
 	state = decode(backup)
+	if not snapshot.is_empty() and (state.is_empty() or FileAccess.get_modified_time(UPDATE_PATH) > FileAccess.get_modified_time(BACKUP_PATH)):
+		var recovered: Dictionary = decode(snapshot)
+		if not recovered.is_empty():
+			return {"status": "checkpoint", "state": recovered}
 	if not state.is_empty():
 		return {"status": "backup", "state": state}
-	return {"status": "damaged" if FileAccess.file_exists(SAVE_PATH) or FileAccess.file_exists(BACKUP_PATH) else "missing", "state": {}}
+	return {"status": "damaged" if FileAccess.file_exists(SAVE_PATH) or FileAccess.file_exists(BACKUP_PATH) or FileAccess.file_exists(UPDATE_PATH) else "missing", "state": {}}

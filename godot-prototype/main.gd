@@ -6146,9 +6146,9 @@ func restore_native_progress() -> void:
 	if status == "missing":
 		native_save_enabled = true
 		save_native_progress()
-	elif status in ["primary", "backup"] and apply_native_state(result["state"]):
+	elif status in ["primary", "backup", "checkpoint"] and apply_native_state(result["state"]):
 		native_save_enabled = true
-		native_save_label.text = "Прогрес відновлено з резервної копії." if status == "backup" else "Прогрес Godot завантажено."
+		native_save_label.text = "Прогрес відновлено з резервної копії." if status != "primary" else "Прогрес Godot завантажено."
 	else:
 		native_save_enabled = false
 		native_save_label.text = "Збереження несумісне або пошкоджене. Автозапис заблоковано."
@@ -9291,7 +9291,7 @@ func verify_menu_art() -> void:
 	print("ORIGINAL_MENU_ART_PASS ",menu_art.size())
 
 func content_update_busy() -> bool:
-	return is_instance_valid(lab_content_downloader) and (lab_content_downloader.phase != LabContentDownloader.Phase.IDLE or lab_content_pending)
+	return is_instance_valid(lab_content_downloader) and lab_content_downloader.phase != LabContentDownloader.Phase.IDLE
 
 func initialize_lab_content_ui() -> void:
 	if lab_content_runtime == null or lab_content_runtime.boot == null or not lab_content_runtime.boot.ready:
@@ -9304,9 +9304,13 @@ func initialize_lab_content_ui() -> void:
 		refresh_lab_content_controls()
 	)
 	lab_content_downloader.staged.connect(func(revision: int):
-		if lab_content_runtime.boot.offer(revision):
+		if cast_state != CastState.IDLE or not save_native_progress() or not NativeSave.checkpoint():
+			lab_content_runtime.boot.record(revision,"scheduling deferred: save unavailable or busy")
+			lab_content_status.text = "Прогрес не вдалося скопіювати. Повтори перевірку після риболовлі."
+		elif lab_content_runtime.boot.offer(revision):
 			lab_content_pending = true
-			lab_content_status.text = "Ресурси r%d завантажено. Застосування після нового запуску." % revision
+			lab_content_runtime.boot.record(revision,"verified and scheduled")
+			lab_content_status.text = "Ресурси r%d застосуються під час наступного запуску. Можна грати далі." % revision
 		else:
 			lab_content_status.text = "Пакет збережено, але активацію не заплановано."
 		refresh_lab_content_controls()
@@ -9321,13 +9325,7 @@ func on_lab_content_action() -> void:
 	if lab_starting or lab_visual_failed or not is_instance_valid(lab_content_downloader) or cast_state != CastState.IDLE or lab_updater.busy or lab_updater.downloading:
 		return
 	if lab_content_pending:
-		if not save_native_progress():
-			lab_content_status.text = "Не вдалося зберегти прогрес. Оновлення відкладено."
-			return
-		# The signed candidate is already persisted by boot.offer().
-		# Do not mount another PCK into a running engine; prepare() mounts on next launch.
-		lab_content_status.text = "Прогрес збережено. Відкрийте гру знову для застосування ресурсів."
-		get_tree().quit()
+		# No forced quit and no remount over live native resources.
 		return
 	if lab_content_downloader.phase == LabContentDownloader.Phase.OFFER:
 		lab_content_downloader.accept_offer()
@@ -9343,8 +9341,8 @@ func refresh_lab_content_controls() -> void:
 	var offer: bool = phase == LabContentDownloader.Phase.OFFER
 	var idle: bool = phase == LabContentDownloader.Phase.IDLE
 	var downloading: bool = phase == LabContentDownloader.Phase.PACK
-	lab_content_action.text = "Застосувати і закрити" if lab_content_pending else "Завантажити ресурси" if offer else "Перевірити ресурси"
-	lab_content_action.disabled = lab_starting or lab_visual_failed or (not idle and not offer) or lab_updater.busy or lab_updater.downloading or cast_state != CastState.IDLE
+	lab_content_action.text = "Очікує запуску" if lab_content_pending else "Завантажити ресурси" if offer else "Перевірити ресурси"
+	lab_content_action.disabled = lab_content_pending or lab_starting or lab_visual_failed or (not idle and not offer) or lab_updater.busy or lab_updater.downloading or cast_state != CastState.IDLE
 	lab_content_cancel.visible = not idle
 	lab_content_progress.visible = downloading
 	if downloading:
@@ -9391,8 +9389,10 @@ func setup_lab_update_dialog() -> void:
 	lab_update_action.pressed.connect(func():
 		if cast_state != CastState.IDLE or content_update_busy():
 			return
-		save_native_progress()
 		if lab_updater.has_verified_apk():
+			if not save_native_progress() or not NativeSave.checkpoint():
+				lab_update_message.text = "Не вдалося створити резервну копію. Встановлення відкладено."
+				return
 			lab_updater.install_verified()
 		else:
 			lab_updater.start_download()
