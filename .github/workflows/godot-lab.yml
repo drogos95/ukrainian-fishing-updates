@@ -50,6 +50,7 @@ jobs:
           /tmp/godot/Godot* --headless --path godot-prototype --editor --import
           /tmp/godot/Godot* --headless --path godot-prototype --quit-after 120 2>&1 | tee /tmp/godot.log
           ! grep -E 'SCRIPT ERROR|Parse Error|Assertion failed|ERROR:' /tmp/godot.log
+          grep -q ROS_ADAPTIVE_RENDER_POLICY_PASS /tmp/godot.log
       - name: Render actual Godot home menu at phone resolution
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
@@ -332,6 +333,7 @@ jobs:
             godot-prototype/main.gd
             godot-prototype/native_rig_3d.gd
             godot-prototype/river_scene.gd
+            godot-prototype/adaptive_render_budget.gd
             godot-prototype/lab_updater.gd
             godot-prototype/lab_content_pack.gd
             godot-prototype/test_lab_content_pack.gd

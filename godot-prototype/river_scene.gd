@@ -3,7 +3,9 @@ extends Node
 # This is a constructed scene inspired by the original photograph, not a survey.
 const FOV: float = 58.0
 const EYE_HEIGHT: float = 3.4
-const MAX_RENDER_HEIGHT: int = 720
+const AdaptiveRenderBudget = preload("res://adaptive_render_budget.gd")
+var render_budget: AdaptiveRenderBudget = AdaptiveRenderBudget.new()
+var adaptive_render_enabled: bool = false
 const SIDE_EXTENSION_UV: float = 2.5
 var outline: PackedVector2Array = PackedVector2Array()
 var water_points: PackedVector3Array = PackedVector3Array()
@@ -69,7 +71,10 @@ func initialize(poly: PackedVector2Array,source_size: Vector2) -> bool:
 		landscape_water.append(p)
 	view = SubViewport.new()
 	view.own_world_3d = true
-	view.size = Vector2i(maxi(1,roundi(MAX_RENDER_HEIGHT*source_aspect)),MAX_RENDER_HEIGHT)
+	view.size = render_budget.render_size(source_aspect)
+	# Keep desktop/headless reference captures deterministic. Android LAB only.
+	adaptive_render_enabled = OS.has_feature("android") and DisplayServer.get_name() != "headless"
+	set_process(false)
 	view.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	view.msaa_3d = Viewport.MSAA_DISABLED
 	add_child(view)
@@ -638,10 +643,23 @@ func build_vegetation() -> void:
 	plant_batch("TreeAndShrubCrowns", crown_mesh, crowns, crown_colors)
 	plant_batch("ShoreReeds", reed_mesh, reeds, reed_colors)
 
+func _process(delta: float) -> void:
+	if not active or not adaptive_render_enabled or not is_instance_valid(view):
+		return
+	# Respect explicit frame caps below the 60 FPS budget.
+	if Engine.max_fps > 0 and Engine.max_fps < 58:
+		render_budget.reset_samples()
+		return
+	if render_budget.sample(delta):
+		view.size = render_budget.render_size(source_aspect)
+		print("ROS_ADAPTIVE_RENDER tier=",render_budget.tier," size=",view.size," fps=",snappedf(render_budget.last_fps,0.1))
+
 func update_view(visible_now: bool) -> bool:
 	if active == visible_now:
 		return false
 	active = visible_now
+	render_budget.reset_samples()
+	set_process(active and adaptive_render_enabled)
 	# Animate only the visible experimental river, never while in menus.
 	view.render_target_update_mode = SubViewport.UPDATE_ALWAYS if active else SubViewport.UPDATE_DISABLED
 	return true
@@ -650,6 +668,23 @@ func texture() -> Texture2D:
 	return view.get_texture()
 
 func verify_geometry() -> bool:
+	if not AdaptiveRenderBudget.verify_policy():
+		return false
+	# The camera projection remains aligned at every supported viewport scale.
+	var original_size: Vector2i = view.size
+	var projected_ok: bool = true
+	var test_budget := AdaptiveRenderBudget.new()
+	for tier in range(AdaptiveRenderBudget.HEIGHTS.size()):
+		test_budget.tier = tier
+		view.size = test_budget.render_size(source_aspect)
+		for i in range(outline.size()):
+			var uv: Vector2 = camera.unproject_position(water_points[i]) / Vector2(view.size)
+			if uv.distance_to(outline[i]) > 0.003:
+				projected_ok = false
+	view.size = original_size
+	if not projected_ok:
+		return false
+	print("ROS_ADAPTIVE_RENDER_POLICY_PASS")
 	if water_points.size() != outline.size() or water_triangles.size() != (outline.size()-2)*3:
 		return false
 	for i in range(outline.size()):
