@@ -64,6 +64,7 @@ var reel_parts: Dictionary = {}
 var reel_motion: Dictionary = {}
 var rotor_angle: float = 0.0
 var payout_angle: float = 0.0
+var handle_grip_blend: float = 0.0
 # Open-bail routing is currently tied to the airborne phase. The actual bail
 # mesh is part of the imported rotor and has no separate hinge animation.
 var bail_open: bool = false
@@ -243,12 +244,25 @@ func aim(point: Vector3, has_target: bool) -> void:
 	fisher.grip_basis_world = assembly.global_basis
 	update_fisher_pose()
 
+# Original r247 generator: crank B=hubEnd+[.062,0,-.020];
+# knob tube runs B to B+[0,0,-.026]. Use its centre, transformed
+# by exactly the same rotation and scale as the imported handle mesh.
+func handle_knob_world() -> Vector3:
+	if reel_motion.is_empty() or not is_instance_valid(reel):
+		return assembly.to_global(Vector3(0.15,0,0))
+	var anchor: Vector3 = NativeRig.v3(reel_motion["anchor"])
+	var sc: float = float(reel_motion["sc"])
+	var hub: Vector3 = NativeRig.v3(reel_motion["hubEnd"])*sc
+	var offset := Vector3(0.062,0,-0.033)
+	return reel.to_global(anchor+hub+Basis(Vector3.BACK,rotor_angle/REEL_RATIO)*(offset*sc))
+
 func update_fisher_pose() -> void:
-	# The second hand reaches the handle axis for now; knob tracking follows
-	# after the winding animation is separated from this first rig package.
+	# Solve right hand first so the left-hand target uses the final reel
+	# transform, rather than the previous frame's grip location.
+	assembly.global_position = fisher.solve_grip(fisher.grip_target_world+fisher.grip_shift)
 	if not reel_motion.is_empty() and is_instance_valid(reel):
 		var hub: Vector3 = NativeRig.v3(reel_motion["anchor"])+NativeRig.v3(reel_motion["hubEnd"])*float(reel_motion["sc"])
-		fisher.support_target_world = reel.to_global(hub)
+		fisher.support_target_world = reel.to_global(hub).lerp(handle_knob_world(),handle_grip_blend)
 	else:
 		fisher.support_target_world = assembly.to_global(Vector3(0.15,0.0,0.0))
 	fisher.update_pose()
@@ -461,6 +475,8 @@ func step_surface(winding: bool) -> void:
 	load_model.tip_deflection_m = displacement.length()
 	tip_shift_m = minf(load_model.tip_deflection_m,rod_length_m*0.1)
 	fisher.step_reaction(reaction,Physics.STEP)
+	fisher.load_body_pose(reaction,winding and not load_model.broken,Physics.STEP)
+	handle_grip_blend = move_toward(handle_grip_blend,1.0 if winding and not load_model.broken else 0.0,Physics.STEP*6.0)
 	assembly.global_position = fisher.solve_grip(fisher.grip_target_world+fisher.grip_shift)
 	var force: Vector3 = air_line.end_force_n if not load_model.broken else Vector3.ZERO
 	# While line is slack, permit free payout for sinking tackle; during
@@ -577,6 +593,7 @@ func step_swing() -> void:
 		var t: float = float(swing_tick-BACK_STEPS)/float(FORWARD_STEPS)
 		# Accelerating forward stroke; release before the hand stops.
 		angle = SWING_ANGLE_RAD*(1.0-t*t)
+	fisher.cast_body_pose(angle,SWING_ANGLE_RAD)
 	fisher.grip_target_world = swing_grip+swing_basis.y*(0.13*sin(angle))-swing_basis.x*(0.12*sin(angle))
 	var hand: Vector3 = fisher.solve_grip(fisher.grip_target_world)
 	assembly.global_transform = Transform3D(swing_basis.rotated(swing_basis.z,angle),hand)
@@ -669,8 +686,10 @@ func reset_cast() -> void:
 	bail_open = false
 	flight_accumulator_s = 0.0
 	air_line.clear()
+	handle_grip_blend = 0.0
 	if is_instance_valid(fisher):
 		fisher.reset_reaction()
+		fisher.reset_action_pose()
 	rendered_line_route.clear()
 	route_material_m.clear()
 	if is_instance_valid(line_mesh):

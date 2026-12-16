@@ -33,6 +33,47 @@ var gait_ground: Callable
 var gait_pelvis: Vector3 = Vector3.ZERO
 var gait_pelvis_basis: Basis = Basis.IDENTITY
 var gait_chest_basis: Basis = Basis.IDENTITY
+# Separate procedural pose inputs, combined with the same skeleton and IK.
+# They are applied on the rig's fixed physics tick, never per render frame.
+var action_offset: Vector3 = Vector3.ZERO
+var action_angles: Vector3 = Vector3.ZERO
+var action_active: bool = false
+
+func reset_action_pose() -> void:
+	action_offset = Vector3.ZERO
+	action_angles = Vector3.ZERO
+	action_active = false
+
+func cast_body_pose(angle: float, maximum: float) -> void:
+	var phase: float = clampf(angle/maxf(maximum,0.001),0.0,1.0)
+	# Backswing loads rear foot, shoulders rotate and torso leans.
+	# Returning to zero restores the original standing release pose.
+	action_offset = Vector3(0.018*phase,-0.032*phase,0.035*phase)
+	action_angles = Vector3(-0.11*phase,0.17*phase,0.045*phase)
+	action_active = phase>0.000001
+
+func load_body_pose(force_world_n: Vector3, winding: bool, dt: float) -> void:
+	var force: Vector3 = global_basis.inverse()*force_world_n
+	# Provisional braced-body compliance, small bounded displacements.
+	# Oppose the horizontal pull, flex knees and counter-rotate shoulders.
+	var horizontal := Vector3(force.x,0.0,force.z)
+	var lean: Vector3 = (-horizontal/1200.0).limit_length(0.032)
+	var effort: float = clampf(force.length()/35.0,0.0,1.0)
+	var offset := Vector3(lean.x,-0.018*effort-(0.012 if winding else 0.0),lean.z)
+	var angles := Vector3(clampf(-force.z/420.0,-0.075,0.075),0.045 if winding else 0.0,clampf(force.x/420.0,-0.06,0.06))
+	var blend: float = 1.0-exp(-maxf(0.0,dt)*9.0)
+	action_offset = action_offset.lerp(offset,blend)
+	action_angles = action_angles.lerp(angles,blend)
+	action_active = action_offset.length_squared()+action_angles.length_squared()>0.0000000001
+
+func body_pelvis() -> Vector3:
+	return Vector3(joint_rest["pelvis"])+gait_pelvis+action_offset
+
+func body_pelvis_basis() -> Basis:
+	return gait_pelvis_basis*Basis(Vector3.UP,action_angles.y*0.35)
+
+func body_chest_basis() -> Basis:
+	return gait_chest_basis*Basis.from_euler(action_angles)
 
 func ground_ankle(world_point: Vector3) -> Vector3:
 	var p: Vector3 = world_point
@@ -107,9 +148,9 @@ func advance_gait(camera: Camera3D, delta: float, enabled: bool, ground: Callabl
 	gait_chest_basis = Basis(Vector3.UP,-0.09*sway)*Basis(Vector3.RIGHT,-local_dir.z*0.055*gait_blend)*Basis(Vector3.FORWARD,local_dir.x*0.04*gait_blend)
 
 func chest_transform() -> Transform3D:
-	var pelvis: Vector3 = Vector3(joint_rest["pelvis"])+gait_pelvis
-	var chest: Vector3 = pelvis+gait_pelvis_basis*(Vector3(joint_rest["chest"])-Vector3(joint_rest["pelvis"]))
-	return Transform3D(gait_chest_basis,chest)
+	var pelvis: Vector3 = body_pelvis()
+	var chest: Vector3 = pelvis+body_pelvis_basis()*(Vector3(joint_rest["chest"])-Vector3(joint_rest["pelvis"]))
+	return Transform3D(body_chest_basis(),chest)
 
 func shoulder_position(side: String) -> Vector3:
 	return chest_transform()*(Vector3(joint_rest[side+"_upper_arm"])-Vector3(joint_rest["chest"]))
@@ -132,8 +173,9 @@ static func solve_leg(hip: Vector3, wanted: Vector3, pole: Vector3) -> PackedVec
 	return PackedVector3Array([hip,hip+direction*along+bend.normalized()*height,hip+direction*distance])
 
 func pose_leg(side: String) -> void:
-	var hip: Vector3 = Vector3(joint_rest["pelvis"])+gait_pelvis+gait_pelvis_basis*(Vector3(joint_rest[side+"_thigh"])-Vector3(joint_rest["pelvis"]))
-	var wanted: Vector3 = to_local(gait_feet[side])
+	var hip: Vector3 = body_pelvis()+body_pelvis_basis()*(Vector3(joint_rest[side+"_thigh"])-Vector3(joint_rest["pelvis"]))
+	# During casting/retrieval the feet use the planted standing anchors.
+	var wanted: Vector3 = to_local(gait_feet[side]) if gait_active else Vector3(joint_rest[side+"_foot"])
 	var points: PackedVector3Array = solve_leg(hip,wanted,Vector3.FORWARD)
 	write_joint(side+"_thigh",points[0],Basis(Quaternion(Vector3.DOWN,(points[1]-points[0]).normalized())))
 	write_joint(side+"_shin",points[1],Basis(Quaternion(Vector3.DOWN,(points[2]-points[1]).normalized())))
@@ -228,12 +270,13 @@ func solve_grip(wanted: Vector3) -> Vector3:
 
 func update_pose() -> void:
 	joint_pose.clear()
-	# Keep the original cast/standing pose unchanged when locomotion is off.
-	if gait_active:
-		var pelvis: Vector3 = Vector3(joint_rest["pelvis"])+gait_pelvis
+	# Standing, gait and fishing all share the same body/limb hierarchy.
+	if gait_active or action_active:
+		var pelvis: Vector3 = body_pelvis()
 		var chest: Transform3D = chest_transform()
-		write_joint("pelvis",pelvis,gait_pelvis_basis)
-		write_joint("spine",pelvis+gait_pelvis_basis*(Vector3(joint_rest["spine"])-Vector3(joint_rest["pelvis"])),gait_pelvis_basis)
+		var pelvis_basis: Basis = body_pelvis_basis()
+		write_joint("pelvis",pelvis,pelvis_basis)
+		write_joint("spine",pelvis+pelvis_basis*(Vector3(joint_rest["spine"])-Vector3(joint_rest["pelvis"])),pelvis_basis)
 		write_joint("chest",chest.origin,chest.basis)
 		for label in ["neck","head"]:
 			write_joint(label,chest*(Vector3(joint_rest[label])-Vector3(joint_rest["chest"])),Basis.IDENTITY)

@@ -252,11 +252,19 @@ func run() -> void:
 		check(rig.sync(mode,index,0,true,point,0.0) and rig.winding_up and not rig.airborne,"Cast starts with held tackle and windup")
 		var initial_wrist: Vector3 = rig.fisher.wrist_world("right")
 		var initial_axis: Vector3 = rig.assembly.global_basis.x
+		var initial_chest: Vector3 = rig.fisher.joint_world("chest")
+		var initial_pelvis: Vector3 = rig.fisher.joint_world("pelvis")
 		var peak_energy: float = 0.0
 		for i in range(Rig.BACK_STEPS):
 			rig.advance_flight(1.0/120.0)
 			peak_energy = maxf(peak_energy,rig.swing_energy_j)
 		check(rig.winding_up and rig.assembly.global_basis.x.distance_to(initial_axis)>0.2,"Backswing rotates blank before release")
+		check(rig.fisher.joint_world("chest").distance_to(initial_chest)>0.01 and rig.fisher.joint_world("pelvis").distance_to(initial_pelvis)>0.01,"Backswing transfers weight and moves torso")
+		for side in ["right","left"]:
+			var hip: Vector3 = rig.fisher.joint_world(side+"_thigh")
+			var knee: Vector3 = rig.fisher.joint_world(side+"_shin")
+			var ankle: Vector3 = rig.fisher.joint_world(side+"_foot")
+			check(absf(hip.distance_to(knee)-FisherSkeleton.THIGH_M)<0.0001 and absf(knee.distance_to(ankle)-FisherSkeleton.SHIN_M)<0.0001,"Casting preserves leg lengths")
 		check(rig.fisher.wrist_world("right").distance_to(initial_wrist)>0.001 and rig.assembly.global_position.is_equal_approx(rig.fisher.wrist_world("right")),"Backswing moves skeletal grip")
 		for i in range(Rig.FORWARD_STEPS):
 			rig.advance_flight(1.0/120.0)
@@ -330,6 +338,11 @@ func run() -> void:
 			span_sag = maxf(span_sag,(offset-span_axis*offset.dot(span_axis)).length())
 		print("TIP_SPAN ",mode," chord=",p0.distance_to(p1)," rest=",span_rest," arc=",span_arc," sag=",span_sag)
 		check(rig.load_model.wound_m > wound_before and rig.air_line.ticks > wet_ticks,"Measured take-up uses same cable")
+		check(rig.handle_grip_blend>0.99 and rig.fisher.action_active,"Retrieval engages full-body stance")
+		check(rig.fisher.support_target_world.distance_to(rig.handle_knob_world())<0.0001,"Left IK target follows rotating crank knob")
+		var hand_error: float = rig.fisher.wrist_world("left").distance_to(rig.handle_knob_world())
+		check(is_finite(hand_error),"Crank grip reach is finite")
+		print("FISHER_CRANK_REACH_ERROR_M ",mode," ",hand_error)
 		check(is_equal_approx(rig.load_model.line_length_m,length_before_wind-(rig.load_model.wound_m-wound_before)+(rig.load_model.paid_out_m-payout_before)),"Line length conservation")
 		check(is_finite(rig.load_model.tension_n) and rig.load_model.tension_n>=0.0,"Constraint tension finite and nonnegative")
 		check(absf(rig.route_material_m[0]-material_before-(length_before_wind-rig.air_line.deployed_m))<0.0001,"Actual reel transport reaches free line")
@@ -358,6 +371,7 @@ func run() -> void:
 		rig.reset_cast()
 		check(is_zero_approx(rig.tip_shift_m) and is_zero_approx(rig.rotor_angle),"Idle resets physical pose")
 		check(rig.fisher.grip_shift.is_zero_approx(),"Reset clears grip reaction")
+		check(not rig.fisher.action_active and rig.handle_grip_blend==0.0,"Reset clears fishing body animation")
 		check(rig.free_line_points.is_empty() and is_zero_approx(rig.free_line_mass_kg),"Idle releases cable cache")
 		check(not rig.marker.visible and not rig.line_instance.visible and not rig.cast_started and not rig.winding_up,"Idle hides cast geometry")
 	# Cover all six reel models; each must have a finite, distinct spool lip
