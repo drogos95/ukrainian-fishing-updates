@@ -125,14 +125,17 @@ func reset_routed(path: PackedVector3Array, b: Vector3) -> void:
 # rebalancing rest length against the current span lengths each step.
 # A taut cable has a common axial strain; any surplus is shared, with the
 # distal span carrying most slack. No guide span has its own line reservoir.
-func allocate_rest_lengths(b: Vector3) -> void:
+func allocate_rest_lengths(b: Vector3, crossings: PackedVector3Array = PackedVector3Array()) -> void:
+	# The relaxed material budget remains the same. The moving crossings,
+	# rather than the ring centres, determine the minimum routed length.
+	var route: PackedVector3Array = crossings if crossings.size()==guide_path.size() else guide_path
 	var total: float = maxf(0.0001,total_rest_m())
-	var chord_sum: float = guide_path_m+guide_path[-1].distance_to(b)
+	var chord_sum: float = path_length(route)+route[-1].distance_to(b)
 	var taut_scale: float = minf(1.0,total/maxf(chord_sum,0.0001))
 	var slack: float = maxf(0.0,total-chord_sum)
 	var used: float = 0.0
 	for i in range(guide_path.size()-1):
-		var chord: float = guide_path[i].distance_to(guide_path[i+1])
+		var chord: float = route[i].distance_to(route[i+1])
 		var share: float = chord*taut_scale
 		if slack>0.0:
 			# Allow actual transverse deflection on the short spans, bounded
@@ -196,11 +199,11 @@ func step_routed(path: PackedVector3Array, b: Vector3, wind: Vector3, dt: float,
 			crossings[i] = project_guide(path[i]+old_positions[guide_indices[i]]-guide_path[i],path[i],i)
 	set_guide_path(path)
 	if payout:
-		var required: float = path[-1].distance_to(b)+0.05+guide_path_m-guide_reference_m
+		var required: float = crossings[-1].distance_to(b)+0.05+path_length(crossings)-guide_reference_m
 		var next_length: float = maxf(deployed_m,required)
 		released_m += next_length-deployed_m
 		deployed_m = next_length
-	allocate_rest_lengths(b)
+	allocate_rest_lengths(b,crossings)
 	update_material_labels()
 	var count: int = full_route.size()
 	var previous := PackedVector3Array()

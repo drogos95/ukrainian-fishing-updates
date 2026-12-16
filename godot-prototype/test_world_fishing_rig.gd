@@ -168,6 +168,28 @@ func run() -> void:
 	check(downstream_motion>0.00001,"Rotor movement transfers through the first guide into the same spatial cable")
 	check(absf(positive.total_rest_m()-negative.total_rest_m())<0.000001,"Rotor movement does not manufacture line length")
 	print("ROTOR_TRANSFER_M ",downstream_motion)
+	# A short guided span must use the actual crossing separation,
+	# not the centre-to-centre length. Opposite lateral offsets can
+	# alter the geometry appreciably on the last, shortest interval.
+	var crossing_test := AirLine.new()
+	var short_path := PackedVector3Array([Vector3(0,2,0),Vector3(0.12,2,0),Vector3(0.18,2.004,0)])
+	var short_end := Vector3(1.2,2,0)
+	crossing_test.reset_routed(short_path,short_end)
+	var shifted := short_path.duplicate()
+	shifted[1].y += 0.002
+	shifted[2].y -= 0.002
+	var short_budget: float = crossing_test.total_rest_m()
+	crossing_test.allocate_rest_lengths(short_end,shifted)
+	var chord: float = shifted[1].distance_to(shifted[2])
+	var span_length: float = 0.0
+	var summed_length: float = 0.0
+	for j in range(crossing_test.edge_rest_m.size()):
+		var rest: float = crossing_test.edge_rest_m[j]
+		summed_length += rest
+		if j>=crossing_test.guide_indices[1] and j<crossing_test.guide_indices[2]:
+			span_length += rest
+	check(span_length<=chord*1.01+0.0000001,"Short final span budget follows actual contact geometry")
+	check(absf(summed_length-short_budget)<0.000001,"Moving contact length allocation conserves material")
 	var before_medium: int = loaded.ticks
 	loaded.step(a,b,Vector3.ZERO,1.0/120.0,false,true,Vector3(0.1,0,0))
 	check(loaded.ticks == before_medium+1,"Medium change does not reset particles")
@@ -265,6 +287,20 @@ func run() -> void:
 				check(offset.length()<=rig.guide_inner_radii_m[g]+0.0001,"Retrieval stays in actual liner")
 				crossing_ranges[g] = maxf(crossing_ranges[g],absf(offset.dot(rig.assembly.global_basis.z)))
 		print("GUIDE_LATERAL_M ",mode," ",str(crossing_ranges))
+		var last_index: int = rig.air_line.guide_indices[-1]
+		var prior_index: int = rig.air_line.guide_indices[-2]
+		var p0: Vector3 = rig.air_line.full_route[prior_index]
+		var p1: Vector3 = rig.air_line.full_route[last_index]
+		var span_axis: Vector3 = (p1-p0).normalized()
+		var span_sag: float = 0.0
+		var span_arc: float = 0.0
+		var span_rest: float = 0.0
+		for j in range(prior_index,last_index):
+			span_arc += rig.air_line.full_route[j].distance_to(rig.air_line.full_route[j+1])
+			span_rest += rig.air_line.edge_rest_m[j]
+			var offset: Vector3 = rig.air_line.full_route[j]-p0
+			span_sag = maxf(span_sag,(offset-span_axis*offset.dot(span_axis)).length())
+		print("TIP_SPAN ",mode," chord=",p0.distance_to(p1)," rest=",span_rest," arc=",span_arc," sag=",span_sag)
 		check(rig.load_model.wound_m > wound_before and rig.air_line.ticks > wet_ticks,"Measured take-up uses same cable")
 		check(is_equal_approx(rig.load_model.line_length_m,length_before_wind-(rig.load_model.wound_m-wound_before)+(rig.load_model.paid_out_m-payout_before)),"Line length conservation")
 		check(is_finite(rig.load_model.tension_n) and rig.load_model.tension_n>=0.0,"Constraint tension finite and nonnegative")
