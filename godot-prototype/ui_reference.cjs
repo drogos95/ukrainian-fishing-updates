@@ -75,7 +75,7 @@ const {execFileSync}=require('node:child_process');
    const src=String(createTackleRenderer);
    const anchor='return {V,setGear,advance,sample,hide,show,dispose,debug,hitTackle,isLost:()=>lost};';
    if(src.split(anchor).length!==2)throw Error('Original renderer signature changed');
-   const patched=src.replace(anchor,'return {catalog:()=>({rods,reels}),extract:(m,r,e,p)=>{setGear(m,r,e);rodRot={x:0,y:0,z:0,bend:0};theta=0;showLine=false;ensureGeometry();const origin=p==="reel"?mountPoint:[0,0,0],groups=new Map();for(const t of meshes){if(t.part!==p)continue;const k=JSON.stringify([t.motion,t.mat,t.kind]);if(!groups.has(k))groups.set(k,{motion:t.motion,mat:t.mat,kind:t.kind,pos:[],normals:[]});const g=groups.get(k);for(let i=0;i<3;i++){g.pos.push(...sub(t.p[i],origin));g.normals.push(...norm(t.n[i]));}}return {groups:[...groups.values()],mount:mountPoint,length:rodLength,guides:guidePoints,motionRig:{...motionRig,anchor:sub(motionRig.anchor,origin)},proportions:proportionAudit};}};');
+   const patched=src.replace(anchor,'return {catalog:()=>({rods,reels}),extract:(m,r,e,p)=>{setGear(m,r,e);rodRot={x:0,y:0,z:0,bend:0};theta=0;showLine=false;ensureGeometry();const origin=p==="reel"?mountPoint:[0,0,0],groups=new Map();for(const t of meshes){if(t.part!==p)continue;const k=JSON.stringify([t.motion,t.mat,t.kind]);if(!groups.has(k))groups.set(k,{motion:t.motion,mat:t.mat,kind:t.kind,pos:[],normals:[]});const g=groups.get(k);for(let i=0;i<3;i++){g.pos.push(...sub(t.p[i],origin));g.normals.push(...norm(t.n[i]));}}return {groups:[...groups.values()],mount:mountPoint,length:rodLength,guides:guidePoints,apertures:guideApertures.map(g=>({center:rodWorld(g.center),inner:g.inner})),motionRig:{...motionRig,anchor:sub(motionRig.anchor,origin)},proportions:proportionAudit};}};');
    window.__exportRig=eval('('+patched+')')(true);
    return window.__exportRig.catalog();
   });
@@ -116,7 +116,13 @@ const {execFileSync}=require('node:child_process');
     const m=await page.evaluate(({mode,i})=>window.__exportRig.extract(mode,i,0,'rod'),{mode,i});
     const result=saveGLB('rod-'+mode+'-'+i,m.groups);
     assert.ok(result.triangles>1000&&m.guides.length>=7);
-    manifest.rods[mode].push({...result,name:items[i][0],mount:m.mount,length:m.length,guides:m.guides,proportions:m.proportions});
+    assert.equal(m.apertures.length,m.guides.length);
+    for(let j=0;j<m.apertures.length;j++){
+     const a=m.apertures[j];
+     assert.ok(a.inner>0&&a.center.every(Number.isFinite));
+     assert.ok(Math.abs(Math.hypot(...a.center.map((v,k)=>v-m.guides[j][k]))-(a.inner-.0004))<1e-8,'Original guide lip and aperture mismatch');
+    }
+    manifest.rods[mode].push({...result,name:items[i][0],mount:m.mount,length:m.length,guides:m.guides,apertures:m.apertures,proportions:m.proportions});
    }
   }
   for(let i=0;i<catalogue.reels.length;i++){

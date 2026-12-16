@@ -14,6 +14,7 @@ var fisher: FisherSkeleton
 var rod: Node3D
 var reel: Node3D
 var guides: Array[Vector3] = []
+var guide_inner_radii_m := PackedFloat64Array()
 var key: String = ""
 var line_instance: MeshInstance3D
 var line_mesh: ImmediateMesh
@@ -192,11 +193,37 @@ func equip(mode: String, rod_index: int, reel_index: int) -> bool:
 		if part != null:
 			reel_parts[name] = {"node":part,"rest":part.transform}
 	guides.clear()
-	for p in entry["guides"]:
-		guides.append(NativeRig.v3(p))
+	guide_inner_radii_m.clear()
+	var apertures: Array = read_guide_apertures(entry)
+	for aperture in apertures:
+		guides.append(aperture["center"])
+		guide_inner_radii_m.append(float(aperture["inner"]))
 	key = requested
 	reset_cast()
 	return not guides.is_empty()
+
+# Original procedural renderer exports guidePoints at the LOWER CERAMIC
+# LIP, not the centre! The exact source aperture is available in new packs.
+# Reconstruct older manifests from the identical original R taper and
+# exported first-guide diameter. No change to old APKs is required.
+static func read_guide_apertures(entry: Dictionary) -> Array:
+	var result: Array = []
+	var lips: Array = entry["guides"]
+	var apertures: Array = entry.get("apertures",[])
+	var proportions: Dictionary = entry.get("proportions",{})
+	var first_radius: float = float(proportions.get("firstGuideDiameterMm",0.0))*0.0005
+	for i in range(lips.size()):
+		if apertures.size()==lips.size():
+			result.append({"center":NativeRig.v3(apertures[i]["center"]),"inner":float(apertures[i]["inner"])})
+			continue
+		# Original r247: R=(firstR-.0045)*(1-i/(N-1))^1.7+.0045;
+		# liner major radius R-.002, tube radius .0012.
+		var t: float = float(i)/maxf(1.0,float(lips.size()-1))
+		var radius: float = (first_radius-0.0045)*pow(1.0-t,1.7)+0.0045
+		var inner: float = radius-0.0032
+		var lip: Vector3 = NativeRig.v3(lips[i])
+		result.append({"center":lip+Vector3.UP*maxf(0.0,inner-0.0004),"inner":inner})
+	return result
 
 func aim(point: Vector3, has_target: bool) -> void:
 	# Camera currently defines the standing location, not the rod transform.
@@ -331,12 +358,10 @@ func guide_route_world() -> PackedVector3Array:
 	for i in range(guides.size()):
 		var p: Vector3 = guides[i]
 		path.append(guide_world(p))
-		# Provisional inner radii until exact mesh aperture metadata exists.
-		# A bent guide's plane is perpendicular to the local blank tangent.
-		var t: float = clampf(p.x/maxf(rod_length_m,0.001),0.0,1.0)
-		var slope: float = tip_shift_m*(3.0*t-1.5*t*t)/maxf(rod_length_m,0.001)
-		radii.append(lerpf(0.006,0.0015,float(i)/maxf(1.0,float(guides.size()-1))))
-		normals.append((assembly.global_basis*(Vector3.RIGHT+bend_direction*slope)).normalized())
+		# The mesh shader translates each x-plane transversely; it does
+		# not rotate the ring. Use the same plane and actual liner radius.
+		radii.append(guide_inner_radii_m[i])
+		normals.append(assembly.global_basis.x.normalized())
 	air_line.configure_guides(radii,normals)
 	return path
 

@@ -32,6 +32,21 @@ func run() -> void:
 	var rig := Rig.new()
 	scene.add_child(rig)
 	rig.setup(source,camera)
+	# Check every imported rod's actual liner geometry, including the old
+	# manifest fallback. An inner lip is not the aperture centre.
+	for mode in source.manifest["rods"]:
+		for entry in source.manifest["rods"][mode]:
+			var exact: Array = Rig.read_guide_apertures(entry)
+			var legacy: Dictionary = entry.duplicate(true)
+			legacy.erase("apertures")
+			var reconstructed: Array = Rig.read_guide_apertures(legacy)
+			check(exact.size()==entry["guides"].size(),"Every ring has physical aperture metadata")
+			for g in range(exact.size()):
+				var center: Vector3 = exact[g]["center"]
+				var lip: Vector3 = Native.v3(entry["guides"][g])
+				var inner: float = float(exact[g]["inner"])
+				check(inner>0.0 and absf(center.distance_to(lip)-(inner-0.0004))<0.000001,"Guide centre agrees with original ceramic lip")
+				check(center.distance_to(reconstructed[g]["center"])<0.000001 and absf(inner-float(reconstructed[g]["inner"]))<0.000001,"Old manifest reconstructs identical aperture")
 	var point := Vector3(2,0,-12)
 	var buoyant: Vector3 = Rig.tackle_velocity_step(Vector3.ZERO,Vector3.ZERO,Vector3.ZERO,Vector3.ZERO,-0.1,0.025,0.00005,0.0025,0.055,1.0/120.0)
 	check(buoyant.y>0.0,"Submerged float rises under buoyancy")
@@ -239,8 +254,17 @@ func run() -> void:
 		var length_before_wind: float = rig.load_model.line_length_m
 		var material_before: float = rig.route_material_m[0]
 		var far_material_before: float = rig.route_material_m[-1]
+		var crossing_ranges := PackedFloat64Array()
+		crossing_ranges.resize(rig.guides.size())
 		for i in range(120):
 			rig.advance_load(1.0/120.0,true)
+			for g in range(rig.guides.size()):
+				var center: Vector3 = rig.air_line.guide_path[g+1]
+				var crossing: Vector3 = rig.air_line.full_route[rig.air_line.guide_indices[g+1]]
+				var offset: Vector3 = crossing-center
+				check(offset.length()<=rig.guide_inner_radii_m[g]+0.0001,"Retrieval stays in actual liner")
+				crossing_ranges[g] = maxf(crossing_ranges[g],absf(offset.dot(rig.assembly.global_basis.z)))
+		print("GUIDE_LATERAL_M ",mode," ",str(crossing_ranges))
 		check(rig.load_model.wound_m > wound_before and rig.air_line.ticks > wet_ticks,"Measured take-up uses same cable")
 		check(is_equal_approx(rig.load_model.line_length_m,length_before_wind-(rig.load_model.wound_m-wound_before)+(rig.load_model.paid_out_m-payout_before)),"Line length conservation")
 		check(is_finite(rig.load_model.tension_n) and rig.load_model.tension_n>=0.0,"Constraint tension finite and nonnegative")
