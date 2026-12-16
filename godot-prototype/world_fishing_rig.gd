@@ -326,8 +326,18 @@ func line_source_world() -> Vector3:
 func guide_route_world() -> PackedVector3Array:
 	var path := PackedVector3Array()
 	path.append(line_source_world())
-	for p in guides:
+	# Aperture sizes are provisional SI dimensions pending measured inner
+	# diameters from the imported rod models. The plane follows blank bend.
+	var radii := PackedFloat64Array([0.0])
+	var axes := PackedVector3Array([Vector3.ZERO])
+	for i in range(guides.size()):
+		var p: Vector3 = guides[i]
 		path.append(guide_world(p))
+		var t: float = clampf(p.x/rod_length_m,0.0,1.0)
+		var slope: float = tip_shift_m*(3.0*t-1.5*t*t)/rod_length_m
+		axes.append((assembly.global_basis*(Vector3.RIGHT+bend_direction*slope)).normalized())
+		radii.append(lerpf(0.006,0.0015,float(i)/float(maxi(1,guides.size()-1))))
+	air_line.configure_apertures(radii,axes)
 	return path
 
 func line_route_world() -> PackedVector3Array:

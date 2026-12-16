@@ -5,7 +5,8 @@ extends RefCounted
 # their positions are prescribed, but material coordinates move through them.
 # Persistent rest-length reservoirs communicate through local tensile force.
 # No prescribed sag or per-frame chord-based rest-length allocation.
-# Finite guide aperture and measured guide friction are future work.
+# Finite circular guide apertures constrain the crossing, without locking it
+# to the centre. Friction, ring thickness and measured dimensions are pending.
 const Physics = preload("res://fishing_physics.gd")
 const SEGMENTS: int = 16
 const GUIDE_SEGMENTS: int = 4
@@ -33,6 +34,39 @@ const SLIDE_SWEEPS: int = 8
 # Not a measured value for a specific reel.
 var open_bail_resistance_n: float = 0.02
 var guide_indices: PackedInt32Array = PackedInt32Array()
+# Configured apertures are geometry inputs; zero radius means fixed contact.
+# Index zero is always the spool/roller boundary.
+var aperture_radii_m := PackedFloat64Array()
+var aperture_normals := PackedVector3Array()
+
+func configure_apertures(radii: PackedFloat64Array, normals: PackedVector3Array) -> void:
+	aperture_radii_m = radii.duplicate()
+	aperture_normals = normals.duplicate()
+
+func aperture_radius(i: int) -> float:
+	if i<=0 or i>=aperture_radii_m.size() or i>=aperture_normals.size() or aperture_normals[i].length_squared()<0.5:
+		return 0.0
+	return maxf(0.0,aperture_radii_m[i]-diameter_m*0.5)
+
+static func project_aperture(point: Vector3, center: Vector3, normal: Vector3, radius: float) -> Vector3:
+	var axis: Vector3 = normal.normalized()
+	var offset: Vector3 = point-center
+	offset -= axis*offset.dot(axis)
+	return center+offset.limit_length(maxf(0.0,radius))
+
+func contact_inside(i: int, center: Vector3, tolerance: float = 0.0001) -> bool:
+	if i<0 or i>=guide_indices.size():
+		return false
+	var position: Vector3 = full_route[guide_indices[i]]
+	var radius: float = aperture_radius(i)
+	if radius<=0.0:
+		return position.distance_to(center)<=tolerance
+	return position.distance_to(project_aperture(position,center,aperture_normals[i],radius))<=tolerance
+
+# Allowed inverse-mass mobility for a crossing in the guide plane.
+# The rim inequality is projected after each nonlinear solve.
+static func mobility(direction: Vector3, inverse_mass: float, axis: Vector3) -> Vector3:
+	return (direction-axis*direction.dot(axis))*inverse_mass
 var guide_path: PackedVector3Array = PackedVector3Array()
 var guide_reactions_n: PackedVector3Array = PackedVector3Array()
 var guide_reference_m: float = 0.0
@@ -243,7 +277,7 @@ func publish() -> void:
 # Adjacent edges share a node; fixed guide contacts give zero off-diagonal
 # entries. Double precision in the matrix matters for thin line + heavy tackle.
 # Active-set projection removes compressive forces, never pushes the cable.
-func solve_tensile_system(multipliers: PackedFloat64Array, inverse_masses: PackedFloat64Array, area: float, dt: float) -> PackedFloat64Array:
+func solve_tensile_system(multipliers: PackedFloat64Array, inverse_masses: PackedFloat64Array, plane_axes: PackedVector3Array, area: float, dt: float) -> PackedFloat64Array:
 	var n: int = edge_rest_m.size()
 	var diagonal := PackedFloat64Array()
 	var off := PackedFloat64Array()
@@ -263,10 +297,11 @@ func solve_tensile_system(multipliers: PackedFloat64Array, inverse_masses: Packe
 		var length: float = diff.length()
 		directions[i] = diff/length if length>0.00000001 else Vector3.ZERO
 		var alpha: float = edge_rest_m[i]/(modulus_pa*area*dt*dt)
-		diagonal[i] = maxf(0.0000000001,alpha+inverse_masses[i]+inverse_masses[i+1])
-		rhs[i] = -(length-edge_rest_m[i])+ (inverse_masses[i]+inverse_masses[i+1])*multipliers[i]
+		var effective: float = directions[i].dot(mobility(directions[i],inverse_masses[i],plane_axes[i])+mobility(directions[i],inverse_masses[i+1],plane_axes[i+1]))
+		diagonal[i] = maxf(0.0000000001,alpha+effective)
+		rhs[i] = -(length-edge_rest_m[i])+effective*multipliers[i]
 		if i>0:
-			off[i] = -inverse_masses[i]*directions[i-1].dot(directions[i])
+			off[i] = -directions[i-1].dot(mobility(directions[i],inverse_masses[i],plane_axes[i]))
 	for i in range(n):
 		if i>0:
 			rhs[i] += off[i]*multipliers[i-1]
@@ -305,8 +340,8 @@ func solve_tensile_system(multipliers: PackedFloat64Array, inverse_masses: Packe
 		result[i] = minf(0.0,result[i])
 		var delta: float = result[i]-multipliers[i]
 		var correction: Vector3 = directions[i]*delta
-		corrections[i] -= correction*inverse_masses[i]
-		corrections[i+1] += correction*inverse_masses[i+1]
+		corrections[i] -= mobility(correction,inverse_masses[i],plane_axes[i])
+		corrections[i+1] += mobility(correction,inverse_masses[i+1],plane_axes[i+1])
 	for i in range(n+1):
 		full_route[i] += corrections[i]
 	return result
@@ -320,11 +355,18 @@ func step_routed(path: PackedVector3Array, b: Vector3, wind: Vector3, dt: float,
 	var old_labels: PackedFloat64Array = full_material_m.duplicate()
 	var old_positions: PackedVector3Array = full_route.duplicate()
 	var old_velocities: PackedVector3Array = full_velocities.duplicate()
+	# Preserve the previous crossing offset as the guide moves with the rod.
+	var crossings: PackedVector3Array = path.duplicate()
+	for i in range(1,path.size()):
+		var radius: float = aperture_radius(i)
+		if radius>0.0:
+			var old_offset: Vector3 = old_positions[guide_indices[i]]-guide_path[i]
+			crossings[i] = project_aperture(path[i]+old_offset,path[i],aperture_normals[i],radius)
 	set_guide_path(path)
 	apply_spool_boundary()
-	slide_material(path,b,dt)
+	slide_material(crossings,b,dt)
 	if payout:
-		feed_open_bail(path,b,dt)
+		feed_open_bail(crossings,b,dt)
 	update_material_labels()
 	var count: int = full_route.size()
 	var previous := PackedVector3Array()
@@ -337,9 +379,19 @@ func step_routed(path: PackedVector3Array, b: Vector3, wind: Vector3, dt: float,
 	pinned.resize(count)
 	var pin_positions := PackedVector3Array()
 	pin_positions.resize(count)
+	var plane_axes := PackedVector3Array()
+	plane_axes.resize(count)
+	var guide_by_node := PackedInt32Array()
+	guide_by_node.resize(count)
+	guide_by_node.fill(-1)
 	for i in range(path.size()):
-		pinned[guide_indices[i]] = 1
-		pin_positions[guide_indices[i]] = path[i]
+		var index: int = guide_indices[i]
+		guide_by_node[index] = i
+		var radius: float = aperture_radius(i)
+		pinned[index] = 0 if radius>0.0 else 1
+		pin_positions[index] = crossings[i]
+		if radius>0.0:
+			plane_axes[index] = aperture_normals[i].normalized()
 	# A cast trajectory can prescribe the endpoint. Once landed, the tackle
 	# is a massive terminal particle, not a separately force-driven anchor.
 	var dynamic_terminal: bool = terminal_mass_kg>0.0
@@ -363,6 +415,10 @@ func step_routed(path: PackedVector3Array, b: Vector3, wind: Vector3, dt: float,
 		var coordinate: float = full_material_m[i]
 		var position: Vector3 = sample_coordinate(old_positions,old_labels,coordinate)
 		var speed: Vector3 = sample_coordinate(old_velocities,old_labels,coordinate)
+		var contact: int = guide_by_node[i]
+		if contact>=0:
+			position = crossings[contact]
+			speed -= plane_axes[i]*speed.dot(plane_axes[i])
 		# Sample the old material position, then integrate forces. No
 		# interpolated guide translation is imposed on free particles.
 		previous[i] = position
@@ -376,12 +432,19 @@ func step_routed(path: PackedVector3Array, b: Vector3, wind: Vector3, dt: float,
 		var relative: Vector3 = speed+Vector3.DOWN*Physics.G*(1.0-fluid_density/density_kgm3)*dt-flow
 		full_velocities[i] = flow+relative/(1.0+drag*relative.length()*dt)
 		full_route[i] = previous[i]+full_velocities[i]*dt
+		if contact>=0:
+			full_route[i] = project_aperture(full_route[i],path[contact],plane_axes[i],aperture_radius(contact))
 	var multipliers := PackedFloat64Array()
 	multipliers.resize(count-1)
 	# Simultaneous longitudinal solve: avoids the slow force propagation of
 	# local Gauss-Seidel when tackle mass dwarfs the line-node mass.
 	for iteration in range(12):
-		multipliers = solve_tensile_system(multipliers,inverse_masses,area,dt)
+		multipliers = solve_tensile_system(multipliers,inverse_masses,plane_axes,area,dt)
+		for i in range(1,path.size()):
+			var radius: float = aperture_radius(i)
+			if radius>0.0:
+				var index: int = guide_indices[i]
+				full_route[index] = project_aperture(full_route[index],path[i],plane_axes[index],radius)
 		# Unilateral bed contact participates in each solver sweep.
 		if dynamic_terminal and full_route[-1].y<terminal_min_y:
 			full_route[-1].y = terminal_min_y
@@ -403,6 +466,18 @@ func step_routed(path: PackedVector3Array, b: Vector3, wind: Vector3, dt: float,
 		if index>0:
 			reaction += (full_route[index-1]-full_route[index]).normalized()*edge_tension_n[index-1]
 		reaction += (full_route[index+1]-full_route[index]).normalized()*edge_tension_n[index]
+		# Only the component blocked by the guide is transferred to the blank.
+		# Interior tangential motion remains free; at the rim only outward
+		# radial force is additionally blocked.
+		var radius: float = aperture_radius(i)
+		if radius>0.0:
+			var axis: Vector3 = plane_axes[index]
+			var blocked: Vector3 = axis*reaction.dot(axis)
+			var offset: Vector3 = full_route[index]-path[i]
+			if offset.length()>=radius-0.00001:
+				var radial: Vector3 = offset.normalized()
+				blocked += radial*maxf(0.0,reaction.dot(radial))
+			reaction = blocked
 		guide_reactions_n[i] = reaction
 		assembly_force_n += reaction
 	var tip: int = guide_indices[-1]

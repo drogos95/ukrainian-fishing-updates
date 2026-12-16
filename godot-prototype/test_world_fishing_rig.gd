@@ -172,6 +172,19 @@ func run() -> void:
 	coupled.step_routed(PackedVector3Array([coupled_a]),coupled_b,Vector3.ZERO,1.0/120.0,false,false,Vector3.ZERO,0.035)
 	check(coupled.full_route[-1].x<coupled_b.x and coupled.terminal_correction_m.x<0.0,"Tension directly moves massive tackle: correction=%s force=%s" % [coupled.terminal_correction_m,coupled.end_force_n])
 	check(coupled.full_route[-1].is_finite(),"Coupled terminal is finite")
+	# A finite guide is an aperture, not a welded particle or free-floating
+	# rope. The offset is physical and limited by the inner radius.
+	var aperture := AirLine.new()
+	aperture.configure_apertures(PackedFloat64Array([0.0,0.006]),PackedVector3Array([Vector3.ZERO,Vector3.RIGHT]))
+	var aperture_path := PackedVector3Array([Vector3(-2,2,0),Vector3(0,2,0)])
+	var aperture_end := Vector3(2,1.8,0.4)
+	aperture.reset_routed(aperture_path,aperture_end)
+	aperture.deployed_m -= 0.08
+	for i in range(60):
+		aperture.step_routed(aperture_path,aperture_end,Vector3(0,0,2),1.0/120.0,false,false,Vector3.ZERO)
+	check(aperture.contact_inside(1,aperture_path[1]),"Line stays within finite guide aperture")
+	check(aperture.full_route[aperture.guide_indices[1]].distance_to(aperture_path[1])>0.0001,"Physical crossing is not welded to guide center")
+	check(aperture.full_route[aperture.guide_indices[1]].distance_to(aperture_path[1])<=0.006,"Guide motion is millimetric, not artificial sag")
 	var before_medium: int = loaded.ticks
 	loaded.step(a,b,Vector3.ZERO,1.0/120.0,false,true,Vector3(0.1,0,0))
 	check(loaded.ticks == before_medium+1,"Medium change does not reset particles")
@@ -224,7 +237,7 @@ func run() -> void:
 		var added_energy: float = 0.5*rig.cast_mass_kg*(rig.velocity.length_squared()-baseline.length_squared())
 		check(absf(added_energy-rig.swing_energy_j)<0.001,"Assisted launch energy budget")
 		check(rig.bail_open and rig.rendered_line_route.size() == rig.guides.size()*AirLine.GUIDE_SEGMENTS+1+AirLine.SEGMENTS,"Open-bail cast has complete route")
-		check(rig.rendered_line_route[0].is_equal_approx(rig.spool_exit_world()) and rig.rendered_line_route[rig.air_line.guide_indices[1]].is_equal_approx(rig.guide_world(rig.guides.front())),"Spool to first guide during flight")
+		check(rig.rendered_line_route[0].is_equal_approx(rig.spool_exit_world()) and rig.air_line.contact_inside(1,rig.guide_world(rig.guides.front())),"Spool to first guide during flight")
 		check(rig.rendered_line_route[0].distance_to(rig.rendered_line_route[1]) > 0.001,"First line segment is nonzero")
 		check(rig.spool_exit_world().distance_to(rig.roller_exit_world()) > 0.001,"Distinct open and closed exits")
 		var duration: float = rig.flight_time
@@ -240,7 +253,7 @@ func run() -> void:
 		check(not rig.bail_open and rig.rendered_line_route[0].is_equal_approx(rig.roller_exit_world()),"Closed bail routes through roller")
 		check(rig.rendered_line_route[-1].is_equal_approx(rig.marker.global_position),"Route reaches tackle")
 		for j in range(rig.guides.size()):
-			check(rig.rendered_line_route[rig.air_line.guide_indices[j+1]].is_equal_approx(rig.guide_world(rig.guides[j])),"Route includes each guide in order")
+			check(rig.air_line.contact_inside(j+1,rig.guide_world(rig.guides[j])),"Route includes each guide in order")
 		check(rig.line_mesh.get_surface_count() == 1 and rig.marker.get_world_3d() == camera.get_world_3d(),"World line and marker")
 		check(rig.float_body.visible == (mode == "float") and rig.lure.visible == (mode != "float"),"Method-specific marker")
 		check(rig.air_line.ticks > Rig.BACK_STEPS+Rig.FORWARD_STEPS and rig.free_line_points == rig.air_line.points,"Water entry preserves simulated particles")
@@ -266,7 +279,7 @@ func run() -> void:
 		check(is_finite(rig.load_model.tension_n) and rig.load_model.tension_n>=0.0,"Constraint tension finite and nonnegative")
 		check(absf(rig.route_material_m[0]-material_before-(length_before_wind-rig.air_line.deployed_m))<0.0001,"Actual reel transport reaches free line")
 		check(absf(rig.route_material_m[-1]-far_material_before)<0.0001,"Tackle keeps same material coordinate")
-		check(rig.air_line.points[0].distance_to(rig.tip_world())<0.0001,"Solver starts at current bent guide, not previous frame")
+		check(rig.air_line.contact_inside(rig.air_line.guide_indices.size()-1,rig.tip_world()),"Solver starts at current bent guide, not previous frame")
 		check(rig.rendered_line_route == rig.air_line.full_route,"Renderer uses complete physical route")
 		check(rig.assembly.global_position.is_equal_approx(rig.fisher.wrist_world("right")),"Rod and wrist stay attached")
 		check(rig.marker.global_position.is_finite() and rig.marker.global_position.y>=-rig.bottom_depth_m,"Retrieved endpoint remains finite above bed")
@@ -285,7 +298,7 @@ func run() -> void:
 			rig.advance_load(1.0/30.0,true)
 		check(rig.marker.global_position.distance_to(fast_position) < 0.0001 and absf(rig.load_model.line_length_m-fast_length) < 0.0001,"Coupled retrieval independent of frame rate")
 		check(rig.rotor_angle > 0.0 and rig.rod_materials.size() > 0,"Reel and blank receive physical outputs")
-		check(rig.rendered_line_route[0].is_equal_approx(rig.roller_exit_world()) and rig.rendered_line_route[rig.air_line.guide_indices[1]].is_equal_approx(rig.guide_world(rig.guides.front())),"Winding keeps roller and first guide connected")
+		check(rig.rendered_line_route[0].is_equal_approx(rig.roller_exit_world()) and rig.air_line.contact_inside(1,rig.guide_world(rig.guides.front())),"Winding keeps roller and first guide connected")
 		check(rig.tip_world().is_finite() and rig.air_line.points[-1].is_equal_approx(rig.marker.global_position),"Cable remains connected after retrieval")
 		rig.reset_cast()
 		check(is_zero_approx(rig.tip_shift_m) and is_zero_approx(rig.rotor_angle),"Idle resets physical pose")
