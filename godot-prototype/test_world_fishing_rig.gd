@@ -151,7 +151,7 @@ func run() -> void:
 	coupled.reset(coupled_a,coupled_b)
 	coupled.deployed_m = 3.9
 	coupled.step_routed(PackedVector3Array([coupled_a]),coupled_b,Vector3.ZERO,1.0/120.0,false,false,Vector3.ZERO,0.035)
-	check(coupled.full_route[-1].x<coupled_b.x and coupled.terminal_correction_m.x<0.0,"Tension directly moves massive tackle")
+	check(coupled.full_route[-1].x<coupled_b.x and coupled.terminal_correction_m.x<0.0,"Tension directly moves massive tackle: correction=%s force=%s" % [coupled.terminal_correction_m,coupled.end_force_n])
 	check(coupled.full_route[-1].is_finite(),"Coupled terminal is finite")
 	var before_medium: int = loaded.ticks
 	loaded.step(a,b,Vector3.ZERO,1.0/120.0,false,true,Vector3(0.1,0,0))
@@ -232,7 +232,7 @@ func run() -> void:
 			rig.advance_load(1.0/60.0,false)
 		check(rig.marker.global_position.is_finite() and rig.marker.global_position.y >= -rig.bottom_depth_m,"Water motion finite and above provisional bed")
 		if mode != "float":
-			check(rig.marker.global_position.y<0.0,"Dense tackle enters water")
+			check(rig.marker.global_position.y<0.0,"Dense tackle enters water: %s y=%s velocity=%s tension=%s length=%s arc=%s broken=%s" % [mode,rig.marker.global_position.y,rig.surface_velocity_mps,rig.load_model.tension_n,rig.air_line.total_rest_m(),AirLine.path_length(rig.air_line.full_route),rig.load_model.broken])
 		var wet_ticks: int = rig.air_line.ticks
 		var wound_before: float = rig.load_model.wound_m
 		var payout_before: float = rig.load_model.paid_out_m

@@ -212,6 +212,78 @@ func publish() -> void:
 	points = full_route.slice(tip)
 	speeds = full_velocities.slice(tip)
 
+# Solve the linearized XPBD constraints as a coupled tridiagonal system.
+# Adjacent edges share a node; fixed guide contacts give zero off-diagonal
+# entries. Double precision in the matrix matters for thin line + heavy tackle.
+# Active-set projection removes compressive forces, never pushes the cable.
+func solve_tensile_system(multipliers: PackedFloat64Array, inverse_masses: PackedFloat64Array, area: float, dt: float) -> PackedFloat64Array:
+	var n: int = edge_rest_m.size()
+	var diagonal := PackedFloat64Array()
+	var off := PackedFloat64Array()
+	var rhs := PackedFloat64Array()
+	var directions := PackedVector3Array()
+	var active := PackedByteArray()
+	var result := PackedFloat64Array()
+	diagonal.resize(n)
+	off.resize(n)
+	rhs.resize(n)
+	directions.resize(n)
+	active.resize(n)
+	result.resize(n)
+	active.fill(1)
+	for i in range(n):
+		var diff: Vector3 = full_route[i+1]-full_route[i]
+		var length: float = diff.length()
+		directions[i] = diff/length if length>0.00000001 else Vector3.ZERO
+		var alpha: float = edge_rest_m[i]/(modulus_pa*area*dt*dt)
+		diagonal[i] = maxf(0.0000000001,alpha+inverse_masses[i]+inverse_masses[i+1])
+		rhs[i] = -(length-edge_rest_m[i])+ (inverse_masses[i]+inverse_masses[i+1])*multipliers[i]
+		if i>0:
+			off[i] = -inverse_masses[i]*directions[i-1].dot(directions[i])
+	for i in range(n):
+		if i>0:
+			rhs[i] += off[i]*multipliers[i-1]
+		if i+1<n:
+			rhs[i] += off[i+1]*multipliers[i+1]
+	# Unknown is the new multiplier rather than its increment. When an
+	# inequality is inactive its new multiplier is exactly zero.
+	var upper := PackedFloat64Array()
+	var forward := PackedFloat64Array()
+	upper.resize(n)
+	forward.resize(n)
+	for pass_index in range(n+1):
+		for i in range(n):
+			if active[i]==0:
+				upper[i] = 0.0
+				forward[i] = 0.0
+				continue
+			var lower: float = off[i] if i>0 and active[i-1]!=0 else 0.0
+			var next: float = off[i+1] if i+1<n and active[i+1]!=0 else 0.0
+			var pivot: float = maxf(0.0000000001,diagonal[i]-(lower*upper[i-1] if i>0 else 0.0))
+			upper[i] = next/pivot
+			forward[i] = (rhs[i]-(lower*forward[i-1] if i>0 else 0.0))/pivot
+		for j in range(n):
+			var i: int = n-1-j
+			result[i] = forward[i]-(upper[i]*result[i+1] if i+1<n else 0.0) if active[i]!=0 else 0.0
+		var changed: bool = false
+		for i in range(n):
+			if active[i]!=0 and result[i]>0.0:
+				active[i] = 0
+				changed = true
+		if not changed:
+			break
+	var corrections := PackedVector3Array()
+	corrections.resize(n+1)
+	for i in range(n):
+		result[i] = minf(0.0,result[i])
+		var delta: float = result[i]-multipliers[i]
+		var correction: Vector3 = directions[i]*delta
+		corrections[i] -= correction*inverse_masses[i]
+		corrections[i+1] += correction*inverse_masses[i+1]
+	for i in range(n+1):
+		full_route[i] += corrections[i]
+	return result
+
 func step(a: Vector3, b: Vector3, wind: Vector3, dt: float, allow_payout: bool = true, water: bool = false, current: Vector3 = Vector3.ZERO) -> void:
 	step_routed(PackedVector3Array([a]),b,wind,dt,allow_payout,water,current)
 
@@ -282,24 +354,10 @@ func step_routed(path: PackedVector3Array, b: Vector3, wind: Vector3, dt: float,
 		full_route[i] = previous[i]+full_velocities[i]*dt
 	var multipliers := PackedFloat64Array()
 	multipliers.resize(count-1)
-	# All edges from the spool to the terminal tackle are solved together.
-	for iteration in range(ITERATIONS):
-		for j in range(count-1):
-			var i: int = j if iteration%2==0 else count-2-j
-			var difference: Vector3 = full_route[i+1]-full_route[i]
-			var length: float = difference.length()
-			if length<0.0000001:
-				continue
-			var alpha: float = edge_rest_m[i]/(modulus_pa*area*dt*dt)
-			var w0: float = inverse_masses[i]
-			var w1: float = inverse_masses[i+1]
-			var change: float = (-(length-edge_rest_m[i])-alpha*multipliers[i])/(w0+w1+alpha)
-			var next_lambda: float = minf(0.0,multipliers[i]+change)
-			change = next_lambda-multipliers[i]
-			multipliers[i] = next_lambda
-			var direction: Vector3 = difference/length
-			full_route[i] -= direction*(w0*change)
-			full_route[i+1] += direction*(w1*change)
+	# Simultaneous longitudinal solve: avoids the slow force propagation of
+	# local Gauss-Seidel when tackle mass dwarfs the line-node mass.
+	for iteration in range(12):
+		multipliers = solve_tensile_system(multipliers,inverse_masses,area,dt)
 		# Unilateral bed contact participates in each solver sweep.
 		if dynamic_terminal and full_route[-1].y<terminal_min_y:
 			full_route[-1].y = terminal_min_y
