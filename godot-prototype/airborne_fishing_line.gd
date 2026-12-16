@@ -1,9 +1,10 @@
 extends RefCounted
-# Reduced-order XPBD cable for the airborne free line. Endpoints prescribed.
-# Uniformly remeshed as line pays out. Not a two-way flight/rod solver yet.
+# Persistent XPBD free line for windup, flight, water and retrieval.
+# Historical filename retained for update-pack compatibility. Uniform remeshing
+# and endpoint coupling are reduced-order approximations, not full contact physics.
 const Physics = preload("res://fishing_physics.gd")
 const SEGMENTS: int = 16
-const ITERATIONS: int = 12
+const ITERATIONS: int = 32
 const DIAMETER_M: float = 0.0003
 const DENSITY_KGM3: float = 1140.0
 const ELASTIC_MODULUS_PA: float = 1.0e9
@@ -15,6 +16,13 @@ var deployed_m: float = 0.1
 var released_m: float = 0.0
 var last_a: Vector3 = Vector3.ZERO
 var last_b: Vector3 = Vector3.ZERO
+var start_force_n: Vector3 = Vector3.ZERO
+var end_force_n: Vector3 = Vector3.ZERO
+var ticks: int = 0
+var water_density_kgm3: float = 1000.0
+var diameter_m: float = DIAMETER_M
+var density_kgm3: float = DENSITY_KGM3
+var modulus_pa: float = ELASTIC_MODULUS_PA
 
 func reset(a: Vector3, b: Vector3) -> void:
 	points.resize(SEGMENTS+1)
@@ -26,8 +34,11 @@ func reset(a: Vector3, b: Vector3) -> void:
 	last_b = b
 	deployed_m = maxf(0.1,a.distance_to(b)+0.05)
 	released_m = 0.0
+	start_force_n = Vector3.ZERO
+	end_force_n = Vector3.ZERO
+	ticks = 0
 
-func step(a: Vector3, b: Vector3, wind_mps: Vector3, dt: float, allow_payout: bool = true) -> void:
+func step(a: Vector3, b: Vector3, wind_mps: Vector3, dt: float, allow_payout: bool = true, water_enabled: bool = false, current_mps: Vector3 = Vector3.ZERO) -> void:
 	if points.size() != SEGMENTS+1 or dt <= 0.0 or not is_finite(dt):
 		return
 	if allow_payout:
@@ -36,11 +47,10 @@ func step(a: Vector3, b: Vector3, wind_mps: Vector3, dt: float, allow_payout: bo
 		released_m += next_length-deployed_m
 		deployed_m = next_length
 	var segment_m: float = deployed_m/float(SEGMENTS)
-	var area: float = Physics.area_m2(DIAMETER_M)
-	var mass: float = area*DENSITY_KGM3*segment_m
+	var area: float = Physics.area_m2(diameter_m)
+	var mass: float = area*density_kgm3*segment_m
 	var inverse_mass: float = 1.0/mass
-	var alpha: float = segment_m/(ELASTIC_MODULUS_PA*area*dt*dt)
-	var drag: float = 0.5*AIR_DENSITY_KGM3*DRAG_CD*DIAMETER_M*segment_m/mass
+	var alpha: float = segment_m/(modulus_pa*area*dt*dt)
 	var previous := PackedVector3Array()
 	previous.resize(SEGMENTS+1)
 	for i in range(1,SEGMENTS):
@@ -48,8 +58,15 @@ func step(a: Vector3, b: Vector3, wind_mps: Vector3, dt: float, allow_payout: bo
 		# Advect the mesh with its moving endpoints as it is uniformly remeshed.
 		var advect: Vector3 = (a-last_a).lerp(b-last_b,fraction)
 		previous[i] = points[i]+advect
-		var relative: Vector3 = speeds[i]+Vector3.DOWN*Physics.G*dt-wind_mps
-		speeds[i] = wind_mps+relative/(1.0+drag*relative.length()*dt)
+		# Each node samples its own medium. Water drag and buoyancy replace air
+		# drag continuously as the cylinder crosses the water plane.
+		var wet: float = clampf(0.5-previous[i].y/maxf(diameter_m,0.00001),0.0,1.0) if water_enabled else 0.0
+		var fluid_density: float = lerpf(AIR_DENSITY_KGM3,water_density_kgm3,wet)
+		var flow: Vector3 = wind_mps.lerp(current_mps,wet)
+		var gravity_factor: float = 1.0-fluid_density/density_kgm3
+		var drag: float = 0.5*fluid_density*DRAG_CD*diameter_m*segment_m/mass
+		var relative: Vector3 = speeds[i]+Vector3.DOWN*Physics.G*gravity_factor*dt-flow
+		speeds[i] = flow+relative/(1.0+drag*relative.length()*dt)
 		points[i] = previous[i]+speeds[i]*dt
 	points[0] = a
 	points[SEGMENTS] = b
@@ -74,11 +91,18 @@ func step(a: Vector3, b: Vector3, wind_mps: Vector3, dt: float, allow_payout: bo
 			points[i+1] += direction*(w1*change)
 	for i in range(1,SEGMENTS):
 		speeds[i] = (points[i]-previous[i])/dt
+	# XPBD multipliers are impulses times dt; lambda/dt^2 gives force.
+	start_force_n = (points[1]-points[0]).normalized()*(-multipliers[0]/(dt*dt))
+	end_force_n = (points[SEGMENTS-1]-points[SEGMENTS]).normalized()*(-multipliers[SEGMENTS-1]/(dt*dt))
 	last_a = a
 	last_b = b
+	ticks += 1
 
 func clear() -> void:
 	points.clear()
 	speeds.clear()
 	deployed_m = 0.1
 	released_m = 0.0
+	start_force_n = Vector3.ZERO
+	end_force_n = Vector3.ZERO
+	ticks = 0

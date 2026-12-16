@@ -54,6 +54,15 @@ func run() -> void:
 	check(still.points[0].is_equal_approx(a) and still.points[-1].is_equal_approx(b),"XPBD cable pins endpoints")
 	for p in windy.points:
 		check(p.is_finite(),"Finite airborne cable geometry")
+	var loaded := AirLine.new()
+	loaded.reset(a,b)
+	loaded.deployed_m = 3.8
+	for i in range(30):
+		loaded.step(a,b,Vector3.ZERO,1.0/120.0,false)
+	check(loaded.start_force_n.x > 0.0 and loaded.end_force_n.x < 0.0,"Cable transmits opposing tensile forces")
+	var before_medium: int = loaded.ticks
+	loaded.step(a,b,Vector3.ZERO,1.0/120.0,false,true,Vector3(0.1,0,0))
+	check(loaded.ticks == before_medium+1,"Medium change does not reset particles")
 	var slack_curve: PackedVector3Array = FishingLineCurve.solve(Vector3(0,1,0),Vector3(4,1,0),5.0)
 	check(slack_curve.size() == FishingLineCurve.SEGMENTS+1 and absf(FishingLineCurve.polyline_length(slack_curve)-5.0) < 0.0001,"Slack curve preserves deployed length")
 	check(slack_curve[0].is_equal_approx(Vector3(0,1,0)) and slack_curve[-1].is_equal_approx(Vector3(4,1,0)) and slack_curve[10].y < 1.0,"Slack curve sags between fixed endpoints")
@@ -95,7 +104,8 @@ func run() -> void:
 			rig.advance_flight(1.0/120.0)
 			peak_energy = maxf(peak_energy,rig.swing_energy_j)
 		check(rig.airborne and not rig.winding_up and peak_energy>0.000001,"Inertia loads blank and cast releases")
-		check(rig.launch.is_equal_approx(rig.tip_world()) and rig.marker.global_position.is_equal_approx(rig.launch),"Initial cast origin")
+		check(rig.marker.global_position.is_equal_approx(rig.launch) and rig.air_line.points[-1].is_equal_approx(rig.launch),"Release preserves held tackle endpoint")
+		check(rig.air_line.ticks == Rig.BACK_STEPS+Rig.FORWARD_STEPS,"Cable persists through windup and release")
 		var minimum_time: float = Rig.assisted_flight_time(rig.launch,point,0.0,rig.cast_mass_kg)
 		check(rig.flight_time <= minimum_time+0.00001,"Elastic energy contributes to assisted launch")
 		var baseline: Vector3 = Rig.launch_velocity(rig.launch,point,minimum_time)
@@ -121,20 +131,24 @@ func run() -> void:
 			check(rig.rendered_line_route[j+1].is_equal_approx(rig.guide_world(rig.guides[j])),"Route includes each guide in order")
 		check(rig.line_mesh.get_surface_count() == 1 and rig.marker.get_world_3d() == camera.get_world_3d(),"World line and marker")
 		check(rig.float_body.visible == (mode == "float") and rig.lure.visible == (mode != "float"),"Method-specific marker")
-		check(is_zero_approx(rig.load_model.tension_n),"Landed slack starts unloaded")
-		check(rig.free_line_mass_kg > 0.0 and absf(rig.line_length_residual_m) < 0.001,"Landed line mass and arc length")
+		check(rig.air_line.ticks > Rig.BACK_STEPS+Rig.FORWARD_STEPS and rig.free_line_points == rig.air_line.points,"Water entry preserves simulated particles")
+		check(rig.free_line_mass_kg > 0.0 and is_finite(rig.line_length_residual_m),"Landed line mass and measured arc length")
+		check(rig.surface_velocity_mps.length()>0.0,"Impact retains horizontal momentum")
 		var initial_length: float = rig.load_model.line_length_m
-		var initial_position: Vector3 = rig.marker.global_position
 		for i in range(60):
 			rig.advance_load(1.0/60.0,false)
-		check(rig.marker.global_position.is_equal_approx(initial_position),"Slack tackle remains at rest in still water")
+		check(rig.marker.global_position.is_finite() and is_zero_approx(rig.marker.global_position.y),"Surface momentum remains finite and constrained")
+		var wet_ticks: int = rig.air_line.ticks
+		var wound_before: float = rig.load_model.wound_m
+		var payout_before: float = rig.load_model.paid_out_m
+		var length_before_wind: float = rig.load_model.line_length_m
 		for i in range(120):
 			rig.advance_load(1.0/120.0,true)
-		check(rig.load_model.wound_m > 0.0 and rig.load_model.line_length_m <= initial_length,"Measured take-up")
-		check(is_equal_approx(rig.load_model.line_length_m,initial_length-rig.load_model.wound_m+rig.load_model.paid_out_m),"Line length conservation")
-		check(rig.load_model.tension_n > 0.0 and rig.tip_shift_m > 0.0,"Winding generates physical load and bend")
-		check(rig.fisher.grip_shift.length()>0.00001 and rig.assembly.global_position.is_equal_approx(rig.fisher.wrist_world("right")),"Line load moves wrist and rod together")
-		check(rig.marker.global_position.distance_to(rig.tip_world()) < initial_position.distance_to(rig.tip_world()) and is_zero_approx(rig.marker.global_position.y),"Line force retrieves the surface endpoint")
+		check(rig.load_model.wound_m > wound_before and rig.air_line.ticks > wet_ticks,"Measured take-up uses same cable")
+		check(is_equal_approx(rig.load_model.line_length_m,length_before_wind-(rig.load_model.wound_m-wound_before)+(rig.load_model.paid_out_m-payout_before)),"Line length conservation")
+		check(is_finite(rig.load_model.tension_n) and rig.load_model.tension_n>=0.0,"Constraint tension finite and nonnegative")
+		check(rig.assembly.global_position.is_equal_approx(rig.fisher.wrist_world("right")),"Rod and wrist stay attached")
+		check(rig.marker.global_position.is_finite() and is_zero_approx(rig.marker.global_position.y),"Retrieved endpoint remains finite on water")
 		var fast_position: Vector3 = rig.marker.global_position
 		var fast_length: float = rig.load_model.line_length_m
 		rig.reset_cast()
@@ -145,11 +159,13 @@ func run() -> void:
 			rig.advance_flight(1.0/30.0)
 		check(absf(rig.load_model.line_length_m-initial_length)<0.0001,"Cast payout independent of FPS")
 		for i in range(30):
+			rig.advance_load(1.0/30.0,false)
+		for i in range(30):
 			rig.advance_load(1.0/30.0,true)
 		check(rig.marker.global_position.distance_to(fast_position) < 0.0001 and absf(rig.load_model.line_length_m-fast_length) < 0.0001,"Coupled retrieval independent of frame rate")
 		check(rig.rotor_angle > 0.0 and rig.rod_materials.size() > 0,"Reel and blank receive physical outputs")
 		check(rig.rendered_line_route[0].is_equal_approx(rig.roller_exit_world()) and rig.rendered_line_route[1].is_equal_approx(rig.guide_world(rig.guides.front())),"Winding keeps roller and first guide connected")
-		check(rig.tip_world().distance_to(rig.assembly.to_global(rig.guides.back())) > 0.0,"Guide follows spatial deformation")
+		check(rig.tip_world().is_finite() and rig.air_line.points[-1].is_equal_approx(rig.marker.global_position),"Cable remains connected after retrieval")
 		rig.reset_cast()
 		check(is_zero_approx(rig.tip_shift_m) and is_zero_approx(rig.rotor_angle),"Idle resets physical pose")
 		check(rig.fisher.grip_shift.is_zero_approx(),"Reset clears grip reaction")

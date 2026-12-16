@@ -324,27 +324,18 @@ func line_route_world() -> PackedVector3Array:
 	points.append(line_source_world())
 	for p in guides:
 		points.append(guide_world(p))
-	if winding_up:
-		points.append(marker.global_position)
-	elif airborne:
+	# One persistent set of nodes, regardless of casting/landing/retrieval.
+	if not load_model.broken:
 		for i in range(1,air_line.points.size()):
 			points.append(air_line.points[i])
-	elif not load_model.broken:
-		var free: PackedVector3Array = LineCurve.solve(tip_world(),marker.global_position,stretched_line_length_m())
-		for i in range(1,free.size()):
-			points.append(free[i])
 	return points
 
 func initialize_load() -> void:
-	load_model = Physics.new()
-	surface_velocity_mps = Vector3.ZERO
+	# Do not reconstruct the cable or zero the flight momentum at water entry.
+	surface_velocity_mps = velocity+GRAVITY*flight_elapsed
+	surface_velocity_mps.y = 0.0
 	surface_accumulator_s = 0.0
-	load_model.rod_length_m = rod_length_m
-	# Generic stiffness scaled to length; keep ordinary drag in small-bend range.
-	load_model.rod_ei_nm2 = 200.0 * pow(rod_length_m/2.0,2.0)
-	var rest_tip: Vector3 = assembly.to_global(guides.back())
-	load_model.line_length_m = maxf(load_model.minimum_line_m,maxf(air_line.deployed_m,rest_tip.distance_to(marker.global_position)+0.05))
-	line_sample_tick = 0
+	load_model.line_length_m = air_line.deployed_m
 	sample_free_line()
 
 # Operator split: apply line force, then integrate quadratic water drag
@@ -368,50 +359,53 @@ func sample_free_line() -> void:
 		submerged_line_m = 0.0
 		line_length_residual_m = 0.0
 		return
-	var desired: float = stretched_line_length_m()
-	free_line_points = LineCurve.solve(tip_world(),marker.global_position,desired)
-	free_line_mass_kg = LineCurve.mass_kg(load_model.line_length_m,load_model.line_diameter_m,LINE_DENSITY_KGM3)
+	free_line_points = air_line.points
+	free_line_mass_kg = LineCurve.mass_kg(air_line.deployed_m,air_line.diameter_m,air_line.density_kgm3)
 	submerged_line_m = LineCurve.submerged_length(free_line_points)
-	line_length_residual_m = LineCurve.polyline_length(free_line_points)-desired
+	line_length_residual_m = LineCurve.polyline_length(free_line_points)-air_line.deployed_m
 
 func step_surface(winding: bool) -> void:
-	var rest_tip: Vector3 = assembly.to_global(guides.back())
-	var pull: Vector3 = assembly.global_basis.inverse() * (marker.global_position-rest_tip)
-	var span: float = pull.length()
-	var transverse := Vector3(0.0,pull.y,pull.z)
-	load_model.transverse_factor = clampf(transverse.length()/maxf(span,0.00001),0.0,1.0)
-	if transverse.length_squared() > 0.00000001:
-		bend_direction = transverse.normalized()
-	load_model.reel_speed_mps = TAU * SPOOL_RADIUS_M * REEL_RATIO * HANDLE_RPS if winding else 0.0
-	if not load_model.valid_parameters():
-		return
-	load_model.step_fixed(span)
-	tip_shift_m = minf(load_model.tip_deflection_m,rod_length_m*0.1)
-	var toward_tip: Vector3 = (rest_tip-marker.global_position).normalized()
-	var force: Vector3 = toward_tip * load_model.tension_n
-	# Equal and opposite line load at the grip; next fixed step uses the
-	# displaced wrist/rod, rather than an independent camera-space anchor.
-	fisher.step_reaction(-force,Physics.STEP)
-	assembly.global_position = fisher.solve_grip(fisher.grip_target_world+fisher.grip_shift)
+	# Reel changes the rest length of this same cable. Its constraint forces,
+	# not the old independent span spring, drive the tackle and the grip.
+	if not load_model.broken:
+		var old_length: float = air_line.deployed_m
+		var takeup: float = TAU*SPOOL_RADIUS_M*REEL_RATIO*HANDLE_RPS*Physics.STEP if winding else 0.0
+		air_line.deployed_m = maxf(load_model.minimum_line_m,old_length-takeup)
+		load_model.wound_m += old_length-air_line.deployed_m
+		var excess: float = maxf(0.0,load_model.tension_n-load_model.drag_n)
+		var payout: float = minf(load_model.payout_limit_mps*Physics.STEP,excess*load_model.compliance_mpn())
+		air_line.deployed_m += payout
+		load_model.paid_out_m += payout
+		load_model.line_length_m = air_line.deployed_m
+	var force: Vector3 = air_line.end_force_n if not load_model.broken else Vector3.ZERO
 	force.y = 0.0
-	# Fixed 30 Hz shape sampling for deterministic and bounded CPU work.
-	# Half the line mass and wetted-cylinder drag area are assigned to the
-	# endpoint as a provisional lumped approximation; no full rope dynamics.
-	line_sample_tick += 1
-	if line_sample_tick % 4 == 0 or load_model.broken:
-		sample_free_line()
-	var effective_mass: float = surface_mass_kg + 0.5*free_line_mass_kg
-	var effective_area: float = surface_drag_area_m2 + 0.5*LINE_DRAG_CD*load_model.line_diameter_m*submerged_line_m
-	surface_velocity_mps = surface_velocity_step(surface_velocity_mps,force,surface_current_mps,effective_mass,effective_area,Physics.STEP)
-	var candidate: Vector3 = marker.global_position + surface_velocity_mps * Physics.STEP
-	# Stay on the original water mask until proper shoreline collisions exist.
+	surface_velocity_mps = surface_velocity_step(surface_velocity_mps,force,surface_current_mps,surface_mass_kg,surface_drag_area_m2,Physics.STEP)
+	var candidate: Vector3 = marker.global_position+surface_velocity_mps*Physics.STEP
 	if surface_allowed.is_valid() and not bool(surface_allowed.call(candidate)):
 		surface_velocity_mps = Vector3.ZERO
 	else:
 		marker.global_position = candidate
+	if not load_model.broken:
+		air_line.step(tip_world(),marker.global_position,cast_wind_mps,Physics.STEP,false,true,surface_current_mps)
+		load_model.tension_n = maxf(air_line.start_force_n.length(),air_line.end_force_n.length())
+		if load_model.tension_n >= load_model.line_break_n:
+			load_model.broken = true
+			load_model.tension_n = 0.0
+			air_line.start_force_n = Vector3.ZERO
+			air_line.end_force_n = Vector3.ZERO
+	var reaction: Vector3 = air_line.start_force_n if not load_model.broken else Vector3.ZERO
+	var local_force: Vector3 = assembly.global_basis.inverse()*reaction
+	var transverse := Vector3(0,local_force.y,local_force.z)
+	if transverse.length_squared()>0.00000001:
+		bend_direction = transverse.normalized()
+	load_model.tip_deflection_m = Physics.rod_displacement_m(transverse.length(),rod_length_m,load_model.rod_ei_nm2)
+	tip_shift_m = minf(load_model.tip_deflection_m,rod_length_m*0.1)
+	fisher.step_reaction(reaction,Physics.STEP)
+	assembly.global_position = fisher.solve_grip(fisher.grip_target_world+fisher.grip_shift)
+	sample_free_line()
 
 func advance_load(delta: float, winding: bool) -> void:
-	if guides.is_empty() or not cast_started or airborne or not is_finite(delta) or delta <= 0.0:
+	if guides.is_empty() or not cast_started or airborne or winding_up or not is_finite(delta) or delta <= 0.0:
 		return
 	if delta > Physics.MAX_FRAME:
 		surface_accumulator_s = 0.0
@@ -464,6 +458,13 @@ func start_cast(point: Vector3, mode: String) -> void:
 	float_tip.visible = mode == "float"
 	lure.visible = mode != "float"
 	marker.global_position = tip_world()+Vector3.DOWN*0.15
+	# The only initialization of line particles during an entire cast.
+	load_model = Physics.new()
+	load_model.rod_length_m = rod_length_m
+	load_model.rod_ei_nm2 = 200.0*pow(rod_length_m/2.0,2.0)
+	air_line.diameter_m = load_model.line_diameter_m
+	air_line.modulus_pa = load_model.line_e_pa
+	air_line.reset(tip_world(),marker.global_position)
 	marker.show()
 	line_instance.show()
 	refresh_line()
@@ -503,22 +504,19 @@ func step_swing() -> void:
 	apply_bend()
 	swing_energy_j = elastic_energy_j(cast_stiffness_npm,swing_deflection_m)
 	marker.global_position = tip_world()+Vector3.DOWN*0.15
+	air_line.step(tip_world(),marker.global_position,cast_wind_mps,Physics.STEP,false)
 	if swing_tick >= BACK_STEPS+FORWARD_STEPS:
 		release_cast()
 
 func release_cast() -> void:
 	winding_up = false
-	# Ideal elastic-energy release. Preserve the final arm pose and begin
-	# from the unflexed tip; the remaining elastic oscillation is not yet modeled.
-	tip_shift_m = 0.0
-	apply_bend()
-	launch = tip_world()
+	# Keep every cable particle and its velocity at release. Launch from
+	# the actual held tackle instead of teleporting it to the rod tip.
+	launch = marker.global_position
 	flight_time = assisted_flight_time(launch,target,swing_energy_j,cast_mass_kg)
 	velocity = launch_velocity(launch,target,flight_time)
 	flight_elapsed = 0.0
-	air_line.reset(launch,launch)
 	airborne = true
-	marker.global_position = launch
 
 func refresh_line() -> void:
 	line_mesh.clear_surfaces()
@@ -545,7 +543,13 @@ func advance_flight(delta: float) -> void:
 		flight_elapsed = minf(flight_time,flight_elapsed+dt)
 		airborne = flight_elapsed < flight_time-0.000000001
 		marker.global_position = flight_position(launch,velocity,flight_elapsed) if airborne else target
-		air_line.step(tip_world(),marker.global_position,cast_wind_mps,dt)
+		# Damped blank recovery preserves a continuous moving line anchor.
+		var accel: float = (-cast_stiffness_npm*swing_deflection_m-cast_damping_ns_pm*swing_deflection_speed_mps)/(cast_mass_kg+0.08)
+		swing_deflection_speed_mps += accel*dt
+		swing_deflection_m += swing_deflection_speed_mps*dt
+		tip_shift_m = clampf(swing_deflection_m,-rod_length_m*0.1,rod_length_m*0.1)
+		apply_bend()
+		air_line.step(tip_world(),marker.global_position,cast_wind_mps,dt,true,true,surface_current_mps)
 		if not airborne:
 			bail_open = false
 			initialize_load()
