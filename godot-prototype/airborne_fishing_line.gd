@@ -99,6 +99,35 @@ static func path_length(path: PackedVector3Array) -> float:
 		length += path[i-1].distance_to(path[i])
 	return length
 
+# Inspect the actual simulated curve, not the drawn line or an imposed sag.
+# A slack cable can legitimately fold, so these metrics are diagnostic.
+func span_geometry(i: int) -> Dictionary:
+	if i<0 or i>=guide_indices.size():
+		return {}
+	var begin: int = guide_indices[i]
+	var end: int = guide_indices[i+1] if i+1<guide_indices.size() else full_route.size()-1
+	var a: Vector3 = full_route[begin]
+	var b: Vector3 = full_route[end]
+	var chord: float = a.distance_to(b)
+	var axis: Vector3 = (b-a).normalized()
+	var arc: float = 0.0
+	var sag: float = 0.0
+	var turn: float = 0.0
+	var min_tension: float = INF
+	var backwards: float = 0.0
+	for j in range(begin,end):
+		var edge: Vector3 = full_route[j+1]-full_route[j]
+		arc += edge.length()
+		backwards += maxf(0.0,-edge.dot(axis))
+		min_tension = minf(min_tension,edge_tension_n[j])
+		var displacement: Vector3 = full_route[j+1]-a
+		sag = maxf(sag,(displacement-axis*displacement.dot(axis)).length())
+		if j>begin:
+			var prior: Vector3 = full_route[j]-full_route[j-1]
+			if prior.length_squared()>0.000000000001 and edge.length_squared()>0.000000000001:
+				turn = maxf(turn,prior.angle_to(edge))
+	return {"chord_m":chord,"arc_m":arc,"rest_m":span_rest_m[i],"sag_m":sag,"backwards_m":backwards,"turn_rad":turn,"min_tension_n":min_tension}
+
 func total_rest_m() -> float:
 	return deployed_m+guide_reference_m
 
