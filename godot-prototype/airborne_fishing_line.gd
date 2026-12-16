@@ -14,6 +14,10 @@ var points: PackedVector3Array = PackedVector3Array()
 var speeds: PackedVector3Array = PackedVector3Array()
 var deployed_m: float = 0.1
 var released_m: float = 0.0
+# Material coordinate at the tip, measured along the line in metres.
+# Increasing this coordinate removes material at the tip; decreasing adds it.
+var material_origin_m: float = 0.0
+var sampled_length_m: float = 0.1
 var last_a: Vector3 = Vector3.ZERO
 var last_b: Vector3 = Vector3.ZERO
 var start_force_n: Vector3 = Vector3.ZERO
@@ -33,10 +37,39 @@ func reset(a: Vector3, b: Vector3) -> void:
 	last_a = a
 	last_b = b
 	deployed_m = maxf(0.1,a.distance_to(b)+0.05)
+	sampled_length_m = deployed_m
+	material_origin_m = 0.0
 	released_m = 0.0
 	start_force_n = Vector3.ZERO
 	end_force_n = Vector3.ZERO
 	ticks = 0
+
+# The free-line mesh is an Eulerian sampling of material fed through the
+# tip guide. Remove/add material at that boundary rather than shortening
+# every physical piece in place. The far endpoint keeps its material label.
+static func sample_material(values: PackedVector3Array, t: float) -> Vector3:
+	var index: float = clampf(t,0.0,1.0)*float(values.size()-1)
+	var low: int = mini(floori(index),values.size()-2)
+	return values[low].lerp(values[low+1],index-float(low))
+
+func transport_material(a: Vector3, b: Vector3) -> void:
+	var delta_m: float = sampled_length_m-deployed_m
+	if absf(delta_m)<0.00000001:
+		return
+	var old_points: PackedVector3Array = points.duplicate()
+	var old_speeds: PackedVector3Array = speeds.duplicate()
+	for i in range(1,SEGMENTS):
+		var fraction: float = float(i)/float(SEGMENTS)
+		var old_t: float = (delta_m+fraction*deployed_m)/maxf(sampled_length_m,0.00001)
+		if old_t<0.0:
+			# Newly paid-out material enters at the tip, inheriting tip velocity.
+			points[i] = last_a
+			speeds[i] = old_speeds[0]
+		else:
+			points[i] = sample_material(old_points,old_t)
+			speeds[i] = sample_material(old_speeds,old_t)
+	material_origin_m += delta_m
+	sampled_length_m = deployed_m
 
 func step(a: Vector3, b: Vector3, wind_mps: Vector3, dt: float, allow_payout: bool = true, water_enabled: bool = false, current_mps: Vector3 = Vector3.ZERO) -> void:
 	if points.size() != SEGMENTS+1 or dt <= 0.0 or not is_finite(dt):
@@ -46,6 +79,7 @@ func step(a: Vector3, b: Vector3, wind_mps: Vector3, dt: float, allow_payout: bo
 		var next_length: float = maxf(deployed_m,a.distance_to(b)+0.05)
 		released_m += next_length-deployed_m
 		deployed_m = next_length
+	transport_material(a,b)
 	var segment_m: float = deployed_m/float(SEGMENTS)
 	var area: float = Physics.area_m2(diameter_m)
 	var mass: float = area*density_kgm3*segment_m
@@ -68,6 +102,8 @@ func step(a: Vector3, b: Vector3, wind_mps: Vector3, dt: float, allow_payout: bo
 		var relative: Vector3 = speeds[i]+Vector3.DOWN*Physics.G*gravity_factor*dt-flow
 		speeds[i] = flow+relative/(1.0+drag*relative.length()*dt)
 		points[i] = previous[i]+speeds[i]*dt
+	speeds[0] = (a-last_a)/dt
+	speeds[SEGMENTS] = (b-last_b)/dt
 	points[0] = a
 	points[SEGMENTS] = b
 	var multipliers := PackedFloat64Array()
@@ -102,6 +138,8 @@ func clear() -> void:
 	points.clear()
 	speeds.clear()
 	deployed_m = 0.1
+	sampled_length_m = 0.1
+	material_origin_m = 0.0
 	released_m = 0.0
 	start_force_n = Vector3.ZERO
 	end_force_n = Vector3.ZERO

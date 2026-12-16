@@ -67,6 +67,7 @@ var payout_angle: float = 0.0
 # mesh is part of the imported rotor and has no separate hinge animation.
 var bail_open: bool = false
 var rendered_line_route: PackedVector3Array = PackedVector3Array()
+var route_material_m: PackedFloat64Array = PackedFloat64Array()
 # Historical names retained for update compatibility. The endpoint now moves
 # in 3D through the air/water interface. Volumes and drag areas are provisional.
 var surface_mass_kg: float = 0.08
@@ -414,6 +415,15 @@ func step_surface(winding: bool) -> void:
 		air_line.deployed_m += payout
 		load_model.paid_out_m += payout
 		load_model.line_length_m = air_line.deployed_m
+	var reaction: Vector3 = air_line.start_force_n if not load_model.broken else Vector3.ZERO
+	var local_force: Vector3 = assembly.global_basis.inverse()*reaction
+	var transverse := Vector3(0,local_force.y,local_force.z)
+	if transverse.length_squared()>0.00000001:
+		bend_direction = transverse.normalized()
+	load_model.tip_deflection_m = Physics.rod_displacement_m(transverse.length(),rod_length_m,rod_length_m,load_model.rod_ei_nm2)
+	tip_shift_m = minf(load_model.tip_deflection_m,rod_length_m*0.1)
+	fisher.step_reaction(reaction,Physics.STEP)
+	assembly.global_position = fisher.solve_grip(fisher.grip_target_world+fisher.grip_shift)
 	var force: Vector3 = air_line.end_force_n if not load_model.broken else Vector3.ZERO
 	# While line is slack, permit free payout for sinking tackle; during
 	# retrieval or after line break no automatic payout is added.
@@ -450,15 +460,6 @@ func step_surface(winding: bool) -> void:
 			load_model.tension_n = 0.0
 			air_line.start_force_n = Vector3.ZERO
 			air_line.end_force_n = Vector3.ZERO
-	var reaction: Vector3 = air_line.start_force_n if not load_model.broken else Vector3.ZERO
-	var local_force: Vector3 = assembly.global_basis.inverse()*reaction
-	var transverse := Vector3(0,local_force.y,local_force.z)
-	if transverse.length_squared()>0.00000001:
-		bend_direction = transverse.normalized()
-	load_model.tip_deflection_m = Physics.rod_displacement_m(transverse.length(),rod_length_m,rod_length_m,load_model.rod_ei_nm2)
-	tip_shift_m = minf(load_model.tip_deflection_m,rod_length_m*0.1)
-	fisher.step_reaction(reaction,Physics.STEP)
-	assembly.global_position = fisher.solve_grip(fisher.grip_target_world+fisher.grip_shift)
 	sample_free_line()
 
 func advance_load(delta: float, winding: bool) -> void:
@@ -579,8 +580,23 @@ func release_cast() -> void:
 func refresh_line() -> void:
 	line_mesh.clear_surfaces()
 	rendered_line_route = line_route_world()
+	route_material_m.clear()
 	if rendered_line_route.size() < 2:
 		return
+	# The material coordinate is continuous from the reel through the guides
+	# and along the same free line. This is not a rotating texture: it measures
+	# axial transport even when a guide's spatial position stays fixed.
+	var guide_length: float = 0.0
+	for i in range(1,guides.size()+1):
+		guide_length += rendered_line_route[i-1].distance_to(rendered_line_route[i])
+	var material: float = air_line.material_origin_m-guide_length
+	route_material_m.append(material)
+	for i in range(1,rendered_line_route.size()):
+		if i<=guides.size():
+			material += rendered_line_route[i-1].distance_to(rendered_line_route[i])
+		else:
+			material = air_line.material_origin_m+float(i-guides.size())*air_line.deployed_m/float(AirLine.SEGMENTS)
+		route_material_m.append(material)
 	line_mesh.surface_begin(Mesh.PRIMITIVE_LINE_STRIP,line_material)
 	for p in rendered_line_route:
 		line_mesh.surface_add_vertex(to_local(p))
@@ -627,6 +643,7 @@ func reset_cast() -> void:
 	if is_instance_valid(fisher):
 		fisher.reset_reaction()
 	rendered_line_route.clear()
+	route_material_m.clear()
 	if is_instance_valid(line_mesh):
 		line_mesh.clear_surfaces()
 	load_model = Physics.new()
