@@ -132,6 +132,11 @@ func uv_to_water(uv: Vector2) -> Vector3:
 		return Vector3(INF,INF,INF)
 	return Vector3(0,EYE_HEIGHT,0)+ray*(-EYE_HEIGHT/ray.y)
 
+func is_original_water_world(p: Vector3) -> bool:
+	var flat := Vector3(p.x,0.0,p.z)
+	var uv: Vector2 = world_to_uv(flat)
+	return uv.is_finite() and Geometry2D.is_point_in_polygon(uv,outline)
+
 func world_to_uv(p: Vector3) -> Vector2:
 	var local: Vector3 = camera_basis.inverse()*(p-Vector3(0,EYE_HEIGHT,0))
 	var scale: float = -local.z*tan(deg_to_rad(FOV*0.5))

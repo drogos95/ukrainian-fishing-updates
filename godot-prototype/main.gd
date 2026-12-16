@@ -1828,6 +1828,7 @@ func _process(delta: float):
 			world_fishing_rig = WorldFishingRig.new()
 			river_scene.world.add_child(world_fishing_rig)
 			world_fishing_rig.setup(native_rig,river_scene.camera)
+			world_fishing_rig.surface_allowed = river_scene.is_original_water_world
 		var world_mode: String = "spin" if spin_mode else "feeder" if feeder_mode else "float"
 		var world_rod: int = spin_rod_index if spin_mode else feeder_rod_index if feeder_mode else int(tackle_selection["rod"])
 		var active_cast: bool = cast_state in [CastState.IN_WATER,CastState.BITE,CastState.HOOKED]

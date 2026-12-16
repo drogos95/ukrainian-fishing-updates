@@ -30,6 +30,10 @@ func run() -> void:
 	scene.add_child(rig)
 	rig.setup(source,camera)
 	var point := Vector3(2,0,-12)
+	var damped: Vector3 = Rig.surface_velocity_step(Vector3(2,0,0),Vector3.ZERO,Vector3.ZERO,0.08,0.006,0.1)
+	check(damped.x > 0.0 and damped.x < 2.0,"Water drag dissipates speed")
+	var carried: Vector3 = Rig.surface_velocity_step(Vector3.ZERO,Vector3.ZERO,Vector3(0.2,0,0),0.08,0.006,0.1)
+	check(carried.x > 0.0 and carried.x < 0.2,"Current carries unloaded tackle")
 	for spec in [["float",0],["spin",0],["feeder",0]]:
 		var mode: String = spec[0]
 		var index: int = spec[1]
@@ -51,11 +55,25 @@ func run() -> void:
 		check(rig.float_body.visible == (mode == "float") and rig.lure.visible == (mode != "float"),"Method-specific marker")
 		check(is_zero_approx(rig.load_model.tension_n),"Landed slack starts unloaded")
 		var initial_length: float = rig.load_model.line_length_m
+		var initial_position: Vector3 = rig.marker.global_position
+		for i in range(60):
+			rig.advance_load(1.0/60.0,false)
+		check(rig.marker.global_position.is_equal_approx(initial_position),"Slack tackle remains at rest in still water")
 		for i in range(120):
 			rig.advance_load(1.0/120.0,true)
 		check(rig.load_model.wound_m > 0.0 and rig.load_model.line_length_m <= initial_length,"Measured take-up")
 		check(is_equal_approx(rig.load_model.line_length_m,initial_length-rig.load_model.wound_m+rig.load_model.paid_out_m),"Line length conservation")
 		check(rig.load_model.tension_n > 0.0 and rig.tip_shift_m > 0.0,"Winding generates physical load and bend")
+		check(rig.marker.global_position.distance_to(rig.tip_world()) < initial_position.distance_to(rig.tip_world()) and is_zero_approx(rig.marker.global_position.y),"Line force retrieves the surface endpoint")
+		var fast_position: Vector3 = rig.marker.global_position
+		var fast_length: float = rig.load_model.line_length_m
+		rig.reset_cast()
+		rig.sync(mode,index,0,true,point,0.0)
+		for i in range(ceili(rig.flight_time*60.0)+2):
+			rig.advance_flight(1.0/60.0)
+		for i in range(30):
+			rig.advance_load(1.0/30.0,true)
+		check(rig.marker.global_position.distance_to(fast_position) < 0.0001 and absf(rig.load_model.line_length_m-fast_length) < 0.0001,"Coupled retrieval independent of frame rate")
 		check(rig.rotor_angle > 0.0 and rig.rod_materials.size() > 0,"Reel and blank receive physical outputs")
 		check(rig.tip_world().distance_to(rig.assembly.to_global(rig.guides.back())) > 0.0,"Guide follows spatial deformation")
 		rig.reset_cast()

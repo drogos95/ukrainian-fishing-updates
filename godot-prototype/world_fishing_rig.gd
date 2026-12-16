@@ -39,6 +39,14 @@ var reel_parts: Dictionary = {}
 var reel_motion: Dictionary = {}
 var rotor_angle: float = 0.0
 var payout_angle: float = 0.0
+# Transitional surface-constrained endpoint for all three methods. The
+# submerged tackle, float/leader separation and fish body are future work.
+var surface_mass_kg: float = 0.08
+var surface_drag_area_m2: float = 0.006
+var surface_current_mps: Vector3 = Vector3.ZERO
+var surface_velocity_mps: Vector3 = Vector3.ZERO
+var surface_accumulator_s: float = 0.0
+var surface_allowed: Callable
 
 func setup(source: NativeRig, world_camera: Camera3D) -> void:
 	provider = source
@@ -228,15 +236,25 @@ func animate_physical_reel() -> void:
 
 func initialize_load() -> void:
 	load_model = Physics.new()
+	surface_velocity_mps = Vector3.ZERO
+	surface_accumulator_s = 0.0
 	load_model.rod_length_m = rod_length_m
 	# Generic stiffness scaled to length; keep ordinary drag in small-bend range.
 	load_model.rod_ei_nm2 = 200.0 * pow(rod_length_m/2.0,2.0)
 	var rest_tip: Vector3 = assembly.to_global(guides.back())
 	load_model.line_length_m = maxf(load_model.minimum_line_m,rest_tip.distance_to(marker.global_position)+0.05)
 
-func advance_load(delta: float, winding: bool) -> void:
-	if guides.is_empty() or not cast_started or airborne:
-		return
+# Operator split: apply line force, then integrate quadratic water drag
+# exactly for the drag-only substep. This avoids explicit drag instability.
+static func surface_velocity_step(old_velocity: Vector3, force_n: Vector3, current: Vector3, mass_kg: float, cd_area_m2: float, dt: float) -> Vector3:
+	var relative: Vector3 = old_velocity + force_n * (dt/mass_kg) - current
+	relative.y = 0.0
+	var factor: float = 0.5 * 1000.0 * cd_area_m2 / mass_kg
+	var result: Vector3 = current + relative / (1.0 + factor * relative.length() * dt)
+	result.y = 0.0
+	return result
+
+func step_surface(winding: bool) -> void:
 	var rest_tip: Vector3 = assembly.to_global(guides.back())
 	var pull: Vector3 = assembly.global_basis.inverse() * (marker.global_position-rest_tip)
 	var span: float = pull.length()
@@ -245,8 +263,30 @@ func advance_load(delta: float, winding: bool) -> void:
 	if transverse.length_squared() > 0.00000001:
 		bend_direction = transverse.normalized()
 	load_model.reel_speed_mps = TAU * SPOOL_RADIUS_M * REEL_RATIO * HANDLE_RPS if winding else 0.0
-	if not load_model.advance(delta,span):
+	if not load_model.valid_parameters():
 		return
+	load_model.step_fixed(span)
+	var toward_tip: Vector3 = (rest_tip-marker.global_position).normalized()
+	var force: Vector3 = toward_tip * load_model.tension_n
+	force.y = 0.0
+	surface_velocity_mps = surface_velocity_step(surface_velocity_mps,force,surface_current_mps,surface_mass_kg,surface_drag_area_m2,Physics.STEP)
+	var candidate: Vector3 = marker.global_position + surface_velocity_mps * Physics.STEP
+	# Stay on the original water mask until proper shoreline collisions exist.
+	if surface_allowed.is_valid() and not bool(surface_allowed.call(candidate)):
+		surface_velocity_mps = Vector3.ZERO
+	else:
+		marker.global_position = candidate
+
+func advance_load(delta: float, winding: bool) -> void:
+	if guides.is_empty() or not cast_started or airborne or not is_finite(delta) or delta <= 0.0:
+		return
+	if delta > Physics.MAX_FRAME:
+		surface_accumulator_s = 0.0
+		return
+	surface_accumulator_s += delta
+	while surface_accumulator_s + 1.0e-9 >= Physics.STEP:
+		surface_accumulator_s = maxf(0.0,surface_accumulator_s - Physics.STEP)
+		step_surface(winding)
 	# The linear beam is not a large-deflection solution. Cap visual deformation
 	# to its stated domain, while retaining the true calculated load for diagnostics.
 	tip_shift_m = minf(load_model.tip_deflection_m,rod_length_m*0.1)
@@ -297,6 +337,8 @@ func reset_cast() -> void:
 	cast_started = false
 	airborne = false
 	load_model = Physics.new()
+	surface_velocity_mps = Vector3.ZERO
+	surface_accumulator_s = 0.0
 	tip_shift_m = 0.0
 	apply_bend()
 	animate_physical_reel()
