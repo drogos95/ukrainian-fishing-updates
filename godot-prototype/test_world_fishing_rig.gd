@@ -33,6 +33,13 @@ func run() -> void:
 	scene.add_child(rig)
 	rig.setup(source,camera)
 	var point := Vector3(2,0,-12)
+	var buoyant: Vector3 = Rig.tackle_velocity_step(Vector3.ZERO,Vector3.ZERO,Vector3.ZERO,Vector3.ZERO,-0.1,0.025,0.00005,0.0025,0.055,1.0/120.0)
+	check(buoyant.y>0.0,"Submerged float rises under buoyancy")
+	var dense: Vector3 = Rig.tackle_velocity_step(Vector3.ZERO,Vector3.ZERO,Vector3.ZERO,Vector3.ZERO,-0.1,0.08,0.000016,0.004,0.025,1.0/120.0)
+	check(dense.y<0.0,"Dense feeder sinks under net weight")
+	var lifted: Vector3 = Rig.tackle_velocity_step(Vector3.ZERO,Vector3.UP*2.0,Vector3.ZERO,Vector3.ZERO,-0.1,0.08,0.000016,0.004,0.025,1.0/120.0)
+	check(lifted.y>0.0,"Line tension can lift submerged tackle")
+	check(is_equal_approx(Rig.wet_fraction(0.0,0.05),0.5),"Partial immersion at surface")
 	var reach: PackedVector3Array = FisherSkeleton.solve_arm(Vector3.ZERO,Vector3(10,0,0),Vector3.DOWN)
 	check(is_equal_approx(reach[0].distance_to(reach[1]),FisherSkeleton.UPPER_M) and is_equal_approx(reach[1].distance_to(reach[2]),FisherSkeleton.FOREARM_M),"IK clamps reach without stretching bones")
 	check(rig.fisher.get_bone_count() == 19 and rig.fisher.get_world_3d() == camera.get_world_3d(),"Full technical skeleton shares world")
@@ -133,11 +140,13 @@ func run() -> void:
 		check(rig.float_body.visible == (mode == "float") and rig.lure.visible == (mode != "float"),"Method-specific marker")
 		check(rig.air_line.ticks > Rig.BACK_STEPS+Rig.FORWARD_STEPS and rig.free_line_points == rig.air_line.points,"Water entry preserves simulated particles")
 		check(rig.free_line_mass_kg > 0.0 and is_finite(rig.line_length_residual_m),"Landed line mass and measured arc length")
-		check(rig.surface_velocity_mps.length()>0.0,"Impact retains horizontal momentum")
+		check(rig.surface_velocity_mps.length()>0.0 and rig.surface_velocity_mps.y<0.0,"Impact retains three dimensional momentum")
 		var initial_length: float = rig.load_model.line_length_m
 		for i in range(60):
 			rig.advance_load(1.0/60.0,false)
-		check(rig.marker.global_position.is_finite() and is_zero_approx(rig.marker.global_position.y),"Surface momentum remains finite and constrained")
+		check(rig.marker.global_position.is_finite() and rig.marker.global_position.y >= -rig.bottom_depth_m,"Water motion finite and above provisional bed")
+		if mode != "float":
+			check(rig.marker.global_position.y<0.0,"Dense tackle enters water")
 		var wet_ticks: int = rig.air_line.ticks
 		var wound_before: float = rig.load_model.wound_m
 		var payout_before: float = rig.load_model.paid_out_m
@@ -148,7 +157,7 @@ func run() -> void:
 		check(is_equal_approx(rig.load_model.line_length_m,length_before_wind-(rig.load_model.wound_m-wound_before)+(rig.load_model.paid_out_m-payout_before)),"Line length conservation")
 		check(is_finite(rig.load_model.tension_n) and rig.load_model.tension_n>=0.0,"Constraint tension finite and nonnegative")
 		check(rig.assembly.global_position.is_equal_approx(rig.fisher.wrist_world("right")),"Rod and wrist stay attached")
-		check(rig.marker.global_position.is_finite() and is_zero_approx(rig.marker.global_position.y),"Retrieved endpoint remains finite on water")
+		check(rig.marker.global_position.is_finite() and rig.marker.global_position.y>=-rig.bottom_depth_m,"Retrieved endpoint remains finite above bed")
 		var fast_position: Vector3 = rig.marker.global_position
 		var fast_length: float = rig.load_model.line_length_m
 		rig.reset_cast()

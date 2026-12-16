@@ -67,10 +67,16 @@ var payout_angle: float = 0.0
 # mesh is part of the imported rotor and has no separate hinge animation.
 var bail_open: bool = false
 var rendered_line_route: PackedVector3Array = PackedVector3Array()
-# Transitional surface-constrained endpoint for all three methods. The
-# submerged tackle, float/leader separation and fish body are future work.
+# Historical names retained for update compatibility. The endpoint now moves
+# in 3D through the air/water interface. Volumes and drag areas are provisional.
 var surface_mass_kg: float = 0.08
 var surface_drag_area_m2: float = 0.006
+var tackle_volume_m3: float = 0.000016
+var tackle_half_height_m: float = 0.025
+var tackle_mode: String = "feeder"
+# Flat provisional bed, supplied by the location depth limit (not bathymetry).
+var bottom_depth_m: float = 5.5
+const BED_FRICTION: float = 0.35
 var surface_current_mps: Vector3 = Vector3.ZERO
 var surface_velocity_mps: Vector3 = Vector3.ZERO
 var surface_accumulator_s: float = 0.0
@@ -333,7 +339,6 @@ func line_route_world() -> PackedVector3Array:
 func initialize_load() -> void:
 	# Do not reconstruct the cable or zero the flight momentum at water entry.
 	surface_velocity_mps = velocity+GRAVITY*flight_elapsed
-	surface_velocity_mps.y = 0.0
 	surface_accumulator_s = 0.0
 	load_model.line_length_m = air_line.deployed_m
 	sample_free_line()
@@ -347,6 +352,38 @@ static func surface_velocity_step(old_velocity: Vector3, force_n: Vector3, curre
 	var result: Vector3 = current + relative / (1.0 + factor * relative.length() * dt)
 	result.y = 0.0
 	return result
+
+# Fully spatial endpoint dynamics. Immersed volume fraction is approximated
+# by a linear profile over the tackle's vertical extent. Exact drag-only
+# update prevents unstable explicit water drag at 120 Hz.
+static func wet_fraction(y_m: float, half_height_m: float) -> float:
+	return clampf(0.5-y_m/(2.0*maxf(half_height_m,0.001)),0.0,1.0)
+
+static func tackle_velocity_step(old_velocity: Vector3, tension_force_n: Vector3, current: Vector3, wind: Vector3, y_m: float, mass_kg: float, volume_m3: float, cd_area_m2: float, half_height_m: float, dt: float) -> Vector3:
+	var wet: float = wet_fraction(y_m,half_height_m)
+	var fluid_density: float = lerpf(1.225,1000.0,wet)
+	var flow: Vector3 = wind.lerp(current,wet)
+	var buoyancy: Vector3 = Vector3.UP*Physics.buoyancy_n(fluid_density,volume_m3)
+	var relative: Vector3 = old_velocity+(GRAVITY+(tension_force_n+buoyancy)/mass_kg)*dt-flow
+	var drag_factor: float = 0.5*fluid_density*cd_area_m2/mass_kg
+	return flow+relative/(1.0+drag_factor*relative.length()*dt)
+
+func configure_tackle(mode: String) -> void:
+	tackle_mode = mode
+	# Generic reference profiles, to be replaced with actual inventory specs.
+	surface_mass_kg = cast_mass_kg
+	if mode == "float":
+		tackle_volume_m3 = surface_mass_kg/500.0
+		tackle_half_height_m = 0.055
+		surface_drag_area_m2 = 0.0025
+	elif mode == "spin":
+		tackle_volume_m3 = surface_mass_kg/2500.0
+		tackle_half_height_m = 0.019
+		surface_drag_area_m2 = 0.0012
+	else:
+		tackle_volume_m3 = surface_mass_kg/5000.0
+		tackle_half_height_m = 0.025
+		surface_drag_area_m2 = 0.004
 
 func stretched_line_length_m() -> float:
 	var stiffness: float = Physics.line_stiffness_npm(load_model.line_e_pa,load_model.line_diameter_m,load_model.line_length_m)
@@ -378,13 +415,33 @@ func step_surface(winding: bool) -> void:
 		load_model.paid_out_m += payout
 		load_model.line_length_m = air_line.deployed_m
 	var force: Vector3 = air_line.end_force_n if not load_model.broken else Vector3.ZERO
-	force.y = 0.0
-	surface_velocity_mps = surface_velocity_step(surface_velocity_mps,force,surface_current_mps,surface_mass_kg,surface_drag_area_m2,Physics.STEP)
+	# While line is slack, permit free payout for sinking tackle; during
+	# retrieval or after line break no automatic payout is added.
+	# No new cable or independent line geometry is constructed.
+	surface_velocity_mps = tackle_velocity_step(surface_velocity_mps,force,surface_current_mps,cast_wind_mps,marker.global_position.y,surface_mass_kg,tackle_volume_m3,surface_drag_area_m2,tackle_half_height_m,Physics.STEP)
 	var candidate: Vector3 = marker.global_position+surface_velocity_mps*Physics.STEP
+	var floor_y: float = -maxf(0.2,bottom_depth_m)+tackle_half_height_m
+	if candidate.y < floor_y:
+		candidate.y = floor_y
+		surface_velocity_mps.y = maxf(0.0,surface_velocity_mps.y)
+		var normal_accel: float = maxf(0.0,Physics.G*(1.0-1000.0*tackle_volume_m3/surface_mass_kg)-force.y/surface_mass_kg)
+		var lateral := Vector3(surface_velocity_mps.x,0,surface_velocity_mps.z)
+		lateral = lateral.move_toward(Vector3.ZERO,BED_FRICTION*normal_accel*Physics.STEP)
+		surface_velocity_mps.x = lateral.x
+		surface_velocity_mps.z = lateral.z
 	if surface_allowed.is_valid() and not bool(surface_allowed.call(candidate)):
-		surface_velocity_mps = Vector3.ZERO
-	else:
-		marker.global_position = candidate
+		# Reject lateral departure from original water mask, not vertical motion.
+		candidate.x = marker.global_position.x
+		candidate.z = marker.global_position.z
+		surface_velocity_mps.x = 0.0
+		surface_velocity_mps.z = 0.0
+	marker.global_position = candidate
+	if not load_model.broken and not winding and tackle_mode != "float":
+		var required: float = tip_world().distance_to(marker.global_position)+0.05
+		var sinking_payout: float = minf(load_model.payout_limit_mps*Physics.STEP,maxf(0.0,required-air_line.deployed_m))
+		air_line.deployed_m += sinking_payout
+		load_model.paid_out_m += sinking_payout
+		load_model.line_length_m = air_line.deployed_m
 	if not load_model.broken:
 		air_line.step(tip_world(),marker.global_position,cast_wind_mps,Physics.STEP,false,true,surface_current_mps)
 		load_model.tension_n = maxf(air_line.start_force_n.length(),air_line.end_force_n.length())
@@ -448,6 +505,7 @@ func start_cast(point: Vector3, mode: String) -> void:
 	swing_energy_j = 0.0
 	# Provisional method-specific masses, not catalog calibration.
 	cast_mass_kg = 0.025 if mode == "float" else (0.035 if mode == "spin" else 0.08)
+	configure_tackle(mode)
 	cast_stiffness_npm = Physics.rod_stiffness_npm(rod_length_m,200.0*pow(rod_length_m/2.0,2.0))
 	cast_damping_ns_pm = 2.0*sqrt(cast_stiffness_npm*(cast_mass_kg+0.08))*0.25
 	winding_up = true
