@@ -2,6 +2,7 @@ extends SceneTree
 const Rig = preload("res://world_fishing_rig.gd")
 const Native = preload("res://native_rig_3d.gd")
 const FishingLineCurve = preload("res://fishing_line_curve.gd")
+const AirLine = preload("res://airborne_fishing_line.gd")
 var failed: bool = false
 
 func check(ok: bool, message: String) -> void:
@@ -31,6 +32,20 @@ func run() -> void:
 	scene.add_child(rig)
 	rig.setup(source,camera)
 	var point := Vector3(2,0,-12)
+	var still := AirLine.new()
+	var windy := AirLine.new()
+	var a := Vector3(0,2,0)
+	var b := Vector3(4,2,0)
+	still.reset(a,b)
+	windy.reset(a,b)
+	for i in range(120):
+		still.step(a,b,Vector3.ZERO,1.0/120.0,false)
+		windy.step(a,b,Vector3(0,0,5),1.0/120.0,false)
+	check(still.points[8].y < 2.0,"Airborne line falls under gravity")
+	check(windy.points[8].z > still.points[8].z,"Air drag responds to wind")
+	check(still.points[0].is_equal_approx(a) and still.points[-1].is_equal_approx(b),"XPBD cable pins endpoints")
+	for p in windy.points:
+		check(p.is_finite(),"Finite airborne cable geometry")
 	var slack_curve: PackedVector3Array = FishingLineCurve.solve(Vector3(0,1,0),Vector3(4,1,0),5.0)
 	check(slack_curve.size() == FishingLineCurve.SEGMENTS+1 and absf(FishingLineCurve.polyline_length(slack_curve)-5.0) < 0.0001,"Slack curve preserves deployed length")
 	check(slack_curve[0].is_equal_approx(Vector3(0,1,0)) and slack_curve[-1].is_equal_approx(Vector3(4,1,0)) and slack_curve[10].y < 1.0,"Slack curve sags between fixed endpoints")
@@ -55,7 +70,7 @@ func run() -> void:
 		check(rig.rod.get_world_3d() == camera.get_world_3d() and rig.reel.get_world_3d() == camera.get_world_3d(), "Imported tackle shares river world")
 		check(rig.sync(mode,index,0,true,point,0.0) and rig.airborne,"Cast begins from guide tip")
 		check(rig.launch.is_equal_approx(rig.tip_world()) and rig.marker.global_position.is_equal_approx(rig.launch),"Initial cast origin")
-		check(rig.bail_open and rig.rendered_line_route.size() == rig.guides.size()+2,"Open-bail cast has complete route")
+		check(rig.bail_open and rig.rendered_line_route.size() == rig.guides.size()+1+AirLine.SEGMENTS,"Open-bail cast has complete route")
 		check(rig.rendered_line_route[0].is_equal_approx(rig.spool_exit_world()) and rig.rendered_line_route[1].is_equal_approx(rig.guide_world(rig.guides.front())),"Spool to first guide during flight")
 		check(rig.rendered_line_route[0].distance_to(rig.rendered_line_route[1]) > 0.001,"First line segment is nonzero")
 		check(rig.spool_exit_world().distance_to(rig.roller_exit_world()) > 0.001,"Distinct open and closed exits")
@@ -64,7 +79,10 @@ func run() -> void:
 		check(middle.y > lerpf(rig.launch.y,point.y,0.5),"Gravity arc above chord")
 		check(Rig.flight_position(rig.launch,rig.velocity,duration).is_equal_approx(point),"Analytic arrival")
 		for i in range(ceili(duration*60.0)+2):
+			var old_payout: float = rig.air_line.deployed_m
 			rig.advance_flight(1.0/60.0)
+			check(rig.air_line.deployed_m >= old_payout,"Open spool does not rewind during flight")
+		check(rig.air_line.released_m > 0.0 and is_equal_approx(rig.load_model.line_length_m,rig.air_line.deployed_m),"Cast payout preserved at water arrival")
 		check(not rig.airborne and rig.marker.global_position.is_equal_approx(point),"Exact water arrival")
 		check(not rig.bail_open and rig.rendered_line_route[0].is_equal_approx(rig.roller_exit_world()),"Closed bail routes through roller")
 		check(rig.rendered_line_route[-1].is_equal_approx(rig.marker.global_position),"Route reaches tackle")
@@ -89,8 +107,9 @@ func run() -> void:
 		var fast_length: float = rig.load_model.line_length_m
 		rig.reset_cast()
 		rig.sync(mode,index,0,true,point,0.0)
-		for i in range(ceili(rig.flight_time*60.0)+2):
-			rig.advance_flight(1.0/60.0)
+		for i in range(ceili(rig.flight_time*30.0)+2):
+			rig.advance_flight(1.0/30.0)
+		check(absf(rig.load_model.line_length_m-initial_length)<0.0001,"Cast payout independent of FPS")
 		for i in range(30):
 			rig.advance_load(1.0/30.0,true)
 		check(rig.marker.global_position.distance_to(fast_position) < 0.0001 and absf(rig.load_model.line_length_m-fast_length) < 0.0001,"Coupled retrieval independent of frame rate")

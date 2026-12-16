@@ -350,6 +350,7 @@ jobs:
             godot-prototype/test_fishing_physics.gd
             godot-prototype/world_fishing_rig.gd
             godot-prototype/fishing_line_curve.gd
+            godot-prototype/airborne_fishing_line.gd
             godot-prototype/test_world_fishing_rig.gd
             godot-prototype/lab_updater.gd
             godot-prototype/lab_content_pack.gd

@@ -4,6 +4,7 @@ extends Node3D
 const NativeRig = preload("res://native_rig_3d.gd")
 const Physics = preload("res://fishing_physics.gd")
 const LineCurve = preload("res://fishing_line_curve.gd")
+const AirLine = preload("res://airborne_fishing_line.gd")
 const GRAVITY := Vector3(0.0, -Physics.G, 0.0)
 var provider: NativeRig
 var camera: Camera3D
@@ -26,6 +27,9 @@ var target: Vector3 = Vector3.ZERO
 var velocity: Vector3 = Vector3.ZERO
 var flight_time: float = 0.0
 var flight_elapsed: float = 0.0
+var flight_accumulator_s: float = 0.0
+var air_line: AirLine = AirLine.new()
+var cast_wind_mps: Vector3 = Vector3.ZERO
 # Generic test tackle, not measured specifications for the catalog.
 const SPOOL_RADIUS_M: float = 0.025
 const REEL_RATIO: float = 5.0
@@ -284,7 +288,8 @@ func line_route_world() -> PackedVector3Array:
 	for p in guides:
 		points.append(guide_world(p))
 	if airborne:
-		points.append(marker.global_position)
+		for i in range(1,air_line.points.size()):
+			points.append(air_line.points[i])
 	elif not load_model.broken:
 		var free: PackedVector3Array = LineCurve.solve(tip_world(),marker.global_position,stretched_line_length_m())
 		for i in range(1,free.size()):
@@ -299,7 +304,7 @@ func initialize_load() -> void:
 	# Generic stiffness scaled to length; keep ordinary drag in small-bend range.
 	load_model.rod_ei_nm2 = 200.0 * pow(rod_length_m/2.0,2.0)
 	var rest_tip: Vector3 = assembly.to_global(guides.back())
-	load_model.line_length_m = maxf(load_model.minimum_line_m,rest_tip.distance_to(marker.global_position)+0.05)
+	load_model.line_length_m = maxf(load_model.minimum_line_m,maxf(air_line.deployed_m,rest_tip.distance_to(marker.global_position)+0.05))
 	line_sample_tick = 0
 	sample_free_line()
 
@@ -388,6 +393,8 @@ func start_cast(point: Vector3, mode: String) -> void:
 	flight_time = maxf(0.45,sqrt(2.0*horizontal.length()/Physics.G))
 	velocity = launch_velocity(launch,target,flight_time)
 	flight_elapsed = 0.0
+	flight_accumulator_s = 0.0
+	air_line.reset(launch,launch)
 	airborne = true
 	bail_open = true
 	cast_started = true
@@ -412,18 +419,27 @@ func refresh_line() -> void:
 func advance_flight(delta: float) -> void:
 	if not airborne or not is_finite(delta) or delta <= 0.0 or delta > 0.25:
 		return
-	flight_elapsed = minf(flight_time,flight_elapsed+delta)
-	airborne = flight_elapsed < flight_time
-	marker.global_position = flight_position(launch,velocity,flight_elapsed) if airborne else target
-	if not airborne:
-		bail_open = false
-		initialize_load()
+	flight_accumulator_s += delta
+	while airborne:
+		var dt: float = minf(Physics.STEP,flight_time-flight_elapsed)
+		if flight_accumulator_s+0.000000001 < dt:
+			break
+		flight_accumulator_s = maxf(0.0,flight_accumulator_s-dt)
+		flight_elapsed = minf(flight_time,flight_elapsed+dt)
+		airborne = flight_elapsed < flight_time-0.000000001
+		marker.global_position = flight_position(launch,velocity,flight_elapsed) if airborne else target
+		air_line.step(tip_world(),marker.global_position,cast_wind_mps,dt)
+		if not airborne:
+			bail_open = false
+			initialize_load()
 	refresh_line()
 
 func reset_cast() -> void:
 	cast_started = false
 	airborne = false
 	bail_open = false
+	flight_accumulator_s = 0.0
+	air_line.clear()
 	rendered_line_route.clear()
 	if is_instance_valid(line_mesh):
 		line_mesh.clear_surfaces()
