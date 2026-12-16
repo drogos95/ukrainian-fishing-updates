@@ -62,6 +62,34 @@ func run() -> void:
 		rig.fisher.step_reaction(Vector3(0,0,-8),1.0/120.0)
 	check(rig.fisher.grip_shift.z < -0.01 and rig.fisher.grip_shift.length()<=FisherSkeleton.MAX_GRIP_SHIFT_M+0.00001,"Grip reacts to applied force")
 	rig.fisher.reset_reaction()
+	# Real travel drives gait; support foot remains anchored while the
+	# opposite foot lifts. Fixed-length legs and attached rod are retained.
+	var initial_camera: Transform3D = camera.transform
+	check(rig.sync("float",0,0,false,Vector3.ZERO,0.0,false,true),"Walking rig initializes")
+	var stance: Vector3 = rig.fisher.gait_feet["left"]
+	var initial_grip: Vector3 = rig.assembly.global_position-camera.global_position
+	var max_lift: float = 0.0
+	var max_grip_change: float = 0.0
+	for i in range(24):
+		camera.position.z -= 0.012
+		rig.sync("float",0,0,false,Vector3.ZERO,1.0/120.0,false,true)
+		max_lift = maxf(max_lift,Vector3(rig.fisher.gait_feet["right"]).y-stance.y)
+		max_grip_change = maxf(max_grip_change,(rig.assembly.global_position-camera.global_position).distance_to(initial_grip))
+		check(Vector3(rig.fisher.gait_feet["left"]).distance_to(stance)<0.00001,"Stance anchor remains fixed in world")
+		for side in ["right","left"]:
+			var hip: Vector3 = rig.fisher.joint_world(side+"_thigh")
+			var knee: Vector3 = rig.fisher.joint_world(side+"_shin")
+			var ankle: Vector3 = rig.fisher.joint_world(side+"_foot")
+			check(absf(hip.distance_to(knee)-FisherSkeleton.THIGH_M)<0.0001 and absf(knee.distance_to(ankle)-FisherSkeleton.SHIN_M)<0.0001,"Walking preserves leg lengths")
+		check(rig.assembly.global_position.distance_to(rig.fisher.wrist_world("right"))<0.0001,"Walking rod remains attached to grip")
+	check(max_lift>0.04 and max_grip_change>0.01,"Travel moves foot and carried rod")
+	for i in range(60):
+		rig.sync("float",0,0,false,Vector3.ZERO,1.0/120.0,false,true)
+	check(rig.fisher.gait_blend<0.0001 and rig.fisher.gait_phase==0.0,"Stationary gait settles")
+	camera.transform = initial_camera
+	rig.sync("float",0,0,false,Vector3.ZERO,0.0)
+	check(not rig.fisher.gait_active,"Fishing restores standing pose")
+	print("FISHER_GAIT_PASS")
 	var still := AirLine.new()
 	var windy := AirLine.new()
 	var a := Vector3(0,2,0)

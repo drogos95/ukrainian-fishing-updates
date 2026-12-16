@@ -1,6 +1,6 @@
 extends Skeleton3D
-# Technical full-body rig, metres; no skin, walking or ragdoll yet.
-# Camera-derived standing origin is temporary until terrain locomotion.
+# Technical full-body rig, metres; procedural gait and two-link limb IK.
+# No skinned character mesh or ragdoll yet. Walking uses actual travel.
 # Arms use analytic two-link IK; grip compliance is a provisional spring.
 const UPPER_M: float = 0.33
 const FOREARM_M: float = 0.29
@@ -16,6 +16,129 @@ var support_target_world: Vector3 = Vector3.ZERO
 var grip_basis_world: Basis = Basis.IDENTITY
 var joint_rest: Dictionary = {}
 var joint_pose: Dictionary = {}
+const THIGH_M: float = 0.451441026
+const SHIN_M: float = 0.436491695
+const STEP_M: float = 0.52
+const STEP_LIFT_M: float = 0.085
+const ANKLE_M: float = 0.055
+var gait_active: bool = false
+var gait_phase: float = 0.0
+var gait_blend: float = 0.0
+var gait_right: bool = true
+var gait_previous_root: Vector3 = Vector3.ZERO
+var gait_direction: Vector3 = Vector3.FORWARD
+var gait_feet: Dictionary = {}
+var gait_swing_from: Vector3 = Vector3.ZERO
+var gait_ground: Callable
+var gait_pelvis: Vector3 = Vector3.ZERO
+var gait_pelvis_basis: Basis = Basis.IDENTITY
+var gait_chest_basis: Basis = Basis.IDENTITY
+
+func ground_ankle(world_point: Vector3) -> Vector3:
+	var p: Vector3 = world_point
+	p.y = float(gait_ground.call(Vector2(p.x,p.z)))+ANKLE_M if gait_ground.is_valid() else global_position.y+ANKLE_M
+	return p
+
+func neutral_ankle(side: String) -> Vector3:
+	var sign_x: float = 1.0 if side=="right" else -1.0
+	return ground_ankle(to_global(Vector3(sign_x*0.14,ANKLE_M,0.0)))
+
+func reset_gait() -> void:
+	gait_active = false
+	gait_phase = 0.0
+	gait_blend = 0.0
+	gait_right = true
+	gait_feet.clear()
+	gait_pelvis = Vector3.ZERO
+	gait_pelvis_basis = Basis.IDENTITY
+	gait_chest_basis = Basis.IDENTITY
+
+# Step distance is measured from the real camera/root displacement,
+# not joystick input. World-space stance foot remains planted.
+func advance_gait(camera: Camera3D, delta: float, enabled: bool, ground: Callable = Callable()) -> void:
+	place_from_camera(camera)
+	if not enabled:
+		reset_gait()
+		return
+	gait_ground = ground
+	if not gait_active:
+		gait_active = true
+		gait_previous_root = global_position
+		for side in ["right","left"]:
+			gait_feet[side] = neutral_ankle(side)
+		gait_swing_from = gait_feet["right"]
+		return
+	var movement: Vector3 = global_position-gait_previous_root
+	gait_previous_root = global_position
+	movement.y = 0.0
+	var distance: float = movement.length()
+	var moving: bool = distance>0.00001 and delta>0.0
+	gait_blend = move_toward(gait_blend,1.0 if moving else 0.0,clampf(delta,0.0,0.1)*6.0)
+	if moving:
+		gait_direction = movement.normalized()
+		gait_phase += distance/STEP_M
+		while gait_phase>=1.0:
+			var landed: String = "right" if gait_right else "left"
+			gait_feet[landed] = ground_ankle(neutral_ankle(landed)+gait_direction*(STEP_M*0.5))
+			gait_phase -= 1.0
+			gait_right = not gait_right
+			gait_swing_from = gait_feet["right" if gait_right else "left"]
+		var side: String = "right" if gait_right else "left"
+		# The target advances with the body; the supporting foot does not.
+		var target: Vector3 = ground_ankle(neutral_ankle(side)+gait_direction*(STEP_M*0.5))
+		var smooth: float = gait_phase*gait_phase*(3.0-2.0*gait_phase)
+		var ankle: Vector3 = gait_swing_from.lerp(target,smooth)
+		ankle.y = ground_ankle(ankle).y+STEP_LIFT_M*sin(PI*gait_phase)
+		gait_feet[side] = ankle
+	else:
+		# At rest smoothly return to a planted stance (also handles turning
+		# in place); no continued cyclic motion at an impassable boundary.
+		for side in ["right","left"]:
+			var foot: Vector3 = gait_feet[side]
+			gait_feet[side] = foot.move_toward(neutral_ankle(side),maxf(0.0,delta)*1.8)
+		if gait_blend<=0.00001:
+			gait_phase = 0.0
+			gait_swing_from = gait_feet["right" if gait_right else "left"]
+	var phase: float = PI*gait_phase+(0.0 if gait_right else PI)
+	var local_dir: Vector3 = global_basis.inverse()*gait_direction
+	var sway: float = sin(phase)*gait_blend
+	gait_pelvis = Vector3(0.024*sway,-0.065*gait_blend+0.012*cos(2.0*phase)*gait_blend,0.0)
+	gait_pelvis_basis = Basis(Vector3.UP,0.11*sway)*Basis(Vector3.BACK,0.045*sway)
+	gait_chest_basis = Basis(Vector3.UP,-0.09*sway)*Basis(Vector3.RIGHT,-local_dir.z*0.055*gait_blend)*Basis(Vector3.FORWARD,local_dir.x*0.04*gait_blend)
+
+func chest_transform() -> Transform3D:
+	var pelvis: Vector3 = Vector3(joint_rest["pelvis"])+gait_pelvis
+	var chest: Vector3 = pelvis+gait_pelvis_basis*(Vector3(joint_rest["chest"])-Vector3(joint_rest["pelvis"]))
+	return Transform3D(gait_chest_basis,chest)
+
+func shoulder_position(side: String) -> Vector3:
+	return chest_transform()*(Vector3(joint_rest[side+"_upper_arm"])-Vector3(joint_rest["chest"]))
+
+func walk_grip_offset() -> Vector3:
+	# Carried rod follows pelvis/upper-body motion through the hand IK.
+	return global_basis*(gait_pelvis+Vector3(0.012*sin(gait_phase*PI*2.0)*gait_blend,0.02*gait_blend,0.0))
+
+static func solve_leg(hip: Vector3, wanted: Vector3, pole: Vector3) -> PackedVector3Array:
+	var toward: Vector3 = wanted-hip
+	var direction: Vector3 = toward.normalized() if toward.length_squared()>0.00000001 else Vector3.DOWN
+	var distance: float = clampf(toward.length(),absf(THIGH_M-SHIN_M)+0.005,THIGH_M+SHIN_M-0.001)
+	var along: float = (THIGH_M*THIGH_M-SHIN_M*SHIN_M+distance*distance)/(2.0*distance)
+	var height: float = sqrt(maxf(0.0,THIGH_M*THIGH_M-along*along))
+	var bend: Vector3 = pole-direction*pole.dot(direction)
+	if bend.length_squared()<0.00000001:
+		bend = direction.cross(Vector3.RIGHT)
+	if bend.length_squared()<0.00000001:
+		bend = direction.cross(Vector3.UP)
+	return PackedVector3Array([hip,hip+direction*along+bend.normalized()*height,hip+direction*distance])
+
+func pose_leg(side: String) -> void:
+	var hip: Vector3 = Vector3(joint_rest["pelvis"])+gait_pelvis+gait_pelvis_basis*(Vector3(joint_rest[side+"_thigh"])-Vector3(joint_rest["pelvis"]))
+	var wanted: Vector3 = to_local(gait_feet[side])
+	var points: PackedVector3Array = solve_leg(hip,wanted,Vector3.FORWARD)
+	write_joint(side+"_thigh",points[0],Basis(Quaternion(Vector3.DOWN,(points[1]-points[0]).normalized())))
+	write_joint(side+"_shin",points[1],Basis(Quaternion(Vector3.DOWN,(points[2]-points[1]).normalized())))
+	write_joint(side+"_foot",points[2],Basis.IDENTITY)
+	write_joint(side+"_toe",points[2]+Vector3(joint_rest[side+"_toe"])-Vector3(joint_rest[side+"_foot"]),Basis.IDENTITY)
 
 func add_joint(label: String, parent: String, at: Vector3) -> void:
 	var index: int = get_bone_count()
@@ -88,7 +211,7 @@ func pose_arm(side: String, target_world: Vector3, wrist_basis_world: Basis) -> 
 	var upper: String = side+"_upper_arm"
 	var forearm: String = side+"_forearm"
 	var hand: String = side+"_hand"
-	var shoulder: Vector3 = joint_rest[upper]
+	var shoulder: Vector3 = shoulder_position(side)
 	var sign_x: float = 1.0 if side == "right" else -1.0
 	var points: PackedVector3Array = solve_arm(shoulder,to_local(target_world),Vector3(sign_x,-0.65,0.4))
 	var upper_basis := Basis(Quaternion(Vector3.DOWN,(points[1]-points[0]).normalized()))
@@ -99,18 +222,29 @@ func pose_arm(side: String, target_world: Vector3, wrist_basis_world: Basis) -> 
 	return to_global(points[2])
 
 func solve_grip(wanted: Vector3) -> Vector3:
-	var shoulder: Vector3 = joint_rest["right_upper_arm"]
+	var shoulder: Vector3 = shoulder_position("right")
 	var points: PackedVector3Array = solve_arm(shoulder,to_local(wanted),Vector3(1,-0.65,0.4))
 	return to_global(points[2])
 
 func update_pose() -> void:
 	joint_pose.clear()
-	# Static body/legs in a planted standing pose; arms are procedural.
-	for i in range(get_bone_count()):
-		var label: String = get_bone_name(i)
-		if label.ends_with("_upper_arm") or label.ends_with("_forearm") or label.ends_with("_hand"):
-			continue
-		write_joint(label,joint_rest[label],Basis.IDENTITY)
+	# Keep the original cast/standing pose unchanged when locomotion is off.
+	if gait_active:
+		var pelvis: Vector3 = Vector3(joint_rest["pelvis"])+gait_pelvis
+		var chest: Transform3D = chest_transform()
+		write_joint("pelvis",pelvis,gait_pelvis_basis)
+		write_joint("spine",pelvis+gait_pelvis_basis*(Vector3(joint_rest["spine"])-Vector3(joint_rest["pelvis"])),gait_pelvis_basis)
+		write_joint("chest",chest.origin,chest.basis)
+		for label in ["neck","head"]:
+			write_joint(label,chest*(Vector3(joint_rest[label])-Vector3(joint_rest["chest"])),Basis.IDENTITY)
+		for side in ["right","left"]:
+			pose_leg(side)
+	else:
+		for i in range(get_bone_count()):
+			var label: String = get_bone_name(i)
+			if label.ends_with("_upper_arm") or label.ends_with("_forearm") or label.ends_with("_hand"):
+				continue
+			write_joint(label,joint_rest[label],Basis.IDENTITY)
 	pose_arm("right",grip_target_world+grip_shift,grip_basis_world)
 	pose_arm("left",support_target_world,grip_basis_world)
 

@@ -228,7 +228,7 @@ static func read_guide_apertures(entry: Dictionary) -> Array:
 func aim(point: Vector3, has_target: bool) -> void:
 	# Camera currently defines the standing location, not the rod transform.
 	fisher.place_from_camera(camera)
-	fisher.grip_target_world = camera.global_transform * Vector3(0.27,-0.55,-0.55)
+	fisher.grip_target_world = camera.global_transform * Vector3(0.27,-0.55,-0.55)+fisher.walk_grip_offset()
 	var hand: Vector3 = fisher.solve_grip(fisher.grip_target_world+fisher.grip_shift)
 	var direction: Vector3 = point-hand if has_target else -camera.global_basis.z
 	direction.y = 0.0
@@ -691,7 +691,7 @@ func reset_cast() -> void:
 	if is_instance_valid(line_instance):
 		line_instance.hide()
 
-func sync(mode: String, rod_index: int, reel_index: int, active_cast: bool, point: Vector3, delta: float, winding: bool = false) -> bool:
+func sync(mode: String, rod_index: int, reel_index: int, active_cast: bool, point: Vector3, delta: float, winding: bool = false, walking: bool = false, ground: Callable = Callable()) -> bool:
 	if not equip(mode,rod_index,reel_index):
 		hide()
 		return false
@@ -699,9 +699,11 @@ func sync(mode: String, rod_index: int, reel_index: int, active_cast: bool, poin
 	if not active_cast or not point.is_finite():
 		if cast_started:
 			reset_cast()
+		fisher.advance_gait(camera,delta,walking,ground)
 		aim(Vector3.ZERO,false)
 		return true
 	if not cast_started:
+		fisher.reset_gait()
 		aim(point,true)
 		start_cast(point,mode)
 	var was_airborne: bool = airborne or winding_up

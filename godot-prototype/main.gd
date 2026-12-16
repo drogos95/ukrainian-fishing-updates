@@ -1849,7 +1849,7 @@ func _process(delta: float):
 		var active_cast: bool = cast_state in [CastState.IN_WATER,CastState.BITE,CastState.HOOKED]
 		var world_point: Vector3 = river_scene.uv_to_water(cast_uv) if active_cast else Vector3.ZERO
 		world_fishing_rig.bottom_depth_m = depth_limit(active_location_id)
-		shared_rig_active = world_fishing_rig.sync(world_mode,world_rod,int(tackle_selection["reel"]),active_cast,world_point,delta,reeling and (cast_state == CastState.HOOKED or (spin_mode and cast_state == CastState.IN_WATER)))
+		shared_rig_active = world_fishing_rig.sync(world_mode,world_rod,int(tackle_selection["reel"]),active_cast,world_point,delta,reeling and (cast_state == CastState.HOOKED or (spin_mode and cast_state == CastState.IN_WATER)),walk_mode,river_scene.ground_height_at)
 	elif is_instance_valid(world_fishing_rig):
 		world_fishing_rig.hide()
 	if previous_shared != shared_rig_active:
