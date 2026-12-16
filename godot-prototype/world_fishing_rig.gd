@@ -3,6 +3,7 @@ extends Node3D
 # The legacy catch state machine still owns catches, inventory and rewards.
 const NativeRig = preload("res://native_rig_3d.gd")
 const Physics = preload("res://fishing_physics.gd")
+const LineCurve = preload("res://fishing_line_curve.gd")
 const GRAVITY := Vector3(0.0, -Physics.G, 0.0)
 var provider: NativeRig
 var camera: Camera3D
@@ -47,6 +48,14 @@ var surface_current_mps: Vector3 = Vector3.ZERO
 var surface_velocity_mps: Vector3 = Vector3.ZERO
 var surface_accumulator_s: float = 0.0
 var surface_allowed: Callable
+# Provisional monofilament density, not a measured catalog value.
+const LINE_DENSITY_KGM3: float = 1140.0
+const LINE_DRAG_CD: float = 1.2
+var free_line_points: PackedVector3Array = PackedVector3Array()
+var free_line_mass_kg: float = 0.0
+var submerged_line_m: float = 0.0
+var line_length_residual_m: float = 0.0
+var line_sample_tick: int = 0
 
 func setup(source: NativeRig, world_camera: Camera3D) -> void:
 	provider = source
@@ -243,6 +252,8 @@ func initialize_load() -> void:
 	load_model.rod_ei_nm2 = 200.0 * pow(rod_length_m/2.0,2.0)
 	var rest_tip: Vector3 = assembly.to_global(guides.back())
 	load_model.line_length_m = maxf(load_model.minimum_line_m,rest_tip.distance_to(marker.global_position)+0.05)
+	line_sample_tick = 0
+	sample_free_line()
 
 # Operator split: apply line force, then integrate quadratic water drag
 # exactly for the drag-only substep. This avoids explicit drag instability.
@@ -253,6 +264,23 @@ static func surface_velocity_step(old_velocity: Vector3, force_n: Vector3, curre
 	var result: Vector3 = current + relative / (1.0 + factor * relative.length() * dt)
 	result.y = 0.0
 	return result
+
+func stretched_line_length_m() -> float:
+	var stiffness: float = Physics.line_stiffness_npm(load_model.line_e_pa,load_model.line_diameter_m,load_model.line_length_m)
+	return load_model.line_length_m + load_model.tension_n/maxf(stiffness,0.00001)
+
+func sample_free_line() -> void:
+	if load_model.broken:
+		free_line_points.clear()
+		free_line_mass_kg = 0.0
+		submerged_line_m = 0.0
+		line_length_residual_m = 0.0
+		return
+	var desired: float = stretched_line_length_m()
+	free_line_points = LineCurve.solve(tip_world(),marker.global_position,desired)
+	free_line_mass_kg = LineCurve.mass_kg(load_model.line_length_m,load_model.line_diameter_m,LINE_DENSITY_KGM3)
+	submerged_line_m = LineCurve.submerged_length(free_line_points)
+	line_length_residual_m = LineCurve.polyline_length(free_line_points)-desired
 
 func step_surface(winding: bool) -> void:
 	var rest_tip: Vector3 = assembly.to_global(guides.back())
@@ -266,10 +294,19 @@ func step_surface(winding: bool) -> void:
 	if not load_model.valid_parameters():
 		return
 	load_model.step_fixed(span)
+	tip_shift_m = minf(load_model.tip_deflection_m,rod_length_m*0.1)
 	var toward_tip: Vector3 = (rest_tip-marker.global_position).normalized()
 	var force: Vector3 = toward_tip * load_model.tension_n
 	force.y = 0.0
-	surface_velocity_mps = surface_velocity_step(surface_velocity_mps,force,surface_current_mps,surface_mass_kg,surface_drag_area_m2,Physics.STEP)
+	# Fixed 30 Hz shape sampling for deterministic and bounded CPU work.
+	# Half the line mass and wetted-cylinder drag area are assigned to the
+	# endpoint as a provisional lumped approximation; no full rope dynamics.
+	line_sample_tick += 1
+	if line_sample_tick % 4 == 0 or load_model.broken:
+		sample_free_line()
+	var effective_mass: float = surface_mass_kg + 0.5*free_line_mass_kg
+	var effective_area: float = surface_drag_area_m2 + 0.5*LINE_DRAG_CD*load_model.line_diameter_m*submerged_line_m
+	surface_velocity_mps = surface_velocity_step(surface_velocity_mps,force,surface_current_mps,effective_mass,effective_area,Physics.STEP)
 	var candidate: Vector3 = marker.global_position + surface_velocity_mps * Physics.STEP
 	# Stay on the original water mask until proper shoreline collisions exist.
 	if surface_allowed.is_valid() and not bool(surface_allowed.call(candidate)):
@@ -320,7 +357,14 @@ func refresh_line() -> void:
 	line_mesh.surface_begin(Mesh.PRIMITIVE_LINE_STRIP,line_material)
 	for p in guides:
 		line_mesh.surface_add_vertex(to_local(guide_world(p)))
-	line_mesh.surface_add_vertex(to_local(marker.global_position))
+	if airborne:
+		line_mesh.surface_add_vertex(to_local(marker.global_position))
+	elif not load_model.broken:
+		# Presentation geometry is freshly sampled, without touching the fixed
+		# step cache used for endpoint forces.
+		var points: PackedVector3Array = LineCurve.solve(tip_world(),marker.global_position,stretched_line_length_m())
+		for i in range(1,points.size()):
+			line_mesh.surface_add_vertex(to_local(points[i]))
 	line_mesh.surface_end()
 
 func advance_flight(delta: float) -> void:
@@ -339,6 +383,11 @@ func reset_cast() -> void:
 	load_model = Physics.new()
 	surface_velocity_mps = Vector3.ZERO
 	surface_accumulator_s = 0.0
+	line_sample_tick = 0
+	free_line_points.clear()
+	free_line_mass_kg = 0.0
+	submerged_line_m = 0.0
+	line_length_residual_m = 0.0
 	tip_shift_m = 0.0
 	apply_bend()
 	animate_physical_reel()

@@ -1,6 +1,7 @@
 extends SceneTree
 const Rig = preload("res://world_fishing_rig.gd")
 const Native = preload("res://native_rig_3d.gd")
+const Curve = preload("res://fishing_line_curve.gd")
 var failed: bool = false
 
 func check(ok: bool, message: String) -> void:
@@ -30,6 +31,16 @@ func run() -> void:
 	scene.add_child(rig)
 	rig.setup(source,camera)
 	var point := Vector3(2,0,-12)
+	var slack_curve: PackedVector3Array = Curve.solve(Vector3(0,1,0),Vector3(4,1,0),5.0)
+	check(slack_curve.size() == Curve.SEGMENTS+1 and absf(Curve.polyline_length(slack_curve)-5.0) < 0.0001,"Slack curve preserves deployed length")
+	check(slack_curve[0].is_equal_approx(Vector3(0,1,0)) and slack_curve[-1].is_equal_approx(Vector3(4,1,0)) and slack_curve[10].y < 1.0,"Slack curve sags between fixed endpoints")
+	check(Curve.submerged_length(slack_curve) > 0.0,"Sagged line intersects water")
+	var taut: PackedVector3Array = Curve.solve(Vector3.ZERO,Vector3(4,0,0),3.9)
+	check(taut.size() == 2 and is_equal_approx(Curve.polyline_length(taut),4.0),"Infeasible cable length stays connected")
+	var vertical: PackedVector3Array = Curve.solve(Vector3.ZERO,Vector3(0,2,0),3.0)
+	check(absf(Curve.polyline_length(vertical)-3.0) < 0.0001,"Vertical slack degeneracy")
+	check(is_equal_approx(Curve.submerged_length(PackedVector3Array([Vector3(0,1,0),Vector3(0,-1,0)])),1.0),"Water plane clipping")
+	check(is_equal_approx(Curve.mass_kg(10.0,0.001,1000.0),PI*0.0025),"Line mass in kg")
 	var damped: Vector3 = Rig.surface_velocity_step(Vector3(2,0,0),Vector3.ZERO,Vector3.ZERO,0.08,0.006,0.1)
 	check(damped.x > 0.0 and damped.x < 2.0,"Water drag dissipates speed")
 	var carried: Vector3 = Rig.surface_velocity_step(Vector3.ZERO,Vector3.ZERO,Vector3(0.2,0,0),0.08,0.006,0.1)
@@ -54,6 +65,7 @@ func run() -> void:
 		check(rig.line_mesh.get_surface_count() == 1 and rig.marker.get_world_3d() == camera.get_world_3d(),"World line and marker")
 		check(rig.float_body.visible == (mode == "float") and rig.lure.visible == (mode != "float"),"Method-specific marker")
 		check(is_zero_approx(rig.load_model.tension_n),"Landed slack starts unloaded")
+		check(rig.free_line_mass_kg > 0.0 and absf(rig.line_length_residual_m) < 0.001,"Landed line mass and arc length")
 		var initial_length: float = rig.load_model.line_length_m
 		var initial_position: Vector3 = rig.marker.global_position
 		for i in range(60):
@@ -78,6 +90,7 @@ func run() -> void:
 		check(rig.tip_world().distance_to(rig.assembly.to_global(rig.guides.back())) > 0.0,"Guide follows spatial deformation")
 		rig.reset_cast()
 		check(is_zero_approx(rig.tip_shift_m) and is_zero_approx(rig.rotor_angle),"Idle resets physical pose")
+		check(rig.free_line_points.is_empty() and is_zero_approx(rig.free_line_mass_kg),"Idle releases cable cache")
 		check(not rig.marker.visible and not rig.line_instance.visible and not rig.cast_started,"Idle hides cast geometry")
 	if not failed:
 		print("SHARED_FISHING_WORLD_PASS")
