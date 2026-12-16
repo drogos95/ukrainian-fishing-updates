@@ -5,10 +5,12 @@ const NativeRig = preload("res://native_rig_3d.gd")
 const Physics = preload("res://fishing_physics.gd")
 const LineCurve = preload("res://fishing_line_curve.gd")
 const AirLine = preload("res://airborne_fishing_line.gd")
+const FisherSkeleton = preload("res://fisher_skeleton.gd")
 const GRAVITY := Vector3(0.0, -Physics.G, 0.0)
 var provider: NativeRig
 var camera: Camera3D
 var assembly: Node3D
+var fisher: FisherSkeleton
 var rod: Node3D
 var reel: Node3D
 var guides: Array[Vector3] = []
@@ -92,6 +94,9 @@ void fragment() {
 	ROUGHNESS = original_roughness;
 }
 """
+	fisher = FisherSkeleton.new()
+	add_child(fisher)
+	fisher.initialize()
 	assembly = Node3D.new()
 	add_child(assembly)
 	line_mesh = ImmediateMesh.new()
@@ -170,8 +175,10 @@ func equip(mode: String, rod_index: int, reel_index: int) -> bool:
 	return not guides.is_empty()
 
 func aim(point: Vector3, has_target: bool) -> void:
-	# Temporary hand anchor relative to camera, until the character skeleton exists.
-	var hand: Vector3 = camera.global_transform * Vector3(0.27,-0.55,-0.55)
+	# Camera currently defines the standing location, not the rod transform.
+	fisher.place_from_camera(camera)
+	fisher.grip_target_world = camera.global_transform * Vector3(0.27,-0.55,-0.55)
+	var hand: Vector3 = fisher.solve_grip(fisher.grip_target_world+fisher.grip_shift)
 	var direction: Vector3 = point-hand if has_target else -camera.global_basis.z
 	direction.y = 0.0
 	if direction.length_squared() < 0.00001:
@@ -182,6 +189,19 @@ func aim(point: Vector3, has_target: bool) -> void:
 	var z: Vector3 = x.cross(Vector3.UP).normalized()
 	var y: Vector3 = z.cross(x).normalized()
 	assembly.global_transform = Transform3D(Basis(x,y,z),hand)
+	fisher.grip_basis_world = assembly.global_basis
+	update_fisher_pose()
+
+func update_fisher_pose() -> void:
+	# The second hand reaches the handle axis for now; knob tracking follows
+	# after the winding animation is separated from this first rig package.
+	if not reel_motion.is_empty() and is_instance_valid(reel):
+		var hub: Vector3 = NativeRig.v3(reel_motion["anchor"])+NativeRig.v3(reel_motion["hubEnd"])*float(reel_motion["sc"])
+		fisher.support_target_world = reel.to_global(hub)
+	else:
+		fisher.support_target_world = assembly.to_global(Vector3(0.15,0.0,0.0))
+	fisher.update_pose()
+	assembly.global_position = fisher.wrist_world("right")
 
 static func launch_velocity(from: Vector3, to: Vector3, duration: float) -> Vector3:
 	return (to-from-0.5*GRAVITY*duration*duration)/duration
@@ -350,6 +370,10 @@ func step_surface(winding: bool) -> void:
 	tip_shift_m = minf(load_model.tip_deflection_m,rod_length_m*0.1)
 	var toward_tip: Vector3 = (rest_tip-marker.global_position).normalized()
 	var force: Vector3 = toward_tip * load_model.tension_n
+	# Equal and opposite line load at the grip; next fixed step uses the
+	# displaced wrist/rod, rather than an independent camera-space anchor.
+	fisher.step_reaction(-force,Physics.STEP)
+	assembly.global_position = fisher.solve_grip(fisher.grip_target_world+fisher.grip_shift)
 	force.y = 0.0
 	# Fixed 30 Hz shape sampling for deterministic and bounded CPU work.
 	# Half the line mass and wetted-cylinder drag area are assigned to the
@@ -382,6 +406,7 @@ func advance_load(delta: float, winding: bool) -> void:
 	tip_shift_m = minf(load_model.tip_deflection_m,rod_length_m*0.1)
 	apply_bend()
 	animate_physical_reel()
+	update_fisher_pose()
 	refresh_line()
 
 func start_cast(point: Vector3, mode: String) -> void:
@@ -440,6 +465,8 @@ func reset_cast() -> void:
 	bail_open = false
 	flight_accumulator_s = 0.0
 	air_line.clear()
+	if is_instance_valid(fisher):
+		fisher.reset_reaction()
 	rendered_line_route.clear()
 	if is_instance_valid(line_mesh):
 		line_mesh.clear_surfaces()

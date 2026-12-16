@@ -3,6 +3,7 @@ const Rig = preload("res://world_fishing_rig.gd")
 const Native = preload("res://native_rig_3d.gd")
 const FishingLineCurve = preload("res://fishing_line_curve.gd")
 const AirLine = preload("res://airborne_fishing_line.gd")
+const FisherSkeleton = preload("res://fisher_skeleton.gd")
 var failed: bool = false
 
 func check(ok: bool, message: String) -> void:
@@ -32,6 +33,13 @@ func run() -> void:
 	scene.add_child(rig)
 	rig.setup(source,camera)
 	var point := Vector3(2,0,-12)
+	var reach: PackedVector3Array = FisherSkeleton.solve_arm(Vector3.ZERO,Vector3(10,0,0),Vector3.DOWN)
+	check(is_equal_approx(reach[0].distance_to(reach[1]),FisherSkeleton.UPPER_M) and is_equal_approx(reach[1].distance_to(reach[2]),FisherSkeleton.FOREARM_M),"IK clamps reach without stretching bones")
+	check(rig.fisher.get_bone_count() == 19 and rig.fisher.get_world_3d() == camera.get_world_3d(),"Full technical skeleton shares world")
+	for i in range(120):
+		rig.fisher.step_reaction(Vector3(0,0,-8),1.0/120.0)
+	check(rig.fisher.grip_shift.z < -0.01 and rig.fisher.grip_shift.length()<=FisherSkeleton.MAX_GRIP_SHIFT_M+0.00001,"Grip reacts to applied force")
+	rig.fisher.reset_reaction()
 	var still := AirLine.new()
 	var windy := AirLine.new()
 	var a := Vector3(0,2,0)
@@ -68,6 +76,12 @@ func run() -> void:
 			quit(1)
 			return
 		check(rig.rod.get_world_3d() == camera.get_world_3d() and rig.reel.get_world_3d() == camera.get_world_3d(), "Imported tackle shares river world")
+		check(rig.assembly.global_position.is_equal_approx(rig.fisher.wrist_world("right")),"Rod grip is bound to wrist")
+		for side in ["right","left"]:
+			var shoulder: Vector3 = rig.fisher.joint_world(side+"_upper_arm")
+			var elbow: Vector3 = rig.fisher.joint_world(side+"_forearm")
+			var wrist: Vector3 = rig.fisher.wrist_world(side)
+			check(absf(shoulder.distance_to(elbow)-FisherSkeleton.UPPER_M)<0.0001 and absf(elbow.distance_to(wrist)-FisherSkeleton.FOREARM_M)<0.0001,"Arm proportions retained")
 		check(rig.sync(mode,index,0,true,point,0.0) and rig.airborne,"Cast begins from guide tip")
 		check(rig.launch.is_equal_approx(rig.tip_world()) and rig.marker.global_position.is_equal_approx(rig.launch),"Initial cast origin")
 		check(rig.bail_open and rig.rendered_line_route.size() == rig.guides.size()+1+AirLine.SEGMENTS,"Open-bail cast has complete route")
@@ -102,6 +116,7 @@ func run() -> void:
 		check(rig.load_model.wound_m > 0.0 and rig.load_model.line_length_m <= initial_length,"Measured take-up")
 		check(is_equal_approx(rig.load_model.line_length_m,initial_length-rig.load_model.wound_m+rig.load_model.paid_out_m),"Line length conservation")
 		check(rig.load_model.tension_n > 0.0 and rig.tip_shift_m > 0.0,"Winding generates physical load and bend")
+		check(rig.fisher.grip_shift.length()>0.00001 and rig.assembly.global_position.is_equal_approx(rig.fisher.wrist_world("right")),"Line load moves wrist and rod together")
 		check(rig.marker.global_position.distance_to(rig.tip_world()) < initial_position.distance_to(rig.tip_world()) and is_zero_approx(rig.marker.global_position.y),"Line force retrieves the surface endpoint")
 		var fast_position: Vector3 = rig.marker.global_position
 		var fast_length: float = rig.load_model.line_length_m
@@ -118,6 +133,7 @@ func run() -> void:
 		check(rig.tip_world().distance_to(rig.assembly.to_global(rig.guides.back())) > 0.0,"Guide follows spatial deformation")
 		rig.reset_cast()
 		check(is_zero_approx(rig.tip_shift_m) and is_zero_approx(rig.rotor_angle),"Idle resets physical pose")
+		check(rig.fisher.grip_shift.is_zero_approx(),"Reset clears grip reaction")
 		check(rig.free_line_points.is_empty() and is_zero_approx(rig.free_line_mass_kg),"Idle releases cable cache")
 		check(not rig.marker.visible and not rig.line_instance.visible and not rig.cast_started,"Idle hides cast geometry")
 	# Cover all six reel models; each must have a finite, distinct spool lip
