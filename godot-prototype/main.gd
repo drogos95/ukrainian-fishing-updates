@@ -951,6 +951,13 @@ var river_3d_enabled: bool = false
 const WorldFishingRig = preload("res://world_fishing_rig.gd")
 var world_fishing_rig: WorldFishingRig
 var shared_rig_active: bool = false
+var hud_walk_toggle: Button
+var walk_mode: bool = false
+var walk_move_touch: int = -1
+var walk_look_touch: int = -1
+var walk_drag_origin := Vector2.ZERO
+var walk_direction := Vector2.ZERO
+const WALK_STICK_RADIUS: float = 52.0
 const ROS_TRACE_PATH: String = "user://ros-diagnostic.log"
 const ROS_PREVIOUS_PATH: String = "user://ros-diagnostic-previous.log"
 var ros_trace_active: bool = false
@@ -1201,6 +1208,8 @@ func _ready():
 	if run_model_tests:
 		assert(river_scene_ready and river_scene.verify_geometry(), "Ros geometry and original cast-coordinate projection")
 		print("ROS_NATIVE_GEOMETRY_PASS")
+		assert(river_scene.verify_walk(),"Bank walking, eye height, water boundary and moved-camera casting")
+		print("ROS_WALK_PASS")
 		var original_snapshot: Dictionary = native_snapshot()
 		set_river_mode(true)
 		assert(river_3d_enabled and settings_river_toggle.button_pressed and hud_river_toggle.text == "Режим: 3D", "Fishing and settings toggles synchronized")
@@ -1773,6 +1782,7 @@ func suspend_android_rendering() -> void:
 	if android_render_suspended:
 		return
 	android_render_suspended = true
+	clear_walk_input()
 	guard_lab_scene(false)
 	ros_trace_mark("suspending render targets")
 	if river_scene_ready:
@@ -1809,6 +1819,11 @@ func _process(delta: float):
 		reel_visual_angle = fposmod(reel_visual_angle + deg_to_rad(520.0 + 65.0 * int(tackle_selection["reel"])) * delta, TAU * 5.0)
 		queue_redraw()
 	var render_river: bool = guard_lab_scene(river_scene_ready and active_location_id == 0 and river_3d_enabled and rig_visible)
+	if walk_mode and (not render_river or cast_state!=CastState.IDLE):
+		set_walk_mode(false)
+	if walk_mode and render_river:
+		if river_scene.move_walk(walk_direction,delta):
+			queue_redraw()
 	ros_trace_tick(render_river)
 	if ros_trace_sample:
 		ros_trace_mark("river viewport begin")
@@ -1900,6 +1915,16 @@ func _draw():
 		draw_texture_rect(river_scene.texture(),photo_rect,false)
 	else:
 		draw_texture_rect(photo, photo_rect, false)
+	if walk_mode and rig_visible_last and river_scene.active:
+		var font: Font = ThemeDB.fallback_font
+		var hint: String = "Ліворуч — рух   |   Праворуч — огляд"
+		var width: float = font.get_string_size(hint,HORIZONTAL_ALIGNMENT_LEFT,-1,14).x
+		var center := Vector2(size.x*0.5,size.y*0.58)
+		draw_rect(Rect2(center-Vector2(width*0.5+10,20),Vector2(width+20,28)),Color(0.0,0.0,0.0,0.48))
+		draw_string(font,center-Vector2(width*0.5,0),hint,HORIZONTAL_ALIGNMENT_LEFT,-1,14,Color.WHITE)
+		if walk_move_touch!=-1:
+			draw_circle(walk_drag_origin,WALK_STICK_RADIUS,Color(0.1,0.15,0.1,0.45),true,-1,true)
+			draw_circle(walk_drag_origin+Vector2(walk_direction.x,-walk_direction.y)*WALK_STICK_RADIUS,18.0,Color(0.9,0.95,0.9,0.65),true,-1,true)
 	if not rig_visible_last or (shared_rig_active and river_scene.active and active_location_id == 0 and river_3d_enabled):
 		return
 	var tip: Vector2
@@ -2595,6 +2620,8 @@ func _notification(what: int) -> void:
 		save_native_progress()
 
 func toggle_cast() -> void:
+	if walk_mode:
+		return
 	if cast_state == CastState.IDLE:
 		if active_lowest_condition() <= 0:
 			cast_button.text = "Спорядження потребує ремонту"
@@ -2632,7 +2659,58 @@ func toggle_cast() -> void:
 			unlock_ready_achievements()
 		set_cast_state(CastState.IDLE)
 
+func clear_walk_input() -> void:
+	walk_move_touch = -1
+	walk_look_touch = -1
+	walk_direction = Vector2.ZERO
+	queue_redraw()
+
+func set_walk_mode(enabled: bool) -> void:
+	var wanted: bool = enabled and river_mode_available() and river_3d_enabled and cast_state==CastState.IDLE and not home_open and not permit_clock_paused()
+	if wanted and not river_scene.begin_walk():
+		wanted = false
+	walk_mode = wanted
+	clear_walk_input()
+	refresh_river_mode_controls()
+
+# Start touches only on the unobstructed scene (_unhandled_input), but
+# receive captured drag/release even when a finger crosses a HUD control.
+func _input(event: InputEvent) -> void:
+	if not walk_mode:
+		return
+	if event is InputEventScreenDrag:
+		if event.index==walk_move_touch:
+			var drag: Vector2 = (event.position-walk_drag_origin)/WALK_STICK_RADIUS
+			walk_direction = Vector2(drag.x,-drag.y).limit_length(1.0)
+		elif event.index==walk_look_touch:
+			river_scene.look_walk(event.relative*0.004)
+		else:
+			return
+		queue_redraw()
+		get_viewport().set_input_as_handled()
+	elif event is InputEventScreenTouch and not event.pressed:
+		if event.index==walk_move_touch:
+			walk_move_touch = -1
+			walk_direction = Vector2.ZERO
+		elif event.index==walk_look_touch:
+			walk_look_touch = -1
+		else:
+			return
+		queue_redraw()
+		get_viewport().set_input_as_handled()
+
 func _unhandled_input(event: InputEvent) -> void:
+	if walk_mode:
+		if event is InputEventScreenTouch and event.pressed:
+			if event.position.x<get_viewport_rect().size.x*0.5 and walk_move_touch==-1:
+				walk_move_touch = event.index
+				walk_drag_origin = event.position
+				walk_direction = Vector2.ZERO
+			elif event.position.x>=get_viewport_rect().size.x*0.5 and walk_look_touch==-1:
+				walk_look_touch = event.index
+			queue_redraw()
+		get_viewport().set_input_as_handled()
+		return
 	if home_open or permit_clock_paused() or cast_state not in [CastState.IDLE, CastState.AIMING, CastState.BITE]:
 		return
 	var point: Vector2
@@ -2647,7 +2725,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	var photo_rect: Rect2 = get_photo_rect(size)
 	var uv: Vector2 = (point - photo_rect.position) / photo_rect.size
-	if water_outline.size() < 3 or not Geometry2D.is_point_in_polygon(uv, water_outline):
+	if river_scene_ready and river_3d_enabled and active_location_id==0:
+		uv = river_scene.screen_water_uv(uv)
+	if not uv.is_finite() or water_outline.size() < 3 or not Geometry2D.is_point_in_polygon(uv, water_outline):
 		cast_button.text = "Потрібно закинути у воду" if cast_state == CastState.IDLE else "Потрібно закинути у воду / Скасувати"
 		get_viewport().set_input_as_handled()
 		return
@@ -2889,6 +2969,12 @@ func setup_legacy_import():
 	hud_river_toggle.custom_minimum_size.y = 44
 	hud_river_toggle.pressed.connect(func(): set_river_mode(not river_3d_enabled))
 	quick.add_child(hud_river_toggle)
+	hud_walk_toggle = Button.new()
+	hud_walk_toggle.text = "Ходити"
+	hud_walk_toggle.custom_minimum_size.y = 44
+	hud_walk_toggle.hide()
+	hud_walk_toggle.pressed.connect(func(): set_walk_mode(not walk_mode))
+	quick.add_child(hud_walk_toggle)
 	setup_catch_dialog()
 	hud_menu_button = Button.new()
 	hud_menu_button.text = "☰"
@@ -8972,6 +9058,14 @@ func refresh_river_mode_controls() -> void:
 		hud_river_toggle.visible = river_mode_available()
 		hud_river_toggle.disabled = cast_state != CastState.IDLE
 		hud_river_toggle.text = "Режим: 3D" if river_3d_enabled else "Режим: 2D"
+	if is_instance_valid(hud_walk_toggle):
+		var visible_now: bool = river_mode_available() and river_3d_enabled
+		var changed: bool = hud_walk_toggle.visible!=visible_now
+		hud_walk_toggle.visible = visible_now
+		hud_walk_toggle.disabled = cast_state!=CastState.IDLE
+		hud_walk_toggle.text = "Стати тут" if walk_mode else "Ходити"
+		if changed:
+			refresh_hud_height.call_deferred()
 	if is_instance_valid(settings_river_toggle):
 		settings_river_toggle.set_pressed_no_signal(river_3d_enabled)
 		settings_river_toggle.disabled = cast_state != CastState.IDLE or not river_scene_ready
@@ -8979,6 +9073,8 @@ func refresh_river_mode_controls() -> void:
 func set_river_mode(enabled: bool) -> void:
 	if cast_state == CastState.IDLE and river_scene_ready:
 		river_3d_enabled = enabled
+		if not enabled and walk_mode:
+			set_walk_mode(false)
 		var wanted: bool = android_render_allowed() and river_mode_available() and enabled and not home_open and not permit_clock_paused()
 		river_scene.update_view(guard_lab_scene(wanted))
 		queue_redraw()

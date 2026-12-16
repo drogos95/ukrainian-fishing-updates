@@ -40,6 +40,15 @@ var landmark_hill: MeshInstance3D
 var landmark_tips: PackedVector3Array = []
 var landmark_recipe: Dictionary = {}
 var landmark_overrides: Array[Node3D] = []
+# First playable bank sector. Do not change the legacy UV projection.
+const WALK_EYE_M: float = 1.65
+const WALK_SPEED_MPS: float = 1.6
+const WALK_RADIUS_M: float = 12.0
+const WALK_CLEARANCE_M: float = 0.32
+var walk_yaw: float = 0.0
+var walk_pitch: float = 0.0
+var walk_water_polygon := PackedVector2Array()
+var walking_started: bool = false
 
 func initialize(poly: PackedVector2Array,source_size: Vector2) -> bool:
 	if poly.size() < 3 or source_size.x <= 0.0 or source_size.y <= 0.0:
@@ -69,6 +78,7 @@ func initialize(poly: PackedVector2Array,source_size: Vector2) -> bool:
 		if not p.is_finite():
 			return false
 		landscape_water.append(p)
+		walk_water_polygon.append(Vector2(p.x,p.z))
 	view = SubViewport.new()
 	view.own_world_3d = true
 	view.size = render_budget.render_size(source_aspect)
@@ -141,6 +151,134 @@ func world_to_uv(p: Vector3) -> Vector2:
 	var local: Vector3 = camera_basis.inverse()*(p-Vector3(0,EYE_HEIGHT,0))
 	var scale: float = -local.z*tan(deg_to_rad(FOV*0.5))
 	return Vector2(0.5+local.x/(2.0*scale*source_aspect),0.5-local.y/(2.0*scale))
+
+# Read the actual rendered terrain triangles, including content-pack relief.
+# The large ground plane is the fallback outside the constructed banks.
+func ground_height_at(xz: Vector2) -> float:
+	var height: float = -0.12
+	if not is_instance_valid(banks_mesh) or banks_mesh.mesh==null:
+		return height
+	var vertices: PackedVector3Array = banks_mesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	for i in range(0,vertices.size(),3):
+		var p: Vector3 = vertices[i]
+		var q: Vector3 = vertices[i+1]
+		var r: Vector3 = vertices[i+2]
+		var a := Vector2(p.x,p.z)
+		var u := Vector2(q.x-p.x,q.z-p.z)
+		var v := Vector2(r.x-p.x,r.z-p.z)
+		var d: Vector2 = xz-a
+		var determinant: float = u.cross(v)
+		if absf(determinant)<0.0000001:
+			continue
+		var s: float = d.cross(v)/determinant
+		var t: float = u.cross(d)/determinant
+		if s>=-0.00001 and t>=-0.00001 and s+t<=1.00001:
+			height = maxf(height,p.y+s*(q.y-p.y)+t*(r.y-p.y))
+	return height
+
+func walk_position_allowed(xz: Vector2) -> bool:
+	if not xz.is_finite() or xz.length()>WALK_RADIUS_M or walk_water_polygon.size()<3:
+		return false
+	if Geometry2D.is_point_in_polygon(xz,walk_water_polygon):
+		return false
+	for i in range(walk_water_polygon.size()):
+		var a: Vector2 = walk_water_polygon[i]
+		var b: Vector2 = walk_water_polygon[(i+1)%walk_water_polygon.size()]
+		if xz.distance_to(Geometry2D.get_closest_point_to_segment(xz,a,b))<WALK_CLEARANCE_M:
+			return false
+	return true
+
+func begin_walk() -> bool:
+	if not is_instance_valid(camera):
+		return false
+	var position := Vector2(camera.position.x,camera.position.z)
+	if not walk_position_allowed(position):
+		return false
+	if not walking_started:
+		walk_yaw = camera.rotation.y
+		walk_pitch = camera.rotation.x
+		walking_started = true
+	camera.position.y = ground_height_at(position)+WALK_EYE_M
+	return true
+
+func look_walk(delta_rad: Vector2) -> void:
+	if not walking_started or not delta_rad.is_finite():
+		return
+	walk_yaw = wrapf(walk_yaw-delta_rad.x,-PI,PI)
+	walk_pitch = clampf(walk_pitch-delta_rad.y,deg_to_rad(-75.0),deg_to_rad(65.0))
+	camera.rotation = Vector3(walk_pitch,walk_yaw,0.0)
+
+func move_walk(direction: Vector2, delta: float) -> bool:
+	if not walking_started or not direction.is_finite() or not is_finite(delta) or delta<=0.0:
+		return false
+	var input: Vector2 = direction.limit_length(1.0)
+	var right := Vector2(cos(walk_yaw),-sin(walk_yaw))
+	var forward := Vector2(-sin(walk_yaw),-cos(walk_yaw))
+	var displacement: Vector2 = (right*input.x+forward*input.y)*WALK_SPEED_MPS*minf(delta,0.1)
+	var origin := Vector2(camera.position.x,camera.position.z)
+	var pos: Vector2 = origin
+	# Small bounded steps and axis sliding at the shoreline.
+	var steps: int = maxi(1,ceili(displacement.length()/0.05))
+	var step: Vector2 = displacement/float(steps)
+	for i in range(steps):
+		if walk_position_allowed(pos+step):
+			pos += step
+		else:
+			var x_step := Vector2(step.x,0)
+			var z_step := Vector2(0,step.y)
+			if walk_position_allowed(pos+x_step):
+				pos += x_step
+			if walk_position_allowed(pos+z_step):
+				pos += z_step
+	camera.position = Vector3(pos.x,ground_height_at(pos)+WALK_EYE_M,pos.y)
+	return pos.distance_squared_to(origin)>0.00000001
+
+# Convert the current camera's screen ray to the original gameplay water
+# coordinates. The legacy water outline and save coordinates stay fixed.
+func screen_water_uv(screen_uv: Vector2) -> Vector2:
+	if not is_instance_valid(camera) or not screen_uv.is_finite():
+		return Vector2(INF,INF)
+	var pixel: Vector2 = screen_uv*Vector2(view.size)
+	var origin: Vector3 = camera.project_ray_origin(pixel)
+	var ray: Vector3 = camera.project_ray_normal(pixel)
+	if ray.y>=-0.00001:
+		return Vector2(INF,INF)
+	var distance: float = -origin.y/ray.y
+	if distance<=0.0:
+		return Vector2(INF,INF)
+	var point: Vector3 = origin+ray*distance
+	var uv: Vector2 = world_to_uv(point)
+	if not uv.is_finite() or not is_original_water_world(point):
+		return Vector2(INF,INF)
+	return uv
+
+func verify_walk() -> bool:
+	var original: Transform3D = camera.transform
+	var old_started: bool = walking_started
+	var old_yaw: float = walk_yaw
+	var old_pitch: float = walk_pitch
+	var ok: bool = begin_walk()
+	if ok:
+		var origin: Vector3 = camera.position
+		ok = move_walk(Vector2(0,-1),0.1) and camera.position.distance_to(origin)>0.01
+		ok = ok and absf(camera.position.y-ground_height_at(Vector2(camera.position.x,camera.position.z))-WALK_EYE_M)<0.0001
+		var before: Basis = camera.basis
+		look_walk(Vector2(0.2,0.0))
+		ok = ok and not before.is_equal_approx(camera.basis)
+		var a: Vector3 = water_points[water_triangles[0]]
+		var b: Vector3 = water_points[water_triangles[1]]
+		var c: Vector3 = water_points[water_triangles[2]]
+		var target: Vector3 = (a+b+c)/3.0
+		camera.look_at(target,Vector3.UP)
+		var selected: Vector2 = screen_water_uv(camera.unproject_position(target)/Vector2(view.size))
+		ok = ok and selected.is_finite() and uv_to_water(selected).distance_to(target)<0.01
+		ok = ok and not walk_position_allowed(Vector2(target.x,target.z))
+		ok = ok and not walk_position_allowed(Vector2(WALK_RADIUS_M+1.0,0.0))
+	camera.transform = original
+	walking_started = old_started
+	walk_yaw = old_yaw
+	walk_pitch = old_pitch
+	return ok
 
 func build_lighting() -> void:
 	var environment_node := WorldEnvironment.new()
