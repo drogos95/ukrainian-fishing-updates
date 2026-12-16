@@ -326,8 +326,18 @@ func line_source_world() -> Vector3:
 func guide_route_world() -> PackedVector3Array:
 	var path := PackedVector3Array()
 	path.append(line_source_world())
-	for p in guides:
+	var radii := PackedFloat64Array([0.0])
+	var normals := PackedVector3Array([Vector3.ZERO])
+	for i in range(guides.size()):
+		var p: Vector3 = guides[i]
 		path.append(guide_world(p))
+		# Provisional inner radii until exact mesh aperture metadata exists.
+		# A bent guide's plane is perpendicular to the local blank tangent.
+		var t: float = clampf(p.x/maxf(rod_length_m,0.001),0.0,1.0)
+		var slope: float = tip_shift_m*(3.0*t-1.5*t*t)/maxf(rod_length_m,0.001)
+		radii.append(lerpf(0.006,0.0015,float(i)/maxf(1.0,float(guides.size()-1))))
+		normals.append((assembly.global_basis*(Vector3.RIGHT+bend_direction*slope)).normalized())
+	air_line.configure_guides(radii,normals)
 	return path
 
 func line_route_world() -> PackedVector3Array:
@@ -399,8 +409,6 @@ func sample_free_line() -> void:
 	line_length_residual_m = AirLine.path_length(air_line.full_route)-air_line.total_rest_m()
 
 func step_surface(winding: bool) -> void:
-	var twist_wound_before: float = load_model.wound_m
-	var twist_paid_before: float = load_model.paid_out_m
 	# Reel changes the rest length of this same cable. Its constraint forces,
 	# not the old independent span spring, drive the tackle and the grip.
 	if not load_model.broken:
@@ -459,7 +467,6 @@ func step_surface(winding: bool) -> void:
 		load_model.line_length_m = air_line.deployed_m
 	if not load_model.broken:
 		animate_physical_reel()
-		air_line.drive_twist_from_reel(load_model.wound_m-twist_wound_before,load_model.paid_out_m-twist_paid_before)
 		air_line.step_routed(guide_route_world(),marker.global_position,cast_wind_mps,Physics.STEP,false,true,surface_current_mps)
 		load_model.tension_n = air_line.peak_tension_n
 		if load_model.tension_n >= load_model.line_break_n:
@@ -530,7 +537,6 @@ func start_cast(point: Vector3, mode: String) -> void:
 	load_model.rod_ei_nm2 = 200.0*pow(rod_length_m/2.0,2.0)
 	air_line.diameter_m = load_model.line_diameter_m
 	air_line.modulus_pa = load_model.line_e_pa
-	air_line.twist_reel_radius_m = SPOOL_RADIUS_M
 	air_line.reset_routed(guide_route_world(),marker.global_position)
 	marker.show()
 	line_instance.show()

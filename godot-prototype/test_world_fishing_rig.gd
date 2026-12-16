@@ -122,31 +122,37 @@ func run() -> void:
 	slack_routed.deployed_m -= 0.1
 	slack_routed.step_routed(straight,b,Vector3.ZERO,1.0/120.0,false,false,Vector3.ZERO)
 	check(slack_routed.full_material_m[slack_routed.guide_indices[1]]>old_label,"Material flows through middle guide during take-up")
-	# Compare identical 234 centreline dynamics with and without twist.
-	# All guide nodes participate in one angular field, no reset at rings.
-	var spin_line := AirLine.new()
-	var control_line := AirLine.new()
-	var spin_path := PackedVector3Array([Vector3(0,2,0),Vector3(0.4,2,0),Vector3(0.8,2,0)])
-	var spin_end := Vector3(1.2,2,0)
-	spin_line.reset_routed(spin_path,spin_end)
-	control_line.reset_routed(spin_path,spin_end)
+	# A moving roller is a spatial boundary of the cable, not an angular
+	# animation. Opposite rotor motion must produce opposite lateral
+	# response beyond the first guide while preserving the same material.
+	var positive := AirLine.new()
+	var negative := AirLine.new()
+	var motion_path := PackedVector3Array([Vector3(0,2,0),Vector3(0.2,2,0),Vector3(0.45,2,0)])
+	var motion_end := Vector3(0.9,2,0)
+	var radii := PackedFloat64Array([0.0,0.006,0.003])
+	var normals := PackedVector3Array([Vector3.ZERO,Vector3.RIGHT,Vector3.RIGHT])
+	positive.configure_guides(radii,normals)
+	negative.configure_guides(radii,normals)
+	positive.reset_routed(motion_path,motion_end)
+	negative.reset_routed(motion_path,motion_end)
+	positive.deployed_m -= 0.08
+	negative.deployed_m -= 0.08
+	var downstream_motion: float = 0.0
 	for i in range(120):
-		spin_line.drive_twist_from_reel(0.001,0.0)
-		spin_line.step_routed(spin_path,spin_end,Vector3.ZERO,1.0/120.0,false,false,Vector3.ZERO)
-		control_line.step_routed(spin_path,spin_end,Vector3.ZERO,1.0/120.0,false,false,Vector3.ZERO)
-	check(spin_line.full_route==control_line.full_route and spin_line.edge_tension_n==control_line.edge_tension_n,"Twist does not change restored 234 centreline or axial load")
-	check(spin_line.twist_angle_rad.size()==spin_line.full_route.size(),"Every cable node has torsional state")
-	check(absf(spin_line.twist_angle_rad[spin_line.guide_indices[-1]])>0.001,"Twist propagates through every guide")
-	check(absf(spin_line.twist_angle_rad[-1])>0.001,"Twist propagates beyond the last guide")
-	check(absf(spin_line.twist_source_rad-0.12/spin_line.twist_reel_radius_m)<0.000001,"Angular drive derived from physical take-up length")
-	var phase_before: float = spin_line.twist_source_rad
-	spin_line.drive_twist_from_reel(0.0,0.01)
-	spin_line.step_routed(spin_path,spin_end,Vector3.ZERO,1.0/120.0,false,false,Vector3.ZERO)
-	check(spin_line.twist_source_rad<phase_before,"Payout reverses winding twist drive")
-	for value in spin_line.twist_angle_rad:
-		check(is_finite(value),"Finite torsional state")
-	spin_line.clear()
-	check(spin_line.twist_angle_rad.is_empty() and spin_line.twist_source_rad==0.0,"Reset clears torsional state")
+		var phase: float = float(i)*TAU/120.0
+		var plus: PackedVector3Array = motion_path.duplicate()
+		var minus: PackedVector3Array = motion_path.duplicate()
+		plus[0] += Vector3(0,0.025*cos(phase),0.025*sin(phase))
+		minus[0] += Vector3(0,0.025*cos(phase),-0.025*sin(phase))
+		positive.step_routed(plus,motion_end,Vector3.ZERO,1.0/120.0,false,false,Vector3.ZERO)
+		negative.step_routed(minus,motion_end,Vector3.ZERO,1.0/120.0,false,false,Vector3.ZERO)
+		for g in range(1,motion_path.size()):
+			check(positive.guide_contact_valid(g,motion_path[g]),"Moving cable remains within guide aperture")
+		var index: int = positive.guide_indices[1]+2
+		downstream_motion = maxf(downstream_motion,absf(positive.full_route[index].z-negative.full_route[index].z))
+	check(downstream_motion>0.00001,"Rotor movement transfers through the first guide into the same spatial cable")
+	check(absf(positive.total_rest_m()-negative.total_rest_m())<0.000001,"Rotor movement does not manufacture line length")
+	print("ROTOR_TRANSFER_M ",downstream_motion)
 	var before_medium: int = loaded.ticks
 	loaded.step(a,b,Vector3.ZERO,1.0/120.0,false,true,Vector3(0.1,0,0))
 	check(loaded.ticks == before_medium+1,"Medium change does not reset particles")
@@ -199,7 +205,7 @@ func run() -> void:
 		var added_energy: float = 0.5*rig.cast_mass_kg*(rig.velocity.length_squared()-baseline.length_squared())
 		check(absf(added_energy-rig.swing_energy_j)<0.001,"Assisted launch energy budget")
 		check(rig.bail_open and rig.rendered_line_route.size() == rig.guides.size()*AirLine.GUIDE_SEGMENTS+1+AirLine.SEGMENTS,"Open-bail cast has complete route")
-		check(rig.rendered_line_route[0].is_equal_approx(rig.spool_exit_world()) and rig.rendered_line_route[rig.air_line.guide_indices[1]].is_equal_approx(rig.guide_world(rig.guides.front())),"Spool to first guide during flight")
+		check(rig.rendered_line_route[0].is_equal_approx(rig.spool_exit_world()) and rig.air_line.guide_contact_valid(1,rig.guide_world(rig.guides.front())),"Spool to first guide during flight")
 		check(rig.rendered_line_route[0].distance_to(rig.rendered_line_route[1]) > 0.001,"First line segment is nonzero")
 		check(rig.spool_exit_world().distance_to(rig.roller_exit_world()) > 0.001,"Distinct open and closed exits")
 		var duration: float = rig.flight_time
@@ -215,7 +221,7 @@ func run() -> void:
 		check(not rig.bail_open and rig.rendered_line_route[0].is_equal_approx(rig.roller_exit_world()),"Closed bail routes through roller")
 		check(rig.rendered_line_route[-1].is_equal_approx(rig.marker.global_position),"Route reaches tackle")
 		for j in range(rig.guides.size()):
-			check(rig.rendered_line_route[rig.air_line.guide_indices[j+1]].is_equal_approx(rig.guide_world(rig.guides[j])),"Route includes each guide in order")
+			check(rig.air_line.guide_contact_valid(j+1,rig.guide_world(rig.guides[j])),"Route includes each guide in order")
 		check(rig.line_mesh.get_surface_count() == 1 and rig.marker.get_world_3d() == camera.get_world_3d(),"World line and marker")
 		check(rig.float_body.visible == (mode == "float") and rig.lure.visible == (mode != "float"),"Method-specific marker")
 		check(rig.air_line.ticks > Rig.BACK_STEPS+Rig.FORWARD_STEPS and rig.free_line_points == rig.air_line.points,"Water entry preserves simulated particles")
@@ -240,7 +246,7 @@ func run() -> void:
 		check(is_finite(rig.load_model.tension_n) and rig.load_model.tension_n>=0.0,"Constraint tension finite and nonnegative")
 		check(absf(rig.route_material_m[0]-material_before-(length_before_wind-rig.air_line.deployed_m))<0.0001,"Actual reel transport reaches free line")
 		check(absf(rig.route_material_m[-1]-far_material_before)<0.0001,"Tackle keeps same material coordinate")
-		check(rig.air_line.points[0].distance_to(rig.tip_world())<0.0001,"Solver starts at current bent guide, not previous frame")
+		check(rig.air_line.guide_contact_valid(rig.air_line.guide_indices.size()-1,rig.tip_world()),"Solver starts at current bent guide, not previous frame")
 		check(rig.rendered_line_route == rig.air_line.full_route,"Renderer uses complete physical route")
 		check(rig.assembly.global_position.is_equal_approx(rig.fisher.wrist_world("right")),"Rod and wrist stay attached")
 		check(rig.marker.global_position.is_finite() and rig.marker.global_position.y>=-rig.bottom_depth_m,"Retrieved endpoint remains finite above bed")
@@ -259,7 +265,7 @@ func run() -> void:
 			rig.advance_load(1.0/30.0,true)
 		check(rig.marker.global_position.distance_to(fast_position) < 0.0001 and absf(rig.load_model.line_length_m-fast_length) < 0.0001,"Coupled retrieval independent of frame rate")
 		check(rig.rotor_angle > 0.0 and rig.rod_materials.size() > 0,"Reel and blank receive physical outputs")
-		check(rig.rendered_line_route[0].is_equal_approx(rig.roller_exit_world()) and rig.rendered_line_route[rig.air_line.guide_indices[1]].is_equal_approx(rig.guide_world(rig.guides.front())),"Winding keeps roller and first guide connected")
+		check(rig.rendered_line_route[0].is_equal_approx(rig.roller_exit_world()) and rig.air_line.guide_contact_valid(1,rig.guide_world(rig.guides.front())),"Winding keeps roller and first guide connected")
 		check(rig.tip_world().is_finite() and rig.air_line.points[-1].is_equal_approx(rig.marker.global_position),"Cable remains connected after retrieval")
 		rig.reset_cast()
 		check(is_zero_approx(rig.tip_shift_m) and is_zero_approx(rig.rotor_angle),"Idle resets physical pose")

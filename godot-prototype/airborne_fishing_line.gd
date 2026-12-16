@@ -1,10 +1,10 @@
 extends RefCounted
 # One continuous, adaptive-discretization cable from spool/roller to tackle.
 # All edges use the same tensile XPBD law and all internal nodes have mass,
-# velocity, gravity and fluid drag. Guides are ideal sliding point contacts:
-# their positions are prescribed, but material coordinates move through them.
-# Rest length is redistributed by span geometry (quasi-static sliding);
-# finite guide aperture, friction and individual strand contact are future work.
+# velocity, gravity and fluid drag. Only the source and tackle are fixed.
+# Guide crossing nodes can move inside finite apertures in the same solve.
+# Keep the original 234 rest-length allocation and integration unchanged.
+# Guide friction and ring thickness remain approximations.
 const Physics = preload("res://fishing_physics.gd")
 const SEGMENTS: int = 16
 const GUIDE_SEGMENTS: int = 4
@@ -23,6 +23,36 @@ var full_material_m: PackedFloat64Array = PackedFloat64Array()
 var edge_rest_m: PackedFloat64Array = PackedFloat64Array()
 var edge_tension_n: PackedFloat64Array = PackedFloat64Array()
 var guide_indices: PackedInt32Array = PackedInt32Array()
+var guide_radii_m := PackedFloat64Array()
+var guide_normals := PackedVector3Array()
+
+func configure_guides(radii: PackedFloat64Array, normals: PackedVector3Array) -> void:
+	guide_radii_m = radii.duplicate()
+	guide_normals = normals.duplicate()
+
+func guide_radius(i: int) -> float:
+	if i<=0 or i>=guide_radii_m.size() or i>=guide_normals.size() or guide_normals[i].length_squared()<0.5:
+		return 0.0
+	return maxf(0.0,guide_radii_m[i]-diameter_m*0.5)
+
+func project_guide(p: Vector3, center: Vector3, i: int) -> Vector3:
+	var radius: float = guide_radius(i)
+	if radius<=0.0:
+		return center
+	var axis: Vector3 = guide_normals[i].normalized()
+	var offset: Vector3 = p-center
+	return center+(offset-axis*offset.dot(axis)).limit_length(radius)
+
+func guide_contact_valid(i: int, center: Vector3) -> bool:
+	if i<0 or i>=guide_indices.size():
+		return false
+	var p: Vector3 = full_route[guide_indices[i]]
+	return p.distance_to(project_guide(p,center,i))<0.0001
+
+# Guide plane removes only normal mobility, not lateral movement.
+# Radial inequality is projected within each XPBD sweep.
+static func projected_direction(direction: Vector3, axis: Vector3) -> Vector3:
+	return direction-axis*direction.dot(axis)
 var guide_path: PackedVector3Array = PackedVector3Array()
 var guide_reactions_n: PackedVector3Array = PackedVector3Array()
 var guide_reference_m: float = 0.0
@@ -42,107 +72,6 @@ var water_density_kgm3: float = 1000.0
 var diameter_m: float = DIAMETER_M
 var density_kgm3: float = DENSITY_KGM3
 var modulus_pa: float = ELASTIC_MODULUS_PA
-# Torsional degree of freedom on the SAME material mesh. This does not
-# alter the 234 centreline solver or any of its length allocations.
-# Circular isotropic monofilament: J=pi*d^4/32, G=E/(2*(1+nu)).
-# Poisson ratio and reel-to-strand coupling are provisional until measured.
-var twist_poisson: float = 0.39
-var twist_reel_radius_m: float = 0.025
-var twist_reel_coupling: float = 1.0
-var twist_angle_rad := PackedFloat64Array()
-var twist_speed_radps := PackedFloat64Array()
-var twist_torque_nm := PackedFloat64Array()
-var twist_source_rad: float = 0.0
-var twist_pending_rad: float = 0.0
-
-func torsional_rigidity_nm2() -> float:
-	return modulus_pa*PI*pow(diameter_m,4.0)/(64.0*(1.0+twist_poisson))
-
-func polar_inertia_per_m() -> float:
-	return density_kgm3*PI*pow(diameter_m,4.0)/32.0
-
-# Ideal no-slip winding boundary; the effective transfer is not measured.
-# Positive take-up and negative payout are opposite signed wraps.
-# A freely spinning roller/swivel can reduce this coupling in future.
-func drive_twist_from_reel(takeup_m: float, payout_m: float) -> void:
-	twist_pending_rad += twist_reel_coupling*(takeup_m-payout_m)/maxf(twist_reel_radius_m,0.000001)
-
-static func sample_twist(values: PackedFloat64Array, labels: PackedFloat64Array, coordinate: float) -> float:
-	if values.is_empty() or labels.size()!=values.size():
-		return 0.0
-	if coordinate<=labels[0]:
-		return values[0]
-	if coordinate>=labels[-1]:
-		return values[-1]
-	var low: int = 0
-	var high: int = labels.size()-1
-	while high-low>1:
-		var middle: int = (low+high)>>1
-		if labels[middle]<=coordinate:
-			low = middle
-		else:
-			high = middle
-	return lerpf(values[low],values[high],clampf((coordinate-labels[low])/maxf(labels[high]-labels[low],0.000000001),0.0,1.0))
-
-# Backward Euler on the entire material chain: I*theta_ddot + C*theta_dot
-# = d/ds(GJ*dtheta/ds). One tridiagonal solve, no welded angular DOF at
-# guides. Air/water viscous spin drag uses the rotating-cylinder limit.
-# Source is a prescribed angular boundary; tackle end is torque-free.
-# Scalar twist is relative to a transported cross-section frame, without
-# twist/bend coupling, finite ring friction or tackle rotational inertia.
-func step_twist(old_labels: PackedFloat64Array, dt: float, water: bool) -> void:
-	var count: int = full_route.size()
-	if count<2:
-		return
-	if twist_angle_rad.size()!=count:
-		twist_angle_rad.resize(count)
-		twist_speed_radps.resize(count)
-		twist_angle_rad.fill(0.0)
-		twist_speed_radps.fill(0.0)
-	var old_angle: PackedFloat64Array = twist_angle_rad.duplicate()
-	var old_speed: PackedFloat64Array = twist_speed_radps.duplicate()
-	var old_source: float = twist_source_rad
-	twist_source_rad += twist_pending_rad
-	twist_pending_rad = 0.0
-	var upper := PackedFloat64Array()
-	var forward := PackedFloat64Array()
-	var reference := PackedFloat64Array()
-	upper.resize(count)
-	forward.resize(count)
-	reference.resize(count)
-	var gj: float = torsional_rigidity_nm2()
-	var inertia_per_m: float = polar_inertia_per_m()
-	var radius: float = diameter_m*0.5
-	forward[0] = twist_source_rad
-	reference[0] = old_source
-	for i in range(1,count):
-		var left: float = maxf(edge_rest_m[i-1],0.000001)
-		var right: float = maxf(edge_rest_m[i],0.000001) if i<count-1 else 0.0
-		var length: float = 0.5*(left+right)
-		var inertia: float = inertia_per_m*length
-		var wet: float = clampf(0.5-full_route[i].y/maxf(diameter_m,0.000001),0.0,1.0) if water else 0.0
-		var viscosity: float = lerpf(0.0000181,0.001,wet)
-		var damping: float = 4.0*PI*viscosity*radius*radius*length
-		var theta: float = sample_twist(old_angle,old_labels,full_material_m[i])
-		var omega: float = sample_twist(old_speed,old_labels,full_material_m[i])
-		reference[i] = theta
-		var kl: float = gj/left
-		var kr: float = gj/right if right>0.0 else 0.0
-		var diagonal: float = inertia/(dt*dt)+damping/dt+kl+kr
-		var rhs: float = inertia/(dt*dt)*(theta+dt*omega)+damping/dt*theta
-		var pivot: float = diagonal+kl*upper[i-1]
-		upper[i] = -kr/pivot
-		forward[i] = (rhs+kl*forward[i-1])/pivot
-	twist_angle_rad[0] = twist_source_rad
-	for j in range(count-1):
-		var i: int = count-1-j
-		twist_angle_rad[i] = forward[i]-(upper[i]*twist_angle_rad[i+1] if i<count-1 else 0.0)
-	for i in range(count):
-		twist_speed_radps[i] = (twist_angle_rad[i]-reference[i])/dt
-	twist_torque_nm.resize(count-1)
-	for i in range(count-1):
-		twist_torque_nm[i] = gj*(twist_angle_rad[i+1]-twist_angle_rad[i])/maxf(edge_rest_m[i],0.000001)
-
 
 static func path_length(path: PackedVector3Array) -> float:
 	var length: float = 0.0
@@ -191,9 +120,6 @@ func reset_routed(path: PackedVector3Array, b: Vector3) -> void:
 		full_velocities[i] = Vector3.ZERO
 	allocate_rest_lengths(b)
 	publish()
-	twist_angle_rad.resize(count)
-	twist_speed_radps.resize(count)
-	twist_torque_nm.resize(count-1)
 
 # One shared material budget. Frictionless sliding is approximated by
 # rebalancing rest length against the current span lengths each step.
@@ -263,11 +189,15 @@ func step_routed(path: PackedVector3Array, b: Vector3, wind: Vector3, dt: float,
 	var old_labels: PackedFloat64Array = full_material_m.duplicate()
 	var old_positions: PackedVector3Array = full_route.duplicate()
 	var old_velocities: PackedVector3Array = full_velocities.duplicate()
+	# Carry crossing offsets along with the rod; no forced rotor phase.
+	var crossings: PackedVector3Array = path.duplicate()
+	for i in range(1,path.size()):
+		if guide_radius(i)>0.0:
+			crossings[i] = project_guide(path[i]+old_positions[guide_indices[i]]-guide_path[i],path[i],i)
 	set_guide_path(path)
 	if payout:
 		var required: float = path[-1].distance_to(b)+0.05+guide_path_m-guide_reference_m
 		var next_length: float = maxf(deployed_m,required)
-		drive_twist_from_reel(0.0,next_length-deployed_m)
 		released_m += next_length-deployed_m
 		deployed_m = next_length
 	allocate_rest_lengths(b)
@@ -283,9 +213,19 @@ func step_routed(path: PackedVector3Array, b: Vector3, wind: Vector3, dt: float,
 	pinned.resize(count)
 	var pin_positions := PackedVector3Array()
 	pin_positions.resize(count)
+	var contact_by_node := PackedInt32Array()
+	contact_by_node.resize(count)
+	contact_by_node.fill(-1)
+	var axes := PackedVector3Array()
+	axes.resize(count)
 	for i in range(path.size()):
-		pinned[guide_indices[i]] = 1
-		pin_positions[guide_indices[i]] = path[i]
+		var index: int = guide_indices[i]
+		contact_by_node[index] = i
+		pin_positions[index] = crossings[i]
+		if guide_radius(i)>0.0:
+			axes[index] = guide_normals[i].normalized()
+		else:
+			pinned[index] = 1
 	pinned[count-1] = 1
 	pin_positions[count-1] = b
 	# Material slides along the same curve. Resample both position and
@@ -310,6 +250,12 @@ func step_routed(path: PackedVector3Array, b: Vector3, wind: Vector3, dt: float,
 		var fraction: float = float(i-left)/float(right-left)
 		var advect: Vector3 = (pin_positions[left]-old_positions[left]).lerp(pin_positions[right]-old_positions[right],fraction)
 		previous[i] = position+advect
+		var contact: int = contact_by_node[i]
+		if contact>=0:
+			# The crossing has its own spatial velocity on this same cable.
+			# The old guide position is advected exactly once.
+			previous[i] = crossings[contact]
+			speed = projected_direction(old_velocities[i],axes[i])
 		var length: float = 0.5*(edge_rest_m[i-1]+edge_rest_m[i])
 		var mass: float = maxf(0.0000000001,length*linear_mass)
 		inverse_masses[i] = 1.0/mass
@@ -320,6 +266,8 @@ func step_routed(path: PackedVector3Array, b: Vector3, wind: Vector3, dt: float,
 		var relative: Vector3 = speed+Vector3.DOWN*Physics.G*(1.0-fluid_density/density_kgm3)*dt-flow
 		full_velocities[i] = flow+relative/(1.0+drag*relative.length()*dt)
 		full_route[i] = previous[i]+full_velocities[i]*dt
+		if contact>=0:
+			full_route[i] = project_guide(full_route[i],path[contact],contact)
 	var multipliers := PackedFloat64Array()
 	multipliers.resize(count-1)
 	# All edges from the spool to the terminal tackle are solved together.
@@ -331,15 +279,24 @@ func step_routed(path: PackedVector3Array, b: Vector3, wind: Vector3, dt: float,
 			if length<0.0000001:
 				continue
 			var alpha: float = edge_rest_m[i]/(modulus_pa*area*dt*dt)
+			var direction: Vector3 = difference/length
+			var g0: Vector3 = projected_direction(direction,axes[i])
+			var g1: Vector3 = projected_direction(direction,axes[i+1])
 			var w0: float = inverse_masses[i]
 			var w1: float = inverse_masses[i+1]
-			var change: float = (-(length-edge_rest_m[i])-alpha*multipliers[i])/(w0+w1+alpha)
+			var effective: float = w0*direction.dot(g0)+w1*direction.dot(g1)
+			var change: float = (-(length-edge_rest_m[i])-alpha*multipliers[i])/(effective+alpha)
 			var next_lambda: float = minf(0.0,multipliers[i]+change)
 			change = next_lambda-multipliers[i]
 			multipliers[i] = next_lambda
-			var direction: Vector3 = difference/length
-			full_route[i] -= direction*(w0*change)
-			full_route[i+1] += direction*(w1*change)
+			full_route[i] -= g0*(w0*change)
+			full_route[i+1] += g1*(w1*change)
+		# No rotating target or visual displacement. The adjacent cable
+		# forces move the crossing; the ring only constrains its aperture.
+		for g in range(1,path.size()):
+			if guide_radius(g)>0.0:
+				var index: int = guide_indices[g]
+				full_route[index] = project_guide(full_route[index],path[g],g)
 	for i in range(count):
 		if pinned[i]==0:
 			full_velocities[i] = (full_route[i]-previous[i])/dt
@@ -356,6 +313,14 @@ func step_routed(path: PackedVector3Array, b: Vector3, wind: Vector3, dt: float,
 		if index>0:
 			reaction += (full_route[index-1]-full_route[index]).normalized()*edge_tension_n[index-1]
 		reaction += (full_route[index+1]-full_route[index]).normalized()*edge_tension_n[index]
+		if guide_radius(i)>0.0:
+			var axis: Vector3 = axes[index]
+			var blocked: Vector3 = axis*reaction.dot(axis)
+			var offset: Vector3 = full_route[index]-path[i]
+			if offset.length()>=guide_radius(i)-0.00001:
+				var radial: Vector3 = offset.normalized()
+				blocked += radial*maxf(0.0,reaction.dot(radial))
+			reaction = blocked
 		guide_reactions_n[i] = reaction
 		assembly_force_n += reaction
 	var tip: int = guide_indices[-1]
@@ -365,7 +330,6 @@ func step_routed(path: PackedVector3Array, b: Vector3, wind: Vector3, dt: float,
 	last_b = b
 	ticks += 1
 	publish()
-	step_twist(old_labels,dt,water)
 
 func clear() -> void:
 	guide_path.clear()
@@ -388,9 +352,4 @@ func clear() -> void:
 	start_force_n = Vector3.ZERO
 	end_force_n = Vector3.ZERO
 	peak_tension_n = 0.0
-	twist_angle_rad.clear()
-	twist_speed_radps.clear()
-	twist_torque_nm.clear()
-	twist_source_rad = 0.0
-	twist_pending_rad = 0.0
 	ticks = 0
