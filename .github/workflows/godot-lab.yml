@@ -57,6 +57,12 @@ jobs:
           timeout 90 /tmp/godot/Godot* --headless --path godot-prototype --script res://test_fishing_physics.gd 2>&1 | tee /tmp/fishing-physics.log
           grep -q FISHING_PHYSICS_FOUNDATION_PASS /tmp/fishing-physics.log
           ! grep -E 'SCRIPT ERROR|Parse Error|Assertion failed|ERROR:' /tmp/fishing-physics.log
+      - name: Verify shared fishing world and ballistic cast
+        run: |
+          set -euo pipefail
+          timeout 90 /tmp/godot/Godot* --headless --path godot-prototype --script res://test_world_fishing_rig.gd 2>&1 | tee /tmp/world-fishing.log
+          grep -q SHARED_FISHING_WORLD_PASS /tmp/world-fishing.log
+          ! grep -E 'SCRIPT ERROR|Parse Error|Assertion failed|ERROR:' /tmp/world-fishing.log
       - name: Render actual Godot home menu at phone resolution
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
@@ -342,6 +348,8 @@ jobs:
             godot-prototype/adaptive_render_budget.gd
             godot-prototype/fishing_physics.gd
             godot-prototype/test_fishing_physics.gd
+            godot-prototype/world_fishing_rig.gd
+            godot-prototype/test_world_fishing_rig.gd
             godot-prototype/lab_updater.gd
             godot-prototype/lab_content_pack.gd
             godot-prototype/test_lab_content_pack.gd

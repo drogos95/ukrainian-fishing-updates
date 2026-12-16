@@ -948,6 +948,9 @@ const RiverScene = preload("res://river_scene.gd")
 var river_scene: RiverScene
 var river_scene_ready: bool = false
 var river_3d_enabled: bool = false
+const WorldFishingRig = preload("res://world_fishing_rig.gd")
+var world_fishing_rig: WorldFishingRig
+var shared_rig_active: bool = false
 const ROS_TRACE_PATH: String = "user://ros-diagnostic.log"
 const ROS_PREVIOUS_PATH: String = "user://ros-diagnostic-previous.log"
 var ros_trace_active: bool = false
@@ -1309,6 +1312,8 @@ func apply_lab_presentation() -> void:
 	if native_rig_ready:
 		native_rig.set_reel_body_overrides(lab_content_runtime.visual.get("reel_bodies",{}))
 		native_rig.set_rod_body_overrides(lab_content_runtime.visual.get("rod_bodies",{}))
+		if is_instance_valid(world_fishing_rig):
+			world_fishing_rig.key = ""
 	apply_confirmed_menu_icons(lab_content_runtime.visual.get("menu_icons",{}))
 	lab_audio_resources = {} if OS.has_feature("android") else lab_content_runtime.visual.get("audio",{})
 	lab_home_background = LabContentRuntime.select_home_background(lab_content_runtime.visual,null)
@@ -1772,6 +1777,9 @@ func suspend_android_rendering() -> void:
 	ros_trace_mark("suspending render targets")
 	if river_scene_ready:
 		river_scene.update_view(false)
+	shared_rig_active = false
+	if is_instance_valid(world_fishing_rig):
+		world_fishing_rig.hide()
 	if native_rig_ready:
 		native_rig.update_view("",0,0,0.0,Vector2.ZERO,false)
 	if is_instance_valid(lab_ambient_player):
@@ -1813,14 +1821,31 @@ func _process(delta: float):
 		LabContentRuntime.sync_loop(lab_music_player,lab_audio_resources.get("music"),home_open and not menu_open,float(game_settings.get("musicVolume",0.0)))
 	if ros_trace_sample:
 		ros_trace_mark("audio complete; native rig begin")
-	if native_rig_ready and (rig_visible or native_rig.last_visible):
+	var previous_shared: bool = shared_rig_active
+	shared_rig_active = false
+	if render_river and native_rig_ready:
+		if not is_instance_valid(world_fishing_rig):
+			world_fishing_rig = WorldFishingRig.new()
+			river_scene.world.add_child(world_fishing_rig)
+			world_fishing_rig.setup(native_rig,river_scene.camera)
+		var world_mode: String = "spin" if spin_mode else "feeder" if feeder_mode else "float"
+		var world_rod: int = spin_rod_index if spin_mode else feeder_rod_index if feeder_mode else int(tackle_selection["rod"])
+		var active_cast: bool = cast_state in [CastState.IN_WATER,CastState.BITE,CastState.HOOKED]
+		var world_point: Vector3 = river_scene.uv_to_water(cast_uv) if active_cast else Vector3.ZERO
+		shared_rig_active = world_fishing_rig.sync(world_mode,world_rod,int(tackle_selection["reel"]),active_cast,world_point,delta)
+	elif is_instance_valid(world_fishing_rig):
+		world_fishing_rig.hide()
+	if previous_shared != shared_rig_active:
+		queue_redraw()
+	var legacy_rig_visible: bool = rig_visible and not shared_rig_active
+	if native_rig_ready and (legacy_rig_visible or native_rig.last_visible):
 		var mode: String = "spin" if spin_mode else "feeder" if feeder_mode else "float"
 		var rod_index: int = spin_rod_index if spin_mode else feeder_rod_index if feeder_mode else int(tackle_selection["rod"])
 		# Preview mapping from LAB tension to original screen-space bend pixels.
 		var bend: float = 38.0 * clampf(fight_tension,0.0,1.0) if cast_state == CastState.HOOKED else 0.0
 		if cast_state == CastState.BITE:
 			bend = 5.0 + 2.0*sin(bite_time_left*16.0)
-		if native_rig.update_view(mode, rod_index, int(tackle_selection["reel"]), reel_visual_angle, get_viewport_rect().size, rig_visible, bend):
+		if native_rig.update_view(mode, rod_index, int(tackle_selection["reel"]), reel_visual_angle, get_viewport_rect().size, legacy_rig_visible, bend):
 			queue_redraw()
 	if ros_trace_sample:
 		ros_trace_mark("native rig complete")
@@ -1873,7 +1898,7 @@ func _draw():
 		draw_texture_rect(river_scene.texture(),photo_rect,false)
 	else:
 		draw_texture_rect(photo, photo_rect, false)
-	if not rig_visible_last:
+	if not rig_visible_last or (shared_rig_active and river_scene.active and active_location_id == 0 and river_3d_enabled):
 		return
 	var tip: Vector2
 	if native_rig_ready and native_rig.has_active_model():
@@ -1940,6 +1965,8 @@ func set_cast_state(next_state: CastState) -> void:
 		refresh_spin_inventory()
 		refresh_feeder_inventory()
 	cast_state = next_state
+	if is_instance_valid(world_fishing_rig) and (next_state == CastState.IDLE or next_state == CastState.AIMING):
+		world_fishing_rig.reset_cast()
 	fight_ui_elapsed = 0.0
 	refresh_repair_button()
 	bite_time_left = 0.0
@@ -2376,6 +2403,9 @@ func verify_catch_parameters() -> void:
 	print("CATCH_PARAMETERS_PASS")
 
 func advance_bite(delta: float) -> void:
+	# Do not generate a bite before the shared-world cast reaches the water.
+	if cast_state == CastState.IN_WATER and shared_rig_active and world_fishing_rig.airborne:
+		return
 	if cast_state != CastState.IN_WATER and cast_state != CastState.BITE:
 		return
 	if spin_mode and cast_state == CastState.IN_WATER:
