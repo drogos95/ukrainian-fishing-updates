@@ -44,6 +44,8 @@ var last_b: Vector3 = Vector3.ZERO
 var start_force_n: Vector3 = Vector3.ZERO
 var end_force_n: Vector3 = Vector3.ZERO
 var peak_tension_n: float = 0.0
+# Correction of the predicted tackle position by the same XPBD constraints.
+var terminal_correction_m: Vector3 = Vector3.ZERO
 var ticks: int = 0
 var water_density_kgm3: float = 1000.0
 var diameter_m: float = DIAMETER_M
@@ -213,7 +215,7 @@ func publish() -> void:
 func step(a: Vector3, b: Vector3, wind: Vector3, dt: float, allow_payout: bool = true, water: bool = false, current: Vector3 = Vector3.ZERO) -> void:
 	step_routed(PackedVector3Array([a]),b,wind,dt,allow_payout,water,current)
 
-func step_routed(path: PackedVector3Array, b: Vector3, wind: Vector3, dt: float, payout: bool, water: bool, current: Vector3) -> void:
+func step_routed(path: PackedVector3Array, b: Vector3, wind: Vector3, dt: float, payout: bool, water: bool, current: Vector3, terminal_mass_kg: float = 0.0, terminal_min_y: float = -INF) -> void:
 	if path.is_empty() or guide_indices.size()!=path.size() or full_route.is_empty() or dt<=0.0 or not is_finite(dt):
 		return
 	var old_labels: PackedFloat64Array = full_material_m.duplicate()
@@ -242,12 +244,21 @@ func step_routed(path: PackedVector3Array, b: Vector3, wind: Vector3, dt: float,
 	for i in range(path.size()):
 		pinned[guide_indices[i]] = 1
 		pin_positions[guide_indices[i]] = path[i]
-	pinned[count-1] = 1
+	# A cast trajectory can prescribe the endpoint. Once landed, the tackle
+	# is a massive terminal particle, not a separately force-driven anchor.
+	var dynamic_terminal: bool = terminal_mass_kg>0.0
+	pinned[count-1] = 0 if dynamic_terminal else 1
 	pin_positions[count-1] = b
+	terminal_correction_m = Vector3.ZERO
 	# Material slides along the same curve. Resample both position and
 	# velocity, including nodes between guides. A contact constrains a
 	# spatial position, not a permanently attached piece of monofilament.
 	for i in range(count):
+		if i==count-1 and dynamic_terminal:
+			full_route[i] = b
+			previous[i] = b
+			inverse_masses[i] = 1.0/terminal_mass_kg
+			continue
 		if pinned[i]!=0:
 			full_route[i] = pin_positions[i]
 			full_velocities[i] = (full_route[i]-old_positions[i])/dt
@@ -289,6 +300,11 @@ func step_routed(path: PackedVector3Array, b: Vector3, wind: Vector3, dt: float,
 			var direction: Vector3 = difference/length
 			full_route[i] -= direction*(w0*change)
 			full_route[i+1] += direction*(w1*change)
+		# Unilateral bed contact participates in each solver sweep.
+		if dynamic_terminal and full_route[-1].y<terminal_min_y:
+			full_route[-1].y = terminal_min_y
+	if dynamic_terminal:
+		terminal_correction_m = full_route[-1]-b
 	for i in range(count):
 		if pinned[i]==0:
 			full_velocities[i] = (full_route[i]-previous[i])/dt
@@ -311,7 +327,7 @@ func step_routed(path: PackedVector3Array, b: Vector3, wind: Vector3, dt: float,
 	start_force_n = (full_route[tip+1]-full_route[tip]).normalized()*edge_tension_n[tip]
 	end_force_n = (full_route[-2]-full_route[-1]).normalized()*edge_tension_n[-1]
 	last_a = path[-1]
-	last_b = b
+	last_b = full_route[-1]
 	ticks += 1
 	publish()
 
@@ -339,4 +355,5 @@ func clear() -> void:
 	start_force_n = Vector3.ZERO
 	end_force_n = Vector3.ZERO
 	peak_tension_n = 0.0
+	terminal_correction_m = Vector3.ZERO
 	ticks = 0

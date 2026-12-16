@@ -143,6 +143,16 @@ func run() -> void:
 		sum_after_release += length
 	check(absf(sum_after_release-held_length)<0.0001,"Slip conserves total rest length")
 	check(released.span_rest_m[0]>1.01,"Slack is not clamped to one percent of guide chord")
+	# The same tensile constraints move a massive tackle, with no delayed
+	# force update or artificial path interpolation.
+	var coupled := AirLine.new()
+	var coupled_a := Vector3(0,2,0)
+	var coupled_b := Vector3(4,2,0)
+	coupled.reset(coupled_a,coupled_b)
+	coupled.deployed_m = 3.9
+	coupled.step_routed(PackedVector3Array([coupled_a]),coupled_b,Vector3.ZERO,1.0/120.0,false,false,Vector3.ZERO,0.035)
+	check(coupled.full_route[-1].x<coupled_b.x and coupled.terminal_correction_m.x<0.0,"Tension directly moves massive tackle")
+	check(coupled.full_route[-1].is_finite(),"Coupled terminal is finite")
 	var before_medium: int = loaded.ticks
 	loaded.step(a,b,Vector3.ZERO,1.0/120.0,false,true,Vector3(0.1,0,0))
 	check(loaded.ticks == before_medium+1,"Medium change does not reset particles")

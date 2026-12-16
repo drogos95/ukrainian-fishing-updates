@@ -427,16 +427,16 @@ func step_surface(winding: bool) -> void:
 	tip_shift_m = minf(load_model.tip_deflection_m,rod_length_m*0.1)
 	fisher.step_reaction(reaction,Physics.STEP)
 	assembly.global_position = fisher.solve_grip(fisher.grip_target_world+fisher.grip_shift)
-	var force: Vector3 = air_line.end_force_n if not load_model.broken else Vector3.ZERO
-	# After bail closure only actual clutch payout can increase rest length.
-	# Releasing the winding button does not synthesize extra cable.
-	surface_velocity_mps = tackle_velocity_step(surface_velocity_mps,force,surface_current_mps,cast_wind_mps,marker.global_position.y,surface_mass_kg,tackle_volume_m3,surface_drag_area_m2,tackle_half_height_m,Physics.STEP)
+	# Predict motion from external forces only. Cable impulses are applied
+	# once, implicitly, to the massive terminal node in step_routed().
+	# Reusing last frame's end force here would double-count cable tension.
+	surface_velocity_mps = tackle_velocity_step(surface_velocity_mps,Vector3.ZERO,surface_current_mps,cast_wind_mps,marker.global_position.y,surface_mass_kg,tackle_volume_m3,surface_drag_area_m2,tackle_half_height_m,Physics.STEP)
 	var candidate: Vector3 = marker.global_position+surface_velocity_mps*Physics.STEP
 	var floor_y: float = -maxf(0.2,bottom_depth_m)+tackle_half_height_m
 	if candidate.y < floor_y:
 		candidate.y = floor_y
 		surface_velocity_mps.y = maxf(0.0,surface_velocity_mps.y)
-		var normal_accel: float = maxf(0.0,Physics.G*(1.0-1000.0*tackle_volume_m3/surface_mass_kg)-force.y/surface_mass_kg)
+		var normal_accel: float = maxf(0.0,Physics.G*(1.0-1000.0*tackle_volume_m3/surface_mass_kg)-air_line.end_force_n.y/surface_mass_kg)
 		var lateral := Vector3(surface_velocity_mps.x,0,surface_velocity_mps.z)
 		lateral = lateral.move_toward(Vector3.ZERO,BED_FRICTION*normal_accel*Physics.STEP)
 		surface_velocity_mps.x = lateral.x
@@ -450,7 +450,18 @@ func step_surface(winding: bool) -> void:
 	marker.global_position = candidate
 	if not load_model.broken:
 		animate_physical_reel()
-		air_line.step_routed(guide_route_world(),marker.global_position,cast_wind_mps,Physics.STEP,false,true,surface_current_mps)
+		air_line.step_routed(guide_route_world(),marker.global_position,cast_wind_mps,Physics.STEP,false,true,surface_current_mps,surface_mass_kg,floor_y)
+		var solved: Vector3 = air_line.full_route[-1]
+		if surface_allowed.is_valid() and not bool(surface_allowed.call(solved)):
+			solved.x = marker.global_position.x
+			solved.z = marker.global_position.z
+			air_line.full_route[-1] = solved
+			air_line.last_b = solved
+			air_line.publish()
+		surface_velocity_mps += (solved-marker.global_position)/Physics.STEP
+		marker.global_position = solved
+		if solved.y<=floor_y+0.000001:
+			surface_velocity_mps.y = maxf(0.0,surface_velocity_mps.y)
 		load_model.tension_n = air_line.peak_tension_n
 		if load_model.tension_n >= load_model.line_break_n:
 			load_model.broken = true
