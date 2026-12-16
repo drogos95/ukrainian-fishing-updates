@@ -322,20 +322,16 @@ func spool_exit_world() -> Vector3:
 func line_source_world() -> Vector3:
 	return spool_exit_world() if bail_open else roller_exit_world()
 
-# Route in the river coordinate system. Keep the fixed guide section
-# separate from the deployed free line, which is what load_model tracks.
-func line_route_world() -> PackedVector3Array:
-	var points := PackedVector3Array()
-	if guides.is_empty() or reel_motion.is_empty() or not is_instance_valid(reel):
-		return points
-	points.append(line_source_world())
+# The entire spool-to-tackle route belongs to the cable solver.
+func guide_route_world() -> PackedVector3Array:
+	var path := PackedVector3Array()
+	path.append(line_source_world())
 	for p in guides:
-		points.append(guide_world(p))
-	# One persistent set of nodes, regardless of casting/landing/retrieval.
-	if not load_model.broken:
-		for i in range(1,air_line.points.size()):
-			points.append(air_line.points[i])
-	return points
+		path.append(guide_world(p))
+	return path
+
+func line_route_world() -> PackedVector3Array:
+	return air_line.guide_path if load_model.broken else air_line.full_route
 
 func initialize_load() -> void:
 	# Do not reconstruct the cable or zero the flight momentum at water entry.
@@ -398,9 +394,9 @@ func sample_free_line() -> void:
 		line_length_residual_m = 0.0
 		return
 	free_line_points = air_line.points
-	free_line_mass_kg = LineCurve.mass_kg(air_line.deployed_m,air_line.diameter_m,air_line.density_kgm3)
+	free_line_mass_kg = LineCurve.mass_kg(air_line.sampled_length_m,air_line.diameter_m,air_line.density_kgm3)
 	submerged_line_m = LineCurve.submerged_length(free_line_points)
-	line_length_residual_m = LineCurve.polyline_length(free_line_points)-air_line.deployed_m
+	line_length_residual_m = AirLine.path_length(air_line.full_route)-air_line.total_rest_m()
 
 func step_surface(winding: bool) -> void:
 	# Reel changes the rest length of this same cable. Its constraint forces,
@@ -415,12 +411,19 @@ func step_surface(winding: bool) -> void:
 		air_line.deployed_m += payout
 		load_model.paid_out_m += payout
 		load_model.line_length_m = air_line.deployed_m
-	var reaction: Vector3 = air_line.start_force_n if not load_model.broken else Vector3.ZERO
-	var local_force: Vector3 = assembly.global_basis.inverse()*reaction
-	var transverse := Vector3(0,local_force.y,local_force.z)
-	if transverse.length_squared()>0.00000001:
-		bend_direction = transverse.normalized()
-	load_model.tip_deflection_m = Physics.rod_displacement_m(transverse.length(),rod_length_m,rod_length_m,load_model.rod_ei_nm2)
+	var reaction: Vector3 = air_line.assembly_force_n if not load_model.broken else Vector3.ZERO
+	# Superpose actual point loads at the rod guides. Spool reaction acts
+	# at the grip; it does not bend the blank as if applied at the tip.
+	var displacement := Vector3.ZERO
+	if not load_model.broken and air_line.guide_reactions_n.size() == guides.size()+1:
+		for i in range(guides.size()):
+			var local_force: Vector3 = assembly.global_basis.inverse()*air_line.guide_reactions_n[i+1]
+			var transverse := Vector3(0,local_force.y,local_force.z)
+			var lever: float = clampf(guides[i].x,0.0,rod_length_m)
+			displacement += transverse*lever*lever*(3.0*rod_length_m-lever)/(6.0*load_model.rod_ei_nm2)
+	if displacement.length_squared()>0.00000001:
+		bend_direction = displacement.normalized()
+	load_model.tip_deflection_m = displacement.length()
 	tip_shift_m = minf(load_model.tip_deflection_m,rod_length_m*0.1)
 	fisher.step_reaction(reaction,Physics.STEP)
 	assembly.global_position = fisher.solve_grip(fisher.grip_target_world+fisher.grip_shift)
@@ -447,13 +450,14 @@ func step_surface(winding: bool) -> void:
 		surface_velocity_mps.z = 0.0
 	marker.global_position = candidate
 	if not load_model.broken and not winding and tackle_mode != "float":
-		var required: float = tip_world().distance_to(marker.global_position)+0.05
+		var required: float = tip_world().distance_to(marker.global_position)+0.05+AirLine.path_length(guide_route_world())-air_line.guide_reference_m
 		var sinking_payout: float = minf(load_model.payout_limit_mps*Physics.STEP,maxf(0.0,required-air_line.deployed_m))
 		air_line.deployed_m += sinking_payout
 		load_model.paid_out_m += sinking_payout
 		load_model.line_length_m = air_line.deployed_m
 	if not load_model.broken:
-		air_line.step(tip_world(),marker.global_position,cast_wind_mps,Physics.STEP,false,true,surface_current_mps)
+		animate_physical_reel()
+		air_line.step_routed(guide_route_world(),marker.global_position,cast_wind_mps,Physics.STEP,false,true,surface_current_mps)
 		load_model.tension_n = maxf(air_line.start_force_n.length(),air_line.end_force_n.length())
 		if load_model.tension_n >= load_model.line_break_n:
 			load_model.broken = true
@@ -523,7 +527,7 @@ func start_cast(point: Vector3, mode: String) -> void:
 	load_model.rod_ei_nm2 = 200.0*pow(rod_length_m/2.0,2.0)
 	air_line.diameter_m = load_model.line_diameter_m
 	air_line.modulus_pa = load_model.line_e_pa
-	air_line.reset(tip_world(),marker.global_position)
+	air_line.reset_routed(guide_route_world(),marker.global_position)
 	marker.show()
 	line_instance.show()
 	refresh_line()
@@ -563,7 +567,7 @@ func step_swing() -> void:
 	apply_bend()
 	swing_energy_j = elastic_energy_j(cast_stiffness_npm,swing_deflection_m)
 	marker.global_position = tip_world()+Vector3.DOWN*0.15
-	air_line.step(tip_world(),marker.global_position,cast_wind_mps,Physics.STEP,false)
+	air_line.step_routed(guide_route_world(),marker.global_position,cast_wind_mps,Physics.STEP,false,false,surface_current_mps)
 	if swing_tick >= BACK_STEPS+FORWARD_STEPS:
 		release_cast()
 
@@ -583,20 +587,9 @@ func refresh_line() -> void:
 	route_material_m.clear()
 	if rendered_line_route.size() < 2:
 		return
-	# The material coordinate is continuous from the reel through the guides
-	# and along the same free line. This is not a rotating texture: it measures
-	# axial transport even when a guide's spatial position stays fixed.
-	var guide_length: float = 0.0
-	for i in range(1,guides.size()+1):
-		guide_length += rendered_line_route[i-1].distance_to(rendered_line_route[i])
-	var material: float = air_line.material_origin_m-guide_length
-	route_material_m.append(material)
-	for i in range(1,rendered_line_route.size()):
-		if i<=guides.size():
-			material += rendered_line_route[i-1].distance_to(rendered_line_route[i])
-		else:
-			material = air_line.material_origin_m+float(i-guides.size())*air_line.deployed_m/float(AirLine.SEGMENTS)
-		route_material_m.append(material)
+	route_material_m = air_line.full_material_m.duplicate()
+	if load_model.broken:
+		route_material_m.resize(rendered_line_route.size())
 	line_mesh.surface_begin(Mesh.PRIMITIVE_LINE_STRIP,line_material)
 	for p in rendered_line_route:
 		line_mesh.surface_add_vertex(to_local(p))
@@ -623,9 +616,10 @@ func advance_flight(delta: float) -> void:
 		swing_deflection_m += swing_deflection_speed_mps*dt
 		tip_shift_m = clampf(swing_deflection_m,-rod_length_m*0.1,rod_length_m*0.1)
 		apply_bend()
-		air_line.step(tip_world(),marker.global_position,cast_wind_mps,dt,true,true,surface_current_mps)
 		if not airborne:
 			bail_open = false
+		air_line.step_routed(guide_route_world(),marker.global_position,cast_wind_mps,dt,true,true,surface_current_mps)
+		if not airborne:
 			initialize_load()
 	refresh_line()
 

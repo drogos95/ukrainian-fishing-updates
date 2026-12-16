@@ -77,11 +77,25 @@ func run() -> void:
 	transport.deployed_m = 7.0
 	transport.transport_material(Vector3.ZERO,Vector3(8,0,0))
 	check(is_equal_approx(transport.material_origin_m,1.0) and transport.points[8].x>4.0,"Take-up transports material through tip")
-	check(transport.speeds[8].y>0.0 and transport.speeds[8].y<2.0,"Transport carries material velocity")
+	check(transport.speeds[7].y>0.0 and transport.speeds[7].y<2.0,"Transport carries material velocity")
 	check(transport.points[-1].is_equal_approx(Vector3(8,0,0)),"Transport preserves tackle endpoint")
 	transport.deployed_m = 8.0
 	transport.transport_material(Vector3.ZERO,Vector3(8,0,0))
 	check(is_zero_approx(transport.material_origin_m),"Payout reverses axial material transport")
+	# Routed test: move a middle guide off the chord while endpoints remain
+	# fixed. This consumes free length and generates load on the same cable.
+	var routed := AirLine.new()
+	var path := PackedVector3Array([Vector3(-2,2,0),Vector3(-1,2,0),a])
+	routed.reset_routed(path,b)
+	var budget: float = routed.total_rest_m()
+	path[1] = Vector3(-1,3,0)
+	for i in range(60):
+		routed.step_routed(path,b,Vector3.ZERO,1.0/120.0,false,false,Vector3.ZERO)
+	check(is_equal_approx(routed.total_rest_m(),budget),"Guide motion does not create or destroy material")
+	check(routed.free_rest_m()<routed.deployed_m and routed.start_force_n.length()>0.0,"Guide geometry consumes slack and creates tension")
+	check(routed.guide_reactions_n[1].length()>0.0,"Middle guide receives cable reaction")
+	check(routed.full_route.size()==path.size()+AirLine.SEGMENTS and routed.full_route[1].is_equal_approx(path[1]),"Full route belongs to solver")
+	check(routed.assembly_force_n.distance_to(routed.start_force_n)<0.001,"Guide and reel reactions conserve net force")
 	var before_medium: int = loaded.ticks
 	loaded.step(a,b,Vector3.ZERO,1.0/120.0,false,true,Vector3(0.1,0,0))
 	check(loaded.ticks == before_medium+1,"Medium change does not reset particles")
@@ -166,16 +180,17 @@ func run() -> void:
 		var wound_before: float = rig.load_model.wound_m
 		var payout_before: float = rig.load_model.paid_out_m
 		var length_before_wind: float = rig.load_model.line_length_m
-		var material_before: float = rig.air_line.material_origin_m
+		var material_before: float = rig.route_material_m[0]
 		var far_material_before: float = rig.route_material_m[-1]
 		for i in range(120):
 			rig.advance_load(1.0/120.0,true)
 		check(rig.load_model.wound_m > wound_before and rig.air_line.ticks > wet_ticks,"Measured take-up uses same cable")
 		check(is_equal_approx(rig.load_model.line_length_m,length_before_wind-(rig.load_model.wound_m-wound_before)+(rig.load_model.paid_out_m-payout_before)),"Line length conservation")
 		check(is_finite(rig.load_model.tension_n) and rig.load_model.tension_n>=0.0,"Constraint tension finite and nonnegative")
-		check(absf(rig.air_line.material_origin_m-material_before-(length_before_wind-rig.air_line.deployed_m))<0.0001,"Actual reel transport reaches free line")
+		check(absf(rig.route_material_m[0]-material_before-(length_before_wind-rig.air_line.deployed_m))<0.0001,"Actual reel transport reaches free line")
 		check(absf(rig.route_material_m[-1]-far_material_before)<0.0001,"Tackle keeps same material coordinate")
 		check(rig.air_line.points[0].distance_to(rig.tip_world())<0.0001,"Solver starts at current bent guide, not previous frame")
+		check(rig.rendered_line_route == rig.air_line.full_route,"Renderer uses complete physical route")
 		check(rig.assembly.global_position.is_equal_approx(rig.fisher.wrist_world("right")),"Rod and wrist stay attached")
 		check(rig.marker.global_position.is_finite() and rig.marker.global_position.y>=-rig.bottom_depth_m,"Retrieved endpoint remains finite above bed")
 		var fast_position: Vector3 = rig.marker.global_position
