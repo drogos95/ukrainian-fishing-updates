@@ -55,6 +55,10 @@ func run() -> void:
 		check(rig.rod.get_world_3d() == camera.get_world_3d() and rig.reel.get_world_3d() == camera.get_world_3d(), "Imported tackle shares river world")
 		check(rig.sync(mode,index,0,true,point,0.0) and rig.airborne,"Cast begins from guide tip")
 		check(rig.launch.is_equal_approx(rig.tip_world()) and rig.marker.global_position.is_equal_approx(rig.launch),"Initial cast origin")
+		check(rig.bail_open and rig.rendered_line_route.size() == rig.guides.size()+2,"Open-bail cast has complete route")
+		check(rig.rendered_line_route[0].is_equal_approx(rig.spool_exit_world()) and rig.rendered_line_route[1].is_equal_approx(rig.guide_world(rig.guides.front())),"Spool to first guide during flight")
+		check(rig.rendered_line_route[0].distance_to(rig.rendered_line_route[1]) > 0.001,"First line segment is nonzero")
+		check(rig.spool_exit_world().distance_to(rig.roller_exit_world()) > 0.001,"Distinct open and closed exits")
 		var duration: float = rig.flight_time
 		var middle: Vector3 = Rig.flight_position(rig.launch,rig.velocity,duration/2.0)
 		check(middle.y > lerpf(rig.launch.y,point.y,0.5),"Gravity arc above chord")
@@ -62,6 +66,10 @@ func run() -> void:
 		for i in range(ceili(duration*60.0)+2):
 			rig.advance_flight(1.0/60.0)
 		check(not rig.airborne and rig.marker.global_position.is_equal_approx(point),"Exact water arrival")
+		check(not rig.bail_open and rig.rendered_line_route[0].is_equal_approx(rig.roller_exit_world()),"Closed bail routes through roller")
+		check(rig.rendered_line_route[-1].is_equal_approx(rig.marker.global_position),"Route reaches tackle")
+		for j in range(rig.guides.size()):
+			check(rig.rendered_line_route[j+1].is_equal_approx(rig.guide_world(rig.guides[j])),"Route includes each guide in order")
 		check(rig.line_mesh.get_surface_count() == 1 and rig.marker.get_world_3d() == camera.get_world_3d(),"World line and marker")
 		check(rig.float_body.visible == (mode == "float") and rig.lure.visible == (mode != "float"),"Method-specific marker")
 		check(is_zero_approx(rig.load_model.tension_n),"Landed slack starts unloaded")
@@ -87,11 +95,22 @@ func run() -> void:
 			rig.advance_load(1.0/30.0,true)
 		check(rig.marker.global_position.distance_to(fast_position) < 0.0001 and absf(rig.load_model.line_length_m-fast_length) < 0.0001,"Coupled retrieval independent of frame rate")
 		check(rig.rotor_angle > 0.0 and rig.rod_materials.size() > 0,"Reel and blank receive physical outputs")
+		check(rig.rendered_line_route[0].is_equal_approx(rig.roller_exit_world()) and rig.rendered_line_route[1].is_equal_approx(rig.guide_world(rig.guides.front())),"Winding keeps roller and first guide connected")
 		check(rig.tip_world().distance_to(rig.assembly.to_global(rig.guides.back())) > 0.0,"Guide follows spatial deformation")
 		rig.reset_cast()
 		check(is_zero_approx(rig.tip_shift_m) and is_zero_approx(rig.rotor_angle),"Idle resets physical pose")
 		check(rig.free_line_points.is_empty() and is_zero_approx(rig.free_line_mass_kg),"Idle releases cable cache")
 		check(not rig.marker.visible and not rig.line_instance.visible and not rig.cast_started,"Idle hides cast geometry")
+	# Cover all six reel models; each must have a finite, distinct spool lip
+	# and animated roller anchor in the actual shared scene.
+	for reel_index in range(6):
+		if not rig.sync("float",0,reel_index,false,Vector3.ZERO,0.0):
+			check(false,"Reel variant equips")
+			continue
+		var lip: Vector3 = rig.spool_exit_world()
+		var roller: Vector3 = rig.roller_exit_world()
+		check(lip.is_finite() and roller.is_finite() and lip.distance_to(roller)>0.001,"Valid distinct exits for reel variant")
+		check(roller.distance_to(rig.guide_world(rig.guides.front()))>0.001,"Reel variant has first guide segment")
 	if not failed:
 		print("SHARED_FISHING_WORLD_PASS")
 	quit(1 if failed else 0)

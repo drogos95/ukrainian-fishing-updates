@@ -40,6 +40,10 @@ var reel_parts: Dictionary = {}
 var reel_motion: Dictionary = {}
 var rotor_angle: float = 0.0
 var payout_angle: float = 0.0
+# Open-bail routing is currently tied to the airborne phase. The actual bail
+# mesh is part of the imported rotor and has no separate hinge animation.
+var bail_open: bool = false
+var rendered_line_route: PackedVector3Array = PackedVector3Array()
 # Transitional surface-constrained endpoint for all three methods. The
 # submerged tackle, float/leader separation and fish body are future work.
 var surface_mass_kg: float = 0.08
@@ -243,6 +247,50 @@ func animate_physical_reel() -> void:
 	var shaft_scale: float = 1.0+dx/maxf(0.001,(float(reel_motion["front"])+0.018-0.029)*sc)
 	pose_reel_part("shaft",shaft_start,Basis.from_scale(Vector3(shaft_scale,1,1)))
 
+# Exact roller anchor from the imported motion rig, with the same rotor
+# rotation used to pose the model. The spool departure point is a provisional
+# lip estimate from the actual spool mesh bounds, not a simulated winding loop.
+func roller_exit_world() -> Vector3:
+	var anchor: Vector3 = NativeRig.v3(reel_motion["anchor"])
+	var sc: float = float(reel_motion["sc"])
+	var pivot := Vector3(0.0,float(reel_motion["cy"]),0.0)
+	var local: Vector3 = NativeRig.v3(reel_motion["rollerLocal"])
+	return reel.to_global(anchor+(pivot+Basis(Vector3.RIGHT,rotor_angle)*(local-pivot))*sc)
+
+func spool_exit_world() -> Vector3:
+	var spool: MeshInstance3D = reel_parts.get("spool",{}).get("node") as MeshInstance3D
+	if not is_instance_valid(spool) or spool.mesh == null:
+		return roller_exit_world()
+	var bounds: AABB = spool.mesh.get_aabb()
+	var center: Vector3 = bounds.get_center()
+	var first: Vector3 = spool.to_local(guide_world(guides.front()))
+	var radial := Vector3(0.0,first.y-center.y,first.z-center.z)
+	if radial.length_squared() < 0.00000001:
+		radial = Vector3.UP
+	radial = radial.normalized()
+	var local := Vector3(bounds.end.x,center.y+radial.y*bounds.size.y*0.5,center.z+radial.z*bounds.size.z*0.5)
+	return spool.to_global(local)
+
+func line_source_world() -> Vector3:
+	return spool_exit_world() if bail_open else roller_exit_world()
+
+# Route in the river coordinate system. Keep the fixed guide section
+# separate from the deployed free line, which is what load_model tracks.
+func line_route_world() -> PackedVector3Array:
+	var points := PackedVector3Array()
+	if guides.is_empty() or reel_motion.is_empty() or not is_instance_valid(reel):
+		return points
+	points.append(line_source_world())
+	for p in guides:
+		points.append(guide_world(p))
+	if airborne:
+		points.append(marker.global_position)
+	elif not load_model.broken:
+		var free: PackedVector3Array = LineCurve.solve(tip_world(),marker.global_position,stretched_line_length_m())
+		for i in range(1,free.size()):
+			points.append(free[i])
+	return points
+
 func initialize_load() -> void:
 	load_model = Physics.new()
 	surface_velocity_mps = Vector3.ZERO
@@ -341,6 +389,7 @@ func start_cast(point: Vector3, mode: String) -> void:
 	velocity = launch_velocity(launch,target,flight_time)
 	flight_elapsed = 0.0
 	airborne = true
+	bail_open = true
 	cast_started = true
 	float_body.visible = mode == "float"
 	float_tip.visible = mode == "float"
@@ -352,19 +401,12 @@ func start_cast(point: Vector3, mode: String) -> void:
 
 func refresh_line() -> void:
 	line_mesh.clear_surfaces()
-	if guides.is_empty():
+	rendered_line_route = line_route_world()
+	if rendered_line_route.size() < 2:
 		return
 	line_mesh.surface_begin(Mesh.PRIMITIVE_LINE_STRIP,line_material)
-	for p in guides:
-		line_mesh.surface_add_vertex(to_local(guide_world(p)))
-	if airborne:
-		line_mesh.surface_add_vertex(to_local(marker.global_position))
-	elif not load_model.broken:
-		# Presentation geometry is freshly sampled, without touching the fixed
-		# step cache used for endpoint forces.
-		var points: PackedVector3Array = LineCurve.solve(tip_world(),marker.global_position,stretched_line_length_m())
-		for i in range(1,points.size()):
-			line_mesh.surface_add_vertex(to_local(points[i]))
+	for p in rendered_line_route:
+		line_mesh.surface_add_vertex(to_local(p))
 	line_mesh.surface_end()
 
 func advance_flight(delta: float) -> void:
@@ -374,12 +416,17 @@ func advance_flight(delta: float) -> void:
 	airborne = flight_elapsed < flight_time
 	marker.global_position = flight_position(launch,velocity,flight_elapsed) if airborne else target
 	if not airborne:
+		bail_open = false
 		initialize_load()
 	refresh_line()
 
 func reset_cast() -> void:
 	cast_started = false
 	airborne = false
+	bail_open = false
+	rendered_line_route.clear()
+	if is_instance_valid(line_mesh):
+		line_mesh.clear_surfaces()
 	load_model = Physics.new()
 	surface_velocity_mps = Vector3.ZERO
 	surface_accumulator_s = 0.0
