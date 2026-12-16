@@ -225,6 +225,40 @@ func slide_material(path: PackedVector3Array, b: Vector3, dt: float) -> void:
 		arc[i] = measured_span(i,path,b)
 	guide_flow_mps.fill(0.0)
 	var wave_speed: float = sqrt(modulus_pa/density_kgm3)
+	var chord_sum: float = path_length(path)+path[-1].distance_to(b)
+	# When the entire relaxed material budget is shorter than the minimum
+	# geometric path, the cable cannot contain an unloaded slack reservoir
+	# at equilibrium. In the frictionless quasistatic axial approximation,
+	# minimizing sum(EA * (arc-rest)^2 / (2*rest)) with fixed total rest
+	# gives one common positive strain. Use actual curved arc lengths.
+	# This changes material coordinates only, never the spatial shape.
+	if total_rest_m()<chord_sum and chord_sum/wave_speed<=dt:
+		var arc_sum: float = 0.0
+		for length in arc:
+			arc_sum += length
+		var total: float = total_rest_m()
+		var prefix_change: float = 0.0
+		for i in range(span_rest_m.size()):
+			var target: float = total*arc[i]/maxf(arc_sum,0.00000001)
+			var change: float = target-span_rest_m[i]
+			span_rest_m[i] = target
+			prefix_change += change
+			if i+1<span_rest_m.size():
+				guide_flow_mps[i+1] = prefix_change/dt
+		write_edge_lengths()
+		# ALE material coordinates inside each span use the same strain.
+		# This is an axial equilibrium approximation at a timestep longer
+		# than the transit time, not a new stiffness or visual straightener.
+		for i in range(span_rest_m.size()):
+			var begin: int = guide_indices[i]
+			var end: int = guide_indices[i+1] if i+1<guide_indices.size() else full_route.size()-1
+			var terminal: Vector3 = path[i+1] if i+1<path.size() else b
+			var previous: Vector3 = path[i]
+			for j in range(begin,end):
+				var next: Vector3 = terminal if j==end-1 else full_route[j+1]
+				edge_rest_m[j] = span_rest_m[i]*previous.distance_to(next)/maxf(arc[i],0.00000001)
+				previous = next
+		return
 	for iteration in range(SLIDE_SWEEPS):
 		for j in range(1,span_rest_m.size()):
 			var i: int = j if iteration%2==0 else span_rest_m.size()-j
@@ -347,7 +381,7 @@ func solve_tensile_system(multipliers: PackedFloat64Array, inverse_masses: Packe
 	var forward := PackedFloat64Array()
 	upper.resize(n)
 	forward.resize(n)
-	for pass_index in range(n+1):
+	for pass_index in range(2*n+1):
 		for i in range(n):
 			if active[i]==0:
 				upper[i] = 0.0
@@ -361,13 +395,30 @@ func solve_tensile_system(multipliers: PackedFloat64Array, inverse_masses: Packe
 		for j in range(n):
 			var i: int = n-1-j
 			result[i] = forward[i]-(upper[i]*result[i+1] if i+1<n else 0.0) if active[i]!=0 else 0.0
+		# Correct the active set in both directions. An edge that was
+		# temporarily slack can become tensile when another edge is released.
 		var changed: bool = false
 		for i in range(n):
 			if active[i]!=0 and result[i]>0.0:
 				active[i] = 0
 				changed = true
 		if not changed:
-			break
+			var worst: float = 0.00000001
+			var add: int = -1
+			for i in range(n):
+				if active[i]!=0:
+					continue
+				var gradient: float = -rhs[i]
+				if i>0:
+					gradient += off[i]*result[i-1]
+				if i+1<n:
+					gradient += off[i+1]*result[i+1]
+				if gradient>worst:
+					worst = gradient
+					add = i
+			if add<0:
+				break
+			active[add] = 1
 	var corrections := PackedVector3Array()
 	corrections.resize(n+1)
 	for i in range(n):
@@ -514,7 +565,7 @@ func step_routed(path: PackedVector3Array, b: Vector3, wind: Vector3, dt: float,
 	bend_multipliers.resize(count)
 	# Simultaneous longitudinal solve: avoids the slow force propagation of
 	# local Gauss-Seidel when tackle mass dwarfs the line-node mass.
-	for iteration in range(12):
+	for iteration in range(24):
 		solve_bending(bend_multipliers,inverse_masses,plane_axes,dt)
 		multipliers = solve_tensile_system(multipliers,inverse_masses,plane_axes,area,dt)
 		for i in range(1,path.size()):
@@ -525,6 +576,17 @@ func step_routed(path: PackedVector3Array, b: Vector3, wind: Vector3, dt: float,
 		# Unilateral bed contact participates in each solver sweep.
 		if dynamic_terminal and full_route[-1].y<terminal_min_y:
 			full_route[-1].y = terminal_min_y
+		# Check the actual complementarity residual after contact projection.
+		# For active constraints C + alpha*lambda = 0; slack C <= 0.
+		if iteration>=11:
+			var residual: float = 0.0
+			for i in range(count-1):
+				var c: float = full_route[i].distance_to(full_route[i+1])-edge_rest_m[i]
+				var alpha: float = edge_rest_m[i]/(modulus_pa*area*dt*dt)
+				var error: float = absf(c+alpha*multipliers[i]) if multipliers[i]<0.0 else maxf(0.0,c)
+				residual = maxf(residual,error)
+			if residual<0.00001:
+				break
 	if dynamic_terminal:
 		terminal_correction_m = full_route[-1]-b
 	for i in range(count):

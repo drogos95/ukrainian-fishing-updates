@@ -244,6 +244,18 @@ func run() -> void:
 	var old_middle: Vector3 = remesh.full_route[8]
 	remesh.step(remesh_a,remesh_b,Vector3.ZERO,1.0/120.0,false,true,Vector3.ZERO)
 	check(remesh.full_route[8].distance_to(old_middle)<0.00001,"Material label change alone cannot displace spatial mesh")
+	# The axial equilibrium conserves rest length and transmits uniform
+	# strain through ideal contacts in a globally taut short cable.
+	var equilibrium := AirLine.new()
+	equilibrium.reset_routed(reference_path,reference_end)
+	equilibrium.deployed_m = reference_length-equilibrium.guide_reference_m
+	equilibrium.apply_spool_boundary()
+	equilibrium.slide_material(reference_path,reference_end,1.0/120.0)
+	var equilibrium_sum: float = 0.0
+	for length in equilibrium.span_rest_m:
+		equilibrium_sum += length
+		check(absf(length-reference_length/3.0)<0.00001,"Frictionless taut spans share axial strain")
+	check(absf(equilibrium_sum-reference_length)<0.00001,"Axial equilibrium conserves material")
 	var before_medium: int = loaded.ticks
 	loaded.step(a,b,Vector3.ZERO,1.0/120.0,false,true,Vector3(0.1,0,0))
 	check(loaded.ticks == before_medium+1,"Medium change does not reset particles")
