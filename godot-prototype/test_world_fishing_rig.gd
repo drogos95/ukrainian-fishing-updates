@@ -185,6 +185,15 @@ func run() -> void:
 	check(aperture.contact_inside(1,aperture_path[1]),"Line stays within finite guide aperture")
 	check(aperture.full_route[aperture.guide_indices[1]].distance_to(aperture_path[1])>0.0001,"Physical crossing is not welded to guide center")
 	check(aperture.full_route[aperture.guide_indices[1]].distance_to(aperture_path[1])<=0.006,"Guide motion is millimetric, not artificial sag")
+	# A stationary open bail must not dispense extra length just because
+	# the coarse numerical mesh has a transient lateral kink.
+	var kink := AirLine.new()
+	kink.reset(Vector3(0,2,0),Vector3(4,2,0))
+	kink.full_route[8] += Vector3(0,0,0.5)
+	var kink_budget: float = kink.total_rest_m()
+	kink.step(Vector3(0,2,0),Vector3(4,2,0),Vector3.ZERO,1.0/120.0,true)
+	check(absf(kink.total_rest_m()-kink_budget)<0.000001,"Open bail does not feed numerical kink")
+	check(absf(kink.bending_rigidity_nm2()-kink.modulus_pa*PI*pow(kink.diameter_m,4.0)/64.0)<0.000000000001,"Bending stiffness derives from line diameter and modulus")
 	var before_medium: int = loaded.ticks
 	loaded.step(a,b,Vector3.ZERO,1.0/120.0,false,true,Vector3(0.1,0,0))
 	check(loaded.ticks == before_medium+1,"Medium change does not reset particles")

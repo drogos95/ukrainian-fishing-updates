@@ -33,6 +33,10 @@ const SLIDE_SWEEPS: int = 8
 # Provisional small lip resistance, in newtons, for an open spinning reel.
 # Not a measured value for a specific reel.
 var open_bail_resistance_n: float = 0.02
+# The same circular cross-section determines bending rigidity EI.
+# No visual smoothing or imposed sag shape.
+func bending_rigidity_nm2() -> float:
+	return modulus_pa*PI*pow(diameter_m,4.0)/64.0
 var guide_indices: PackedInt32Array = PackedInt32Array()
 # Configured apertures are geometry inputs; zero radius means fixed contact.
 # Index zero is always the spool/roller boundary.
@@ -216,25 +220,26 @@ func slide_material(path: PackedVector3Array, b: Vector3, dt: float) -> void:
 			guide_flow_mps[i] += transfer/dt
 	write_edge_lengths()
 
-# Open bail is a force boundary, not a fixed length boundary. For ideal
-# sliding contacts solve the supply needed to keep predicted tensile strain
-# within the lip resistance. The material is debited at the spool and
-# transported through every upstream contact, with persistent slack retained.
+# Open spool supply follows endpoint separation and actual previous
+# tensile stress. Do not feed against the jagged arc of the remeshed
+# prediction: that can create a positive feedback loop of excess material.
 func feed_open_bail(path: PackedVector3Array, b: Vector3, dt: float) -> void:
 	var ea: float = modulus_pa*Physics.area_m2(diameter_m)
 	var allowed_strain: float = open_bail_resistance_n/maxf(ea,0.00001)
-	var demand := PackedFloat64Array()
-	demand.resize(span_rest_m.size())
-	for i in range(demand.size()):
-		demand[i] = maxf(0.0,measured_span(i,path,b)/(1.0+allowed_strain)-span_rest_m[i])
 	var supplied: float = 0.0
 	var downstream: float = 0.0
-	for j in range(demand.size()):
-		var i: int = demand.size()-1-j
-		span_rest_m[i] += demand[i]
-		downstream += demand[i]
+	for j in range(span_rest_m.size()):
+		var i: int = span_rest_m.size()-1-j
+		var terminal: Vector3 = path[i+1] if i+1<path.size() else b
+		var chord: float = path[i].distance_to(terminal)
+		# A necessary lower bound for the available relaxed length, not
+		# a target shape or redistribution of existing slack.
+		var required: float = chord/(1.0+allowed_strain)
+		var demand: float = maxf(0.0,required-span_rest_m[i])
+		span_rest_m[i] += demand
+		downstream += demand
 		guide_flow_mps[i] -= downstream/dt
-		supplied += demand[i]
+		supplied += demand
 	deployed_m += supplied
 	released_m += supplied
 	previous_budget_m += supplied
@@ -346,6 +351,38 @@ func solve_tensile_system(multipliers: PackedFloat64Array, inverse_masses: Packe
 		full_route[i] += corrections[i]
 	return result
 
+# Discrete elastic bending energy: (EI / mean rest length) * angle^2 / 2.
+# XPBD angle constraint acts on the very same nodes and permitted contact
+# mobility as axial tension. It cannot create length or animate vertices.
+func solve_bending(lambda: PackedFloat64Array, inverse_masses: PackedFloat64Array, plane_axes: PackedVector3Array, dt: float) -> void:
+	var ei: float = bending_rigidity_nm2()
+	for i in range(1,full_route.size()-1):
+		var left: Vector3 = full_route[i]-full_route[i-1]
+		var right: Vector3 = full_route[i+1]-full_route[i]
+		var l: float = left.length()
+		var r: float = right.length()
+		if l<0.000001 or r<0.000001:
+			continue
+		var u: Vector3 = left/l
+		var v: Vector3 = right/r
+		var cosine: float = clampf(u.dot(v),-1.0,1.0)
+		var sine: float = u.cross(v).length()
+		if sine<0.000001:
+			continue
+		var angle: float = atan2(sine,cosine)
+		var g0: Vector3 = (v-u*cosine)/(l*sine)
+		var g2: Vector3 = (v*cosine-u)/(r*sine)
+		var g1: Vector3 = -g0-g2
+		var w0: Vector3 = mobility(g0,inverse_masses[i-1],plane_axes[i-1])
+		var w1: Vector3 = mobility(g1,inverse_masses[i],plane_axes[i])
+		var w2: Vector3 = mobility(g2,inverse_masses[i+1],plane_axes[i+1])
+		var alpha: float = 0.5*(edge_rest_m[i-1]+edge_rest_m[i])/(maxf(ei,0.000000000001)*dt*dt)
+		var delta: float = (-angle-alpha*lambda[i])/(alpha+g0.dot(w0)+g1.dot(w1)+g2.dot(w2))
+		lambda[i] += delta
+		full_route[i-1] += w0*delta
+		full_route[i] += w1*delta
+		full_route[i+1] += w2*delta
+
 func step(a: Vector3, b: Vector3, wind: Vector3, dt: float, allow_payout: bool = true, water: bool = false, current: Vector3 = Vector3.ZERO) -> void:
 	step_routed(PackedVector3Array([a]),b,wind,dt,allow_payout,water,current)
 
@@ -364,9 +401,12 @@ func step_routed(path: PackedVector3Array, b: Vector3, wind: Vector3, dt: float,
 			crossings[i] = project_aperture(path[i]+old_offset,path[i],aperture_normals[i],radius)
 	set_guide_path(path)
 	apply_spool_boundary()
-	slide_material(crossings,b,dt)
+	# Feed before local slip so a temporary predicted stretch does not
+	# relocate metres of slack from the distal line into short guide spans.
 	if payout:
 		feed_open_bail(crossings,b,dt)
+	else:
+		slide_material(crossings,b,dt)
 	update_material_labels()
 	var count: int = full_route.size()
 	var previous := PackedVector3Array()
@@ -436,9 +476,12 @@ func step_routed(path: PackedVector3Array, b: Vector3, wind: Vector3, dt: float,
 			full_route[i] = project_aperture(full_route[i],path[contact],plane_axes[i],aperture_radius(contact))
 	var multipliers := PackedFloat64Array()
 	multipliers.resize(count-1)
+	var bend_multipliers := PackedFloat64Array()
+	bend_multipliers.resize(count)
 	# Simultaneous longitudinal solve: avoids the slow force propagation of
 	# local Gauss-Seidel when tackle mass dwarfs the line-node mass.
 	for iteration in range(12):
+		solve_bending(bend_multipliers,inverse_masses,plane_axes,dt)
 		multipliers = solve_tensile_system(multipliers,inverse_masses,plane_axes,area,dt)
 		for i in range(1,path.size()):
 			var radius: float = aperture_radius(i)
