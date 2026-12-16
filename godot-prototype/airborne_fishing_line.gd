@@ -463,6 +463,64 @@ func solve_bending(lambda: PackedFloat64Array, inverse_masses: PackedFloat64Arra
 		full_route[i] += w1*delta
 		full_route[i+1] += w2*delta
 
+# Implicit velocity stabilization for under-resolved transverse elastic
+# modes. For a taut strand the geometric tangent stiffness is T/L.
+# Backward-Euler filtering of the old transverse velocity solves
+# (M + dt^2 K_geo) v_filtered = M v_old, with moving contact boundaries.
+# This dissipates unresolved numerical oscillations, not static sag.
+# No position is changed here, and slack edges have zero tensile stiffness.
+func stabilize_transverse_velocity(velocities: PackedVector3Array, old_positions: PackedVector3Array, crossings: PackedVector3Array, b: Vector3, dt: float) -> PackedVector3Array:
+	var filtered: PackedVector3Array = velocities.duplicate()
+	var area: float = Physics.area_m2(diameter_m)
+	var linear_mass: float = area*density_kgm3
+	for span in range(guide_indices.size()):
+		var begin: int = guide_indices[span]
+		var end: int = guide_indices[span+1] if span+1<guide_indices.size() else old_positions.size()-1
+		var n: int = end-begin-1
+		if n<=0:
+			continue
+		var axis: Vector3 = (old_positions[end]-old_positions[begin]).normalized()
+		if axis.length_squared()<0.5:
+			continue
+		var arc: float = 0.0
+		var rest: float = 0.0
+		for j in range(begin,end):
+			arc += old_positions[j].distance_to(old_positions[j+1])
+			rest += edge_rest_m[j]
+		var tension: float = modulus_pa*area*maxf(0.0,arc/maxf(rest,0.00000001)-1.0)
+		if tension<=0.000000001:
+			continue
+		var left_speed: Vector3 = (crossings[span]-old_positions[begin])/dt
+		var terminal: Vector3 = crossings[span+1] if span+1<crossings.size() else b
+		var right_speed: Vector3 = (terminal-old_positions[end])/dt
+		var upper := PackedFloat64Array()
+		var forward := PackedVector3Array()
+		upper.resize(n)
+		forward.resize(n)
+		for j in range(n):
+			var i: int = begin+j+1
+			var mass: float = maxf(0.0000000001,linear_mass*0.5*(edge_rest_m[i-1]+edge_rest_m[i]))
+			var kl: float = dt*dt*tension/maxf(edge_rest_m[i-1],0.000001)
+			var kr: float = dt*dt*tension/maxf(edge_rest_m[i],0.000001)
+			var lower: float = -kl if j>0 else 0.0
+			var next: float = -kr if j+1<n else 0.0
+			var rhs: Vector3 = velocities[i]*mass
+			if j==0:
+				rhs += kl*left_speed
+			if j==n-1:
+				rhs += kr*right_speed
+			var pivot: float = mass+kl+kr-(lower*upper[j-1] if j>0 else 0.0)
+			upper[j] = next/pivot
+			forward[j] = (rhs-(lower*forward[j-1] if j>0 else Vector3.ZERO))/pivot
+		var next_velocity := Vector3.ZERO
+		for j in range(n-1,-1,-1):
+			var i: int = begin+j+1
+			var v: Vector3 = forward[j]-upper[j]*next_velocity
+			next_velocity = v
+			# Keep tangential material transport unchanged.
+			filtered[i] = v-axis*v.dot(axis)+axis*velocities[i].dot(axis)
+	return filtered
+
 func step(a: Vector3, b: Vector3, wind: Vector3, dt: float, allow_payout: bool = true, water: bool = false, current: Vector3 = Vector3.ZERO) -> void:
 	step_routed(PackedVector3Array([a]),b,wind,dt,allow_payout,water,current)
 
@@ -518,10 +576,15 @@ func step_routed(path: PackedVector3Array, b: Vector3, wind: Vector3, dt: float,
 	pinned[count-1] = 0 if dynamic_terminal else 1
 	pin_positions[count-1] = b
 	terminal_correction_m = Vector3.ZERO
-	# An ALE node samples the spatial curve, not a particular material
-	# particle. Changing material labels must not move mesh coordinates
-	# longitudinally a second time. Transport transverse velocity from
-	# the old material field; retain the local mesh's tangential velocity.
+	# Transport material velocity before the implicit stabilization.
+	var transported_velocities: PackedVector3Array = old_velocities.duplicate()
+	for i in range(1,count-1):
+		if guide_by_node[i]>=0:
+			continue
+		var tangent: Vector3 = (old_positions[i+1]-old_positions[i-1]).normalized()
+		var transported: Vector3 = sample_coordinate(old_velocities,old_labels,full_material_m[i])
+		transported_velocities[i] = transported-tangent*transported.dot(tangent)+tangent*old_velocities[i].dot(tangent)
+	var stable_velocities: PackedVector3Array = stabilize_transverse_velocity(transported_velocities,old_positions,crossings,b,dt)
 	# The axial constraints and guide slip determine the next geometry.
 	for i in range(count):
 		if i==count-1 and dynamic_terminal:
@@ -534,13 +597,8 @@ func step_routed(path: PackedVector3Array, b: Vector3, wind: Vector3, dt: float,
 			full_velocities[i] = (full_route[i]-old_positions[i])/dt
 			previous[i] = full_route[i]
 			continue
-		var coordinate: float = full_material_m[i]
 		var position: Vector3 = old_positions[i]
-		var tangent: Vector3 = (old_positions[i+1]-old_positions[i-1]).normalized()
-		var transported: Vector3 = sample_coordinate(old_velocities,old_labels,coordinate)
-		# Transport only the transverse component. A moving material label
-		# is not itself a displacement of the computational mesh.
-		var speed: Vector3 = transported-tangent*transported.dot(tangent)+tangent*old_velocities[i].dot(tangent)
+		var speed: Vector3 = stable_velocities[i]
 		var contact: int = guide_by_node[i]
 		if contact>=0:
 			position = crossings[contact]

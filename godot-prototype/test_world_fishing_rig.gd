@@ -256,6 +256,19 @@ func run() -> void:
 		equilibrium_sum += length
 		check(absf(length-reference_length/3.0)<0.00001,"Frictionless taut spans share axial strain")
 	check(absf(equilibrium_sum-reference_length)<0.00001,"Axial equilibrium conserves material")
+	# A numerical transverse mode above the timestep's resolved bandwidth
+	# must decay, while the same filter leaves a slack line undamped.
+	var mode_test := AirLine.new()
+	mode_test.reset(Vector3(0,2,0),Vector3(0.4,2,0))
+	var mode_v: PackedVector3Array = mode_test.full_velocities.duplicate()
+	mode_v[8] = Vector3(0,0,1)
+	var slack_v: PackedVector3Array = mode_test.stabilize_transverse_velocity(mode_v,mode_test.full_route,mode_test.guide_path,Vector3(0.4,2,0),1.0/120.0)
+	check(slack_v[8].is_equal_approx(mode_v[8]),"Slack line has no numerical tensile damping")
+	mode_test.deployed_m = 0.39
+	mode_test.apply_spool_boundary()
+	mode_test.write_edge_lengths()
+	var damped_v: PackedVector3Array = mode_test.stabilize_transverse_velocity(mode_v,mode_test.full_route,mode_test.guide_path,Vector3(0.4,2,0),1.0/120.0)
+	check(absf(damped_v[8].z)<absf(mode_v[8].z),"Implicit transverse solver damps unresolved tensile mode")
 	var before_medium: int = loaded.ticks
 	loaded.step(a,b,Vector3.ZERO,1.0/120.0,false,true,Vector3(0.1,0,0))
 	check(loaded.ticks == before_medium+1,"Medium change does not reset particles")
