@@ -398,7 +398,7 @@ func step_surface(winding: bool) -> void:
 	var transverse := Vector3(0,local_force.y,local_force.z)
 	if transverse.length_squared()>0.00000001:
 		bend_direction = transverse.normalized()
-	load_model.tip_deflection_m = Physics.rod_displacement_m(transverse.length(),rod_length_m,load_model.rod_ei_nm2)
+	load_model.tip_deflection_m = Physics.rod_displacement_m(transverse.length(),rod_length_m,rod_length_m,load_model.rod_ei_nm2)
 	tip_shift_m = minf(load_model.tip_deflection_m,rod_length_m*0.1)
 	fisher.step_reaction(reaction,Physics.STEP)
 	assembly.global_position = fisher.solve_grip(fisher.grip_target_world+fisher.grip_shift)
