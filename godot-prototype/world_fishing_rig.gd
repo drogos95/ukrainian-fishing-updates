@@ -32,6 +32,23 @@ var flight_elapsed: float = 0.0
 var flight_accumulator_s: float = 0.0
 var air_line: AirLine = AirLine.new()
 var cast_wind_mps: Vector3 = Vector3.ZERO
+# Target-assisted cast prototype. The hand motion is prescribed, while blank
+# lag is a single physical oscillator. No calibrated muscle torque yet.
+const BACK_STEPS: int = 36
+const FORWARD_STEPS: int = 24
+const SWING_ANGLE_RAD: float = 0.95
+var winding_up: bool = false
+var swing_tick: int = 0
+var swing_basis: Basis = Basis.IDENTITY
+var swing_grip: Vector3 = Vector3.ZERO
+var swing_rest_tip: Vector3 = Vector3.ZERO
+var swing_tip_velocity: Vector3 = Vector3.ZERO
+var swing_deflection_m: float = 0.0
+var swing_deflection_speed_mps: float = 0.0
+var swing_energy_j: float = 0.0
+var cast_mass_kg: float = 0.08
+var cast_stiffness_npm: float = 75.0
+var cast_damping_ns_pm: float = 1.5
 # Generic test tackle, not measured specifications for the catalog.
 const SPOOL_RADIUS_M: float = 0.025
 const REEL_RATIO: float = 5.0
@@ -307,7 +324,9 @@ func line_route_world() -> PackedVector3Array:
 	points.append(line_source_world())
 	for p in guides:
 		points.append(guide_world(p))
-	if airborne:
+	if winding_up:
+		points.append(marker.global_position)
+	elif airborne:
 		for i in range(1,air_line.points.size()):
 			points.append(air_line.points[i])
 	elif not load_model.broken:
@@ -409,27 +428,97 @@ func advance_load(delta: float, winding: bool) -> void:
 	update_fisher_pose()
 	refresh_line()
 
+static func elastic_energy_j(stiffness_npm: float, displacement_m: float) -> float:
+	return 0.5*stiffness_npm*displacement_m*displacement_m
+
+# Minimum-energy ballistic shot to the chosen point, plus an idealized
+# transfer of stored blank energy. Solve the short-time branch analytically.
+# This is target assistance, not a prediction of a real angler's throw.
+static func assisted_flight_time(from: Vector3, to: Vector3, energy_j: float, mass_kg: float) -> float:
+	var distance: float = maxf(from.distance_to(to),0.001)
+	var base: float = Physics.G*distance
+	var a: float = base+2.0*maxf(0.0,energy_j)/maxf(mass_kg,0.001)
+	return sqrt(2.0*distance*distance/(a+sqrt(maxf(0.0,(a-base)*(a+base)))))
+
 func start_cast(point: Vector3, mode: String) -> void:
-	launch = tip_world()
 	target = point
-	var horizontal: Vector3 = target-launch
-	horizontal.y = 0.0
-	# Target-selected ballistic arc; not yet a hand-release or wind/drag solver.
-	flight_time = maxf(0.45,sqrt(2.0*horizontal.length()/Physics.G))
-	velocity = launch_velocity(launch,target,flight_time)
 	flight_elapsed = 0.0
 	flight_accumulator_s = 0.0
-	air_line.reset(launch,launch)
-	airborne = true
+	swing_tick = 0
+	swing_basis = assembly.global_basis
+	swing_grip = fisher.grip_target_world
+	swing_rest_tip = assembly.to_global(guides.back())
+	swing_tip_velocity = Vector3.ZERO
+	swing_deflection_m = 0.0
+	swing_deflection_speed_mps = 0.0
+	swing_energy_j = 0.0
+	# Provisional method-specific masses, not catalog calibration.
+	cast_mass_kg = 0.025 if mode == "float" else (0.035 if mode == "spin" else 0.08)
+	cast_stiffness_npm = Physics.rod_stiffness_npm(rod_length_m,200.0*pow(rod_length_m/2.0,2.0))
+	cast_damping_ns_pm = 2.0*sqrt(cast_stiffness_npm*(cast_mass_kg+0.08))*0.25
+	winding_up = true
+	airborne = false
 	bail_open = true
 	cast_started = true
 	float_body.visible = mode == "float"
 	float_tip.visible = mode == "float"
 	lure.visible = mode != "float"
-	marker.global_position = launch
+	marker.global_position = tip_world()+Vector3.DOWN*0.15
 	marker.show()
 	line_instance.show()
 	refresh_line()
+
+func step_swing() -> void:
+	swing_tick += 1
+	var angle: float
+	if swing_tick <= BACK_STEPS:
+		var t: float = float(swing_tick)/float(BACK_STEPS)
+		angle = SWING_ANGLE_RAD*t*t*(3.0-2.0*t)
+	else:
+		var t: float = float(swing_tick-BACK_STEPS)/float(FORWARD_STEPS)
+		# Accelerating forward stroke; release before the hand stops.
+		angle = SWING_ANGLE_RAD*(1.0-t*t)
+	fisher.grip_target_world = swing_grip+swing_basis.y*(0.13*sin(angle))-swing_basis.x*(0.12*sin(angle))
+	var hand: Vector3 = fisher.solve_grip(fisher.grip_target_world)
+	assembly.global_transform = Transform3D(swing_basis.rotated(swing_basis.z,angle),hand)
+	fisher.grip_basis_world = assembly.global_basis
+	update_fisher_pose()
+	var rest_tip: Vector3 = assembly.to_global(guides.back())
+	var tip_velocity: Vector3 = (rest_tip-swing_rest_tip)/Physics.STEP
+	var acceleration: Vector3 = (tip_velocity-swing_tip_velocity)/Physics.STEP
+	swing_rest_tip = rest_tip
+	swing_tip_velocity = tip_velocity
+	# Tip deflection relative to the moving blank, projected onto its bending plane.
+	var inertial_force: float = cast_mass_kg*(GRAVITY-acceleration).dot(assembly.global_basis.y)
+	var effective_mass: float = cast_mass_kg+0.08
+	var spring_acceleration: float = (inertial_force-cast_stiffness_npm*swing_deflection_m-cast_damping_ns_pm*swing_deflection_speed_mps)/effective_mass
+	swing_deflection_speed_mps += spring_acceleration*Physics.STEP
+	var limit_m: float = rod_length_m*0.1
+	var next_deflection: float = swing_deflection_m+swing_deflection_speed_mps*Physics.STEP
+	swing_deflection_m = clampf(next_deflection,-limit_m,limit_m)
+	if not is_equal_approx(next_deflection,swing_deflection_m):
+		swing_deflection_speed_mps = 0.0
+	bend_direction = Vector3.UP
+	tip_shift_m = swing_deflection_m
+	apply_bend()
+	swing_energy_j = elastic_energy_j(cast_stiffness_npm,swing_deflection_m)
+	marker.global_position = tip_world()+Vector3.DOWN*0.15
+	if swing_tick >= BACK_STEPS+FORWARD_STEPS:
+		release_cast()
+
+func release_cast() -> void:
+	winding_up = false
+	# Ideal elastic-energy release. Preserve the final arm pose and begin
+	# from the unflexed tip; the remaining elastic oscillation is not yet modeled.
+	tip_shift_m = 0.0
+	apply_bend()
+	launch = tip_world()
+	flight_time = assisted_flight_time(launch,target,swing_energy_j,cast_mass_kg)
+	velocity = launch_velocity(launch,target,flight_time)
+	flight_elapsed = 0.0
+	air_line.reset(launch,launch)
+	airborne = true
+	marker.global_position = launch
 
 func refresh_line() -> void:
 	line_mesh.clear_surfaces()
@@ -442,9 +531,12 @@ func refresh_line() -> void:
 	line_mesh.surface_end()
 
 func advance_flight(delta: float) -> void:
-	if not airborne or not is_finite(delta) or delta <= 0.0 or delta > 0.25:
+	if (not winding_up and not airborne) or not is_finite(delta) or delta <= 0.0 or delta > 0.25:
 		return
 	flight_accumulator_s += delta
+	while winding_up and flight_accumulator_s+0.000000001 >= Physics.STEP:
+		flight_accumulator_s = maxf(0.0,flight_accumulator_s-Physics.STEP)
+		step_swing()
 	while airborne:
 		var dt: float = minf(Physics.STEP,flight_time-flight_elapsed)
 		if flight_accumulator_s+0.000000001 < dt:
@@ -462,6 +554,11 @@ func advance_flight(delta: float) -> void:
 func reset_cast() -> void:
 	cast_started = false
 	airborne = false
+	winding_up = false
+	swing_tick = 0
+	swing_energy_j = 0.0
+	swing_deflection_m = 0.0
+	swing_deflection_speed_mps = 0.0
 	bail_open = false
 	flight_accumulator_s = 0.0
 	air_line.clear()
@@ -499,7 +596,7 @@ func sync(mode: String, rod_index: int, reel_index: int, active_cast: bool, poin
 	if not cast_started:
 		aim(point,true)
 		start_cast(point,mode)
-	var was_airborne: bool = airborne
+	var was_airborne: bool = airborne or winding_up
 	advance_flight(delta)
 	if not was_airborne:
 		advance_load(delta,winding)

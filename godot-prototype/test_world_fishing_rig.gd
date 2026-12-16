@@ -82,8 +82,25 @@ func run() -> void:
 			var elbow: Vector3 = rig.fisher.joint_world(side+"_forearm")
 			var wrist: Vector3 = rig.fisher.wrist_world(side)
 			check(absf(shoulder.distance_to(elbow)-FisherSkeleton.UPPER_M)<0.0001 and absf(elbow.distance_to(wrist)-FisherSkeleton.FOREARM_M)<0.0001,"Arm proportions retained")
-		check(rig.sync(mode,index,0,true,point,0.0) and rig.airborne,"Cast begins from guide tip")
+		check(rig.sync(mode,index,0,true,point,0.0) and rig.winding_up and not rig.airborne,"Cast starts with held tackle and windup")
+		var initial_wrist: Vector3 = rig.fisher.wrist_world("right")
+		var initial_axis: Vector3 = rig.assembly.global_basis.x
+		var peak_energy: float = 0.0
+		for i in range(Rig.BACK_STEPS):
+			rig.advance_flight(1.0/120.0)
+			peak_energy = maxf(peak_energy,rig.swing_energy_j)
+		check(rig.winding_up and rig.assembly.global_basis.x.distance_to(initial_axis)>0.2,"Backswing rotates blank before release")
+		check(rig.fisher.wrist_world("right").distance_to(initial_wrist)>0.001 and rig.assembly.global_position.is_equal_approx(rig.fisher.wrist_world("right")),"Backswing moves skeletal grip")
+		for i in range(Rig.FORWARD_STEPS):
+			rig.advance_flight(1.0/120.0)
+			peak_energy = maxf(peak_energy,rig.swing_energy_j)
+		check(rig.airborne and not rig.winding_up and peak_energy>0.000001,"Inertia loads blank and cast releases")
 		check(rig.launch.is_equal_approx(rig.tip_world()) and rig.marker.global_position.is_equal_approx(rig.launch),"Initial cast origin")
+		var minimum_time: float = Rig.assisted_flight_time(rig.launch,point,0.0,rig.cast_mass_kg)
+		check(rig.flight_time <= minimum_time+0.00001,"Elastic energy contributes to assisted launch")
+		var baseline: Vector3 = Rig.launch_velocity(rig.launch,point,minimum_time)
+		var added_energy: float = 0.5*rig.cast_mass_kg*(rig.velocity.length_squared()-baseline.length_squared())
+		check(absf(added_energy-rig.swing_energy_j)<0.001,"Assisted launch energy budget")
 		check(rig.bail_open and rig.rendered_line_route.size() == rig.guides.size()+1+AirLine.SEGMENTS,"Open-bail cast has complete route")
 		check(rig.rendered_line_route[0].is_equal_approx(rig.spool_exit_world()) and rig.rendered_line_route[1].is_equal_approx(rig.guide_world(rig.guides.front())),"Spool to first guide during flight")
 		check(rig.rendered_line_route[0].distance_to(rig.rendered_line_route[1]) > 0.001,"First line segment is nonzero")
@@ -122,6 +139,8 @@ func run() -> void:
 		var fast_length: float = rig.load_model.line_length_m
 		rig.reset_cast()
 		rig.sync(mode,index,0,true,point,0.0)
+		for i in range(ceili(float(Rig.BACK_STEPS+Rig.FORWARD_STEPS)/4.0)):
+			rig.advance_flight(1.0/30.0)
 		for i in range(ceili(rig.flight_time*30.0)+2):
 			rig.advance_flight(1.0/30.0)
 		check(absf(rig.load_model.line_length_m-initial_length)<0.0001,"Cast payout independent of FPS")
@@ -135,7 +154,7 @@ func run() -> void:
 		check(is_zero_approx(rig.tip_shift_m) and is_zero_approx(rig.rotor_angle),"Idle resets physical pose")
 		check(rig.fisher.grip_shift.is_zero_approx(),"Reset clears grip reaction")
 		check(rig.free_line_points.is_empty() and is_zero_approx(rig.free_line_mass_kg),"Idle releases cable cache")
-		check(not rig.marker.visible and not rig.line_instance.visible and not rig.cast_started,"Idle hides cast geometry")
+		check(not rig.marker.visible and not rig.line_instance.visible and not rig.cast_started and not rig.winding_up,"Idle hides cast geometry")
 	# Cover all six reel models; each must have a finite, distinct spool lip
 	# and animated roller anchor in the actual shared scene.
 	for reel_index in range(6):

@@ -2405,7 +2405,7 @@ func verify_catch_parameters() -> void:
 
 func advance_bite(delta: float) -> void:
 	# Do not generate a bite before the shared-world cast reaches the water.
-	if cast_state == CastState.IN_WATER and shared_rig_active and world_fishing_rig.airborne:
+	if cast_state == CastState.IN_WATER and shared_rig_active and (world_fishing_rig.airborne or world_fishing_rig.winding_up):
 		return
 	if cast_state != CastState.IN_WATER and cast_state != CastState.BITE:
 		return
