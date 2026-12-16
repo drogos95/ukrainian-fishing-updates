@@ -49,7 +49,17 @@ func run() -> void:
 		check(not rig.airborne and rig.marker.global_position.is_equal_approx(point),"Exact water arrival")
 		check(rig.line_mesh.get_surface_count() == 1 and rig.marker.get_world_3d() == camera.get_world_3d(),"World line and marker")
 		check(rig.float_body.visible == (mode == "float") and rig.lure.visible == (mode != "float"),"Method-specific marker")
+		check(is_zero_approx(rig.load_model.tension_n),"Landed slack starts unloaded")
+		var initial_length: float = rig.load_model.line_length_m
+		for i in range(120):
+			rig.advance_load(1.0/120.0,true)
+		check(rig.load_model.wound_m > 0.0 and rig.load_model.line_length_m <= initial_length,"Measured take-up")
+		check(is_equal_approx(rig.load_model.line_length_m,initial_length-rig.load_model.wound_m+rig.load_model.paid_out_m),"Line length conservation")
+		check(rig.load_model.tension_n > 0.0 and rig.tip_shift_m > 0.0,"Winding generates physical load and bend")
+		check(rig.rotor_angle > 0.0 and rig.rod_materials.size() > 0,"Reel and blank receive physical outputs")
+		check(rig.tip_world().distance_to(rig.assembly.to_global(rig.guides.back())) > 0.0,"Guide follows spatial deformation")
 		rig.reset_cast()
+		check(is_zero_approx(rig.tip_shift_m) and is_zero_approx(rig.rotor_angle),"Idle resets physical pose")
 		check(not rig.marker.visible and not rig.line_instance.visible and not rig.cast_started,"Idle hides cast geometry")
 	if not failed:
 		print("SHARED_FISHING_WORLD_PASS")

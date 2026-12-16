@@ -19,6 +19,9 @@ var minimum_line_m: float = 0.1
 var tension_n: float = 0.0
 var tip_deflection_m: float = 0.0
 var paid_out_m: float = 0.0
+var wound_m: float = 0.0
+# Sine of the angle between the line pull and the unloaded rod axis.
+var transverse_factor: float = 1.0
 var broken: bool = false
 var accumulator_s: float = 0.0
 var ticks: int = 0
@@ -46,13 +49,13 @@ static func fluid_drag_n(relative_velocity_mps: Vector3, density_kgm3: float, cd
 	return -0.5 * density_kgm3 * cd * area * relative_velocity_mps.length() * relative_velocity_mps
 
 func valid_parameters() -> bool:
-	for value: float in [rod_length_m,rod_ei_nm2,line_e_pa,line_diameter_m,line_length_m,line_break_n,drag_n,payout_limit_mps,reel_speed_mps,minimum_line_m]:
+	for value: float in [rod_length_m,rod_ei_nm2,line_e_pa,line_diameter_m,line_length_m,line_break_n,drag_n,payout_limit_mps,reel_speed_mps,minimum_line_m,transverse_factor]:
 		if not is_finite(value):
 			return false
-	return rod_length_m > 0.0 and rod_ei_nm2 > 0.0 and line_e_pa > 0.0 and line_diameter_m > 0.0 and minimum_line_m > 0.0 and line_length_m >= minimum_line_m and line_break_n > 0.0 and drag_n >= 0.0 and payout_limit_mps >= 0.0 and reel_speed_mps >= 0.0
+	return rod_length_m > 0.0 and rod_ei_nm2 > 0.0 and line_e_pa > 0.0 and line_diameter_m > 0.0 and minimum_line_m > 0.0 and line_length_m >= minimum_line_m and line_break_n > 0.0 and drag_n >= 0.0 and payout_limit_mps >= 0.0 and reel_speed_mps >= 0.0 and transverse_factor >= 0.0 and transverse_factor <= 1.0
 
 func compliance_mpn() -> float:
-	return 1.0 / line_stiffness_npm(line_e_pa,line_diameter_m,line_length_m) + 1.0 / rod_stiffness_npm(rod_length_m,rod_ei_nm2)
+	return 1.0 / line_stiffness_npm(line_e_pa,line_diameter_m,line_length_m) + transverse_factor * transverse_factor / rod_stiffness_npm(rod_length_m,rod_ei_nm2)
 
 func load_for_span_n(span_m: float) -> float:
 	return maxf(0.0, span_m - line_length_m) / compliance_mpn()
@@ -62,7 +65,9 @@ func load_for_span_n(span_m: float) -> float:
 func step_fixed(span_m: float) -> void:
 	if broken:
 		return
+	var old_length: float = line_length_m
 	line_length_m = maxf(minimum_line_m,line_length_m - reel_speed_mps * STEP)
+	wound_m += old_length - line_length_m
 	var trial_n: float = load_for_span_n(span_m)
 	if trial_n > drag_n:
 		var excess_m: float = (trial_n - drag_n) * compliance_mpn()
@@ -73,7 +78,7 @@ func step_fixed(span_m: float) -> void:
 	if tension_n >= line_break_n:
 		broken = true
 		tension_n = 0.0
-	tip_deflection_m = rod_displacement_m(tension_n,rod_length_m,rod_length_m,rod_ei_nm2)
+	tip_deflection_m = rod_displacement_m(tension_n * transverse_factor,rod_length_m,rod_length_m,rod_ei_nm2)
 	ticks += 1
 
 # Fixed timestep independent of presentation rate for the same endpoint inputs.
@@ -95,7 +100,7 @@ func advance(delta_s: float, span_m: float) -> bool:
 func guide_offsets_m(fractions: PackedFloat32Array) -> PackedFloat32Array:
 	var offsets := PackedFloat32Array()
 	for fraction in fractions:
-		offsets.append(rod_displacement_m(tension_n,clampf(fraction,0.0,1.0)*rod_length_m,rod_length_m,rod_ei_nm2))
+		offsets.append(rod_displacement_m(tension_n * transverse_factor,clampf(fraction,0.0,1.0)*rod_length_m,rod_length_m,rod_ei_nm2))
 	return offsets
 
 func small_bend_valid() -> bool:

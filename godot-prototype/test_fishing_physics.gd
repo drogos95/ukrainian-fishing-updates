@@ -36,6 +36,11 @@ func _initialize() -> void:
 	for i in range(120):
 		fast.advance(1.0/120.0,5.03)
 	check(slow.ticks == 120 and fast.ticks == 120 and is_equal_approx(slow.tension_n,fast.tension_n) and is_equal_approx(slow.line_length_m,fast.line_length_m), "Fixed step independent of render FPS")
+	check(is_equal_approx(slow.wound_m,fast.wound_m) and is_equal_approx(slow.wound_m,0.03),"Measured winding is FPS independent")
+	var axial := Physics.new()
+	axial.transverse_factor = 0.0
+	axial.drag_n = 100.0
+	check(axial.advance(0.1,5.05) and axial.tension_n > 0.0 and is_zero_approx(axial.tip_deflection_m),"Axial load does not bend rod")
 	var previous: int = slow.ticks
 	check(slow.advance(1.5,5.0) and slow.ticks == previous, "Resume does not fast-forward physics")
 	check(not slow.advance(-0.1,5.0), "Invalid time rejected")

@@ -25,10 +25,48 @@ var target: Vector3 = Vector3.ZERO
 var velocity: Vector3 = Vector3.ZERO
 var flight_time: float = 0.0
 var flight_elapsed: float = 0.0
+# Generic test tackle, not measured specifications for the catalog.
+const SPOOL_RADIUS_M: float = 0.025
+const REEL_RATIO: float = 5.0
+const HANDLE_RPS: float = 1.0
+var load_model: Physics = Physics.new()
+var rod_length_m: float = 2.0
+var bend_direction: Vector3 = Vector3.DOWN
+var tip_shift_m: float = 0.0
+var rod_shader: Shader
+var rod_materials: Array[ShaderMaterial] = []
+var reel_parts: Dictionary = {}
+var reel_motion: Dictionary = {}
+var rotor_angle: float = 0.0
+var payout_angle: float = 0.0
 
 func setup(source: NativeRig, world_camera: Camera3D) -> void:
 	provider = source
 	camera = world_camera
+	rod_shader = Shader.new()
+	# All imported rod vertices are in blank-local metres. Transform in model
+	# space, not clip/screen space; guides use the same cubic shape on the CPU.
+	rod_shader.code = """shader_type spatial;
+render_mode cull_disabled;
+uniform vec4 original_color : source_color = vec4(1.0);
+uniform float original_metallic = 0.0;
+uniform float original_roughness = 0.5;
+uniform float length_m = 2.0;
+uniform float tip_shift_m = 0.0;
+uniform vec3 bend_direction = vec3(0.0,-1.0,0.0);
+void vertex() {
+	float t = clamp(VERTEX.x / length_m, 0.0, 1.0);
+	float offset = tip_shift_m * t*t*(3.0-t)*0.5;
+	float slope = tip_shift_m * (3.0*t-1.5*t*t) / length_m;
+	VERTEX += bend_direction * offset;
+	NORMAL = normalize(NORMAL - vec3(slope * dot(NORMAL,bend_direction),0.0,0.0));
+}
+void fragment() {
+	ALBEDO = original_color.rgb;
+	METALLIC = original_metallic;
+	ROUGHNESS = original_roughness;
+}
+"""
 	assembly = Node3D.new()
 	add_child(assembly)
 	line_mesh = ImmediateMesh.new()
@@ -90,6 +128,15 @@ func equip(mode: String, rod_index: int, reel_index: int) -> bool:
 	reel.position = NativeRig.v3(entry["mount"])
 	provider.apply_rod_body(rod,mode,rod_index)
 	provider.apply_reel_body(reel,reel_index)
+	rod_length_m = maxf(0.1,float(entry["length"]))
+	rod_materials.clear()
+	install_rod_materials(rod)
+	reel_motion = reels[reel_index]["motionRig"]
+	reel_parts.clear()
+	for name in ["handle","rotor","spool","shaft"]:
+		var part := reel.find_child(name,true,false) as Node3D
+		if part != null:
+			reel_parts[name] = {"node":part,"rest":part.transform}
 	guides.clear()
 	for p in entry["guides"]:
 		guides.append(NativeRig.v3(p))
@@ -117,8 +164,95 @@ static func launch_velocity(from: Vector3, to: Vector3, duration: float) -> Vect
 static func flight_position(from: Vector3, initial_velocity: Vector3, seconds: float) -> Vector3:
 	return from+initial_velocity*seconds+0.5*GRAVITY*seconds*seconds
 
+func install_rod_materials(node: Node) -> void:
+	if node is MeshInstance3D:
+		var instance := node as MeshInstance3D
+		instance.extra_cull_margin = rod_length_m * 0.1
+		if instance.mesh != null:
+			for i in range(instance.mesh.get_surface_count()):
+				var old: Material = instance.get_active_material(i)
+				var mat := ShaderMaterial.new()
+				mat.shader = rod_shader
+				mat.set_shader_parameter("length_m",rod_length_m)
+				if old is StandardMaterial3D:
+					mat.set_shader_parameter("original_color",old.albedo_color)
+					mat.set_shader_parameter("original_metallic",old.metallic)
+					mat.set_shader_parameter("original_roughness",old.roughness)
+				instance.set_surface_override_material(i,mat)
+				rod_materials.append(mat)
+	for child in node.get_children():
+		install_rod_materials(child)
+
+static func bent_point(p: Vector3, length_m: float, direction: Vector3, shift_m: float) -> Vector3:
+	var t: float = clampf(p.x / length_m,0.0,1.0)
+	return p + direction * (shift_m * t*t*(3.0-t)*0.5)
+
+func guide_world(p: Vector3) -> Vector3:
+	return assembly.to_global(bent_point(p,rod_length_m,bend_direction,tip_shift_m))
+
 func tip_world() -> Vector3:
-	return assembly.to_global(guides.back()) if not guides.is_empty() else assembly.global_position
+	return guide_world(guides.back()) if not guides.is_empty() else assembly.global_position
+
+func apply_bend() -> void:
+	for mat in rod_materials:
+		mat.set_shader_parameter("tip_shift_m",tip_shift_m)
+		mat.set_shader_parameter("bend_direction",bend_direction)
+
+func pose_reel_part(name: String, pivot: Vector3, rotation: Basis, offset: Vector3 = Vector3.ZERO) -> void:
+	if not reel_parts.has(name):
+		return
+	var part: Node3D = reel_parts[name]["node"]
+	var rest: Transform3D = reel_parts[name]["rest"]
+	part.transform = Transform3D(rotation,pivot-rotation*pivot+offset)*rest
+
+func animate_physical_reel() -> void:
+	# Stationary-spool spinning reel: rotor winds line; clutch payout rotates spool.
+	# The radius, ratio and handle speed are provisional generic parameters.
+	rotor_angle = fposmod(load_model.wound_m / SPOOL_RADIUS_M,TAU * REEL_RATIO)
+	payout_angle = fposmod(load_model.paid_out_m / SPOOL_RADIUS_M,TAU)
+	if reel_motion.is_empty():
+		return
+	var anchor: Vector3 = NativeRig.v3(reel_motion["anchor"])
+	var sc: float = float(reel_motion["sc"])
+	var cy: float = float(reel_motion["cy"])
+	var rotor_pivot: Vector3 = anchor + Vector3(0,cy*sc,0)
+	var handle_pivot: Vector3 = anchor + NativeRig.v3(reel_motion["hubEnd"])*sc
+	pose_reel_part("rotor",rotor_pivot,Basis(Vector3.RIGHT,rotor_angle))
+	pose_reel_part("handle",handle_pivot,Basis(Vector3.BACK,rotor_angle/REEL_RATIO))
+	# Preserve the original oscillation geometry while tying its phase to take-up.
+	var dx: float = 0.004*sin(rotor_angle/2.5)*sc
+	pose_reel_part("spool",rotor_pivot,Basis(Vector3.RIGHT,payout_angle),Vector3(dx,0,0))
+	var shaft_start: Vector3 = anchor+Vector3(0.029*sc,0,0)
+	var shaft_scale: float = 1.0+dx/maxf(0.001,(float(reel_motion["front"])+0.018-0.029)*sc)
+	pose_reel_part("shaft",shaft_start,Basis.from_scale(Vector3(shaft_scale,1,1)))
+
+func initialize_load() -> void:
+	load_model = Physics.new()
+	load_model.rod_length_m = rod_length_m
+	# Generic stiffness scaled to length; keep ordinary drag in small-bend range.
+	load_model.rod_ei_nm2 = 200.0 * pow(rod_length_m/2.0,2.0)
+	var rest_tip: Vector3 = assembly.to_global(guides.back())
+	load_model.line_length_m = maxf(load_model.minimum_line_m,rest_tip.distance_to(marker.global_position)+0.05)
+
+func advance_load(delta: float, winding: bool) -> void:
+	if guides.is_empty() or not cast_started or airborne:
+		return
+	var rest_tip: Vector3 = assembly.to_global(guides.back())
+	var pull: Vector3 = assembly.global_basis.inverse() * (marker.global_position-rest_tip)
+	var span: float = pull.length()
+	var transverse := Vector3(0.0,pull.y,pull.z)
+	load_model.transverse_factor = clampf(transverse.length()/maxf(span,0.00001),0.0,1.0)
+	if transverse.length_squared() > 0.00000001:
+		bend_direction = transverse.normalized()
+	load_model.reel_speed_mps = TAU * SPOOL_RADIUS_M * REEL_RATIO * HANDLE_RPS if winding else 0.0
+	if not load_model.advance(delta,span):
+		return
+	# The linear beam is not a large-deflection solution. Cap visual deformation
+	# to its stated domain, while retaining the true calculated load for diagnostics.
+	tip_shift_m = minf(load_model.tip_deflection_m,rod_length_m*0.1)
+	apply_bend()
+	animate_physical_reel()
+	refresh_line()
 
 func start_cast(point: Vector3, mode: String) -> void:
 	launch = tip_world()
@@ -145,7 +279,7 @@ func refresh_line() -> void:
 		return
 	line_mesh.surface_begin(Mesh.PRIMITIVE_LINE_STRIP,line_material)
 	for p in guides:
-		line_mesh.surface_add_vertex(to_local(assembly.to_global(p)))
+		line_mesh.surface_add_vertex(to_local(guide_world(p)))
 	line_mesh.surface_add_vertex(to_local(marker.global_position))
 	line_mesh.surface_end()
 
@@ -155,17 +289,23 @@ func advance_flight(delta: float) -> void:
 	flight_elapsed = minf(flight_time,flight_elapsed+delta)
 	airborne = flight_elapsed < flight_time
 	marker.global_position = flight_position(launch,velocity,flight_elapsed) if airborne else target
+	if not airborne:
+		initialize_load()
 	refresh_line()
 
 func reset_cast() -> void:
 	cast_started = false
 	airborne = false
+	load_model = Physics.new()
+	tip_shift_m = 0.0
+	apply_bend()
+	animate_physical_reel()
 	if is_instance_valid(marker):
 		marker.hide()
 	if is_instance_valid(line_instance):
 		line_instance.hide()
 
-func sync(mode: String, rod_index: int, reel_index: int, active_cast: bool, point: Vector3, delta: float) -> bool:
+func sync(mode: String, rod_index: int, reel_index: int, active_cast: bool, point: Vector3, delta: float, winding: bool = false) -> bool:
 	if not equip(mode,rod_index,reel_index):
 		hide()
 		return false
@@ -178,5 +318,8 @@ func sync(mode: String, rod_index: int, reel_index: int, active_cast: bool, poin
 	if not cast_started:
 		aim(point,true)
 		start_cast(point,mode)
+	var was_airborne: bool = airborne
 	advance_flight(delta)
+	if not was_airborne:
+		advance_load(delta,winding)
 	return true
