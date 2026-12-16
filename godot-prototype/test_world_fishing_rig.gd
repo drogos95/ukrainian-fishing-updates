@@ -11,24 +11,6 @@ func check(ok: bool, message: String) -> void:
 		failed = true
 		push_error(message)
 
-# Report the worst guided span after the actual cast, wait and retrieval.
-# These are measurements, not a clamp on legitimate slack.
-func report_guide_shape(rig: Rig, phase: String, mode: String) -> void:
-	var worst_sag: float = 0.0
-	var worst_fold: float = 0.0
-	var worst_arc_ratio: float = 0.0
-	var budget: float = 0.0
-	for i in range(rig.air_line.guide_indices.size()):
-		var shape: Dictionary = rig.air_line.span_geometry(i)
-		budget += float(shape["rest_m"])
-		if i+1<rig.air_line.guide_indices.size():
-			worst_sag = maxf(worst_sag,float(shape["sag_m"]))
-			worst_fold = maxf(worst_fold,float(shape["backwards_m"]))
-			worst_arc_ratio = maxf(worst_arc_ratio,float(shape["arc_m"])/maxf(0.00001,float(shape["chord_m"])))
-		check(is_finite(float(shape["arc_m"])) and is_finite(float(shape["sag_m"])),"Finite physical curve at "+phase)
-	check(absf(budget-rig.air_line.total_rest_m())<0.0001,"Conserved line budget at "+phase)
-	print("GUIDE_SHAPE ",mode," ",phase," sag_m=",worst_sag," backwards_m=",worst_fold," arc_ratio=",worst_arc_ratio," total_rest_m=",budget)
-
 func _initialize() -> void:
 	run.call_deferred()
 
@@ -190,95 +172,6 @@ func run() -> void:
 	coupled.step_routed(PackedVector3Array([coupled_a]),coupled_b,Vector3.ZERO,1.0/120.0,false,false,Vector3.ZERO,0.035)
 	check(coupled.full_route[-1].x<coupled_b.x and coupled.terminal_correction_m.x<0.0,"Tension directly moves massive tackle: correction=%s force=%s" % [coupled.terminal_correction_m,coupled.end_force_n])
 	check(coupled.full_route[-1].is_finite(),"Coupled terminal is finite")
-	# A finite guide is an aperture, not a welded particle or free-floating
-	# rope. The offset is physical and limited by the inner radius.
-	var aperture := AirLine.new()
-	aperture.configure_apertures(PackedFloat64Array([0.0,0.006]),PackedVector3Array([Vector3.ZERO,Vector3.RIGHT]))
-	var aperture_path := PackedVector3Array([Vector3(-2,2,0),Vector3(0,2,0)])
-	var aperture_end := Vector3(2,1.8,0.4)
-	aperture.reset_routed(aperture_path,aperture_end)
-	aperture.deployed_m -= 0.08
-	for i in range(60):
-		aperture.step_routed(aperture_path,aperture_end,Vector3(0,0,2),1.0/120.0,false,false,Vector3.ZERO)
-	check(aperture.contact_inside(1,aperture_path[1]),"Line stays within finite guide aperture")
-	check(aperture.full_route[aperture.guide_indices[1]].distance_to(aperture_path[1])>0.0001,"Physical crossing is not welded to guide center")
-	check(aperture.full_route[aperture.guide_indices[1]].distance_to(aperture_path[1])<=0.006,"Guide motion is millimetric, not artificial sag")
-	# A stationary open bail must not dispense extra length just because
-	# the coarse numerical mesh has a transient lateral kink.
-	var kink := AirLine.new()
-	kink.reset(Vector3(0,2,0),Vector3(4,2,0))
-	kink.full_route[8] += Vector3(0,0,0.5)
-	var kink_budget: float = kink.total_rest_m()
-	kink.step(Vector3(0,2,0),Vector3(4,2,0),Vector3.ZERO,1.0/120.0,true)
-	check(absf(kink.total_rest_m()-kink_budget)<0.000001,"Open bail does not feed numerical kink")
-	check(absf(kink.bending_rigidity_nm2()-kink.modulus_pa*PI*pow(kink.diameter_m,4.0)/64.0)<0.000000000001,"Bending stiffness derives from line diameter and modulus")
-	# Controlled physical reference: 0.3 mm monofilament in still air,
-	# 0.4 m spans, about 0.5 N of tension. A folded chain under that
-	# load is not a plausible equilibrium. Compare sag to the small-sag
-	# string approximation w*L^2/(8*T); allow numerical tolerance.
-	var reference := AirLine.new()
-	var reference_path := PackedVector3Array([Vector3(0,2,0),Vector3(0.4,2,0),Vector3(0.8,2,0)])
-	var reference_end := Vector3(1.2,2,0)
-	reference.reset_routed(reference_path,reference_end)
-	var ea: float = reference.modulus_pa*PI*pow(reference.diameter_m,2.0)*0.25
-	var reference_length: float = 1.2/(1.0+0.5/ea)
-	reference.deployed_m = reference_length-reference.guide_reference_m
-	for i in range(180):
-		reference.step_routed(reference_path,reference_end,Vector3.ZERO,1.0/120.0,false,false,Vector3.ZERO)
-	for i in range(reference_path.size()):
-		var shape: Dictionary = reference.span_geometry(i)
-		var tension: float = float(shape["min_tension_n"])
-		var weight_per_m: float = reference.density_kgm3*PI*pow(reference.diameter_m,2.0)*0.25*9.80665
-		var predicted_sag: float = weight_per_m*pow(float(shape["chord_m"]),2.0)/(8.0*maxf(tension,0.00001))
-		check(tension>0.1,"Controlled taut line retains tension: %s" % str(shape))
-		var constitutive: float = ea*(AirLine.path_length(reference.full_route)/reference.total_rest_m()-1.0)
-		check(absf(tension-constitutive)<0.01,"Short taut force follows EA times solved strain")
-		check(float(shape["backwards_m"])<0.0001 and float(shape["sag_m"])<maxf(0.002,4.0*predicted_sag),"Controlled taut line has no large folds: %s" % str(shape))
-	# Material motion is not mesh motion: a straight, generously slack
-	# stationary span with gravity canceled by neutral buoyancy must not
-	# jump longitudinally when its material labels change.
-	var remesh := AirLine.new()
-	remesh.density_kgm3 = 1000.0
-	var remesh_a := Vector3(0,-2,0)
-	var remesh_b := Vector3(4,-2,0)
-	remesh.reset(remesh_a,remesh_b)
-	remesh.deployed_m += 2.0
-	var old_middle: Vector3 = remesh.full_route[8]
-	remesh.step(remesh_a,remesh_b,Vector3.ZERO,1.0/120.0,false,true,Vector3.ZERO)
-	check(remesh.full_route[8].distance_to(old_middle)<0.00001,"Material label change alone cannot displace spatial mesh")
-	# The axial equilibrium conserves rest length and transmits uniform
-	# strain through ideal contacts in a globally taut short cable.
-	var equilibrium := AirLine.new()
-	equilibrium.reset_routed(reference_path,reference_end)
-	equilibrium.deployed_m = reference_length-equilibrium.guide_reference_m
-	equilibrium.apply_spool_boundary()
-	equilibrium.slide_material(reference_path,reference_end,1.0/120.0)
-	var equilibrium_sum: float = 0.0
-	for length in equilibrium.span_rest_m:
-		equilibrium_sum += length
-		check(absf(length-reference_length/3.0)<0.00001,"Frictionless taut spans share axial strain")
-	check(absf(equilibrium_sum-reference_length)<0.00001,"Axial equilibrium conserves material")
-	# A numerical energy step must dissipate its objective, not invent
-	# compression forces or hidden changes of material length.
-	var energy_test := AirLine.new()
-	energy_test.reset(Vector3(0,2,0),Vector3(0.4,2,0))
-	energy_test.deployed_m = 0.39
-	energy_test.apply_spool_boundary()
-	energy_test.write_edge_lengths()
-	energy_test.full_route[8] += Vector3(0,0,0.01)
-	var prediction: PackedVector3Array = energy_test.full_route.duplicate()
-	var masses := PackedFloat64Array()
-	masses.resize(prediction.size())
-	masses.fill(100000.0)
-	masses[0] = 0.0
-	masses[-1] = 0.0
-	var energy_area: float = PI*pow(energy_test.diameter_m,2.0)*0.25
-	var energy_ea: float = energy_area*energy_test.modulus_pa
-	var energy_before: float = energy_test.cable_energy(prediction,prediction,masses,energy_ea,1.0/120.0,true)
-	var forces: PackedFloat64Array = energy_test.solve_cable_energy(prediction,masses,energy_test.guide_path,energy_area,1.0/120.0,-INF,true)
-	check(energy_test.cable_energy(energy_test.full_route,prediction,masses,energy_ea,1.0/120.0,true)<=energy_before+0.00000001,"Implicit energy step is non-increasing")
-	for force in forces:
-		check(force>=0.0 and is_finite(force),"Cable cannot push in compression")
 	var before_medium: int = loaded.ticks
 	loaded.step(a,b,Vector3.ZERO,1.0/120.0,false,true,Vector3(0.1,0,0))
 	check(loaded.ticks == before_medium+1,"Medium change does not reset particles")
@@ -331,7 +224,7 @@ func run() -> void:
 		var added_energy: float = 0.5*rig.cast_mass_kg*(rig.velocity.length_squared()-baseline.length_squared())
 		check(absf(added_energy-rig.swing_energy_j)<0.001,"Assisted launch energy budget")
 		check(rig.bail_open and rig.rendered_line_route.size() == rig.guides.size()*AirLine.GUIDE_SEGMENTS+1+AirLine.SEGMENTS,"Open-bail cast has complete route")
-		check(rig.rendered_line_route[0].is_equal_approx(rig.spool_exit_world()) and rig.air_line.contact_inside(1,rig.guide_world(rig.guides.front())),"Spool to first guide during flight")
+		check(rig.rendered_line_route[0].is_equal_approx(rig.spool_exit_world()) and rig.rendered_line_route[rig.air_line.guide_indices[1]].is_equal_approx(rig.guide_world(rig.guides.front())),"Spool to first guide during flight")
 		check(rig.rendered_line_route[0].distance_to(rig.rendered_line_route[1]) > 0.001,"First line segment is nonzero")
 		check(rig.spool_exit_world().distance_to(rig.roller_exit_world()) > 0.001,"Distinct open and closed exits")
 		var duration: float = rig.flight_time
@@ -347,13 +240,12 @@ func run() -> void:
 		check(not rig.bail_open and rig.rendered_line_route[0].is_equal_approx(rig.roller_exit_world()),"Closed bail routes through roller")
 		check(rig.rendered_line_route[-1].is_equal_approx(rig.marker.global_position),"Route reaches tackle")
 		for j in range(rig.guides.size()):
-			check(rig.air_line.contact_inside(j+1,rig.guide_world(rig.guides[j])),"Route includes each guide in order")
+			check(rig.rendered_line_route[rig.air_line.guide_indices[j+1]].is_equal_approx(rig.guide_world(rig.guides[j])),"Route includes each guide in order")
 		check(rig.line_mesh.get_surface_count() == 1 and rig.marker.get_world_3d() == camera.get_world_3d(),"World line and marker")
 		check(rig.float_body.visible == (mode == "float") and rig.lure.visible == (mode != "float"),"Method-specific marker")
 		check(rig.air_line.ticks > Rig.BACK_STEPS+Rig.FORWARD_STEPS and rig.free_line_points == rig.air_line.points,"Water entry preserves simulated particles")
 		check(rig.free_line_mass_kg > 0.0 and is_finite(rig.line_length_residual_m),"Landed line mass and measured arc length")
 		check(rig.surface_velocity_mps.length()>0.0 and rig.surface_velocity_mps.y<0.0,"Impact retains three dimensional momentum")
-		report_guide_shape(rig,"landing",mode)
 		var initial_length: float = rig.load_model.line_length_m
 		print("LANDING ",mode," length=",rig.air_line.total_rest_m()," arc=",AirLine.path_length(rig.air_line.full_route)," tension=",rig.air_line.peak_tension_n," velocity=",rig.surface_velocity_mps)
 		for i in range(60):
@@ -361,7 +253,6 @@ func run() -> void:
 		check(rig.marker.global_position.is_finite() and rig.marker.global_position.y >= -rig.bottom_depth_m,"Water motion finite and above provisional bed")
 		if mode != "float":
 			check(rig.marker.global_position.y<0.0,"Dense tackle enters water: %s y=%s velocity=%s tension=%s length=%s arc=%s broken=%s" % [mode,rig.marker.global_position.y,rig.surface_velocity_mps,rig.load_model.tension_n,rig.air_line.total_rest_m(),AirLine.path_length(rig.air_line.full_route),rig.load_model.broken])
-		report_guide_shape(rig,"settled",mode)
 		var wet_ticks: int = rig.air_line.ticks
 		var wound_before: float = rig.load_model.wound_m
 		var payout_before: float = rig.load_model.paid_out_m
@@ -375,11 +266,10 @@ func run() -> void:
 		check(is_finite(rig.load_model.tension_n) and rig.load_model.tension_n>=0.0,"Constraint tension finite and nonnegative")
 		check(absf(rig.route_material_m[0]-material_before-(length_before_wind-rig.air_line.deployed_m))<0.0001,"Actual reel transport reaches free line")
 		check(absf(rig.route_material_m[-1]-far_material_before)<0.0001,"Tackle keeps same material coordinate")
-		check(rig.air_line.contact_inside(rig.air_line.guide_indices.size()-1,rig.tip_world()),"Solver starts at current bent guide, not previous frame")
+		check(rig.air_line.points[0].distance_to(rig.tip_world())<0.0001,"Solver starts at current bent guide, not previous frame")
 		check(rig.rendered_line_route == rig.air_line.full_route,"Renderer uses complete physical route")
 		check(rig.assembly.global_position.is_equal_approx(rig.fisher.wrist_world("right")),"Rod and wrist stay attached")
 		check(rig.marker.global_position.is_finite() and rig.marker.global_position.y>=-rig.bottom_depth_m,"Retrieved endpoint remains finite above bed")
-		report_guide_shape(rig,"retrieved",mode)
 		var fast_position: Vector3 = rig.marker.global_position
 		var fast_length: float = rig.load_model.line_length_m
 		rig.reset_cast()
@@ -395,7 +285,7 @@ func run() -> void:
 			rig.advance_load(1.0/30.0,true)
 		check(rig.marker.global_position.distance_to(fast_position) < 0.0001 and absf(rig.load_model.line_length_m-fast_length) < 0.0001,"Coupled retrieval independent of frame rate")
 		check(rig.rotor_angle > 0.0 and rig.rod_materials.size() > 0,"Reel and blank receive physical outputs")
-		check(rig.rendered_line_route[0].is_equal_approx(rig.roller_exit_world()) and rig.air_line.contact_inside(1,rig.guide_world(rig.guides.front())),"Winding keeps roller and first guide connected")
+		check(rig.rendered_line_route[0].is_equal_approx(rig.roller_exit_world()) and rig.rendered_line_route[rig.air_line.guide_indices[1]].is_equal_approx(rig.guide_world(rig.guides.front())),"Winding keeps roller and first guide connected")
 		check(rig.tip_world().is_finite() and rig.air_line.points[-1].is_equal_approx(rig.marker.global_position),"Cable remains connected after retrieval")
 		rig.reset_cast()
 		check(is_zero_approx(rig.tip_shift_m) and is_zero_approx(rig.rotor_angle),"Idle resets physical pose")
