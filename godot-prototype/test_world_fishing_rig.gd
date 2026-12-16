@@ -94,8 +94,30 @@ func run() -> void:
 	check(is_equal_approx(routed.total_rest_m(),budget),"Guide motion does not create or destroy material")
 	check(routed.free_rest_m()<routed.deployed_m and routed.start_force_n.length()>0.0,"Guide geometry consumes slack and creates tension")
 	check(routed.guide_reactions_n[1].length()>0.0,"Middle guide receives cable reaction")
-	check(routed.full_route.size()==path.size()+AirLine.SEGMENTS and routed.full_route[1].is_equal_approx(path[1]),"Full route belongs to solver")
-	check(routed.assembly_force_n.distance_to(routed.start_force_n)<0.001,"Guide and reel reactions conserve net force")
+	check(routed.full_route.size()==(path.size()-1)*AirLine.GUIDE_SEGMENTS+AirLine.SEGMENTS+1 and routed.full_route[routed.guide_indices[1]].is_equal_approx(path[1]),"Full route contains dynamic nodes through every guide")
+	var allocated: float = 0.0
+	for length in routed.edge_rest_m:
+		allocated += length
+	check(absf(allocated-routed.total_rest_m())<0.0001,"All physical edges share one rest-length budget")
+	var summed := Vector3.ZERO
+	for reaction in routed.guide_reactions_n:
+		summed += reaction
+	check(summed.is_equal_approx(routed.assembly_force_n),"Guide and reel reactions drive assembly")
+	var slack_routed := AirLine.new()
+	var straight := PackedVector3Array([Vector3(-2,2,0),Vector3(-1,2,0),a])
+	slack_routed.reset_routed(straight,b)
+	slack_routed.deployed_m += 0.4
+	for i in range(60):
+		slack_routed.step_routed(straight,b,Vector3(0,0,2),1.0/120.0,false,false,Vector3.ZERO)
+	for i in range(straight.size()-1):
+		var middle_index: int = slack_routed.guide_indices[i]+2
+		check(slack_routed.full_route[middle_index].distance_to(straight[i].lerp(straight[i+1],0.5))>0.00001,"Physical midpoint moves between every pair of contacts")
+		check(slack_routed.full_route[slack_routed.guide_indices[i]].is_equal_approx(straight[i]),"Sliding guide constrains position")
+	check(slack_routed.full_velocities.size()==slack_routed.full_route.size(),"One velocity per cable node")
+	var old_label: float = slack_routed.full_material_m[slack_routed.guide_indices[1]]
+	slack_routed.deployed_m -= 0.1
+	slack_routed.step_routed(straight,b,Vector3.ZERO,1.0/120.0,false,false,Vector3.ZERO)
+	check(slack_routed.full_material_m[slack_routed.guide_indices[1]]>old_label,"Material flows through middle guide during take-up")
 	var before_medium: int = loaded.ticks
 	loaded.step(a,b,Vector3.ZERO,1.0/120.0,false,true,Vector3(0.1,0,0))
 	check(loaded.ticks == before_medium+1,"Medium change does not reset particles")
@@ -147,8 +169,8 @@ func run() -> void:
 		var baseline: Vector3 = Rig.launch_velocity(rig.launch,point,minimum_time)
 		var added_energy: float = 0.5*rig.cast_mass_kg*(rig.velocity.length_squared()-baseline.length_squared())
 		check(absf(added_energy-rig.swing_energy_j)<0.001,"Assisted launch energy budget")
-		check(rig.bail_open and rig.rendered_line_route.size() == rig.guides.size()+1+AirLine.SEGMENTS,"Open-bail cast has complete route")
-		check(rig.rendered_line_route[0].is_equal_approx(rig.spool_exit_world()) and rig.rendered_line_route[1].is_equal_approx(rig.guide_world(rig.guides.front())),"Spool to first guide during flight")
+		check(rig.bail_open and rig.rendered_line_route.size() == rig.guides.size()*AirLine.GUIDE_SEGMENTS+1+AirLine.SEGMENTS,"Open-bail cast has complete route")
+		check(rig.rendered_line_route[0].is_equal_approx(rig.spool_exit_world()) and rig.rendered_line_route[rig.air_line.guide_indices[1]].is_equal_approx(rig.guide_world(rig.guides.front())),"Spool to first guide during flight")
 		check(rig.rendered_line_route[0].distance_to(rig.rendered_line_route[1]) > 0.001,"First line segment is nonzero")
 		check(rig.spool_exit_world().distance_to(rig.roller_exit_world()) > 0.001,"Distinct open and closed exits")
 		var duration: float = rig.flight_time
@@ -164,7 +186,7 @@ func run() -> void:
 		check(not rig.bail_open and rig.rendered_line_route[0].is_equal_approx(rig.roller_exit_world()),"Closed bail routes through roller")
 		check(rig.rendered_line_route[-1].is_equal_approx(rig.marker.global_position),"Route reaches tackle")
 		for j in range(rig.guides.size()):
-			check(rig.rendered_line_route[j+1].is_equal_approx(rig.guide_world(rig.guides[j])),"Route includes each guide in order")
+			check(rig.rendered_line_route[rig.air_line.guide_indices[j+1]].is_equal_approx(rig.guide_world(rig.guides[j])),"Route includes each guide in order")
 		check(rig.line_mesh.get_surface_count() == 1 and rig.marker.get_world_3d() == camera.get_world_3d(),"World line and marker")
 		check(rig.float_body.visible == (mode == "float") and rig.lure.visible == (mode != "float"),"Method-specific marker")
 		check(rig.air_line.ticks > Rig.BACK_STEPS+Rig.FORWARD_STEPS and rig.free_line_points == rig.air_line.points,"Water entry preserves simulated particles")
@@ -208,7 +230,7 @@ func run() -> void:
 			rig.advance_load(1.0/30.0,true)
 		check(rig.marker.global_position.distance_to(fast_position) < 0.0001 and absf(rig.load_model.line_length_m-fast_length) < 0.0001,"Coupled retrieval independent of frame rate")
 		check(rig.rotor_angle > 0.0 and rig.rod_materials.size() > 0,"Reel and blank receive physical outputs")
-		check(rig.rendered_line_route[0].is_equal_approx(rig.roller_exit_world()) and rig.rendered_line_route[1].is_equal_approx(rig.guide_world(rig.guides.front())),"Winding keeps roller and first guide connected")
+		check(rig.rendered_line_route[0].is_equal_approx(rig.roller_exit_world()) and rig.rendered_line_route[rig.air_line.guide_indices[1]].is_equal_approx(rig.guide_world(rig.guides.front())),"Winding keeps roller and first guide connected")
 		check(rig.tip_world().is_finite() and rig.air_line.points[-1].is_equal_approx(rig.marker.global_position),"Cable remains connected after retrieval")
 		rig.reset_cast()
 		check(is_zero_approx(rig.tip_shift_m) and is_zero_approx(rig.rotor_angle),"Idle resets physical pose")

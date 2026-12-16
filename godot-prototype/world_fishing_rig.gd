@@ -331,7 +331,7 @@ func guide_route_world() -> PackedVector3Array:
 	return path
 
 func line_route_world() -> PackedVector3Array:
-	return air_line.guide_path if load_model.broken else air_line.full_route
+	return air_line.full_route.slice(0,air_line.guide_indices[-1]+1) if load_model.broken and not air_line.guide_indices.is_empty() else air_line.full_route
 
 func initialize_load() -> void:
 	# Do not reconstruct the cable or zero the flight momentum at water entry.
@@ -458,7 +458,7 @@ func step_surface(winding: bool) -> void:
 	if not load_model.broken:
 		animate_physical_reel()
 		air_line.step_routed(guide_route_world(),marker.global_position,cast_wind_mps,Physics.STEP,false,true,surface_current_mps)
-		load_model.tension_n = maxf(air_line.start_force_n.length(),air_line.end_force_n.length())
+		load_model.tension_n = air_line.peak_tension_n
 		if load_model.tension_n >= load_model.line_break_n:
 			load_model.broken = true
 			load_model.tension_n = 0.0
