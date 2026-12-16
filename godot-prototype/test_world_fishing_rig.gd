@@ -118,10 +118,29 @@ func run() -> void:
 		check(slack_routed.full_route[middle_index].distance_to(straight[i].lerp(straight[i+1],0.5))>0.00001,"Physical midpoint moves between every pair of contacts")
 		check(slack_routed.full_route[slack_routed.guide_indices[i]].is_equal_approx(straight[i]),"Sliding guide constrains position")
 	check(slack_routed.full_velocities.size()==slack_routed.full_route.size(),"One velocity per cable node")
-	var old_label: float = slack_routed.full_material_m[slack_routed.guide_indices[1]]
-	slack_routed.deployed_m -= 0.1
-	slack_routed.step_routed(straight,b,Vector3.ZERO,1.0/120.0,false,false,Vector3.ZERO)
-	check(slack_routed.full_material_m[slack_routed.guide_indices[1]]>old_label,"Material flows through middle guide during take-up")
+	# A slack cable can take up material locally before the next guide moves.
+	# Exercise the middle guide with an explicitly taut cable, independent
+	# of the slack/wind test above.
+	var taut_routed := AirLine.new()
+	taut_routed.reset_routed(straight,b)
+	taut_routed.deployed_m -= 0.10
+	for i in range(60):
+		taut_routed.step_routed(straight,b,Vector3.ZERO,1.0/120.0,false,false,Vector3.ZERO)
+	var old_label: float = taut_routed.full_material_m[taut_routed.guide_indices[1]]
+	var old_last: float = taut_routed.full_material_m[-1]
+	taut_routed.deployed_m -= 0.10
+	for i in range(30):
+		taut_routed.step_routed(straight,b,Vector3.ZERO,1.0/120.0,false,false,Vector3.ZERO)
+	check(taut_routed.full_material_m[taut_routed.guide_indices[1]]>old_label+0.001,"Material flows through middle guide during taut take-up")
+	check(absf(taut_routed.full_material_m[-1]-old_last)<0.00001,"Terminal material label conserved during taut take-up")
+	# When the bail is open, moving the endpoint must feed the distal span
+	# through the intermediate contacts instead of storing elastic strain.
+	var free_bail := AirLine.new()
+	free_bail.reset_routed(straight,b)
+	var far_b: Vector3 = b+Vector3(2,0,0)
+	free_bail.step_routed(straight,far_b,Vector3.ZERO,1.0/120.0,true,false,Vector3.ZERO)
+	check(free_bail.released_m>1.0 and free_bail.guide_flow_mps[1]<0.0,"Open bail supplies material through all contacts")
+	check(free_bail.free_rest_m()>5.9,"Open bail supplies distal span without delayed feed")
 	# Regression: with guides fixed and no spool motion, slack may persist
 	# between contacts. No 1% chord-based cap or hidden length creation.
 	var released := AirLine.new()
@@ -228,6 +247,7 @@ func run() -> void:
 		check(rig.free_line_mass_kg > 0.0 and is_finite(rig.line_length_residual_m),"Landed line mass and measured arc length")
 		check(rig.surface_velocity_mps.length()>0.0 and rig.surface_velocity_mps.y<0.0,"Impact retains three dimensional momentum")
 		var initial_length: float = rig.load_model.line_length_m
+		print("LANDING ",mode," length=",rig.air_line.total_rest_m()," arc=",AirLine.path_length(rig.air_line.full_route)," tension=",rig.air_line.peak_tension_n," velocity=",rig.surface_velocity_mps)
 		for i in range(60):
 			rig.advance_load(1.0/60.0,false)
 		check(rig.marker.global_position.is_finite() and rig.marker.global_position.y >= -rig.bottom_depth_m,"Water motion finite and above provisional bed")

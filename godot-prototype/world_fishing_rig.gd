@@ -357,7 +357,10 @@ static func wet_fraction(y_m: float, half_height_m: float) -> float:
 	return clampf(0.5-y_m/(2.0*maxf(half_height_m,0.001)),0.0,1.0)
 
 static func tackle_velocity_step(old_velocity: Vector3, tension_force_n: Vector3, current: Vector3, wind: Vector3, y_m: float, mass_kg: float, volume_m3: float, cd_area_m2: float, half_height_m: float, dt: float) -> Vector3:
-	var wet: float = wet_fraction(y_m,half_height_m)
+	# Predict midpoint immersion so the first downward step through the
+	# surface feels water resistance rather than a full dry-air step.
+	var middle_y: float = y_m+old_velocity.y*dt*0.5
+	var wet: float = wet_fraction(middle_y,half_height_m)
 	var fluid_density: float = lerpf(1.225,1000.0,wet)
 	var flow: Vector3 = wind.lerp(current,wet)
 	var buoyancy: Vector3 = Vector3.UP*Physics.buoyancy_n(fluid_density,volume_m3)

@@ -29,6 +29,9 @@ var guide_flow_mps: PackedFloat64Array = PackedFloat64Array()
 var previous_budget_m: float = 0.0
 const MIN_SPAN_M: float = 0.0001
 const SLIDE_SWEEPS: int = 8
+# Provisional small lip resistance, in newtons, for an open spinning reel.
+# Not a measured value for a specific reel.
+var open_bail_resistance_n: float = 0.02
 var guide_indices: PackedInt32Array = PackedInt32Array()
 var guide_path: PackedVector3Array = PackedVector3Array()
 var guide_reactions_n: PackedVector3Array = PackedVector3Array()
@@ -179,6 +182,30 @@ func slide_material(path: PackedVector3Array, b: Vector3, dt: float) -> void:
 			guide_flow_mps[i] += transfer/dt
 	write_edge_lengths()
 
+# Open bail is a force boundary, not a fixed length boundary. For ideal
+# sliding contacts solve the supply needed to keep predicted tensile strain
+# within the lip resistance. The material is debited at the spool and
+# transported through every upstream contact, with persistent slack retained.
+func feed_open_bail(path: PackedVector3Array, b: Vector3, dt: float) -> void:
+	var ea: float = modulus_pa*Physics.area_m2(diameter_m)
+	var allowed_strain: float = open_bail_resistance_n/maxf(ea,0.00001)
+	var demand := PackedFloat64Array()
+	demand.resize(span_rest_m.size())
+	for i in range(demand.size()):
+		demand[i] = maxf(0.0,measured_span(i,path,b)/(1.0+allowed_strain)-span_rest_m[i])
+	var supplied: float = 0.0
+	var downstream: float = 0.0
+	for j in range(demand.size()):
+		var i: int = demand.size()-1-j
+		span_rest_m[i] += demand[i]
+		downstream += demand[i]
+		guide_flow_mps[i] -= downstream/dt
+		supplied += demand[i]
+	deployed_m += supplied
+	released_m += supplied
+	previous_budget_m += supplied
+	write_edge_lengths()
+
 func sample_coordinate(values: PackedVector3Array, labels: PackedFloat64Array, coordinate: float) -> Vector3:
 	if coordinate<=labels[0]:
 		return values[0]
@@ -294,13 +321,10 @@ func step_routed(path: PackedVector3Array, b: Vector3, wind: Vector3, dt: float,
 	var old_positions: PackedVector3Array = full_route.duplicate()
 	var old_velocities: PackedVector3Array = full_velocities.duplicate()
 	set_guide_path(path)
-	if payout:
-		var required: float = path[-1].distance_to(b)+0.05+guide_path_m-guide_reference_m
-		var next_length: float = maxf(deployed_m,required)
-		released_m += next_length-deployed_m
-		deployed_m = next_length
 	apply_spool_boundary()
 	slide_material(path,b,dt)
+	if payout:
+		feed_open_bail(path,b,dt)
 	update_material_labels()
 	var count: int = full_route.size()
 	var previous := PackedVector3Array()
