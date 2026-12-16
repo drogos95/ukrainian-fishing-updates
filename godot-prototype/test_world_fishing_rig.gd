@@ -232,6 +232,18 @@ func run() -> void:
 		var predicted_sag: float = weight_per_m*pow(float(shape["chord_m"]),2.0)/(8.0*maxf(tension,0.00001))
 		check(tension>0.1,"Controlled taut line retains tension: %s" % str(shape))
 		check(float(shape["backwards_m"])<0.0001 and float(shape["sag_m"])<maxf(0.002,4.0*predicted_sag),"Controlled taut line has no large folds: %s" % str(shape))
+	# Material motion is not mesh motion: a straight, generously slack
+	# stationary span with gravity canceled by neutral buoyancy must not
+	# jump longitudinally when its material labels change.
+	var remesh := AirLine.new()
+	remesh.density_kgm3 = 1000.0
+	var remesh_a := Vector3(0,-2,0)
+	var remesh_b := Vector3(4,-2,0)
+	remesh.reset(remesh_a,remesh_b)
+	remesh.deployed_m += 2.0
+	var old_middle: Vector3 = remesh.full_route[8]
+	remesh.step(remesh_a,remesh_b,Vector3.ZERO,1.0/120.0,false,true,Vector3.ZERO)
+	check(remesh.full_route[8].distance_to(old_middle)<0.00001,"Material label change alone cannot displace spatial mesh")
 	var before_medium: int = loaded.ticks
 	loaded.step(a,b,Vector3.ZERO,1.0/120.0,false,true,Vector3(0.1,0,0))
 	check(loaded.ticks == before_medium+1,"Medium change does not reset particles")

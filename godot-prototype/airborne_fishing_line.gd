@@ -467,9 +467,11 @@ func step_routed(path: PackedVector3Array, b: Vector3, wind: Vector3, dt: float,
 	pinned[count-1] = 0 if dynamic_terminal else 1
 	pin_positions[count-1] = b
 	terminal_correction_m = Vector3.ZERO
-	# Material slides along the same curve. Resample both position and
-	# velocity, including nodes between guides. A contact constrains a
-	# spatial position, not a permanently attached piece of monofilament.
+	# An ALE node samples the spatial curve, not a particular material
+	# particle. Changing material labels must not move mesh coordinates
+	# longitudinally a second time. Transport transverse velocity from
+	# the old material field; retain the local mesh's tangential velocity.
+	# The axial constraints and guide slip determine the next geometry.
 	for i in range(count):
 		if i==count-1 and dynamic_terminal:
 			full_route[i] = b
@@ -482,14 +484,17 @@ func step_routed(path: PackedVector3Array, b: Vector3, wind: Vector3, dt: float,
 			previous[i] = full_route[i]
 			continue
 		var coordinate: float = full_material_m[i]
-		var position: Vector3 = sample_coordinate(old_positions,old_labels,coordinate)
-		var speed: Vector3 = sample_coordinate(old_velocities,old_labels,coordinate)
+		var position: Vector3 = old_positions[i]
+		var tangent: Vector3 = (old_positions[i+1]-old_positions[i-1]).normalized()
+		var transported: Vector3 = sample_coordinate(old_velocities,old_labels,coordinate)
+		# Transport only the transverse component. A moving material label
+		# is not itself a displacement of the computational mesh.
+		var speed: Vector3 = transported-tangent*transported.dot(tangent)+tangent*old_velocities[i].dot(tangent)
 		var contact: int = guide_by_node[i]
 		if contact>=0:
 			position = crossings[contact]
-			speed -= plane_axes[i]*speed.dot(plane_axes[i])
-		# Sample the old material position, then integrate forces. No
-		# interpolated guide translation is imposed on free particles.
+			# Contact nodes store crossing velocity, not strand velocity.
+			speed = old_velocities[i]-plane_axes[i]*old_velocities[i].dot(plane_axes[i])
 		previous[i] = position
 		var length: float = 0.5*(edge_rest_m[i-1]+edge_rest_m[i])
 		var mass: float = maxf(0.0000000001,length*linear_mass)
