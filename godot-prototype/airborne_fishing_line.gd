@@ -117,27 +117,6 @@ func allocate_rest_lengths(b: Vector3) -> void:
 	for j in range(SEGMENTS):
 		edge_rest_m[guide_indices[-1]+j] = sampled_length_m/float(SEGMENTS)
 
-static func sample_material(values: PackedVector3Array, t: float) -> Vector3:
-	var index: float = clampf(t,0.0,1.0)*float(values.size()-1)
-	var low: int = mini(floori(index),values.size()-2)
-	return values[low].lerp(values[low+1],index-float(low))
-
-# Standalone diagnostic API; the routed simulation remaps its entire chain
-# below rather than running a separate free-line simulation.
-func transport_material(a: Vector3, b: Vector3) -> void:
-	var delta_m: float = sampled_length_m-deployed_m
-	if absf(delta_m)<0.00000001:
-		return
-	var old_points: PackedVector3Array = points.duplicate()
-	var old_speeds: PackedVector3Array = speeds.duplicate()
-	for i in range(1,SEGMENTS):
-		var fraction: float = float(i)/float(SEGMENTS)
-		var old_t: float = (delta_m+fraction*deployed_m)/maxf(sampled_length_m,0.00001)
-		points[i] = last_a if old_t<0.0 else sample_material(old_points,old_t)
-		speeds[i] = old_speeds[0] if old_t<0.0 else sample_material(old_speeds,old_t)
-	material_origin_m += delta_m
-	sampled_length_m = deployed_m
-
 func sample_coordinate(values: PackedVector3Array, labels: PackedFloat64Array, coordinate: float) -> Vector3:
 	if coordinate<=labels[0]:
 		return values[0]
@@ -146,7 +125,7 @@ func sample_coordinate(values: PackedVector3Array, labels: PackedFloat64Array, c
 	var low: int = 0
 	var high: int = labels.size()-1
 	while high-low>1:
-		var middle: int = (low+high)/2
+		var middle: int = (low+high) >> 1
 		if labels[middle]<=coordinate:
 			low = middle
 		else:

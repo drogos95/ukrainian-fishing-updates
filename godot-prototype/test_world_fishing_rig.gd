@@ -67,21 +67,25 @@ func run() -> void:
 	for i in range(30):
 		loaded.step(a,b,Vector3.ZERO,1.0/120.0,false)
 	check(loaded.start_force_n.x > 0.0 and loaded.end_force_n.x < 0.0,"Cable transmits opposing tensile forces")
-	# Material removal at the tip moves interior material coordinates toward
-	# the tackle in the resampled representation, not a uniform rest shrink.
+	# Exercise actual material remapping in the shared solver, not a second
+	# transport implementation. The terminal material label must stay fixed.
 	var transport := AirLine.new()
-	transport.reset(Vector3.ZERO,Vector3(8,0,0))
-	transport.deployed_m = 8.0
-	transport.sampled_length_m = 8.0
-	transport.speeds[8] = Vector3(0,2,0)
-	transport.deployed_m = 7.0
-	transport.transport_material(Vector3.ZERO,Vector3(8,0,0))
-	check(is_equal_approx(transport.material_origin_m,1.0) and transport.points[8].x>4.0,"Take-up transports material through tip")
-	check(transport.speeds[7].y>0.0 and transport.speeds[7].y<2.0,"Transport carries material velocity")
-	check(transport.points[-1].is_equal_approx(Vector3(8,0,0)),"Transport preserves tackle endpoint")
-	transport.deployed_m = 8.0
-	transport.transport_material(Vector3.ZERO,Vector3(8,0,0))
-	check(is_zero_approx(transport.material_origin_m),"Payout reverses axial material transport")
+	var transport_a := Vector3(0,2,0)
+	var transport_b := Vector3(8,2,0)
+	transport.reset(transport_a,transport_b)
+	var initial_budget: float = transport.deployed_m
+	var initial_origin: float = transport.full_material_m[0]
+	var terminal_label: float = transport.full_material_m[-1]
+	transport.full_velocities[8] = Vector3(0,0,2)
+	transport.deployed_m -= 1.0
+	transport.step(transport_a,transport_b,Vector3.ZERO,1.0/120.0,false)
+	check(absf(transport.full_material_m[0]-initial_origin-1.0)<0.00001,"Take-up transports material at spool")
+	check(absf(transport.full_material_m[-1]-terminal_label)<0.00001,"Terminal material label stays fixed")
+	check(absf(transport.full_velocities[7].z)>0.00001,"Material remapping carries transverse velocity")
+	check(transport.full_route[-1].is_equal_approx(transport_b),"Transport preserves tackle endpoint")
+	transport.deployed_m = initial_budget
+	transport.step(transport_a,transport_b,Vector3.ZERO,1.0/120.0,false)
+	check(absf(transport.full_material_m[0]-initial_origin)<0.00001,"Payout reverses axial material transport")
 	# Routed test: move a middle guide off the chord while endpoints remain
 	# fixed. This consumes free length and generates load on the same cable.
 	var routed := AirLine.new()
