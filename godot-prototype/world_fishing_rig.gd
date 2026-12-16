@@ -428,9 +428,8 @@ func step_surface(winding: bool) -> void:
 	fisher.step_reaction(reaction,Physics.STEP)
 	assembly.global_position = fisher.solve_grip(fisher.grip_target_world+fisher.grip_shift)
 	var force: Vector3 = air_line.end_force_n if not load_model.broken else Vector3.ZERO
-	# While line is slack, permit free payout for sinking tackle; during
-	# retrieval or after line break no automatic payout is added.
-	# No new cable or independent line geometry is constructed.
+	# After bail closure only actual clutch payout can increase rest length.
+	# Releasing the winding button does not synthesize extra cable.
 	surface_velocity_mps = tackle_velocity_step(surface_velocity_mps,force,surface_current_mps,cast_wind_mps,marker.global_position.y,surface_mass_kg,tackle_volume_m3,surface_drag_area_m2,tackle_half_height_m,Physics.STEP)
 	var candidate: Vector3 = marker.global_position+surface_velocity_mps*Physics.STEP
 	var floor_y: float = -maxf(0.2,bottom_depth_m)+tackle_half_height_m
@@ -449,12 +448,6 @@ func step_surface(winding: bool) -> void:
 		surface_velocity_mps.x = 0.0
 		surface_velocity_mps.z = 0.0
 	marker.global_position = candidate
-	if not load_model.broken and not winding and tackle_mode != "float":
-		var required: float = tip_world().distance_to(marker.global_position)+0.05+AirLine.path_length(guide_route_world())-air_line.guide_reference_m
-		var sinking_payout: float = minf(load_model.payout_limit_mps*Physics.STEP,maxf(0.0,required-air_line.deployed_m))
-		air_line.deployed_m += sinking_payout
-		load_model.paid_out_m += sinking_payout
-		load_model.line_length_m = air_line.deployed_m
 	if not load_model.broken:
 		animate_physical_reel()
 		air_line.step_routed(guide_route_world(),marker.global_position,cast_wind_mps,Physics.STEP,false,true,surface_current_mps)

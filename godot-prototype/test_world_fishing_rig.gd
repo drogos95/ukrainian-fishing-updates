@@ -122,6 +122,27 @@ func run() -> void:
 	slack_routed.deployed_m -= 0.1
 	slack_routed.step_routed(straight,b,Vector3.ZERO,1.0/120.0,false,false,Vector3.ZERO)
 	check(slack_routed.full_material_m[slack_routed.guide_indices[1]]>old_label,"Material flows through middle guide during take-up")
+	# Regression: with guides fixed and no spool motion, slack may persist
+	# between contacts. No 1% chord-based cap or hidden length creation.
+	var released := AirLine.new()
+	released.reset_routed(straight,b)
+	released.span_rest_m[0] += 0.12
+	released.span_rest_m[-1] -= 0.12
+	released.deployed_m += 0.20
+	released.span_rest_m[-1] += 0.20
+	released.previous_budget_m = released.total_rest_m()
+	released.write_edge_lengths()
+	released.publish()
+	var held_length: float = released.total_rest_m()
+	var previous_tick: int = released.ticks
+	for i in range(120):
+		released.step_routed(straight,b,Vector3.ZERO,1.0/120.0,false,false,Vector3.ZERO)
+	check(absf(released.total_rest_m()-held_length)<0.00001 and released.ticks==previous_tick+120,"Stopping reel preserves material and advances dynamics")
+	var sum_after_release: float = 0.0
+	for length in released.span_rest_m:
+		sum_after_release += length
+	check(absf(sum_after_release-held_length)<0.0001,"Slip conserves total rest length")
+	check(released.span_rest_m[0]>1.01,"Slack is not clamped to one percent of guide chord")
 	var before_medium: int = loaded.ticks
 	loaded.step(a,b,Vector3.ZERO,1.0/120.0,false,true,Vector3(0.1,0,0))
 	check(loaded.ticks == before_medium+1,"Medium change does not reset particles")

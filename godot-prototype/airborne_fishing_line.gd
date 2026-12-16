@@ -3,8 +3,9 @@ extends RefCounted
 # All edges use the same tensile XPBD law and all internal nodes have mass,
 # velocity, gravity and fluid drag. Guides are ideal sliding point contacts:
 # their positions are prescribed, but material coordinates move through them.
-# Rest length is redistributed by span geometry (quasi-static sliding);
-# finite guide aperture, friction and individual strand contact are future work.
+# Persistent rest-length reservoirs communicate through local tensile force.
+# No prescribed sag or per-frame chord-based rest-length allocation.
+# Finite guide aperture and measured guide friction are future work.
 const Physics = preload("res://fishing_physics.gd")
 const SEGMENTS: int = 16
 const GUIDE_SEGMENTS: int = 4
@@ -22,6 +23,12 @@ var full_velocities: PackedVector3Array = PackedVector3Array()
 var full_material_m: PackedFloat64Array = PackedFloat64Array()
 var edge_rest_m: PackedFloat64Array = PackedFloat64Array()
 var edge_tension_n: PackedFloat64Array = PackedFloat64Array()
+# Persistent material length between each pair of sliding contacts.
+var span_rest_m: PackedFloat64Array = PackedFloat64Array()
+var guide_flow_mps: PackedFloat64Array = PackedFloat64Array()
+var previous_budget_m: float = 0.0
+const MIN_SPAN_M: float = 0.0001
+const SLIDE_SWEEPS: int = 8
 var guide_indices: PackedInt32Array = PackedInt32Array()
 var guide_path: PackedVector3Array = PackedVector3Array()
 var guide_reactions_n: PackedVector3Array = PackedVector3Array()
@@ -88,34 +95,87 @@ func reset_routed(path: PackedVector3Array, b: Vector3) -> void:
 		full_route[tip+j] = path[-1].lerp(b,float(j)/float(SEGMENTS))
 	for i in range(count):
 		full_velocities[i] = Vector3.ZERO
-	allocate_rest_lengths(b)
+	span_rest_m.resize(path.size())
+	guide_flow_mps.resize(path.size())
+	for i in range(path.size()-1):
+		span_rest_m[i] = path[i].distance_to(path[i+1])
+	span_rest_m[-1] = deployed_m
+	previous_budget_m = total_rest_m()
+	write_edge_lengths()
 	publish()
 
-# One shared material budget. Frictionless sliding is approximated by
-# rebalancing rest length against the current span lengths each step.
-# A taut cable has a common axial strain; any surplus is shared, with the
-# distal span carrying most slack. No guide span has its own line reservoir.
-func allocate_rest_lengths(b: Vector3) -> void:
-	var total: float = maxf(0.0001,total_rest_m())
-	var chord_sum: float = guide_path_m+guide_path[-1].distance_to(b)
-	var taut_scale: float = minf(1.0,total/maxf(chord_sum,0.0001))
-	var slack: float = maxf(0.0,total-chord_sum)
-	var used: float = 0.0
-	for i in range(guide_path.size()-1):
-		var chord: float = guide_path[i].distance_to(guide_path[i+1])
-		var share: float = chord*taut_scale
-		if slack>0.0:
-			# Allow actual transverse deflection on the short spans, bounded
-			# by available cable, rather than hard-wiring a straight chord.
-			var extra: float = minf(slack*chord/maxf(chord_sum,0.0001),chord*0.01)
-			share += extra
-		share = maxf(0.000001,share)
-		for j in range(GUIDE_SEGMENTS):
-			edge_rest_m[guide_indices[i]+j] = share/float(GUIDE_SEGMENTS)
-		used += share
-	sampled_length_m = maxf(0.000001,total-used)
-	for j in range(SEGMENTS):
-		edge_rest_m[guide_indices[-1]+j] = sampled_length_m/float(SEGMENTS)
+# Rest length only enters or leaves at the spool boundary. A fixed total
+# length does not change when a rod bends or a contact moves.
+func apply_spool_boundary() -> void:
+	var delta: float = total_rest_m()-previous_budget_m
+	if delta>=0.0:
+		span_rest_m[0] += delta
+	else:
+		var remaining: float = -delta
+		for i in range(span_rest_m.size()):
+			var removed: float = minf(remaining,maxf(0.0,span_rest_m[i]-MIN_SPAN_M))
+			span_rest_m[i] -= removed
+			remaining -= removed
+			if remaining<=0.00000001:
+				break
+	previous_budget_m = total_rest_m()
+
+func write_edge_lengths() -> void:
+	for i in range(span_rest_m.size()):
+		var begin: int = guide_indices[i]
+		var count: int = GUIDE_SEGMENTS if i+1<span_rest_m.size() else SEGMENTS
+		for j in range(count):
+			edge_rest_m[begin+j] = span_rest_m[i]/float(count)
+	sampled_length_m = span_rest_m[-1]
+
+# Current physical arc length, including moving contact positions. No
+# straight-span assumption; slack already present in the curve is retained.
+func measured_span(i: int, path: PackedVector3Array, b: Vector3) -> float:
+	var begin: int = guide_indices[i]
+	var end: int = guide_indices[i+1] if i+1<guide_indices.size() else full_route.size()-1
+	var previous: Vector3 = path[i]
+	var length: float = 0.0
+	for j in range(begin+1,end):
+		length += previous.distance_to(full_route[j])
+		previous = full_route[j]
+	var terminal: Vector3 = path[i+1] if i+1<path.size() else b
+	return length+previous.distance_to(terminal)
+
+# Implicit frictionless slip: tension is EA * positive strain. Local
+# exchange tends toward equal tensile strain between adjacent spans.
+# If both spans are slack there is no tensile drive, so no length is moved.
+# The finite relaxation rate is derived from the longitudinal wave speed;
+# this is an overdamped approximation rather than a prescribed animation.
+func slide_material(path: PackedVector3Array, b: Vector3, dt: float) -> void:
+	var arc := PackedFloat64Array()
+	arc.resize(span_rest_m.size())
+	for i in range(arc.size()):
+		arc[i] = measured_span(i,path,b)
+	guide_flow_mps.fill(0.0)
+	var wave_speed: float = sqrt(modulus_pa/density_kgm3)
+	for iteration in range(SLIDE_SWEEPS):
+		for j in range(1,span_rest_m.size()):
+			var i: int = j if iteration%2==0 else span_rest_m.size()-j
+			var left: float = span_rest_m[i-1]
+			var right: float = span_rest_m[i]
+			var strain_left: float = maxf(0.0,arc[i-1]/maxf(left,MIN_SPAN_M)-1.0)
+			var strain_right: float = maxf(0.0,arc[i]/maxf(right,MIN_SPAN_M)-1.0)
+			if absf(strain_left-strain_right)<0.000000001:
+				continue
+			var sum: float = left+right
+			var target_left: float
+			if sum>=arc[i-1]+arc[i]:
+				# Relieve the taut side only; never redistribute unused slack
+				# just to make the geometry look a particular way.
+				target_left = arc[i-1] if strain_left>strain_right else sum-arc[i]
+			else:
+				target_left = sum*arc[i-1]/maxf(0.00000001,arc[i-1]+arc[i])
+			var fraction: float = 1.0-exp(-wave_speed*dt/(float(SLIDE_SWEEPS)*maxf(sum,MIN_SPAN_M)))
+			var transfer: float = clampf((target_left-left)*fraction,MIN_SPAN_M-left,right-MIN_SPAN_M)
+			span_rest_m[i-1] += transfer
+			span_rest_m[i] -= transfer
+			guide_flow_mps[i] += transfer/dt
+	write_edge_lengths()
 
 func sample_coordinate(values: PackedVector3Array, labels: PackedFloat64Array, coordinate: float) -> Vector3:
 	if coordinate<=labels[0]:
@@ -165,7 +225,8 @@ func step_routed(path: PackedVector3Array, b: Vector3, wind: Vector3, dt: float,
 		var next_length: float = maxf(deployed_m,required)
 		released_m += next_length-deployed_m
 		deployed_m = next_length
-	allocate_rest_lengths(b)
+	apply_spool_boundary()
+	slide_material(path,b,dt)
 	update_material_labels()
 	var count: int = full_route.size()
 	var previous := PackedVector3Array()
@@ -186,25 +247,18 @@ func step_routed(path: PackedVector3Array, b: Vector3, wind: Vector3, dt: float,
 	# Material slides along the same curve. Resample both position and
 	# velocity, including nodes between guides. A contact constrains a
 	# spatial position, not a permanently attached piece of monofilament.
-	var span: int = 0
 	for i in range(count):
 		if pinned[i]!=0:
 			full_route[i] = pin_positions[i]
 			full_velocities[i] = (full_route[i]-old_positions[i])/dt
 			previous[i] = full_route[i]
 			continue
-		while span+1<guide_indices.size() and i>guide_indices[span+1]:
-			span += 1
-		var left: int = guide_indices[span]
-		var right: int = guide_indices[span+1] if span+1<guide_indices.size() else count-1
-		var coordinate: float = clampf(full_material_m[i],old_labels[left],old_labels[right])
+		var coordinate: float = full_material_m[i]
 		var position: Vector3 = sample_coordinate(old_positions,old_labels,coordinate)
 		var speed: Vector3 = sample_coordinate(old_velocities,old_labels,coordinate)
-		# ALE motion of the sampling mesh follows the current guide anchors.
-		# Actual transverse dynamics are still integrated at every node.
-		var fraction: float = float(i-left)/float(right-left)
-		var advect: Vector3 = (pin_positions[left]-old_positions[left]).lerp(pin_positions[right]-old_positions[right],fraction)
-		previous[i] = position+advect
+		# Sample the old material position, then integrate forces. No
+		# interpolated guide translation is imposed on free particles.
+		previous[i] = position
 		var length: float = 0.5*(edge_rest_m[i-1]+edge_rest_m[i])
 		var mass: float = maxf(0.0000000001,length*linear_mass)
 		inverse_masses[i] = 1.0/mass
@@ -270,6 +324,9 @@ func clear() -> void:
 	full_material_m.clear()
 	edge_rest_m.clear()
 	edge_tension_n.clear()
+	span_rest_m.clear()
+	guide_flow_mps.clear()
+	previous_budget_m = 0.0
 	guide_reference_m = 0.0
 	guide_path_m = 0.0
 	assembly_force_n = Vector3.ZERO
