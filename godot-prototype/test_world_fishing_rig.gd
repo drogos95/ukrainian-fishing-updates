@@ -231,6 +231,8 @@ func run() -> void:
 		var weight_per_m: float = reference.density_kgm3*PI*pow(reference.diameter_m,2.0)*0.25*9.80665
 		var predicted_sag: float = weight_per_m*pow(float(shape["chord_m"]),2.0)/(8.0*maxf(tension,0.00001))
 		check(tension>0.1,"Controlled taut line retains tension: %s" % str(shape))
+		var constitutive: float = ea*(AirLine.path_length(reference.full_route)/reference.total_rest_m()-1.0)
+		check(absf(tension-constitutive)<0.01,"Short taut force follows EA times solved strain")
 		check(float(shape["backwards_m"])<0.0001 and float(shape["sag_m"])<maxf(0.002,4.0*predicted_sag),"Controlled taut line has no large folds: %s" % str(shape))
 	# Material motion is not mesh motion: a straight, generously slack
 	# stationary span with gravity canceled by neutral buoyancy must not

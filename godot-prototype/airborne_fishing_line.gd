@@ -521,6 +521,117 @@ func stabilize_transverse_velocity(velocities: PackedVector3Array, old_positions
 			filtered[i] = v-axis*v.dot(axis)+axis*velocities[i].dot(axis)
 	return filtered
 
+# Axial wave transit shorter than dt: use the quasistatic, frictionless
+# material equilibrium, with one common tensile force EA*(arc/rest-1).
+# Solve spatial inertia and the gradient of this elastic energy implicitly;
+# do not impose a straight chord, a sag limit or a specified tension.
+func short_taut_energy(positions: PackedVector3Array, predicted: PackedVector3Array, inverse_masses: PackedFloat64Array, ea: float, dt: float) -> float:
+	var extension: float = maxf(0.0,path_length(positions)-total_rest_m())
+	var energy: float = 0.5*ea*extension*extension/maxf(total_rest_m(),0.00000001)
+	for i in range(positions.size()):
+		if inverse_masses[i]>0.0:
+			energy += positions[i].distance_squared_to(predicted[i])/(2.0*inverse_masses[i]*dt*dt)
+	return energy
+
+func solve_short_taut(predicted: PackedVector3Array, inverse_masses: PackedFloat64Array, path: PackedVector3Array, area: float, dt: float, terminal_min_y: float) -> float:
+	var ea: float = modulus_pa*area
+	var count: int = full_route.size()
+	# Fixed contact nodes divide the tridiagonal coordinate solve into
+	# intervals, but all intervals share the same material energy/tension.
+	# A mobile aperture crossing is updated by its local force balance.
+	for iteration in range(20):
+		var old: PackedVector3Array = full_route.duplicate()
+		var tension: float = ea*maxf(0.0,path_length(old)/maxf(total_rest_m(),0.00000001)-1.0)
+		var stiffness := PackedFloat64Array()
+		stiffness.resize(count-1)
+		for i in range(count-1):
+			stiffness[i] = tension/maxf(old[i].distance_to(old[i+1]),0.000001)
+		var candidate: PackedVector3Array = old.duplicate()
+		for span in range(guide_indices.size()):
+			var begin: int = guide_indices[span]
+			var end: int = guide_indices[span+1] if span+1<guide_indices.size() else count-1
+			var free_terminal: bool = end==count-1 and inverse_masses[end]>0.0
+			var n: int = end-begin-1+(1 if free_terminal else 0)
+			if n<=0:
+				continue
+			var upper := PackedFloat64Array()
+			var forward := PackedVector3Array()
+			upper.resize(n)
+			forward.resize(n)
+			for j in range(n):
+				var i: int = begin+j+1
+				var inertia: float = 1.0/(inverse_masses[i]*dt*dt)
+				var kl: float = stiffness[i-1]
+				var kr: float = stiffness[i] if i<count-1 else 0.0
+				var lower: float = -kl if j>0 else 0.0
+				var next: float = -kr if j+1<n else 0.0
+				var rhs: Vector3 = predicted[i]*inertia
+				if j==0:
+					rhs += kl*old[begin]
+				if j==n-1 and not free_terminal:
+					rhs += kr*old[end]
+				var pivot: float = inertia+kl+kr-(lower*upper[j-1] if j>0 else 0.0)
+				upper[j] = next/pivot
+				forward[j] = (rhs-(lower*forward[j-1] if j>0 else Vector3.ZERO))/pivot
+			var next_position := Vector3.ZERO
+			for j in range(n-1,-1,-1):
+				var i: int = begin+j+1
+				candidate[i] = forward[j]-upper[j]*next_position
+				next_position = candidate[i]
+		for g in range(1,guide_indices.size()):
+			var i: int = guide_indices[g]
+			var radius: float = aperture_radius(g)
+			if radius<=0.0:
+				continue
+			var inertia: float = 1.0/(inverse_masses[i]*dt*dt)
+			var kl: float = stiffness[i-1]
+			var kr: float = stiffness[i]
+			var equilibrium: Vector3 = (inertia*predicted[i]+kl*candidate[i-1]+kr*candidate[i+1])/(inertia+kl+kr)
+			candidate[i] = project_aperture(equilibrium,path[g],aperture_normals[g],radius)
+		if inverse_masses[count-1]>0.0:
+			candidate[-1].y = maxf(candidate[-1].y,terminal_min_y)
+		# Lagged stiffness may overshoot when the tension changes. Accept
+		# only a descent of the actual elastic + inertial energy.
+		var energy: float = short_taut_energy(old,predicted,inverse_masses,ea,dt)
+		var accepted: bool = false
+		var max_change: float = 0.0
+		var fraction: float = 1.0
+		for attempt in range(14):
+			var trial: PackedVector3Array = old.duplicate()
+			max_change = 0.0
+			for i in range(count):
+				trial[i] = old[i].lerp(candidate[i],fraction)
+				max_change = maxf(max_change,old[i].distance_to(trial[i]))
+			if short_taut_energy(trial,predicted,inverse_masses,ea,dt)<=energy+0.000000000001:
+				full_route = trial
+				accepted = true
+				break
+			fraction *= 0.5
+		if not accepted or max_change<0.0000002:
+			break
+	var arc: float = path_length(full_route)
+	var tension: float = ea*maxf(0.0,arc/maxf(total_rest_m(),0.00000001)-1.0)
+	if tension<=0.0:
+		full_route = predicted.duplicate()
+		return -1.0
+	# Recover material coordinates from uniform strain of the solved curve.
+	# Every edge retains its geometric displacement from the force solve.
+	var total: float = total_rest_m()
+	var prefix_change: float = 0.0
+	for s in range(guide_indices.size()):
+		var begin: int = guide_indices[s]
+		var end: int = guide_indices[s+1] if s+1<guide_indices.size() else count-1
+		var rest: float = 0.0
+		for i in range(begin,end):
+			edge_rest_m[i] = total*full_route[i].distance_to(full_route[i+1])/arc
+			rest += edge_rest_m[i]
+		prefix_change += rest-span_rest_m[s]
+		span_rest_m[s] = rest
+		if s+1<guide_indices.size():
+			guide_flow_mps[s+1] += prefix_change/dt
+	sampled_length_m = span_rest_m[-1]
+	return tension
+
 func step(a: Vector3, b: Vector3, wind: Vector3, dt: float, allow_payout: bool = true, water: bool = false, current: Vector3 = Vector3.ZERO) -> void:
 	step_routed(PackedVector3Array([a]),b,wind,dt,allow_payout,water,current)
 
@@ -584,7 +695,9 @@ func step_routed(path: PackedVector3Array, b: Vector3, wind: Vector3, dt: float,
 		var tangent: Vector3 = (old_positions[i+1]-old_positions[i-1]).normalized()
 		var transported: Vector3 = sample_coordinate(old_velocities,old_labels,full_material_m[i])
 		transported_velocities[i] = transported-tangent*transported.dot(tangent)+tangent*old_velocities[i].dot(tangent)
-	var stable_velocities: PackedVector3Array = stabilize_transverse_velocity(transported_velocities,old_positions,crossings,b,dt)
+	var chord_sum: float = path_length(crossings)+crossings[-1].distance_to(b)
+	var short_taut: bool = not payout and total_rest_m()<chord_sum and chord_sum/sqrt(modulus_pa/density_kgm3)<=dt
+	var stable_velocities: PackedVector3Array = transported_velocities if short_taut else stabilize_transverse_velocity(transported_velocities,old_positions,crossings,b,dt)
 	# The axial constraints and guide slip determine the next geometry.
 	for i in range(count):
 		if i==count-1 and dynamic_terminal:
@@ -621,30 +734,46 @@ func step_routed(path: PackedVector3Array, b: Vector3, wind: Vector3, dt: float,
 	multipliers.resize(count-1)
 	var bend_multipliers := PackedFloat64Array()
 	bend_multipliers.resize(count)
-	# Simultaneous longitudinal solve: avoids the slow force propagation of
-	# local Gauss-Seidel when tackle mass dwarfs the line-node mass.
-	for iteration in range(24):
+	var common_tension: float = -1.0
+	if short_taut:
+		# Retain the physical bend correction in the predicted state;
+		# axial equilibrium then solves inertia and tension together.
 		solve_bending(bend_multipliers,inverse_masses,plane_axes,dt)
-		multipliers = solve_tensile_system(multipliers,inverse_masses,plane_axes,area,dt)
-		for i in range(1,path.size()):
-			var radius: float = aperture_radius(i)
+		for g in range(1,path.size()):
+			var radius: float = aperture_radius(g)
 			if radius>0.0:
-				var index: int = guide_indices[i]
-				full_route[index] = project_aperture(full_route[index],path[i],plane_axes[index],radius)
-		# Unilateral bed contact participates in each solver sweep.
-		if dynamic_terminal and full_route[-1].y<terminal_min_y:
-			full_route[-1].y = terminal_min_y
-		# Check the actual complementarity residual after contact projection.
-		# For active constraints C + alpha*lambda = 0; slack C <= 0.
-		if iteration>=11:
-			var residual: float = 0.0
-			for i in range(count-1):
-				var c: float = full_route[i].distance_to(full_route[i+1])-edge_rest_m[i]
-				var alpha: float = edge_rest_m[i]/(modulus_pa*area*dt*dt)
-				var error: float = absf(c+alpha*multipliers[i]) if multipliers[i]<0.0 else maxf(0.0,c)
-				residual = maxf(residual,error)
-			if residual<0.00001:
-				break
+				var index: int = guide_indices[g]
+				full_route[index] = project_aperture(full_route[index],path[g],plane_axes[index],radius)
+		if dynamic_terminal:
+			full_route[-1].y = maxf(full_route[-1].y,terminal_min_y)
+		common_tension = solve_short_taut(full_route.duplicate(),inverse_masses,path,area,dt,terminal_min_y)
+	if common_tension>=0.0:
+		multipliers.fill(-common_tension*dt*dt)
+	else:
+		# Simultaneous longitudinal solve: avoids the slow force propagation of
+		# local Gauss-Seidel when tackle mass dwarfs the line-node mass.
+		for iteration in range(24):
+			solve_bending(bend_multipliers,inverse_masses,plane_axes,dt)
+			multipliers = solve_tensile_system(multipliers,inverse_masses,plane_axes,area,dt)
+			for i in range(1,path.size()):
+				var radius: float = aperture_radius(i)
+				if radius>0.0:
+					var index: int = guide_indices[i]
+					full_route[index] = project_aperture(full_route[index],path[i],plane_axes[index],radius)
+			# Unilateral bed contact participates in each solver sweep.
+			if dynamic_terminal and full_route[-1].y<terminal_min_y:
+				full_route[-1].y = terminal_min_y
+			# Check the actual complementarity residual after contact projection.
+			# For active constraints C + alpha*lambda = 0; slack C <= 0.
+			if iteration>=11:
+				var residual: float = 0.0
+				for i in range(count-1):
+					var c: float = full_route[i].distance_to(full_route[i+1])-edge_rest_m[i]
+					var alpha: float = edge_rest_m[i]/(modulus_pa*area*dt*dt)
+					var error: float = absf(c+alpha*multipliers[i]) if multipliers[i]<0.0 else maxf(0.0,c)
+					residual = maxf(residual,error)
+				if residual<0.00001:
+					break
 	if dynamic_terminal:
 		terminal_correction_m = full_route[-1]-b
 	for i in range(count):
