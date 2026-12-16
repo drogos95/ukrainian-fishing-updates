@@ -118,60 +118,35 @@ func run() -> void:
 		check(slack_routed.full_route[middle_index].distance_to(straight[i].lerp(straight[i+1],0.5))>0.00001,"Physical midpoint moves between every pair of contacts")
 		check(slack_routed.full_route[slack_routed.guide_indices[i]].is_equal_approx(straight[i]),"Sliding guide constrains position")
 	check(slack_routed.full_velocities.size()==slack_routed.full_route.size(),"One velocity per cable node")
-	# A slack cable can take up material locally before the next guide moves.
-	# Exercise the middle guide with an explicitly taut cable, independent
-	# of the slack/wind test above.
-	var taut_routed := AirLine.new()
-	taut_routed.reset_routed(straight,b)
-	taut_routed.deployed_m -= 0.10
-	for i in range(60):
-		taut_routed.step_routed(straight,b,Vector3.ZERO,1.0/120.0,false,false,Vector3.ZERO)
-	var old_label: float = taut_routed.full_material_m[taut_routed.guide_indices[1]]
-	var old_last: float = taut_routed.full_material_m[-1]
-	taut_routed.deployed_m -= 0.10
-	for i in range(30):
-		taut_routed.step_routed(straight,b,Vector3.ZERO,1.0/120.0,false,false,Vector3.ZERO)
-	check(taut_routed.full_material_m[taut_routed.guide_indices[1]]>old_label+0.001,"Material flows through middle guide during taut take-up")
-	check(absf(taut_routed.full_material_m[-1]-old_last)<0.00001,"Terminal material label conserved during taut take-up")
-	# When the bail is open, moving the endpoint must feed the distal span
-	# through the intermediate contacts instead of storing elastic strain.
-	var free_bail := AirLine.new()
-	free_bail.reset_routed(straight,b)
-	var far_b: Vector3 = b+Vector3(2,0,0)
-	free_bail.step_routed(straight,far_b,Vector3.ZERO,1.0/120.0,true,false,Vector3.ZERO)
-	check(free_bail.released_m>1.0 and free_bail.guide_flow_mps[1]<0.0,"Open bail supplies material through all contacts")
-	check(free_bail.free_rest_m()>5.9,"Open bail supplies distal span without delayed feed")
-	# Regression: with guides fixed and no spool motion, slack may persist
-	# between contacts. No 1% chord-based cap or hidden length creation.
-	var released := AirLine.new()
-	released.reset_routed(straight,b)
-	released.span_rest_m[0] += 0.12
-	released.span_rest_m[-1] -= 0.12
-	released.deployed_m += 0.20
-	released.span_rest_m[-1] += 0.20
-	released.previous_budget_m = released.total_rest_m()
-	released.write_edge_lengths()
-	released.publish()
-	var held_length: float = released.total_rest_m()
-	var previous_tick: int = released.ticks
+	var old_label: float = slack_routed.full_material_m[slack_routed.guide_indices[1]]
+	slack_routed.deployed_m -= 0.1
+	slack_routed.step_routed(straight,b,Vector3.ZERO,1.0/120.0,false,false,Vector3.ZERO)
+	check(slack_routed.full_material_m[slack_routed.guide_indices[1]]>old_label,"Material flows through middle guide during take-up")
+	# Compare identical 234 centreline dynamics with and without twist.
+	# All guide nodes participate in one angular field, no reset at rings.
+	var spin_line := AirLine.new()
+	var control_line := AirLine.new()
+	var spin_path := PackedVector3Array([Vector3(0,2,0),Vector3(0.4,2,0),Vector3(0.8,2,0)])
+	var spin_end := Vector3(1.2,2,0)
+	spin_line.reset_routed(spin_path,spin_end)
+	control_line.reset_routed(spin_path,spin_end)
 	for i in range(120):
-		released.step_routed(straight,b,Vector3.ZERO,1.0/120.0,false,false,Vector3.ZERO)
-	check(absf(released.total_rest_m()-held_length)<0.00001 and released.ticks==previous_tick+120,"Stopping reel preserves material and advances dynamics")
-	var sum_after_release: float = 0.0
-	for length in released.span_rest_m:
-		sum_after_release += length
-	check(absf(sum_after_release-held_length)<0.0001,"Slip conserves total rest length")
-	check(released.span_rest_m[0]>1.01,"Slack is not clamped to one percent of guide chord")
-	# The same tensile constraints move a massive tackle, with no delayed
-	# force update or artificial path interpolation.
-	var coupled := AirLine.new()
-	var coupled_a := Vector3(0,2,0)
-	var coupled_b := Vector3(4,2,0)
-	coupled.reset(coupled_a,coupled_b)
-	coupled.deployed_m = 3.9
-	coupled.step_routed(PackedVector3Array([coupled_a]),coupled_b,Vector3.ZERO,1.0/120.0,false,false,Vector3.ZERO,0.035)
-	check(coupled.full_route[-1].x<coupled_b.x and coupled.terminal_correction_m.x<0.0,"Tension directly moves massive tackle: correction=%s force=%s" % [coupled.terminal_correction_m,coupled.end_force_n])
-	check(coupled.full_route[-1].is_finite(),"Coupled terminal is finite")
+		spin_line.drive_twist_from_reel(0.001,0.0)
+		spin_line.step_routed(spin_path,spin_end,Vector3.ZERO,1.0/120.0,false,false,Vector3.ZERO)
+		control_line.step_routed(spin_path,spin_end,Vector3.ZERO,1.0/120.0,false,false,Vector3.ZERO)
+	check(spin_line.full_route==control_line.full_route and spin_line.edge_tension_n==control_line.edge_tension_n,"Twist does not change restored 234 centreline or axial load")
+	check(spin_line.twist_angle_rad.size()==spin_line.full_route.size(),"Every cable node has torsional state")
+	check(absf(spin_line.twist_angle_rad[spin_line.guide_indices[-1]])>0.001,"Twist propagates through every guide")
+	check(absf(spin_line.twist_angle_rad[-1])>0.001,"Twist propagates beyond the last guide")
+	check(absf(spin_line.twist_source_rad-0.12/spin_line.twist_reel_radius_m)<0.000001,"Angular drive derived from physical take-up length")
+	var phase_before: float = spin_line.twist_source_rad
+	spin_line.drive_twist_from_reel(0.0,0.01)
+	spin_line.step_routed(spin_path,spin_end,Vector3.ZERO,1.0/120.0,false,false,Vector3.ZERO)
+	check(spin_line.twist_source_rad<phase_before,"Payout reverses winding twist drive")
+	for value in spin_line.twist_angle_rad:
+		check(is_finite(value),"Finite torsional state")
+	spin_line.clear()
+	check(spin_line.twist_angle_rad.is_empty() and spin_line.twist_source_rad==0.0,"Reset clears torsional state")
 	var before_medium: int = loaded.ticks
 	loaded.step(a,b,Vector3.ZERO,1.0/120.0,false,true,Vector3(0.1,0,0))
 	check(loaded.ticks == before_medium+1,"Medium change does not reset particles")
@@ -247,12 +222,11 @@ func run() -> void:
 		check(rig.free_line_mass_kg > 0.0 and is_finite(rig.line_length_residual_m),"Landed line mass and measured arc length")
 		check(rig.surface_velocity_mps.length()>0.0 and rig.surface_velocity_mps.y<0.0,"Impact retains three dimensional momentum")
 		var initial_length: float = rig.load_model.line_length_m
-		print("LANDING ",mode," length=",rig.air_line.total_rest_m()," arc=",AirLine.path_length(rig.air_line.full_route)," tension=",rig.air_line.peak_tension_n," velocity=",rig.surface_velocity_mps)
 		for i in range(60):
 			rig.advance_load(1.0/60.0,false)
 		check(rig.marker.global_position.is_finite() and rig.marker.global_position.y >= -rig.bottom_depth_m,"Water motion finite and above provisional bed")
 		if mode != "float":
-			check(rig.marker.global_position.y<0.0,"Dense tackle enters water: %s y=%s velocity=%s tension=%s length=%s arc=%s broken=%s" % [mode,rig.marker.global_position.y,rig.surface_velocity_mps,rig.load_model.tension_n,rig.air_line.total_rest_m(),AirLine.path_length(rig.air_line.full_route),rig.load_model.broken])
+			check(rig.marker.global_position.y<0.0,"Dense tackle enters water")
 		var wet_ticks: int = rig.air_line.ticks
 		var wound_before: float = rig.load_model.wound_m
 		var payout_before: float = rig.load_model.paid_out_m

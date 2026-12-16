@@ -357,10 +357,7 @@ static func wet_fraction(y_m: float, half_height_m: float) -> float:
 	return clampf(0.5-y_m/(2.0*maxf(half_height_m,0.001)),0.0,1.0)
 
 static func tackle_velocity_step(old_velocity: Vector3, tension_force_n: Vector3, current: Vector3, wind: Vector3, y_m: float, mass_kg: float, volume_m3: float, cd_area_m2: float, half_height_m: float, dt: float) -> Vector3:
-	# Predict midpoint immersion so the first downward step through the
-	# surface feels water resistance rather than a full dry-air step.
-	var middle_y: float = y_m+old_velocity.y*dt*0.5
-	var wet: float = wet_fraction(middle_y,half_height_m)
+	var wet: float = wet_fraction(y_m,half_height_m)
 	var fluid_density: float = lerpf(1.225,1000.0,wet)
 	var flow: Vector3 = wind.lerp(current,wet)
 	var buoyancy: Vector3 = Vector3.UP*Physics.buoyancy_n(fluid_density,volume_m3)
@@ -402,6 +399,8 @@ func sample_free_line() -> void:
 	line_length_residual_m = AirLine.path_length(air_line.full_route)-air_line.total_rest_m()
 
 func step_surface(winding: bool) -> void:
+	var twist_wound_before: float = load_model.wound_m
+	var twist_paid_before: float = load_model.paid_out_m
 	# Reel changes the rest length of this same cable. Its constraint forces,
 	# not the old independent span spring, drive the tackle and the grip.
 	if not load_model.broken:
@@ -430,16 +429,17 @@ func step_surface(winding: bool) -> void:
 	tip_shift_m = minf(load_model.tip_deflection_m,rod_length_m*0.1)
 	fisher.step_reaction(reaction,Physics.STEP)
 	assembly.global_position = fisher.solve_grip(fisher.grip_target_world+fisher.grip_shift)
-	# Predict motion from external forces only. Cable impulses are applied
-	# once, implicitly, to the massive terminal node in step_routed().
-	# Reusing last frame's end force here would double-count cable tension.
-	surface_velocity_mps = tackle_velocity_step(surface_velocity_mps,Vector3.ZERO,surface_current_mps,cast_wind_mps,marker.global_position.y,surface_mass_kg,tackle_volume_m3,surface_drag_area_m2,tackle_half_height_m,Physics.STEP)
+	var force: Vector3 = air_line.end_force_n if not load_model.broken else Vector3.ZERO
+	# While line is slack, permit free payout for sinking tackle; during
+	# retrieval or after line break no automatic payout is added.
+	# No new cable or independent line geometry is constructed.
+	surface_velocity_mps = tackle_velocity_step(surface_velocity_mps,force,surface_current_mps,cast_wind_mps,marker.global_position.y,surface_mass_kg,tackle_volume_m3,surface_drag_area_m2,tackle_half_height_m,Physics.STEP)
 	var candidate: Vector3 = marker.global_position+surface_velocity_mps*Physics.STEP
 	var floor_y: float = -maxf(0.2,bottom_depth_m)+tackle_half_height_m
 	if candidate.y < floor_y:
 		candidate.y = floor_y
 		surface_velocity_mps.y = maxf(0.0,surface_velocity_mps.y)
-		var normal_accel: float = maxf(0.0,Physics.G*(1.0-1000.0*tackle_volume_m3/surface_mass_kg)-air_line.end_force_n.y/surface_mass_kg)
+		var normal_accel: float = maxf(0.0,Physics.G*(1.0-1000.0*tackle_volume_m3/surface_mass_kg)-force.y/surface_mass_kg)
 		var lateral := Vector3(surface_velocity_mps.x,0,surface_velocity_mps.z)
 		lateral = lateral.move_toward(Vector3.ZERO,BED_FRICTION*normal_accel*Physics.STEP)
 		surface_velocity_mps.x = lateral.x
@@ -451,20 +451,16 @@ func step_surface(winding: bool) -> void:
 		surface_velocity_mps.x = 0.0
 		surface_velocity_mps.z = 0.0
 	marker.global_position = candidate
+	if not load_model.broken and not winding and tackle_mode != "float":
+		var required: float = tip_world().distance_to(marker.global_position)+0.05+AirLine.path_length(guide_route_world())-air_line.guide_reference_m
+		var sinking_payout: float = minf(load_model.payout_limit_mps*Physics.STEP,maxf(0.0,required-air_line.deployed_m))
+		air_line.deployed_m += sinking_payout
+		load_model.paid_out_m += sinking_payout
+		load_model.line_length_m = air_line.deployed_m
 	if not load_model.broken:
 		animate_physical_reel()
-		air_line.step_routed(guide_route_world(),marker.global_position,cast_wind_mps,Physics.STEP,false,true,surface_current_mps,surface_mass_kg,floor_y)
-		var solved: Vector3 = air_line.full_route[-1]
-		if surface_allowed.is_valid() and not bool(surface_allowed.call(solved)):
-			solved.x = marker.global_position.x
-			solved.z = marker.global_position.z
-			air_line.full_route[-1] = solved
-			air_line.last_b = solved
-			air_line.publish()
-		surface_velocity_mps += (solved-marker.global_position)/Physics.STEP
-		marker.global_position = solved
-		if solved.y<=floor_y+0.000001:
-			surface_velocity_mps.y = maxf(0.0,surface_velocity_mps.y)
+		air_line.drive_twist_from_reel(load_model.wound_m-twist_wound_before,load_model.paid_out_m-twist_paid_before)
+		air_line.step_routed(guide_route_world(),marker.global_position,cast_wind_mps,Physics.STEP,false,true,surface_current_mps)
 		load_model.tension_n = air_line.peak_tension_n
 		if load_model.tension_n >= load_model.line_break_n:
 			load_model.broken = true
@@ -534,6 +530,7 @@ func start_cast(point: Vector3, mode: String) -> void:
 	load_model.rod_ei_nm2 = 200.0*pow(rod_length_m/2.0,2.0)
 	air_line.diameter_m = load_model.line_diameter_m
 	air_line.modulus_pa = load_model.line_e_pa
+	air_line.twist_reel_radius_m = SPOOL_RADIUS_M
 	air_line.reset_routed(guide_route_world(),marker.global_position)
 	marker.show()
 	line_instance.show()
