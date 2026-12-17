@@ -3,7 +3,7 @@ extends RefCounted
 # All edges use the same tensile XPBD law and all internal nodes have mass,
 # velocity, gravity and fluid drag. Only the source and tackle are fixed.
 # Guide crossing nodes can move inside finite apertures in the same solve.
-# Keep the original 234 rest-length allocation and integration unchanged.
+# Preload the stretched strand before solving local excess length.
 # Guide friction and ring thickness remain approximations.
 const Physics = preload("res://fishing_physics.gd")
 const SEGMENTS: int = 16
@@ -186,6 +186,66 @@ func publish() -> void:
 func step(a: Vector3, b: Vector3, wind: Vector3, dt: float, allow_payout: bool = true, water: bool = false, current: Vector3 = Vector3.ZERO) -> void:
 	step_routed(PackedVector3Array([a]),b,wind,dt,allow_payout,water,current)
 
+# For a taut frictionless cable each span already carries T = EA * strain.
+# Solving from zero multipliers every tick loses most of this tension on
+# short, light edges. Split off the linear term with stiffness T / stretched
+# length. Its implicit step is tridiagonal. Eliminate free interior nodes,
+# solve the remaining guide displacements inside their apertures, then
+# back-substitute. The same particles retain their mass, motion and drag.
+func apply_prestress(tension: float, stretch: float, inverse_masses: PackedFloat64Array, dt: float) -> void:
+	var count: int = full_route.size()
+	var diagonal := PackedFloat64Array()
+	var coupling := PackedFloat64Array()
+	var rhs := PackedVector3Array()
+	var left_link := PackedFloat64Array()
+	diagonal.resize(count)
+	coupling.resize(count-1)
+	rhs.resize(count)
+	left_link.resize(count)
+	for i in range(count-1):
+		var k: float = tension/(stretch*edge_rest_m[i])
+		coupling[i] = k
+		diagonal[i] += k
+		diagonal[i+1] += k
+		var load: Vector3 = k*(full_route[i+1]-full_route[i])
+		rhs[i] += load
+		rhs[i+1] -= load
+	for i in range(1,count-1):
+		if inverse_masses[i]>0.0:
+			diagonal[i] += 1.0/(inverse_masses[i]*dt*dt)
+	var tip: int = guide_indices[-1]
+	for span in range(guide_indices.size()):
+		var left: int = guide_indices[span]
+		var right: int = left+GUIDE_SEGMENTS if left<tip else count-1
+		for i in range(left+1,right):
+			var a: float = coupling[left]/diagonal[i]
+			var b: float = coupling[i]/diagonal[i]
+			left_link[i] = a
+			diagonal[left] -= a*coupling[left]
+			diagonal[i+1] -= b*coupling[i]
+			rhs[left] += a*rhs[i]
+			rhs[i+1] += b*rhs[i]
+			coupling[left] = a*coupling[i]
+	var offset := PackedVector3Array()
+	offset.resize(count)
+	for sweep in range(6):
+		for j in range(1,guide_indices.size()):
+			var g: int = j if sweep%2==0 else guide_indices.size()-j
+			var i: int = guide_indices[g]
+			if inverse_masses[i]==0.0:
+				continue
+			var left: int = guide_indices[g-1]
+			var right: int = i+GUIDE_SEGMENTS if i<tip else count-1
+			var delta: Vector3 = (rhs[i]+coupling[left]*offset[left]+coupling[i]*offset[right])/diagonal[i]
+			offset[i] = project_guide(full_route[i]+delta,guide_path[g],g)-full_route[i]
+	for span in range(guide_indices.size()):
+		var left: int = guide_indices[span]
+		var right: int = left+GUIDE_SEGMENTS if left<tip else count-1
+		for i in range(right-1,left,-1):
+			offset[i] = left_link[i]*offset[left]+(rhs[i]+coupling[i]*offset[i+1])/diagonal[i]
+	for i in range(1,count-1):
+		full_route[i] += offset[i]
+
 func step_routed(path: PackedVector3Array, b: Vector3, wind: Vector3, dt: float, payout: bool, water: bool, current: Vector3) -> void:
 	if path.is_empty() or guide_indices.size()!=path.size() or full_route.is_empty() or dt<=0.0 or not is_finite(dt):
 		return
@@ -271,6 +331,12 @@ func step_routed(path: PackedVector3Array, b: Vector3, wind: Vector3, dt: float,
 		full_route[i] = previous[i]+full_velocities[i]*dt
 		if contact>=0:
 			full_route[i] = project_guide(full_route[i],path[contact],contact)
+	# Unilateral residual acts only beyond the stretched reference length.
+	var chord_sum: float = path_length(crossings)+crossings[-1].distance_to(b)
+	var stretch: float = maxf(1.0,chord_sum/maxf(total_rest_m(),0.0001))
+	var preload_n: float = modulus_pa*area*(stretch-1.0)
+	if preload_n>0.0:
+		apply_prestress(preload_n,stretch,inverse_masses,dt)
 	var multipliers := PackedFloat64Array()
 	multipliers.resize(count-1)
 	# All edges from the spool to the terminal tackle are solved together.
@@ -281,14 +347,14 @@ func step_routed(path: PackedVector3Array, b: Vector3, wind: Vector3, dt: float,
 			var length: float = difference.length()
 			if length<0.0000001:
 				continue
-			var alpha: float = edge_rest_m[i]/(modulus_pa*area*dt*dt)
+			var alpha: float = stretch*edge_rest_m[i]/(modulus_pa*area*dt*dt)
 			var direction: Vector3 = difference/length
 			var g0: Vector3 = projected_direction(direction,axes[i])
 			var g1: Vector3 = projected_direction(direction,axes[i+1])
 			var w0: float = inverse_masses[i]
 			var w1: float = inverse_masses[i+1]
 			var effective: float = w0*direction.dot(g0)+w1*direction.dot(g1)
-			var change: float = (-(length-edge_rest_m[i])-alpha*multipliers[i])/(effective+alpha)
+			var change: float = (-(length-stretch*edge_rest_m[i])-alpha*multipliers[i])/(effective+alpha)
 			var next_lambda: float = minf(0.0,multipliers[i]+change)
 			change = next_lambda-multipliers[i]
 			multipliers[i] = next_lambda
@@ -306,7 +372,7 @@ func step_routed(path: PackedVector3Array, b: Vector3, wind: Vector3, dt: float,
 	edge_tension_n.resize(count-1)
 	peak_tension_n = 0.0
 	for i in range(count-1):
-		edge_tension_n[i] = -multipliers[i]/(dt*dt)
+		edge_tension_n[i] = preload_n-multipliers[i]/(dt*dt)
 		peak_tension_n = maxf(peak_tension_n,edge_tension_n[i])
 	guide_reactions_n.resize(path.size())
 	assembly_force_n = Vector3.ZERO

@@ -110,6 +110,10 @@ func run() -> void:
 	for i in range(30):
 		loaded.step(a,b,Vector3.ZERO,1.0/120.0,false)
 	check(loaded.start_force_n.x > 0.0 and loaded.end_force_n.x < 0.0,"Cable transmits opposing tensile forces")
+	# Longitudinal compliance must not depend on the number of light nodes.
+	var expected_n: float = loaded.modulus_pa*Rig.Physics.area_m2(loaded.diameter_m)*(a.distance_to(b)/loaded.total_rest_m()-1.0)
+	for force in loaded.edge_tension_n:
+		check(absf(force-expected_n)<expected_n*0.01,"Steady taut line carries EA strain at every edge")
 	# Exercise actual material remapping in the shared solver, not a second
 	# transport implementation. The terminal material label must stay fixed.
 	var transport := AirLine.new()
@@ -312,16 +316,31 @@ func run() -> void:
 		var length_before_wind: float = rig.load_model.line_length_m
 		var material_before: float = rig.route_material_m[0]
 		var far_material_before: float = rig.route_material_m[-1]
+		var peak_taut_sag_m: float = 0.0
+		var taut_samples: int = 0
 		var crossing_ranges := PackedFloat64Array()
 		crossing_ranges.resize(rig.guides.size())
 		for i in range(120):
 			rig.advance_load(1.0/120.0,true)
+			# Compare to the two moving crossings, never the nominal ring centres.
+			var cable: AirLine = rig.air_line
+			if i>=30 and cable.end_force_n.length()>0.15:
+				taut_samples += 1
+				var first: int = cable.guide_indices[-2]
+				var last: int = cable.guide_indices[-1]
+				var origin: Vector3 = cable.full_route[first]
+				var direction: Vector3 = (cable.full_route[last]-origin).normalized()
+				for j in range(first+1,last):
+					peak_taut_sag_m = maxf(peak_taut_sag_m,(cable.full_route[j]-origin).cross(direction).length())
+				check(cable.edge_tension_n[last-1]>0.7*cable.end_force_n.length(),"Taut load reaches the tip span")
 			for g in range(rig.guides.size()):
 				var center: Vector3 = rig.air_line.guide_path[g+1]
 				var crossing: Vector3 = rig.air_line.full_route[rig.air_line.guide_indices[g+1]]
 				var offset: Vector3 = crossing-center
 				check(offset.length()<=rig.guide_inner_radii_m[g]+0.0001,"Retrieval stays in actual liner")
 				crossing_ranges[g] = maxf(crossing_ranges[g],absf(offset.dot(rig.assembly.global_basis.z)))
+		check(taut_samples>=60 and peak_taut_sag_m<0.001,"No spurious tip loop during loaded retrieval")
+		print("TAUT_TIP_PEAK_MM ",mode," ",peak_taut_sag_m*1000.0," ticks=",taut_samples)
 		print("GUIDE_LATERAL_M ",mode," ",str(crossing_ranges))
 		var last_index: int = rig.air_line.guide_indices[-1]
 		var prior_index: int = rig.air_line.guide_indices[-2]
