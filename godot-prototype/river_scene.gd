@@ -21,6 +21,9 @@ var camera_basis: Basis = Basis.IDENTITY
 var view: SubViewport
 var world: Node3D
 var camera: Camera3D
+# The eye camera remains the walking/IK reference. Only one camera renders.
+var follow_camera: Camera3D
+var third_person: bool = false
 var river_mesh: MeshInstance3D
 var banks_mesh: MeshInstance3D
 var active: bool = false
@@ -188,6 +191,37 @@ func walk_position_allowed(xz: Vector2) -> bool:
 			return false
 	return true
 
+func set_third_person(enabled: bool) -> bool:
+	if enabled==third_person:
+		return true
+	if enabled:
+		# Adopt the same ground height as walking before placing the body.
+		if not begin_walk():
+			return false
+		if not is_instance_valid(follow_camera):
+			follow_camera = Camera3D.new()
+			follow_camera.name = "BankFollowCamera"
+			follow_camera.fov = camera.fov
+			follow_camera.near = camera.near
+			follow_camera.far = camera.far
+			world.add_child(follow_camera)
+		third_person = true
+		update_follow_camera()
+		follow_camera.make_current()
+	else:
+		third_person = false
+		camera.make_current()
+	return true
+
+func update_follow_camera() -> void:
+	if not third_person:
+		return
+	# Orbit about the player, with open water on the right of the portrait view.
+	var tilt: float = clampf(walk_pitch*0.6,-0.56,-0.085)
+	var basis := Basis(Vector3.UP,walk_yaw+0.14)*Basis(Vector3.RIGHT,tilt)
+	var pivot: Vector3 = camera.position+Vector3.DOWN*0.34+basis.x*0.48
+	follow_camera.transform = Transform3D(basis,pivot+basis.z*4.55)
+
 func begin_walk() -> bool:
 	if not is_instance_valid(camera):
 		return false
@@ -207,6 +241,7 @@ func look_walk(delta_rad: Vector2) -> void:
 	walk_yaw = wrapf(walk_yaw-delta_rad.x,-PI,PI)
 	walk_pitch = clampf(walk_pitch-delta_rad.y,deg_to_rad(-75.0),deg_to_rad(65.0))
 	camera.rotation = Vector3(walk_pitch,walk_yaw,0.0)
+	update_follow_camera()
 
 func move_walk(direction: Vector2, delta: float) -> bool:
 	if not walking_started or not direction.is_finite() or not is_finite(delta) or delta<=0.0:
@@ -231,6 +266,7 @@ func move_walk(direction: Vector2, delta: float) -> bool:
 			if walk_position_allowed(pos+z_step):
 				pos += z_step
 	camera.position = Vector3(pos.x,ground_height_at(pos)+WALK_EYE_M,pos.y)
+	update_follow_camera()
 	return pos.distance_squared_to(origin)>0.00000001
 
 # Convert the current camera's screen ray to the original gameplay water
@@ -239,8 +275,9 @@ func screen_water_uv(screen_uv: Vector2) -> Vector2:
 	if not is_instance_valid(camera) or not screen_uv.is_finite():
 		return Vector2(INF,INF)
 	var pixel: Vector2 = screen_uv*Vector2(view.size)
-	var origin: Vector3 = camera.project_ray_origin(pixel)
-	var ray: Vector3 = camera.project_ray_normal(pixel)
+	var active_camera: Camera3D = follow_camera if third_person else camera
+	var origin: Vector3 = active_camera.project_ray_origin(pixel)
+	var ray: Vector3 = active_camera.project_ray_normal(pixel)
 	if ray.y>=-0.00001:
 		return Vector2(INF,INF)
 	var distance: float = -origin.y/ray.y
@@ -272,6 +309,16 @@ func verify_walk() -> bool:
 		camera.look_at(target,Vector3.UP)
 		var selected: Vector2 = screen_water_uv(camera.unproject_position(target)/Vector2(view.size))
 		ok = ok and selected.is_finite() and uv_to_water(selected).distance_to(target)<0.01
+		camera.rotation = Vector3(walk_pitch,walk_yaw,0)
+		var eye: Transform3D = camera.transform
+		ok = ok and set_third_person(true) and view.get_camera_3d()==follow_camera
+		if third_person:
+			look_walk(Vector2(-0.2,0.03))
+			ok = ok and camera.position.is_equal_approx(eye.origin)
+			var uv: Vector2 = screen_water_uv(follow_camera.unproject_position(target)/Vector2(view.size))
+			ok = ok and uv.is_finite() and uv_to_water(uv).distance_to(target)<0.01
+			set_third_person(false)
+			ok = ok and view.get_camera_3d()==camera
 		ok = ok and not walk_position_allowed(Vector2(target.x,target.z))
 		ok = ok and not walk_position_allowed(Vector2(WALK_RADIUS_M+1.0,0.0))
 	camera.transform = original

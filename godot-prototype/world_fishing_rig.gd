@@ -11,6 +11,7 @@ var provider: NativeRig
 var camera: Camera3D
 var assembly: Node3D
 var fisher: FisherSkeleton
+var angler: MeshInstance3D
 var rod: Node3D
 var reel: Node3D
 var guides: Array[Vector3] = []
@@ -105,10 +106,11 @@ uniform vec4 original_color : source_color = vec4(1.0);
 uniform float original_metallic = 0.0;
 uniform float original_roughness = 0.5;
 uniform float length_m = 2.0;
+uniform float grip_x_m = 0.0;
 uniform float tip_shift_m = 0.0;
 uniform vec3 bend_direction = vec3(0.0,-1.0,0.0);
 void vertex() {
-	float t = clamp(VERTEX.x / length_m, 0.0, 1.0);
+	float t = clamp((VERTEX.x-grip_x_m) / length_m, 0.0, 1.0);
 	float offset = tip_shift_m * t*t*(3.0-t)*0.5;
 	float slope = tip_shift_m * (3.0*t-1.5*t*t) / length_m;
 	VERTEX += bend_direction * offset;
@@ -140,6 +142,12 @@ void fragment() {
 	lure = marker_part(Vector3.ZERO,0.019,0.038,Color("#827d66"))
 	reset_cast()
 	hide()
+
+func show_angler(enabled: bool) -> void:
+	if enabled and not is_instance_valid(angler):
+		angler = preload("res://fisher_mesh.gd").new().build(fisher,fisher.joint_rest)
+	if is_instance_valid(angler):
+		angler.visible = enabled
 
 func marker_part(at: Vector3, radius: float, height: float, tint: Color) -> MeshInstance3D:
 	var mesh := SphereMesh.new()
@@ -181,10 +189,14 @@ func equip(mode: String, rod_index: int, reel_index: int) -> bool:
 	reel = next_reel
 	assembly.add_child(rod)
 	assembly.add_child(reel)
-	reel.position = NativeRig.v3(entry["mount"])
+	# The GLB origin is the butt. Rotate the whole assembly at the reel
+	# seat under the right palm, and measure beam levers from that grip.
+	var mount: Vector3 = NativeRig.v3(entry["mount"])
+	rod.position = Vector3.LEFT*mount.x
+	reel.position = mount+rod.position
 	provider.apply_rod_body(rod,mode,rod_index)
 	provider.apply_reel_body(reel,reel_index)
-	rod_length_m = maxf(0.1,float(entry["length"]))
+	rod_length_m = maxf(0.1,float(entry["length"])-mount.x)
 	rod_materials.clear()
 	install_rod_materials(rod)
 	reel_motion = reels[reel_index]["motionRig"]
@@ -197,7 +209,7 @@ func equip(mode: String, rod_index: int, reel_index: int) -> bool:
 	guide_inner_radii_m.clear()
 	var apertures: Array = read_guide_apertures(entry)
 	for aperture in apertures:
-		guides.append(aperture["center"])
+		guides.append(Vector3(aperture["center"])+rod.position)
 		guide_inner_radii_m.append(float(aperture["inner"]))
 	key = requested
 	reset_cast()
@@ -229,7 +241,7 @@ static func read_guide_apertures(entry: Dictionary) -> Array:
 func aim(point: Vector3, has_target: bool) -> void:
 	# Camera currently defines the standing location, not the rod transform.
 	fisher.place_from_camera(camera)
-	fisher.grip_target_world = camera.global_transform * Vector3(0.27,-0.55,-0.55)+fisher.walk_grip_offset()
+	fisher.grip_target_world = camera.global_position+fisher.global_basis*Vector3(0.16,-0.39,-0.34)+fisher.walk_grip_offset()
 	var hand: Vector3 = fisher.solve_grip(fisher.grip_target_world+fisher.grip_shift)
 	var direction: Vector3 = point-hand if has_target else -camera.global_basis.z
 	direction.y = 0.0
@@ -241,8 +253,17 @@ func aim(point: Vector3, has_target: bool) -> void:
 	var z: Vector3 = x.cross(Vector3.UP).normalized()
 	var y: Vector3 = z.cross(x).normalized()
 	assembly.global_transform = Transform3D(Basis(x,y,z),hand)
-	fisher.grip_basis_world = assembly.global_basis
+	set_grip_frame()
 	update_fisher_pose()
+
+func set_grip_frame() -> void:
+	fisher.grip_basis_world = assembly.global_basis
+	var sc: float = float(reel_motion["sc"])
+	var hub: Vector3 = NativeRig.v3(reel_motion["anchor"])+NativeRig.v3(reel_motion["hubEnd"])*sc
+	# Reserve room for a full crank turn. Do not oscillate the whole
+	# rod to chase an unreachable left-hand target on every revolution.
+	fisher.crank_center_offset = assembly.global_basis*(reel.position+hub+Vector3.FORWARD*0.033*sc)
+	fisher.crank_radius_m = 0.062*sc
 
 # Original r247 generator: crank B=hubEnd+[.062,0,-.020];
 # knob tube runs B to B+[0,0,-.026]. Use its centre, transformed
@@ -284,6 +305,7 @@ func install_rod_materials(node: Node) -> void:
 				var mat := ShaderMaterial.new()
 				mat.shader = rod_shader
 				mat.set_shader_parameter("length_m",rod_length_m)
+				mat.set_shader_parameter("grip_x_m",-rod.position.x)
 				if old is StandardMaterial3D:
 					mat.set_shader_parameter("original_color",old.albedo_color)
 					mat.set_shader_parameter("original_metallic",old.metallic)
@@ -597,7 +619,7 @@ func step_swing() -> void:
 	fisher.grip_target_world = swing_grip+swing_basis.y*(0.13*sin(angle))-swing_basis.x*(0.12*sin(angle))
 	var hand: Vector3 = fisher.solve_grip(fisher.grip_target_world)
 	assembly.global_transform = Transform3D(swing_basis.rotated(swing_basis.z,angle),hand)
-	fisher.grip_basis_world = assembly.global_basis
+	set_grip_frame()
 	update_fisher_pose()
 	var rest_tip: Vector3 = assembly.to_global(guides.back())
 	var tip_velocity: Vector3 = (rest_tip-swing_rest_tip)/Physics.STEP

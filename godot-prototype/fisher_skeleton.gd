@@ -1,6 +1,6 @@
 extends Skeleton3D
 # Technical full-body rig, metres; procedural gait and two-link limb IK.
-# No skinned character mesh or ragdoll yet. Walking uses actual travel.
+# Walking uses actual travel. The optional angler mesh shares all joints.
 # Arms use analytic two-link IK; grip compliance is a provisional spring.
 const UPPER_M: float = 0.33
 const FOREARM_M: float = 0.29
@@ -13,6 +13,8 @@ var grip_shift: Vector3 = Vector3.ZERO
 var grip_velocity: Vector3 = Vector3.ZERO
 var grip_target_world: Vector3 = Vector3.ZERO
 var support_target_world: Vector3 = Vector3.ZERO
+var crank_center_offset := Vector3.ZERO
+var crank_radius_m: float = 0.0
 var grip_basis_world: Basis = Basis.IDENTITY
 var joint_rest: Dictionary = {}
 var joint_pose: Dictionary = {}
@@ -265,7 +267,16 @@ func pose_arm(side: String, target_world: Vector3, wrist_basis_world: Basis) -> 
 
 func solve_grip(wanted: Vector3) -> Vector3:
 	var shoulder: Vector3 = shoulder_position("right")
-	var points: PackedVector3Array = solve_arm(shoulder,to_local(wanted),Vector3(1,-0.65,0.4))
+	var local: Vector3 = to_local(wanted)
+	if crank_radius_m>0.0:
+		# Intersect right-arm reach with the left-arm reach translated
+		# by the reel offset. Preserve bone lengths and the crank radius.
+		var center: Vector3 = shoulder_position("left")-global_basis.inverse()*crank_center_offset
+		var reach: float = UPPER_M+FOREARM_M-0.006
+		for i in range(2):
+			local = shoulder+(local-shoulder).limit_length(reach)
+			local = center+(local-center).limit_length(reach-crank_radius_m)
+	var points: PackedVector3Array = solve_arm(shoulder,local,Vector3(1,-0.65,0.4))
 	return to_global(points[2])
 
 func update_pose() -> void:
@@ -288,7 +299,7 @@ func update_pose() -> void:
 			if label.ends_with("_upper_arm") or label.ends_with("_forearm") or label.ends_with("_hand"):
 				continue
 			write_joint(label,joint_rest[label],Basis.IDENTITY)
-	pose_arm("right",grip_target_world+grip_shift,grip_basis_world)
+	pose_arm("right",solve_grip(grip_target_world+grip_shift),grip_basis_world)
 	pose_arm("left",support_target_world,grip_basis_world)
 
 func reset_reaction() -> void:

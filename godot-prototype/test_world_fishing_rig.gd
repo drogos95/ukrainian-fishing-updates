@@ -32,6 +32,16 @@ func run() -> void:
 	var rig := Rig.new()
 	scene.add_child(rig)
 	rig.setup(source,camera)
+	check(rig.angler==null,"First person does not allocate a character surface")
+	rig.show_angler(true)
+	var body: MeshInstance3D = rig.angler
+	check(body.skin.get_bind_count()==rig.fisher.get_bone_count(),"Every joint has a skin bind")
+	check(body.mesh.get_surface_count()==1 and body.mesh.get_aabb().size.y>1.7,"One human-scale character surface")
+	rig.show_angler(false)
+	check(not body.visible,"First person hides the body")
+	rig.show_angler(true)
+	check(body==rig.angler and body.visible,"Camera changes reuse the same mesh")
+	print("ANGLER_SKIN_PASS ",body.mesh.surface_get_array_len(0)," vertices")
 	# Check every imported rod's actual liner geometry, including the old
 	# manifest fallback. An inner lip is not the aperture centre.
 	for mode in source.manifest["rods"]:
@@ -360,7 +370,7 @@ func run() -> void:
 		check(rig.handle_grip_blend>0.99 and rig.fisher.action_active,"Retrieval engages full-body stance")
 		check(rig.fisher.support_target_world.distance_to(rig.handle_knob_world())<0.0001,"Left IK target follows rotating crank knob")
 		var hand_error: float = rig.fisher.wrist_world("left").distance_to(rig.handle_knob_world())
-		check(is_finite(hand_error),"Crank grip reach is finite")
+		check(hand_error<0.001,"Left wrist stays on the actual crank")
 		print("FISHER_CRANK_REACH_ERROR_M ",mode," ",hand_error)
 		check(is_equal_approx(rig.load_model.line_length_m,length_before_wind-(rig.load_model.wound_m-wound_before)+(rig.load_model.paid_out_m-payout_before)),"Line length conservation")
 		check(is_finite(rig.load_model.tension_n) and rig.load_model.tension_n>=0.0,"Constraint tension finite and nonnegative")
@@ -403,6 +413,25 @@ func run() -> void:
 		var roller: Vector3 = rig.roller_exit_world()
 		check(lip.is_finite() and roller.is_finite() and lip.distance_to(roller)>0.001,"Valid distinct exits for reel variant")
 		check(roller.distance_to(rig.guide_world(rig.guides.front()))>0.001,"Reel variant has first guide segment")
+	# All seat positions and handle orbits. A finite but unreachable target
+	# previously passed with the wrist over half a metre from the knob.
+	var max_gap: float = 0.0
+	for mode in source.manifest["rods"]:
+		for r in range(source.manifest["rods"][mode].size()):
+			for k in range(6):
+				check(rig.sync(mode,r,k,false,Vector3.ZERO,0.0),"Rod/reel pairing")
+				rig.handle_grip_blend = 1.0
+				for phase in range(12):
+					rig.load_model.wound_m = TAU*Rig.SPOOL_RADIUS_M*Rig.REEL_RATIO*phase/12.0
+					rig.animate_physical_reel()
+					rig.update_fisher_pose()
+					max_gap = maxf(max_gap,rig.fisher.wrist_world("left").distance_to(rig.handle_knob_world()))
+					check(rig.fisher.wrist_world("right").distance_to(rig.assembly.global_position)<0.0001,"Right grip attached")
+				var entry: Dictionary = source.manifest["rods"][mode][r]
+				var center: Vector3 = Rig.read_guide_apertures(entry)[-1]["center"]
+				check(rig.rod.to_global(center).distance_to(rig.tip_world())<0.0001,"Rest tip coincides with GLB after moving grip pivot")
+	check(max_gap<0.001,"All crank phases within 1 mm")
+	print("ANGLER_GRIP_MAX_MM ",max_gap*1000.0)
 	if not failed:
 		print("SHARED_FISHING_WORLD_PASS")
 	quit(1 if failed else 0)

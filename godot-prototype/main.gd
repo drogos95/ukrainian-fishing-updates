@@ -952,6 +952,7 @@ const WorldFishingRig = preload("res://world_fishing_rig.gd")
 var world_fishing_rig: WorldFishingRig
 var shared_rig_active: bool = false
 var hud_walk_toggle: Button
+var hud_camera_toggle: Button
 var walk_mode: bool = false
 var walk_move_touch: int = -1
 var walk_look_touch: int = -1
@@ -1560,6 +1561,20 @@ func capture_home_preview(path: String) -> void:
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png(path.get_base_dir().path_join("research.png"))
 	print("JOURNAL_DETAIL_VISUAL_CAPTURE_PASS")
+	research_dialog.hide()
+	home_open = false
+	assert(active_location_id==0)
+	set_river_mode(true)
+	toggle_angler_view()
+	await get_tree().create_timer(0.4).timeout
+	await RenderingServer.frame_post_draw
+	assert(shared_rig_active and river_scene.third_person and world_fishing_rig.angler.is_visible_in_tree())
+	assert(hud_camera_toggle.get_global_rect().end.x<=view_size.x+0.5)
+	var angler_shot: Image = get_viewport().get_texture().get_image()
+	if angler_shot.save_png(path.get_base_dir().path_join("angler.png"))!=OK:
+		get_tree().quit(1)
+		return
+	print("ANGLER_VISUAL_CAPTURE_PASS")
 	get_tree().quit()
 
 # Diagnostic data is local, bounded and independent of the save system.
@@ -1848,6 +1863,7 @@ func _process(delta: float):
 		var world_rod: int = spin_rod_index if spin_mode else feeder_rod_index if feeder_mode else int(tackle_selection["rod"])
 		var active_cast: bool = cast_state in [CastState.IN_WATER,CastState.BITE,CastState.HOOKED]
 		var world_point: Vector3 = river_scene.uv_to_water(cast_uv) if active_cast else Vector3.ZERO
+		world_fishing_rig.show_angler(river_scene.third_person)
 		world_fishing_rig.bottom_depth_m = depth_limit(active_location_id)
 		shared_rig_active = world_fishing_rig.sync(world_mode,world_rod,int(tackle_selection["reel"]),active_cast,world_point,delta,reeling and (cast_state == CastState.HOOKED or (spin_mode and cast_state == CastState.IN_WATER)),walk_mode,river_scene.ground_height_at)
 	elif is_instance_valid(world_fishing_rig):
@@ -2974,7 +2990,16 @@ func setup_legacy_import():
 	hud_walk_toggle.custom_minimum_size.y = 44
 	hud_walk_toggle.hide()
 	hud_walk_toggle.pressed.connect(func(): set_walk_mode(not walk_mode))
-	quick.add_child(hud_walk_toggle)
+	var travel_row := HBoxContainer.new()
+	quick.add_child(travel_row)
+	hud_walk_toggle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	travel_row.add_child(hud_walk_toggle)
+	hud_camera_toggle = Button.new()
+	hud_camera_toggle.custom_minimum_size = Vector2(80,44)
+	hud_camera_toggle.hide()
+	hud_camera_toggle.add_theme_font_size_override("font_size",14)
+	hud_camera_toggle.pressed.connect(toggle_angler_view)
+	travel_row.add_child(hud_camera_toggle)
 	setup_catch_dialog()
 	hud_menu_button = Button.new()
 	hud_menu_button.text = "☰"
@@ -9053,6 +9078,13 @@ func set_hud_label(label: Label, value: String) -> void:
 func river_mode_available() -> bool:
 	return river_scene_ready and active_location_id == 0
 
+func toggle_angler_view() -> void:
+	if cast_state!=CastState.IDLE or not river_mode_available() or not river_3d_enabled or not native_rig_ready:
+		return
+	if river_scene.set_third_person(not river_scene.third_person):
+		clear_walk_input()
+		refresh_river_mode_controls()
+
 func refresh_river_mode_controls() -> void:
 	if is_instance_valid(hud_river_toggle):
 		hud_river_toggle.visible = river_mode_available()
@@ -9062,6 +9094,9 @@ func refresh_river_mode_controls() -> void:
 		var visible_now: bool = river_mode_available() and river_3d_enabled
 		var changed: bool = hud_walk_toggle.visible!=visible_now
 		hud_walk_toggle.visible = visible_now
+		hud_camera_toggle.visible = visible_now and native_rig_ready
+		hud_camera_toggle.disabled = cast_state!=CastState.IDLE
+		hud_camera_toggle.text = "Від очей" if visible_now and river_scene.third_person else "За спину"
 		hud_walk_toggle.disabled = cast_state!=CastState.IDLE
 		hud_walk_toggle.text = "Стати тут" if walk_mode else "Ходити"
 		if changed:
