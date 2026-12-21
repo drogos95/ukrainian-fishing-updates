@@ -1,4 +1,4 @@
-"""Build an unsigned, isolated Telegram web preview from the exact stable game."""
+"""Build a static Telegram release candidate from the signed 2D game."""
 import base64
 import hashlib
 import json
@@ -61,6 +61,37 @@ const file=(value)=>({size:100,text:async()=>JSON.stringify(value)});
 """
     subprocess.run(["node", "-"], input=harness+code+checks, text=True, encoding="utf-8", check=True)
 
+def package_assets(source, injection, at, out):
+    # Keep exact image data URLs for the existing catalog checks. Group large
+    # literals into immutable JS files below per-file limits on static hosts.
+    start = source.index(b"const embeddedPhotoPack=")
+    end = source.index(b"\n", start)
+    pack = source[start:end]
+    images = []
+    def lift(match):
+        images.append(match[0])
+        return b"window.ufPhotos[%d]" % (len(images)-1)
+    small = re.sub(br'"data:image/[a-zA-Z0-9.+-]+;base64,[a-zA-Z0-9+/=]{2048,}"', lift, pack)
+    lookup = lambda m: images[int(m[1])]
+    assert re.sub(br"window\.ufPhotos\[(\d+)\]", lookup, small) == pack
+    scripts = bytearray()
+    if images:
+        scripts.extend(b"<script>window.ufPhotos=[];</script>")
+        offset = 0
+        while offset < len(images):
+            end_index = offset+1
+            size = len(images[offset])
+            while end_index<len(images) and size+len(images[end_index]) < 5*1024*1024:
+                size += len(images[end_index])
+                end_index += 1
+            data = b"window.ufPhotos.push(" + b",".join(images[offset:end_index]) + b");"
+            name = "photos-" + hashlib.sha256(data).hexdigest()[:20] + ".js"
+            (out / name).write_bytes(data)
+            scripts.extend(b'<script src="./' + name.encode() + b'"></script>')
+            offset = end_index
+        small += b"\ndelete window.ufPhotos;"
+    return source[:at] + injection + scripts + source[at:start] + small + source[end:]
+
 def build(out):
     envelope = json.loads((ROOT / "telegram/baseline.json").read_bytes())
     payload = base64.b64decode(envelope["payload"], validate=True)
@@ -73,11 +104,15 @@ def build(out):
     heads = list(re.finditer(br"<head(?:\s[^>]*)?>", source, re.I))
     assert len(heads) == 1, "Expected a single HTML head"
     at = heads[0].end()
-    # Android content:// viewers may not permit loading sibling JS files.
-    # Embed the ranking UI so the local index.html is independently testable.
+    # The SDK and profile must execute before the native save code. No deferred race.
     ui = (ROOT / "telegram/player-ui.js").read_bytes()
-    assert b"</script" not in ui.lower()
-    injection = b'\n<script src="https://telegram.org/js/telegram-web-app.js" defer></script>\n<script src="./bridge.js" defer></script>\n<script>\n' + ui + b'\n</script>\n'
+    bridge = (ROOT / "telegram/bridge.js").read_bytes()
+    css = (ROOT / "telegram/mini.css").read_bytes()
+    assert b"</script" not in (ui + bridge).lower()
+    injection = (b'<meta name="referrer" content="no-referrer">'
+                 b'<script src="https://telegram.org/js/telegram-web-app.js?65"></script>'
+                 b'<script>' + bridge + b'</script><script>' + ui + b'</script>'
+                 b'<style>' + css + b'</style>')
     # Reuse the signed game's actual parser and import flow without touching its release.
     anchor = b"function importSave(){"
     assert source.count(anchor) == 1, "Unexpected native import entry point"
@@ -98,14 +133,29 @@ def build(out):
     catch_hook = b"try{window.TelegramLocalCatch?.(f,w,pending.xpAward)}catch(_){}"
     patched = patched.replace(catch_anchor, catch_anchor + catch_hook, 1)
     assert patched.count(catch_hook) == 1
-    html = patched[:at] + injection + patched[at:]
-    assert html[:at] + html[at+len(injection):] == patched
+    # No patched Web Storage APIs. Replace only the known 0.42.11 identifiers.
+    def once(original, replacement):
+        nonlocal patched
+        assert patched.count(original) == 1, original
+        patched = patched.replace(original, replacement, 1)
+    for key in (b"uaFish036Main", b"uaFish036Manual", b"uaFishProgress", b"uaFishPhotos021"):
+        literal = b"'" + key + b"'"
+        once(literal, b"window.fishingProfile+" + literal)
+    legacy = re.findall(br"const LEGACY_SAVE_KEYS=\[[^\n]*?\];", patched)
+    assert len(legacy) == 1
+    once(legacy[0], b"const LEGACY_SAVE_KEYS=[];")
+    # Deactivation can precede the WebView visibility event.
+    once(b"function tickStep(now){if(gameConfirmResolver", b"function tickStep(now){if(window.ufInactive||gameConfirmResolver")
+    once(b"if(s.started&&!modal&&!gameConfirmResolver&&!document.hidden", b"if(!window.ufInactive&&s.started&&!modal&&!gameConfirmResolver&&!document.hidden")
+    once(b"function resumeMobile(){if(backgroundAt===null)", b"function resumeMobile(){if(window.ufInactive||backgroundAt===null)")
     out.mkdir(parents=True, exist_ok=False)
+    html = package_assets(patched, injection, at, out)
     (out / "index.html").write_bytes(html)
-    (out / "bridge.js").write_bytes((ROOT / "telegram/bridge.js").read_bytes())
-    (out / "player-ui.js").write_bytes((ROOT / "telegram/player-ui.js").read_bytes())
+    for path in sorted(out.iterdir()):
+        print(path.name, path.stat().st_size, hashlib.sha256(path.read_bytes()).hexdigest())
+        assert path.stat().st_size < 25 * 1024 * 1024, path.name
     assert b'class="homegrid"' in source, "Expected main menu grid"
-    print("Telegram preview:", len(html), "bytes; native import adapter; original game assets preserved")
+    print("Telegram RC1 HTML:", len(html), "bytes; native import adapter; original game assets preserved")
 
 if __name__ == "__main__":
     build(Path(sys.argv[1]))

@@ -66,7 +66,26 @@
   const storageLabel=()=>storageState==='saved'?'Локально збережено':storageState==='loading'?'Завантаження статистики…':storageState==='saving'?'Збереження…':storageState==='error'?'Не вдалося зберегти статистику':storageState==='full'?'Сховище заповнене (20 000 уловів)':'Лише цей сеанс · потрібна нова оболонка LAB';
   let onStorageChange=()=>{};
   const setStorage=state=>{storageState=state;onStorageChange();};
+  // Static Telegram builds have no leaderboard server. Keep the existing
+  // LAB host protocol separate and never forward launch data to a static host.
+  const deviceProfile=window.fishingProfile;
+  const ledgerKey=deviceProfile+'landed-v1';
+  if(!labBridge&&deviceProfile){
+    try{
+      const raw=localStorage.getItem(ledgerKey);
+      if(raw!==null&&!ledger.restore(JSON.parse(raw)))throw Error('invalid ledger');
+      storageReady=true;
+      setStorage('saved');
+    }catch{ setStorage('error'); }
+  }
   function persistLedger(){
+    if(!labBridge&&deviceProfile&&storageReady){
+      try{
+        localStorage.setItem(ledgerKey,JSON.stringify(ledger.snapshot()));
+        setStorage('saved');
+      }catch{setStorage('error');}
+      return;
+    }
     if(!labBridge||!storageReady)return;
     setStorage('saving');send('fishing-lab-ranking-save',{events:ledger.snapshot(),writeId:++writeId});
   }
@@ -99,7 +118,7 @@
   }
   function init(){
     const app=window.Telegram?.WebApp;
-    const demo=!app?.initData;
+    const demo=!app?.initData || !!deviceProfile;
     const grid=document.querySelector('#intro .homegrid');
     if(!grid||document.getElementById('tgRankingButton'))return;
     const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
@@ -124,7 +143,7 @@
       return {content,status,active};
     }
     async function ranking(){
-      const {content,status,active}=open('Рейтинг рибалок');
+      const {content,status,active}=open(demo?'Мої улови':'Рейтинг рибалок');
       let selectedMetric='xp',selectedPeriod='all';
       function tabs(entries,current,set,label,cls){
         const group=el('div',undefined,'tgTabs '+cls);group.setAttribute('role','group');group.setAttribute('aria-label',label);
@@ -216,7 +235,10 @@
       }
       grid.append(button);
     };
-    add('tgRankingButton','Рейтинг',demo?'Мої улови':'Результати рибалок',ranking);
+    add('tgRankingButton',deviceProfile?'Мої улови':'Рейтинг',deviceProfile?'Рекорди на пристрої':demo?'Мої улови':'Результати рибалок',ranking);
+    if(deviceProfile?.startsWith('uf2d:session-')){
+      grid.before(el('p','Telegram не передав профіль. Перед виходом експортуйте збереження.','tgNotice'));
+    }
     // The original lab opens directly in the fishing scene. Add a shortcut to its test panel.
     if(demo&&window.__fishingLabIsolated){
       const attach=()=>{
@@ -232,7 +254,7 @@
         observer.observe(document.body,{childList:true,subtree:true});
       }
     }
-    if(!demo)add('tgImportButton','Перенесення','З Android',transfer);
+    if(app?.initData)add('tgImportButton','Перенесення','З Android',transfer);
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
 })();

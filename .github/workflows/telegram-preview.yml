@@ -1,4 +1,4 @@
-name: Telegram Mini App preview (no deploy)
+name: Telegram 2D release candidate (no deploy)
 on:
   push:
     branches: [telegram-mini-app]
@@ -35,6 +35,10 @@ jobs:
         run: |
           node --check telegram/player-ui.js
           node telegram/test-player-ui.cjs
+      - name: Exercise the packaged game on mobile viewports with an emulated Telegram client
+        run: |
+          npm install --prefix "$RUNNER_TEMP/mobile" --no-audit --no-fund --ignore-scripts playwright-core@1.56.1
+          NODE_PATH="$RUNNER_TEMP/mobile/node_modules" CHROME_BIN="$(command -v google-chrome)" node telegram/test-release.cjs /tmp/telegram-preview
       - name: Test Telegram server foundation (no deployment)
         run: |
           node --check telegram/server/api.mjs
@@ -47,14 +51,15 @@ jobs:
           retention-days: 30
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: telegram-mini-app-preview-UNRELEASED
+          name: Ukrainian-Fishing-2D-0.42.11-Telegram-RC1
           path: /tmp/telegram-preview/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 30
 
   publish-legacy-beta-r252:
     needs: preview
-    if: github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/telegram-mini-app'
+    # One-time legacy beta publisher never consumes the Telegram RC archive.
+    if: github.sha == '9770b858f36fb15ce576e315cc8a33affa57181f' && github.repository == 'drogos95/ukrainian-fishing-updates' && github.ref == 'refs/heads/telegram-mini-app'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

@@ -1,0 +1,20 @@
+html[data-telegram-mini-app] {
+  --uf-h:var(--uf-height,100vh);
+  --uf-room:calc(var(--uf-h) - var(--uf-top,0px) - var(--uf-bottom,0px));
+}
+html[data-telegram-mini-app] body {
+  padding:var(--uf-top) var(--uf-right) var(--uf-bottom) var(--uf-left);
+  height:var(--uf-h); overflow:hidden;
+}
+html[data-telegram-mini-app] #app { height:var(--uf-room)!important; }
+html[data-telegram-mini-app] #intro { justify-content:flex-start; overflow-y:auto; touch-action:pan-y; }
+html[data-telegram-mini-app] #intro > * { flex-shrink:0; }
+html[data-telegram-mini-app] #intro > .brand { margin-top:auto; }
+html[data-telegram-mini-app] #intro #homegrid button { min-height:44px; }
+html[data-telegram-mini-app] #tgPlayerDialog {
+  inset: var(--uf-top) var(--uf-right) var(--uf-bottom) var(--uf-left);
+  max-width:calc(100vw - var(--uf-left) - var(--uf-right) - 16px);
+  max-height:calc(var(--uf-room) - 16px); margin:auto; overscroll-behavior:contain;
+}
+#tgPlayerDialog .tgHead { position:sticky; top:-12px; padding:8px 0; background:#172b23; z-index:1; }
+#tgPlayerDialog .tgHead button { min-height:44px; }
