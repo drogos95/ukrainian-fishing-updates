@@ -36,10 +36,12 @@ const mock=id=>`
   await boot();
   const initial=await page.evaluate(()=>s.money);
   const a=await page.locator('#app').boundingBox();
+  console.log('Viewport',a,await page.evaluate(()=>[innerWidth,innerHeight,Telegram.WebApp.viewportHeight]));
   assert(a.y>=21&&a.y+a.height<=845,JSON.stringify(a));
   await page.locator('#tgRankingButton').tap();
   await page.locator('#tgPlayerDialog[open]').waitFor();
   assert.match(await page.locator('#tgPlayerDialog').innerText(),/Рекорди за видами/);
+  await page.waitForFunction(()=>Telegram.WebApp.BackButton.visible);
   await page.evaluate(()=>Telegram.WebApp.BackButton.press());
   await page.locator('#tgPlayerDialog').waitFor({state:'hidden'});
   await page.locator('#tgImportButton').tap();
@@ -47,13 +49,28 @@ const mock=id=>`
   await page.locator('#tgPlayerDialog .tgStack button').first().tap();
   await page.waitForFunction(()=>document.querySelector('#tgPlayerDialog .tgStatus').textContent.length>0);
   assert.equal(await page.evaluate(()=>s.money),initial);
+  await page.waitForFunction(()=>Telegram.WebApp.BackButton.visible);
   await page.evaluate(()=>Telegram.WebApp.BackButton.press());
   await page.locator('[data-home="shop"]').tap();
   await page.locator('#overlay.open').waitFor();
+  await page.waitForFunction(()=>Telegram.WebApp.BackButton.visible);
   await page.evaluate(()=>Telegram.WebApp.BackButton.press());
   await page.locator('#intro').waitFor({state:'visible'});
   await page.locator('#start').tap();
   await page.locator('#intro').waitFor({state:'hidden'});
+  if(await page.locator('#tutorialLater').isVisible())await page.locator('#tutorialLater').tap();
+  const point=await page.evaluate(()=>{
+    const scene=document.querySelector('#scene'),r=scene.getBoundingClientRect();
+    for(let v=.72;v>.25;v-=.04)for(let u=.2;u<.86;u+=.055){
+      const x=r.width*u,y=r.height*v;
+      if(floatCastAllowed(u,v)&&!Tackle3D.hitTest(x,y,rigGeometry)&&scene.contains(document.elementFromPoint(r.x+x,r.y+y)))return [r.x+x,r.y+y];
+    }
+  });
+  assert(point,'No accessible water found');
+  await page.touchscreen.tap(...point);
+  const afterCast=await page.evaluate(()=>[phase,notice]);
+  assert(['wait','bite'].includes(afterCast[0]),JSON.stringify(afterCast));
+  console.log('PASS touch cast',afterCast[0]);
   console.log('PASS phone UI: records, bad import, shop, Back, start');
   await page.evaluate(async()=>{
    s.money+=321;
@@ -80,4 +97,4 @@ const mock=id=>`
   assert.deepEqual(requests,[]);assert.deepEqual(errors,[]);
   console.log('PASS 320x568, resize, pause, two Telegram profiles and restored local progress, no backend calls');
  }finally{await browser.close()}
-})().catch(e=>{console.error(String(e).slice(-950));process.exitCode=1});
+})().catch(e=>{console.error((e.stack||String(e)).slice(0,1100));process.exitCode=1});

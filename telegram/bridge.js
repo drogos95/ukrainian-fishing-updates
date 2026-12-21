@@ -72,6 +72,10 @@
     }
     call('ready');
   }
-  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});
+  // Window receives DOMContentLoaded after the game's document listeners.
+  if(document.readyState==='loading'){
+    const target=window.addEventListener?window:document;
+    target.addEventListener('DOMContentLoaded',start,{once:true});
+  }
   else start();
 })();

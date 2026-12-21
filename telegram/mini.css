@@ -1,5 +1,5 @@
 html[data-telegram-mini-app] {
-  --uf-h:var(--uf-height,100vh);
+  --uf-h:min(100vh,var(--uf-height,100vh));
   --uf-room:calc(var(--uf-h) - var(--uf-top,0px) - var(--uf-bottom,0px));
 }
 html[data-telegram-mini-app] body {

@@ -103,7 +103,9 @@ def build(out):
     source.decode("utf-8", errors="strict")
     heads = list(re.finditer(br"<head(?:\s[^>]*)?>", source, re.I))
     assert len(heads) == 1, "Expected a single HTML head"
-    at = heads[0].end()
+    # Parse mobile width and UTF-8 before the SDK measures the WebView.
+    at = source.index(b'<title>', heads[0].end())
+    assert b'name="viewport"' in source[heads[0].end():at]
     # The SDK and profile must execute before the native save code. No deferred race.
     ui = (ROOT / "telegram/player-ui.js").read_bytes()
     bridge = (ROOT / "telegram/bridge.js").read_bytes()
