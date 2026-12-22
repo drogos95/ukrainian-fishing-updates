@@ -38,6 +38,9 @@ export async function authenticate(raw,token,now=Math.floor(Date.now()/1000)){
   let diff=0;
   for(let i=0;i<32;i++)diff|=expected[i]^parseInt(hash.slice(i*2,i*2+2),16);
   if(diff!==0)return null;
+  return readSignedUser(p,now);
+}
+function readSignedUser(p,now){
   const auth=p.get('auth_date');
   if(!auth||!/^\d+$/.test(auth))return null;
   const age=now-Number(auth);
@@ -48,6 +51,28 @@ export async function authenticate(raw,token,now=Math.floor(Date.now()/1000)){
     const name=[u.first_name,u.last_name].filter(v=>typeof v==='string').join(' ').trim();
     return {id:String(u.id),name:[...name].slice(0,60).join('')||'Рибалка'};
   }catch{return null;}
+}
+// https://core.telegram.org/bots/webapps#validating-data-for-third-party-use
+// Use only Telegram's production key in the request handler. No bot secret on
+// static hosting and no bot ID, verifier key or player ID chosen by the caller.
+const telegramKey=Uint8Array.from('e7bf03a2fa4602af4580703d88dda5bb59f32ed8b02a56c187fe7d34caed242d'.match(/../g),v=>parseInt(v,16));
+export async function verifyLaunch(raw,botId,now,publicKey=telegramKey){
+  if(typeof raw!=='string'||!raw||raw.length>8192||!/^[1-9][0-9]{0,15}$/.test(botId))return null;
+  const fields=new URLSearchParams(raw);
+  const seen=new Set();
+  for(const [k,v] of fields){
+    if(seen.has(k)||!/^[A-Za-z0-9_]+$/.test(k)||/[\r\n]/.test(v))return null;
+    seen.add(k);
+  }
+  const sig=fields.get('signature');
+  if(!sig||!/^[A-Za-z0-9_-]{86}(?:==)?$/.test(sig))return null;
+  fields.delete('signature');
+  fields.delete('hash');
+  fields.sort();
+  const message=botId+':WebAppData\n'+[...fields].map(([k,v])=>k+'='+v).join('\n');
+  const bytes=Uint8Array.from(atob(sig.slice(0,86).replace(/-/g,'+').replace(/_/g,'/')+'=='),c=>c.charCodeAt(0));
+  const key=await crypto.subtle.importKey('raw',publicKey,'Ed25519',false,['verify']);
+  return await crypto.subtle.verify('Ed25519',key,bytes,enc.encode(message))?readSignedUser(fields,now):null;
 }
 async function body(req){
   if((req.headers.get('content-type')||'').split(';')[0].trim().toLowerCase()!=='application/json')
@@ -76,12 +101,15 @@ export default {async fetch(req,env){
   try{
     const url=new URL(req.url), path=url.pathname;
     if(!path.startsWith('/api/'))return json({error:'not_found'},404);
-    if(!env.BOT_TOKEN||!env.DB)return json({error:'not_configured'},503);
+    if((!env.BOT_TOKEN&&!env.BOT_ID)||!env.DB)return json({error:'not_configured'},503);
     // Same-origin frontend only. Never accept account id from client payload.
     const origin=req.headers.get('origin');
     if(origin&&origin!==url.origin)return json({error:'origin_denied'},403);
     const auth=req.headers.get('authorization')||'';
-    const user=await authenticate(auth.startsWith('tma ')?auth.slice(4):'',env.BOT_TOKEN);
+    const raw=auth.startsWith('tma ')?auth.slice(4):'';
+    const user=env.BOT_ID
+      ?await verifyLaunch(raw,env.BOT_ID,Math.floor(Date.now()/1000))
+      :await authenticate(raw,env.BOT_TOKEN);
     if(!user)return json({error:'telegram_auth_required'},401);
     const db=env.DB, id=user.id, now=Math.floor(Date.now()/1000);
     const q=(sql,...args)=>db.prepare(sql).bind(...args);
