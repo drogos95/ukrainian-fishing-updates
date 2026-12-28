@@ -1034,6 +1034,8 @@ var water_balance: Label
 var water_level: Label
 var water_mode: Label
 var hud_menu_button: Button
+var hud_actions: VBoxContainer
+var load_bar_fill: StyleBoxFlat
 var hud_river_toggle: Button
 var settings_river_toggle: CheckButton
 var hud_depth_row: HBoxContainer
@@ -1600,12 +1602,15 @@ func capture_home_preview(path: String) -> void:
 		hooked_weight = 0.8
 		toggle_cast()
 		reeling = true
-		for i in range(55):
+		for i in range(200):
 			_process(1.0/30.0)
+			if fight_elapsed>1.5 and world_fishing_rig.marker.global_position.y > -0.018:
+				break
 		await get_tree().create_timer(0.12).timeout
 		await RenderingServer.frame_post_draw
 		assert(drag_row.is_visible_in_tree() and reel_button.get_global_rect().end.x<=view_size.x+0.5)
 		assert(fishing_bottom.get_global_rect().position.y>controls_panel.get_global_rect().end.y)
+		assert(not hud_actions.visible and controls_panel.size.y<80.0,"Clear view of the water while fighting")
 		var fight_shot := get_viewport().get_texture().get_image()
 		if fight_shot.save_png(path.get_base_dir().path_join("fight.png"))!=OK:
 			get_tree().quit(1)
@@ -2061,6 +2066,8 @@ func set_cast_state(next_state: CastState) -> void:
 	if next_state == CastState.IDLE or next_state == CastState.AIMING:
 		world_cast = false
 		cast_limit_kg = 0.0
+	if next_state != CastState.HOOKED:
+		load_bar_fill.bg_color = Color("#238365")
 	drag_row.visible = world_cast and next_state == CastState.HOOKED
 	if is_instance_valid(world_fishing_rig) and (next_state == CastState.IDLE or next_state == CastState.AIMING):
 		world_fishing_rig.reset_cast()
@@ -2731,6 +2738,7 @@ func update_fight_display() -> void:
 		elif reeling:
 			hint = "Підмотування"
 		fight_label.text = "%.1f м  ·  %.1f Н  ·  %s" % [world_fishing_rig.air_line.deployed_m,current.tension_n,hint]
+		load_bar_fill.bg_color = Color("#b9412f") if fight_tension>=0.8 else (Color("#b87c17") if fight_tension>=0.6 else Color("#238365"))
 		tension_bar.value = fight_tension*100.0
 		return
 	fight_label.text = "До берега: %d%% | %s" % [roundi(fight_distance * 100.0),
@@ -3093,6 +3101,7 @@ func setup_legacy_import():
 	water_level.add_theme_font_size_override("font_size",12)
 	info_column.add_child(water_level)
 	var quick := VBoxContainer.new()
+	hud_actions = quick
 	quick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_row.add_child(quick)
 	var equipment_row := HBoxContainer.new()
@@ -3121,7 +3130,8 @@ func setup_legacy_import():
 	quick.add_child(hud_river_toggle)
 	hud_walk_toggle = Button.new()
 	hud_walk_toggle.text = "Ходити"
-	hud_walk_toggle.custom_minimum_size.y = 44
+	hud_walk_toggle.custom_minimum_size = Vector2(92,44)
+	hud_walk_toggle.add_theme_font_size_override("font_size",14)
 	hud_walk_toggle.hide()
 	hud_walk_toggle.pressed.connect(func(): set_walk_mode(not walk_mode))
 	var travel_row := HBoxContainer.new()
@@ -3129,7 +3139,7 @@ func setup_legacy_import():
 	hud_walk_toggle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	travel_row.add_child(hud_walk_toggle)
 	hud_camera_toggle = Button.new()
-	hud_camera_toggle.custom_minimum_size = Vector2(80,44)
+	hud_camera_toggle.custom_minimum_size = Vector2(92,44)
 	hud_camera_toggle.hide()
 	hud_camera_toggle.add_theme_font_size_override("font_size",14)
 	hud_camera_toggle.pressed.connect(toggle_angler_view)
@@ -3245,6 +3255,23 @@ func setup_legacy_import():
 	setup_lab_update_dialog()
 	compact_mobile_controls(hud)
 	compact_mobile_controls(bottom)
+	# These controls have fixed, short captions. Preserve their glyphs and
+	# intrinsic width instead of clipping to the generic tile dimensions.
+	for fixed: Button in [hud_walk_toggle,hud_camera_toggle,hud_depth_minus,hud_depth_plus]:
+		fixed.clip_text = false
+		fixed.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+	hud_depth_value.autowrap_mode = TextServer.AUTOWRAP_OFF
+	var rim := Color("#86aa99")
+	tension_bar.add_theme_stylebox_override("background",mobile_style(Color("#10291fee"),Color("#517262"),0))
+	load_bar_fill = mobile_style(Color("#238365"),Color.TRANSPARENT,0)
+	tension_bar.add_theme_stylebox_override("fill",load_bar_fill)
+	tension_bar.add_theme_constant_override("outline_size",3)
+	tension_bar.add_theme_color_override("font_outline_color",Color("#102419"))
+	reel_button.add_theme_stylebox_override("normal",mobile_style(Color("#195642f2"),rim))
+	reel_button.add_theme_stylebox_override("pressed",mobile_style(Color("#297959"),Color("#e5ce91")))
+	for control: Button in [drag_minus,drag_plus]:
+		control.add_theme_stylebox_override("normal",mobile_style(Color("#142e26e8"),rim))
+		control.add_theme_font_size_override("font_size",18)
 	refresh_original_fishing_hud()
 	for child in get_children():
 		if child is MenuPage:
@@ -9180,16 +9207,16 @@ func setup_original_bottom_controls(bottom: VBoxContainer) -> void:
 	hud_depth_row.add_theme_constant_override("separation",2)
 	hud_depth_minus = Button.new()
 	hud_depth_minus.text = "−"
-	hud_depth_minus.custom_minimum_size = Vector2(25,36)
+	hud_depth_minus.custom_minimum_size = Vector2(44,44)
 	hud_depth_row.add_child(hud_depth_minus)
 	hud_depth_value = Label.new()
-	hud_depth_value.custom_minimum_size.x = 40
+	hud_depth_value.custom_minimum_size.x = 64
 	hud_depth_value.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hud_depth_value.add_theme_font_size_override("font_size",12)
 	hud_depth_row.add_child(hud_depth_value)
 	hud_depth_plus = Button.new()
 	hud_depth_plus.text = "+"
-	hud_depth_plus.custom_minimum_size = Vector2(25,36)
+	hud_depth_plus.custom_minimum_size = Vector2(44,44)
 	hud_depth_row.add_child(hud_depth_plus)
 	hud_depth_minus.pressed.connect(func(): nudge_depth(-0.1))
 	hud_depth_plus.pressed.connect(func(): nudge_depth(0.1))
@@ -9274,20 +9301,29 @@ func refresh_original_fishing_hud() -> void:
 	if not is_instance_valid(hud_bait):
 		return
 	var location: Dictionary = catalog.data.locations[active_location_id]
-	set_hud_label(water_title, "%s · %s" % [str(catalog.data.waterNames[int(location["water"])]),str(location.get("spot",location["n"]))])
-	set_hud_label(water_mode, "Спінінг" if spin_mode else "Фідер" if feeder_mode else "Вудочка")
+	var title: String = "%s · %s" % [str(catalog.data.waterNames[int(location["water"])]),str(location.get("spot",location["n"]))]
+	var method: String = "Спінінг" if spin_mode else "Фідер" if feeder_mode else "Вудочка"
+	var casting_3d: bool = river_mode_available() and river_3d_enabled and cast_state!=CastState.IDLE
+	if hud_actions.visible == casting_3d:
+		hud_actions.visible = not casting_3d
+		water_balance.visible = not casting_3d
+		water_level.visible = not casting_3d
+		water_mode.visible = not casting_3d
+		water_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER if casting_3d else HORIZONTAL_ALIGNMENT_LEFT
+		refresh_hud_height.call_deferred()
+	set_hud_label(water_title,title+"   ·   "+method if casting_3d else title)
+	set_hud_label(water_mode,method)
 	set_hud_label(water_balance, "%.0f ₴" % (float(lab_money_cents)/100.0))
 	set_hud_label(water_level, "Рівень %d" % lab_level(lab_xp))
 	var idle: bool = cast_state == CastState.IDLE
 	hud_menu_button.disabled = not idle
 	refresh_river_mode_controls()
-	var fighting: bool = world_cast and cast_state == CastState.HOOKED
-	hud_depth_row.get_parent().visible = not fighting and not spin_mode and not feeder_mode
+	hud_depth_row.get_parent().visible = not casting_3d and not spin_mode and not feeder_mode
 	hud_depth_minus.disabled = not idle
 	hud_depth_plus.disabled = not idle
 	set_hud_label(hud_depth_value,"Глибина\n%.1f м" % selected_depth)
 	hud_bait.hide()
-	hud_bait_access.visible = not spin_mode and not fighting
+	hud_bait_access.visible = not spin_mode and not casting_3d
 	hud_bait_access.disabled = not idle
 	hud_bait_access.text = "%s ×%d" % [selected_bait, int(bait_stock.get(selected_bait,0))]
 	for i in range(hud_bait.item_count):
@@ -9297,12 +9333,12 @@ func refresh_original_fishing_hud() -> void:
 			hud_bait.set_item_text(i,caption)
 		if selected_bait == name and hud_bait.selected != i:
 			hud_bait.select(i)
-	hud_dig.visible = not fighting
+	hud_dig.visible = not casting_3d
 	hud_dig.disabled = not idle
 	var dig_caption: String = "Накопати хробаків · %d/50" % int(bait_stock.get(WORM_BAIT, 0))
 	if hud_dig.text != dig_caption:
 		hud_dig.text = dig_caption
-	hud_feed.visible = feeder_mode and not fighting
+	hud_feed.visible = feeder_mode and not casting_3d
 	hud_feed.disabled = not idle
 	if feeder_mode:
 		hud_feed.text = "Прикормка\n%d порц." % feed_stock[feed_index]
