@@ -28,6 +28,11 @@ var river_mesh: MeshInstance3D
 var banks_mesh: MeshInstance3D
 var active: bool = false
 var water_material: ShaderMaterial
+# Impacts are ordered newest first. Each carries world X/Z, normalised
+# age and strength. The shader needs neither a clock epoch nor a history texture.
+const RIPPLE_COUNT: int = 4
+const RIPPLE_LIFETIME_S: float = 1.60
+var water_ripples := PackedVector4Array()
 var shore_material: ShaderMaterial
 var river_environment: Environment
 var river_sun: DirectionalLight3D
@@ -109,7 +114,7 @@ func initialize(poly: PackedVector2Array,source_size: Vector2) -> bool:
 	return river_mesh != null and banks_mesh != null
 
 # Extend the visible channel from the two side cross-sections. Never change
-# the original fishing polygon; the off-screen channel is render-only for now.
+# the original fishing polygon; extended water can carry an existing line.
 static func expand_river_outline(source: PackedVector2Array) -> PackedVector2Array:
 	var result: PackedVector2Array = source.duplicate()
 	for side in [-1, 1]:
@@ -149,6 +154,11 @@ func is_original_water_world(p: Vector3) -> bool:
 	var flat := Vector3(p.x,0.0,p.z)
 	var uv: Vector2 = world_to_uv(flat)
 	return uv.is_finite() and Geometry2D.is_point_in_polygon(uv,outline)
+
+# Retrieval and fish runs may cross the sides of the old photograph.
+# New casts still use is_original_water_world and the original schools.
+func is_river_water(p: Vector3) -> bool:
+	return p.is_finite() and Geometry2D.is_point_in_polygon(Vector2(p.x,p.z),walk_water_polygon)
 
 func world_to_uv(p: Vector3) -> Vector2:
 	var local: Vector3 = camera_basis.inverse()*(p-Vector3(0,EYE_HEIGHT,0))
@@ -361,6 +371,28 @@ func material_for(color: Color,use_vertex_color: bool = false) -> StandardMateri
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	return mat
 
+func add_water_ripple(point: Vector3, strength: float) -> void:
+	if not active or not point.is_finite() or not is_finite(strength) or strength <= 0.0:
+		return
+	for i in range(RIPPLE_COUNT - 1, 0, -1):
+		water_ripples[i] = water_ripples[i-1]
+	water_ripples[0] = Vector4(point.x, point.z, 0.0, minf(strength, 1.0))
+	water_material.set_shader_parameter("impacts", water_ripples)
+	set_process(true)
+
+func advance_water_ripples(delta: float) -> void:
+	if not is_finite(delta) or delta <= 0.0:
+		return
+	for i in range(RIPPLE_COUNT):
+		var wave: Vector4 = water_ripples[i]
+		if wave.w <= 0.0:
+			break
+		wave.z += delta / RIPPLE_LIFETIME_S
+		water_ripples[i] = wave if wave.z < 1.0 else Vector4.ZERO
+	water_material.set_shader_parameter("impacts", water_ripples)
+	if water_ripples[0].w <= 0.0:
+		set_process(active and adaptive_render_enabled)
+
 func build_water() -> void:
 	var vertices := PackedVector3Array()
 	var normals := PackedVector3Array()
@@ -382,6 +414,7 @@ uniform vec2 flow_direction = vec2(0.8, -0.6);
 uniform float flow_speed = 0.65;
 uniform vec4 deep_color : source_color = vec4(0.19, 0.34, 0.36, 1.0);
 uniform vec4 sky_tint : source_color = vec4(0.56, 0.68, 0.72, 1.0);
+uniform vec4 impacts[%d];
 varying vec2 water_xz;
 void vertex() {
 	water_xz = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
@@ -396,18 +429,47 @@ void fragment() {
 	vec2 slope = d * cos(a) * 0.075
 		+ normalize(d + cross_flow * 0.72) * cos(b) * 0.045
 		+ cross_flow * cos(c) * 0.018;
+	// Each disturbance sends out a leading crest with smaller trailing waves.
+	// Reject distant fragments before the square root and oscillation.
+	float glint = 0.0;
+	vec2 dx = dFdx(p);
+	vec2 dy = dFdy(p);
+	for (int i = 0; i < impacts.length(); i++) {
+		vec4 wave = impacts[i];
+		if (wave.w <= 0.0) { break; }
+		vec2 offset = p - wave.xy;
+		float r2 = dot(offset, offset);
+		float front = 0.07 + 1.28 * wave.z;
+		float edge = front + 0.18;
+		if (r2 < edge * edge) {
+			float r = sqrt(max(r2, 0.0001));
+			float x = r - front;
+			vec2 radial = offset / r;
+			// Fade under-sampled crests at grazing angles.
+			float footprint = max(abs(dot(radial, dx)), abs(dot(radial, dy)));
+			float envelope = smoothstep(-0.52, -0.03, x) * (1.0 - smoothstep(0.0, 0.18, x));
+			float amplitude = wave.w * envelope * (1.0 - smoothstep(0.0, 1.0, wave.z));
+			float gradient = sin(x * 24.0) * amplitude * (1.0 - smoothstep(0.08, 0.24, footprint));
+			slope += radial * (0.23 * gradient);
+			glint += max(gradient, 0.0);
+		}
+	}
 	vec3 world_n = normalize(vec3(-slope.x, 1.0, -slope.y));
 	NORMAL = normalize((VIEW_MATRIX * vec4(world_n, 0.0)).xyz);
 	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
 	float ripple = 0.5 + 0.5 * sin(a + sin(b) * 0.6);
 	ALBEDO = mix(deep_color.rgb * (0.92 + 0.16 * ripple), sky_tint.rgb, fresnel * 0.72);
+	ALBEDO = mix(ALBEDO, sky_tint.rgb, 0.12 * min(glint, 1.0));
 	ROUGHNESS = 0.30 + 0.09 * ripple;
 	METALLIC = 0.05;
 	SPECULAR = 0.5;
 }
-"""
+""" % RIPPLE_COUNT
 	water_material = ShaderMaterial.new()
 	water_material.shader = shader
+	water_ripples.resize(RIPPLE_COUNT)
+	water_ripples.fill(Vector4.ZERO)
+	water_material.set_shader_parameter("impacts", water_ripples)
 	# Explicit material value is available even in headless tests where shader defaults are not reflected.
 	water_material.set_shader_parameter("flow_speed", 0.65)
 	water_material.set_shader_parameter("deep_color",Color(0.19,0.34,0.36,1.0))
@@ -834,7 +896,11 @@ func build_vegetation() -> void:
 	plant_batch("ShoreReeds", reed_mesh, reeds, reed_colors)
 
 func _process(delta: float) -> void:
-	if not active or not adaptive_render_enabled or not is_instance_valid(view):
+	if not active or not is_instance_valid(view):
+		return
+	if water_ripples[0].w > 0.0:
+		advance_water_ripples(delta)
+	if not adaptive_render_enabled:
 		return
 	# Respect explicit frame caps below the 60 FPS budget.
 	if Engine.max_fps > 0 and Engine.max_fps < 58:
@@ -849,6 +915,9 @@ func update_view(visible_now: bool) -> bool:
 		return false
 	active = visible_now
 	render_budget.reset_samples()
+	if not active and water_ripples[0].w > 0.0:
+		water_ripples.fill(Vector4.ZERO)
+		water_material.set_shader_parameter("impacts", water_ripples)
 	set_process(active and adaptive_render_enabled)
 	# Animate only the visible experimental river, never while in menus.
 	view.render_target_update_mode = SubViewport.UPDATE_ALWAYS if active else SubViewport.UPDATE_DISABLED
@@ -939,7 +1008,19 @@ func verify_geometry() -> bool:
 	var was_active: bool = active
 	update_view(true)
 	var running: bool = view.render_target_update_mode == SubViewport.UPDATE_ALWAYS
+	var original_nodes: int = world.get_child_count()
+	var impact: Vector3 = water_points[0]
+	for i in range(RIPPLE_COUNT + 1):
+		add_water_ripple(impact, 1.5)
+	advance_water_ripples(RIPPLE_LIFETIME_S * 0.5)
+	var waves: PackedVector4Array = water_material.get_shader_parameter("impacts")
+	var waves_ok: bool = waves.size() == RIPPLE_COUNT and world.get_child_count() == original_nodes
+	waves_ok = waves_ok and waves[0].is_equal_approx(Vector4(impact.x, impact.z, 0.5, 1.0))
+	advance_water_ripples(RIPPLE_LIFETIME_S)
+	waves_ok = waves_ok and water_ripples[0] == Vector4.ZERO
+	add_water_ripple(impact, 0.5)
 	update_view(false)
 	var stopped: bool = view.render_target_update_mode == SubViewport.UPDATE_DISABLED
+	waves_ok = waves_ok and water_ripples[0] == Vector4.ZERO
 	update_view(was_active)
-	return running and stopped
+	return running and stopped and waves_ok

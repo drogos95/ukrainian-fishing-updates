@@ -432,6 +432,64 @@ func run() -> void:
 				check(rig.rod.to_global(center).distance_to(rig.tip_world())<0.0001,"Rest tip coincides with GLB after moving grip pivot")
 	check(max_gap<0.001,"All crank phases within 1 mm")
 	print("ANGLER_GRIP_MAX_MM ",max_gap*1000.0)
+	verify_coupled_fight(rig)
 	if not failed:
 		print("SHARED_FISHING_WORLD_PASS")
 	quit(1 if failed else 0)
+
+func verify_fight(rig: Rig, rate: int, mode: String, drag: float, weight: float) -> Array:
+	rig.reset_cast()
+	rig.select_line(0,2.0)
+	rig.set_drag_fraction(drag)
+	var point := Vector3(0,0,-9)
+	check(rig.sync(mode,0,0,true,point,0.0),"Start fight test")
+	check(not rig.begin_fight({"pull":1.4},weight),"No fish before splash")
+	while rig.airborne or rig.winding_up:
+		rig.advance_flight(1.0/float(rate))
+	rig.advance_load(0.20,false)
+	var ticks: int = rig.air_line.ticks
+	var labels: PackedFloat64Array = rig.route_material_m.duplicate()
+	var start: Vector3 = rig.marker.global_position
+	var spool: float = rig.load_model.paid_out_m
+	var span: float = rig.air_line.deployed_m
+	var original_axis := rig.assembly.global_basis.x
+	var success := rig.begin_fight({"pull":1.4,"depth":1.7,"id":3},weight)
+	check(success and not rig.begin_fight({},weight),"One animal per hook")
+	if not success:
+		return []
+	check(rig.air_line.ticks==ticks and rig.route_material_m==labels and start==rig.marker.global_position,"Hook set preserves cable and knot")
+	check(is_equal_approx(rig.air_line.diameter_m,0.00018),"Catalog line diameter in metres")
+	check(is_equal_approx(rig.load_model.drag_n,2.0*Rig.Physics.G*drag),"Working load sets drag threshold")
+	var lift: float = 0.0
+	for i in range(rate*2):
+		rig.advance_load(1.0/float(rate),true)
+		lift = maxf(lift,original_axis.distance_to(rig.assembly.global_basis.x))
+		if rig.load_model.broken:
+			break
+	check(lift>0.15,"Strike rotates the rod")
+	check(rig.fish_mesh.visible and rig.fish_mesh.global_position.is_equal_approx(rig.marker.global_position),"Fish mouth coincides with hook")
+	check(rig.fish_mesh.mesh.get_surface_count()==1,"Fish uses one surface")
+	if drag == 1.0:
+		check(rig.load_model.broken and not rig.hooked.landed,"Locked drag overload cannot land")
+		return []
+	check(not rig.load_model.broken and rig.hooked.stamina<1.0,"Fish tires under load")
+	check(rig.air_line.ticks==ticks+240,"120 Hz simulation during fight")
+	check(rig.air_line.full_route[-1].is_equal_approx(rig.marker.global_position),"Terminal follows hooked mass")
+	check(rig.load_model.paid_out_m>spool,"Fish can take line against drag")
+	check(is_equal_approx(rig.air_line.deployed_m,span-rig.load_model.wound_m+rig.load_model.paid_out_m-spool),"One shared line budget through a run")
+	check(rig.marker.global_position.y>=-rig.bottom_depth_m and rig.marker.global_position.y<=0.0,"Fish stays in the water column")
+	return [rig.marker.global_position,rig.air_line.deployed_m,rig.load_model.tension_n]
+
+func verify_coupled_fight(rig: Rig) -> void:
+	var slow: Array = verify_fight(rig,30,"float",0.45,4.0)
+	var fast: Array = verify_fight(rig,120,"float",0.45,4.0)
+	if not slow.is_empty() and not fast.is_empty():
+		check(slow[0].distance_to(fast[0])<0.0001 and absf(slow[1]-fast[1])<0.0001 and absf(slow[2]-fast[2])<0.001,"Same fish, line budget and peak tension at 30 and 120 Hz")
+	verify_fight(rig,60,"feeder",0.45,4.0)
+	verify_fight(rig,60,"spin",1.0,18.0)
+	rig.reset_cast()
+	check(rig.hooked==null and rig.air_line.full_route.is_empty(),"Release clears hooked state")
+	var debris := Rig.HookedCatch.new({"permit":"trash","pull":0.4},0.5,0.0)
+	check(debris.swim_force(Vector3.FORWARD,-0.4,3.0,2.0,0.1)==Vector3.ZERO,"Debris cannot swim")
+	if not failed:
+		print("HOOKED_CATCH_COUPLING_PASS")

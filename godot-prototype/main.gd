@@ -1014,7 +1014,15 @@ const BITE_WINDOW: float = 2.0
 var bite_time_left: float = 0.0
 var hooked_fish: Dictionary = {}
 var hooked_weight: float = 0.0
-# Temporary laboratory fight model; no inventory or save mutations.
+# Pin the simulation to this cast. Hiding the viewport must not switch a
+# hooked fish to the percentage-based photo mode or roll a new catch.
+var world_cast: bool = false
+var cast_limit_kg: float = 0.0
+var drag_percent: int = 60
+var drag_row: HBoxContainer
+var drag_label: Label
+var drag_minus: Button
+var drag_plus: Button
 var fight_distance: float = 1.0
 var fight_tension: float = 0.0
 var fight_elapsed: float = 0.0
@@ -1575,6 +1583,34 @@ func capture_home_preview(path: String) -> void:
 		get_tree().quit(1)
 		return
 	print("ANGLER_VISUAL_CAPTURE_PASS")
+	# Preview-only fixture. Never save it or run it in an exported game.
+	if OS.has_feature("editor"):
+		native_save_enabled = false
+		set_process(false)
+		cast_uv = Vector2(0.62,0.46)
+		cast_limit_kg = effective_tackle_strength()
+		set_cast_state(CastState.IN_WATER)
+		bite_time_left = 0.35
+		for i in range(150):
+			_process(1.0/30.0)
+			if cast_state==CastState.BITE:
+				break
+		assert(cast_state==CastState.BITE and world_cast)
+		hooked_fish = catalog.data.fish[0]
+		hooked_weight = 0.8
+		toggle_cast()
+		reeling = true
+		for i in range(55):
+			_process(1.0/30.0)
+		await get_tree().create_timer(0.12).timeout
+		await RenderingServer.frame_post_draw
+		assert(drag_row.is_visible_in_tree() and reel_button.get_global_rect().end.x<=view_size.x+0.5)
+		assert(fishing_bottom.get_global_rect().position.y>controls_panel.get_global_rect().end.y)
+		var fight_shot := get_viewport().get_texture().get_image()
+		if fight_shot.save_png(path.get_base_dir().path_join("fight.png"))!=OK:
+			get_tree().quit(1)
+			return
+		print("FIGHT_VISUAL_CAPTURE_PASS")
 	get_tree().quit()
 
 # Diagnostic data is local, bounded and independent of the save system.
@@ -1858,14 +1894,24 @@ func _process(delta: float):
 			world_fishing_rig = WorldFishingRig.new()
 			river_scene.world.add_child(world_fishing_rig)
 			world_fishing_rig.setup(native_rig,river_scene.camera)
-			world_fishing_rig.surface_allowed = river_scene.is_original_water_world
+			world_fishing_rig.surface_allowed = river_scene.is_river_water
+			world_fishing_rig.water_ripple = river_scene.add_water_ripple
+			# Modest reference flow aligned with the Ros water shader.
+			world_fishing_rig.surface_current_mps = Vector3(0.096,0.0,-0.072)
 		var world_mode: String = "spin" if spin_mode else "feeder" if feeder_mode else "float"
 		var world_rod: int = spin_rod_index if spin_mode else feeder_rod_index if feeder_mode else int(tackle_selection["rod"])
 		var active_cast: bool = cast_state in [CastState.IN_WATER,CastState.BITE,CastState.HOOKED]
 		var world_point: Vector3 = river_scene.uv_to_water(cast_uv) if active_cast else Vector3.ZERO
+		if active_cast and not world_fishing_rig.cast_started:
+			world_fishing_rig.leader_m = selected_depth
+			world_fishing_rig.select_line(int(tackle_selection["line"]),cast_limit_kg)
+			world_fishing_rig.set_drag_fraction(float(drag_percent)/100.0)
+		world_fishing_rig.bite_active = cast_state == CastState.BITE
 		world_fishing_rig.show_angler(river_scene.third_person)
 		world_fishing_rig.bottom_depth_m = depth_limit(active_location_id)
 		shared_rig_active = world_fishing_rig.sync(world_mode,world_rod,int(tackle_selection["reel"]),active_cast,world_point,delta,reeling and (cast_state == CastState.HOOKED or (spin_mode and cast_state == CastState.IN_WATER)),walk_mode,river_scene.ground_height_at)
+		if active_cast and shared_rig_active:
+			world_cast = true
 	elif is_instance_valid(world_fishing_rig):
 		world_fishing_rig.hide()
 	if previous_shared != shared_rig_active:
@@ -1906,10 +1952,14 @@ func _process(delta: float):
 	if is_instance_valid(fishing_status) and cast_button.text != last_fishing_status:
 		last_fishing_status = cast_button.text
 		fishing_status.text = last_fishing_status
-		fishing_status.visible = last_fishing_status != cast_prompt()
+		fishing_status.visible = cast_state == CastState.IDLE and last_fishing_status != cast_prompt()
 		refresh_hud_height.call_deferred()
-	advance_bite(delta)
-	advance_fight(delta)
+	if rig_visible and (not world_cast or shared_rig_active):
+		advance_bite(delta)
+		advance_fight(delta)
+	elif world_cast and rig_visible and not shared_rig_active:
+		set_cast_state(CastState.IDLE)
+		cast_button.text = "3D-снасть недоступна. Закиньте знову."
 	advance_artifact_search(delta)
 	if native_save_enabled:
 		native_save_elapsed += delta
@@ -2008,6 +2058,10 @@ func set_cast_state(next_state: CastState) -> void:
 		refresh_spin_inventory()
 		refresh_feeder_inventory()
 	cast_state = next_state
+	if next_state == CastState.IDLE or next_state == CastState.AIMING:
+		world_cast = false
+		cast_limit_kg = 0.0
+	drag_row.visible = world_cast and next_state == CastState.HOOKED
 	if is_instance_valid(world_fishing_rig) and (next_state == CastState.IDLE or next_state == CastState.AIMING):
 		world_fishing_rig.reset_cast()
 	fight_ui_elapsed = 0.0
@@ -2065,9 +2119,18 @@ func set_cast_state(next_state: CastState) -> void:
 			fight_distance = 1.0
 			fight_tension = 0.2
 			fight_elapsed = 0.0
+			if world_cast:
+				if not world_fishing_rig.begin_fight(hooked_fish,hooked_weight):
+					set_cast_state(CastState.IDLE)
+					cast_button.text = "Не вдалося підсікти / Закинути знову"
+					return
+				fight_tension = current_load_ratio()
+				adjust_drag(0)
 			cast_button.text = "Відпустити рибу"
 			reel_button.text = "Підмотувати (утримуй)"
 			update_fight_display()
+	if is_instance_valid(hud_bait_access):
+		refresh_original_fishing_hud()
 	if cast_state == CastState.IDLE or cast_state == CastState.IN_WATER:
 		save_native_progress()
 	queue_redraw()
@@ -2109,14 +2172,25 @@ static func retrieve_step(distance: float, held: bool, delta: float) -> float:
 
 func update_spin_display() -> void:
 	fight_ui_elapsed = 0.0
-	fight_label.text = "Приманка до берега: %d%%" % roundi(spin_distance * 100.0)
-	tension_bar.value = (1.0 - spin_distance) * 100.0
+	if world_cast:
+		fight_label.text = "Волосінь %.1f м  ·  Глибина %.1f м" % [world_fishing_rig.air_line.deployed_m,maxf(0.0,-world_fishing_rig.marker.global_position.y)]
+		tension_bar.value = current_load_ratio()*100.0
+	else:
+		fight_label.text = "Приманка до берега: %d%%" % roundi(spin_distance * 100.0)
+		tension_bar.value = (1.0 - spin_distance) * 100.0
 	reel_button.text = "Проводка (утримуй)"
 
 func advance_spin(delta: float) -> void:
 	if not reeling:
+		if world_cast and fight_ui_elapsed >= FIGHT_UI_INTERVAL:
+			update_spin_display()
 		return
-	spin_distance = retrieve_step(spin_distance, true, delta)
+	if world_cast:
+		var load_state := world_fishing_rig.load_model
+		if load_state.wound_m > 0.12 and load_state.tension_n > 0.02 and world_fishing_rig.within_net_reach():
+			spin_distance = 0.0
+	else:
+		spin_distance = retrieve_step(spin_distance, true, delta)
 	bite_time_left = maxf(0.0, bite_time_left - delta)
 	if spin_distance <= 0.0:
 		set_cast_state(CastState.IDLE)
@@ -2447,8 +2521,21 @@ func verify_catch_parameters() -> void:
 
 func advance_bite(delta: float) -> void:
 	# Do not generate a bite before the shared-world cast reaches the water.
-	if cast_state == CastState.IN_WATER and shared_rig_active and (world_fishing_rig.airborne or world_fishing_rig.winding_up):
-		return
+	if world_cast and cast_state in [CastState.IN_WATER,CastState.BITE]:
+		if world_fishing_rig.airborne or world_fishing_rig.winding_up or delta > WorldFishingRig.Physics.MAX_FRAME:
+			if spin_mode and fight_ui_elapsed >= FIGHT_UI_INTERVAL:
+				fight_label.text = "Закид…"
+				tension_bar.value = 0.0
+				fight_ui_elapsed = 0.0
+			return
+		if world_fishing_rig.load_model.broken:
+			stat_add(player_stats,"breaks")
+			wear_item(tackle_condition["line"],int(tackle_selection["line"]),8)
+			update_tackle_summary()
+			unlock_ready_achievements()
+			set_cast_state(CastState.IDLE)
+			cast_button.text = "Волосінь обірвалася / Закинути знову"
+			return
 	if cast_state != CastState.IN_WATER and cast_state != CastState.BITE:
 		return
 	if spin_mode and cast_state == CastState.IN_WATER:
@@ -2518,20 +2605,32 @@ func verify_tackle_model() -> void:
 func advance_fight(delta: float) -> void:
 	if cast_state != CastState.HOOKED:
 		return
-	fight_elapsed += delta
-	var load_factor: float = tackle_load(hooked_weight, effective_tackle_strength())
-	var base_pull: float = catch_resistance(hooked_fish, hooked_weight) * (0.6 + 0.8 * load_factor)
-	var pull: float = base_pull * (1.0 + 0.4 * sin(fight_elapsed * 2.4))
-	var result: Vector2 = fight_step(fight_distance, fight_tension, reeling, delta, pull)
-	fight_distance = result.x
-	fight_tension = result.y
+	var landed: bool = false
+	if world_cast:
+		var fish := world_fishing_rig.hooked
+		if fish == null:
+			set_cast_state(CastState.IDLE)
+			cast_button.text = "Снасть втрачено / Закинути знову"
+			return
+		fight_elapsed = fish.elapsed_s
+		fight_tension = current_load_ratio()
+		landed = fish.landed
+	else:
+		fight_elapsed += delta
+		var load_factor: float = tackle_load(hooked_weight, effective_tackle_strength())
+		var base_pull: float = catch_resistance(hooked_fish, hooked_weight) * (0.6 + 0.8 * load_factor)
+		var pull: float = base_pull * (1.0 + 0.4 * sin(fight_elapsed * 2.4))
+		var result: Vector2 = fight_step(fight_distance, fight_tension, reeling, delta, pull)
+		fight_distance = result.x
+		fight_tension = result.y
+		landed = fight_distance <= 0.0
 	if fight_tension >= 1.0:
 		stat_add(player_stats, "breaks")
 		track_lost_fish(player_stats)
 		unlock_ready_achievements()
 		set_cast_state(CastState.IDLE)
 		cast_button.text = "Волосінь обірвалася / Закинути знову"
-	elif fight_distance <= 0.0:
+	elif landed:
 		var caught_name: String = str(hooked_fish.get("n", "Риба"))
 		var weight_text: String = "%d г" % maxi(1, roundi(hooked_weight * 1000.0)) if hooked_weight < 1.0 else "%.2f кг" % hooked_weight
 		var trophy_text: String = " • Трофей!" if hooked_weight >= float(hooked_fish.trophy) else ""
@@ -2605,8 +2704,35 @@ func resolve_landed_catch(entry: Dictionary, weight: float, allowed: bool, is_tr
 		research_message = track_release(entry, maxi(1, roundi(weight * 1000.0)), active_location_id, true)
 	return {"stored": stored, "research_message": research_message, "overflow": overflow}
 
+func current_load_ratio() -> float:
+	var current := world_fishing_rig.load_model
+	if current.broken or current.line_break_n <= 0.0:
+		return 1.0
+	return clampf(current.tension_n/current.line_break_n,0.0,1.0)
+
+func adjust_drag(change: int) -> void:
+	if not world_cast or cast_state != CastState.HOOKED:
+		return
+	drag_percent = clampi(drag_percent+change,20,100)
+	world_fishing_rig.set_drag_fraction(float(drag_percent)/100.0)
+	drag_label.text = "Фрикціон  %d%%" % drag_percent
+	drag_minus.disabled = drag_percent == 20
+	drag_plus.disabled = drag_percent == 100
+
 func update_fight_display() -> void:
 	fight_ui_elapsed = 0.0
+	if world_cast:
+		var current := world_fishing_rig.load_model
+		var hint: String = "Підмотуй"
+		if fight_tension >= 0.8:
+			hint = "Послаб фрикціон"
+		elif world_fishing_rig.hooked.running_drag:
+			hint = "Сходить волосінь"
+		elif reeling:
+			hint = "Підмотування"
+		fight_label.text = "%.1f м  ·  %.1f Н  ·  %s" % [world_fishing_rig.air_line.deployed_m,current.tension_n,hint]
+		tension_bar.value = fight_tension*100.0
+		return
 	fight_label.text = "До берега: %d%% | %s" % [roundi(fight_distance * 100.0),
 		"Послаб натяг!" if fight_tension >= 0.75 else "Контролюй волосінь"]
 	tension_bar.value = fight_tension * 100.0
@@ -2739,6 +2865,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	var size := get_viewport_rect().size
 	if size.x <= 0 or size.y <= 0 or not Rect2(Vector2.ZERO, size).has_point(point):
 		return
+	# A strike is a timing input. It does not select a second cast point.
+	if cast_state == CastState.BITE and world_cast:
+		toggle_cast()
+		get_viewport().set_input_as_handled()
+		return
 	var photo_rect: Rect2 = get_photo_rect(size)
 	var uv: Vector2 = (point - photo_rect.position) / photo_rect.size
 	if river_scene_ready and river_3d_enabled and active_location_id==0:
@@ -2771,6 +2902,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		feed_stock[feed_index] -= feed_portions()
 		stat_add(player_stats, "feed", feed_portions())
 		refresh_feed_picker()
+	# The final legal cast uses the pre-cast strength. A wear charge that
+	# reaches 0% requires repair on the next cast, not a zero-force break.
+	cast_limit_kg = effective_tackle_strength()
 	damage_equipped(1)
 	update_tackle_summary()
 	refresh_spin_inventory()
@@ -3025,11 +3159,32 @@ func setup_legacy_import():
 	fight_panel.hide()
 	bottom.add_child(fight_panel)
 	fight_label = Label.new()
+	fight_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	fight_label.add_theme_font_size_override("font_size",14)
+	fight_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	fight_panel.add_child(fight_label)
 	tension_bar = ProgressBar.new()
 	tension_bar.max_value = 100.0
 	tension_bar.custom_minimum_size.y = 24
 	fight_panel.add_child(tension_bar)
+	drag_row = HBoxContainer.new()
+	drag_row.hide()
+	fight_panel.add_child(drag_row)
+	drag_minus = Button.new()
+	drag_minus.custom_minimum_size = Vector2(52,44)
+	drag_minus.text = "−"
+	drag_minus.pressed.connect(adjust_drag.bind(-10))
+	drag_row.add_child(drag_minus)
+	drag_label = Label.new()
+	drag_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	drag_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	drag_label.add_theme_font_size_override("font_size",15)
+	drag_row.add_child(drag_label)
+	drag_plus = Button.new()
+	drag_plus.custom_minimum_size = Vector2(52,44)
+	drag_plus.text = "+"
+	drag_plus.pressed.connect(adjust_drag.bind(10))
+	drag_row.add_child(drag_plus)
 	reel_button = Button.new()
 	reel_button.text = "Підмотувати (утримуй)"
 	reel_button.custom_minimum_size.y = 48
@@ -9126,12 +9281,13 @@ func refresh_original_fishing_hud() -> void:
 	var idle: bool = cast_state == CastState.IDLE
 	hud_menu_button.disabled = not idle
 	refresh_river_mode_controls()
-	hud_depth_row.get_parent().visible = not spin_mode and not feeder_mode
+	var fighting: bool = world_cast and cast_state == CastState.HOOKED
+	hud_depth_row.get_parent().visible = not fighting and not spin_mode and not feeder_mode
 	hud_depth_minus.disabled = not idle
 	hud_depth_plus.disabled = not idle
 	set_hud_label(hud_depth_value,"Глибина\n%.1f м" % selected_depth)
 	hud_bait.hide()
-	hud_bait_access.visible = not spin_mode
+	hud_bait_access.visible = not spin_mode and not fighting
 	hud_bait_access.disabled = not idle
 	hud_bait_access.text = "%s ×%d" % [selected_bait, int(bait_stock.get(selected_bait,0))]
 	for i in range(hud_bait.item_count):
@@ -9141,11 +9297,12 @@ func refresh_original_fishing_hud() -> void:
 			hud_bait.set_item_text(i,caption)
 		if selected_bait == name and hud_bait.selected != i:
 			hud_bait.select(i)
+	hud_dig.visible = not fighting
 	hud_dig.disabled = not idle
 	var dig_caption: String = "Накопати хробаків · %d/50" % int(bait_stock.get(WORM_BAIT, 0))
 	if hud_dig.text != dig_caption:
 		hud_dig.text = dig_caption
-	hud_feed.visible = feeder_mode
+	hud_feed.visible = feeder_mode and not fighting
 	hud_feed.disabled = not idle
 	if feeder_mode:
 		hud_feed.text = "Прикормка\n%d порц." % feed_stock[feed_index]

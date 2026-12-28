@@ -2,6 +2,8 @@ extends Node3D
 # Shared-world tackle prototype. The imported GLBs use metres and +X along the blank.
 # The legacy catch state machine still owns catches, inventory and rewards.
 const NativeRig = preload("res://native_rig_3d.gd")
+const RiverFish = preload("res://river_fish.gd")
+const HookedCatch = preload("res://hooked_catch.gd")
 const Physics = preload("res://fishing_physics.gd")
 const LineCurve = preload("res://fishing_line_curve.gd")
 const AirLine = preload("res://airborne_fishing_line.gd")
@@ -85,6 +87,20 @@ var surface_current_mps: Vector3 = Vector3.ZERO
 var surface_velocity_mps: Vector3 = Vector3.ZERO
 var surface_accumulator_s: float = 0.0
 var surface_allowed: Callable
+var water_ripple: Callable
+var hooked: HookedCatch
+var fish_mesh: RiverFish
+var leader_m: float = 1.0
+var next_ripple_s: float = 0.0
+var bite_active: bool = false
+var bite_elapsed_s: float = 0.0
+const NET_REACH_M: float = 0.95
+const NET_DEPTH_M: float = 0.55
+# Catalog order: three monofilaments and three braided lines.
+const LINE_MM = [0.18, 0.25, 0.30, 0.20, 0.35, 0.50]
+var equipped_line: int = -1
+var equipped_limit_kg: float = 0.0
+var drag_fraction: float = 0.60
 # Provisional monofilament density, not a measured catalog value.
 const LINE_DENSITY_KGM3: float = 1140.0
 const LINE_DRAG_CD: float = 1.2
@@ -469,7 +485,91 @@ func sample_free_line() -> void:
 	submerged_line_m = LineCurve.submerged_length(free_line_points)
 	line_length_residual_m = AirLine.path_length(air_line.full_route)-air_line.total_rest_m()
 
+# Configure before launch. The catalog rates load in kgf. Effective stiffness
+# and working strain below are estimates, not material data from a lab.
+func select_line(index: int, strength_kg: float) -> void:
+	if cast_started or index < 0 or index >= LINE_MM.size() or not is_finite(strength_kg):
+		return
+	equipped_line = index
+	equipped_limit_kg = maxf(0.0,strength_kg)
+
+func set_drag_fraction(fraction: float) -> void:
+	drag_fraction = clampf(fraction,0.2,1.0)
+	load_model.drag_n = load_model.line_break_n*drag_fraction
+
+func begin_fight(entry: Dictionary, mass_kg: float) -> bool:
+	if not cast_started or airborne or winding_up or load_model.broken or hooked != null or mass_kg <= 0.0 or not is_finite(mass_kg):
+		return false
+	bite_active = false
+	hooked = HookedCatch.new(entry,mass_kg,load_model.wound_m)
+	next_ripple_s = 0.0
+	if not hooked.passive:
+		if not is_instance_valid(fish_mesh):
+			fish_mesh = RiverFish.new()
+			marker.add_child(fish_mesh)
+		fish_mesh.build(int(entry.get("id",0)),mass_kg)
+		fish_mesh.show()
+		update_fish_visual(0.0)
+	# Inelastic capture of the existing tackle. No teleport, cable reset
+	# or spool reset at the moment of the hook set.
+	surface_velocity_mps *= surface_mass_kg/(surface_mass_kg+mass_kg)
+	return true
+
+# Only the presentation samples the finished cable. The mouth is the knot,
+# the float follows its material coordinate up the line, and the fish turns
+# toward its swimming force or the line pull when it tires.
+func update_fish_visual(delta: float) -> void:
+	if hooked == null or load_model.broken:
+		return
+	if tackle_mode == "float" and not air_line.full_route.is_empty():
+		var at: float = maxf(-leader_m,air_line.material_origin_m)
+		var bobber: Vector3 = air_line.sample_coordinate(air_line.full_route,air_line.full_material_m,at)
+		float_body.global_position = bobber+Vector3.UP*0.025
+		float_tip.global_position = bobber+Vector3.UP*0.07
+	if hooked.passive:
+		return
+	var heading: Vector3 = hooked.thrust_n+air_line.end_force_n*0.65
+	if heading.length_squared()<0.0001:
+		heading = tip_world()-marker.global_position
+	var tail := -heading.normalized()
+	tail.y = clampf(tail.y,-0.4,0.25)
+	if Vector2(tail.x,tail.z).length_squared()>0.00001:
+		tail = tail.normalized()
+		var side := tail.cross(Vector3.UP).normalized()
+		var wanted := Basis(tail,side.cross(tail).normalized(),side)
+		fish_mesh.global_basis = fish_mesh.global_basis.slerp(wanted,1.0-exp(-delta*9.0)) if delta>0.0 else wanted
+	fish_mesh.pose(hooked.elapsed_s,hooked.stamina*(0.45+0.28*surface_velocity_mps.length()))
+
+func step_strike() -> void:
+	# Rotate the grip and all guide anchors together. The short lift loads
+	# the real cable and fades to the same crank pose after the strike.
+	var t: float = hooked.elapsed_s
+	if t >= 0.45+Physics.STEP:
+		return
+	var phase: float = clampf(t/0.14,0.0,1.0) if t<0.14 else clampf((0.45-t)/0.31,0.0,1.0)
+	var lift: float = phase*phase*(3.0-2.0*phase)
+	assembly.global_basis = swing_basis.rotated(swing_basis.z,0.23*lift)
+	fisher.grip_target_world = swing_grip+swing_basis.y*(0.055*lift)
+	set_grip_frame()
+
+# A player can stand well back from the near bank, or with the tip over
+# the water. Test reach along the retrieve direction, never the opposite
+# shoreline. A deep fish directly under the tip is not yet in the net.
+func within_net_reach() -> bool:
+	var p: Vector3 = marker.global_position
+	if p.y < -NET_DEPTH_M:
+		return false
+	var to_tip: Vector3 = tip_world()-p
+	to_tip.y = 0.0
+	if to_tip.length_squared() <= NET_REACH_M*NET_REACH_M:
+		return true
+	return surface_allowed.is_valid() and not bool(surface_allowed.call(p+to_tip.normalized()*NET_REACH_M))
+
 func step_surface(winding: bool) -> void:
+	if hooked != null:
+		if hooked.landed or load_model.broken:
+			return
+		step_strike()
 	# Reel changes the rest length of this same cable. Its constraint forces,
 	# not the old independent span spring, drive the tackle and the grip.
 	if not load_model.broken:
@@ -481,6 +581,8 @@ func step_surface(winding: bool) -> void:
 		var payout: float = minf(load_model.payout_limit_mps*Physics.STEP,excess*load_model.compliance_mpn())
 		air_line.deployed_m += payout
 		load_model.paid_out_m += payout
+		if hooked != null and payout > 0.00001:
+			hooked.last_slip_s = hooked.elapsed_s
 		load_model.line_length_m = air_line.deployed_m
 	var reaction: Vector3 = air_line.assembly_force_n if not load_model.broken else Vector3.ZERO
 	# Superpose actual point loads at the rod guides. Spool reaction acts
@@ -492,6 +594,16 @@ func step_surface(winding: bool) -> void:
 			var transverse := Vector3(0,local_force.y,local_force.z)
 			var lever: float = clampf(guides[i].x,0.0,rod_length_m)
 			displacement += transverse*lever*lever*(3.0*rod_length_m-lever)/(6.0*load_model.rod_ei_nm2)
+	if equipped_line >= 0 and not load_model.broken:
+		# A stiff braid can load and unload the blank on alternate ticks if
+		# the last reaction is applied explicitly. Relax the shape correction
+		# by the series stiffness ratio, retaining both the force and direction.
+		var axial: float = Physics.line_stiffness_npm(air_line.modulus_pa,air_line.diameter_m,air_line.total_rest_m())
+		var beam: float = Physics.rod_stiffness_npm(rod_length_m,load_model.rod_ei_nm2)
+		var tangent: Vector3 = (marker.global_position-tip_world()).normalized()
+		var transverse_sq: float = 1.0-pow(tangent.dot(assembly.global_basis.x),2.0)
+		var share: float = beam/(beam+axial*clampf(transverse_sq,0.0,1.0))
+		displacement = (bend_direction*tip_shift_m).lerp(displacement,share)
 	if displacement.length_squared()>0.00000001:
 		bend_direction = displacement.normalized()
 	load_model.tip_deflection_m = displacement.length()
@@ -501,12 +613,20 @@ func step_surface(winding: bool) -> void:
 	handle_grip_blend = move_toward(handle_grip_blend,1.0 if winding and not load_model.broken else 0.0,Physics.STEP*6.0)
 	assembly.global_position = fisher.solve_grip(fisher.grip_target_world+fisher.grip_shift)
 	var force: Vector3 = air_line.end_force_n if not load_model.broken else Vector3.ZERO
-	# While line is slack, permit free payout for sinking tackle; during
-	# retrieval or after line break no automatic payout is added.
-	# No new cable or independent line geometry is constructed.
-	surface_velocity_mps = tackle_velocity_step(surface_velocity_mps,force,surface_current_mps,cast_wind_mps,marker.global_position.y,surface_mass_kg,tackle_volume_m3,surface_drag_area_m2,tackle_half_height_m,Physics.STEP)
+	if hooked != null:
+		surface_velocity_mps = hooked.step_velocity(marker.global_position,tip_world(),surface_velocity_mps,surface_current_mps,force,surface_mass_kg,tackle_volume_m3,surface_drag_area_m2,bottom_depth_m,Physics.STEP)
+	else:
+		if bite_active:
+			# A short, intermittent tug sinks a float or moves submerged gear.
+			bite_elapsed_s += Physics.STEP
+			var tug: float = 0.5+0.5*sin(14.0*bite_elapsed_s)
+			force += (Vector3.DOWN*0.42+assembly.global_basis.z*0.14)*tug
+		surface_velocity_mps = tackle_velocity_step(surface_velocity_mps,force,surface_current_mps,cast_wind_mps,marker.global_position.y,surface_mass_kg,tackle_volume_m3,surface_drag_area_m2,tackle_half_height_m,Physics.STEP)
 	var candidate: Vector3 = marker.global_position+surface_velocity_mps*Physics.STEP
 	var floor_y: float = -maxf(0.2,bottom_depth_m)+tackle_half_height_m
+	if hooked != null and candidate.y > 0.0:
+		candidate.y = 0.0
+		surface_velocity_mps.y = minf(0.0,surface_velocity_mps.y)
 	if candidate.y < floor_y:
 		candidate.y = floor_y
 		surface_velocity_mps.y = maxf(0.0,surface_velocity_mps.y)
@@ -516,13 +636,22 @@ func step_surface(winding: bool) -> void:
 		surface_velocity_mps.x = lateral.x
 		surface_velocity_mps.z = lateral.z
 	if surface_allowed.is_valid() and not bool(surface_allowed.call(candidate)):
-		# Reject lateral departure from original water mask, not vertical motion.
-		candidate.x = marker.global_position.x
-		candidate.z = marker.global_position.z
-		surface_velocity_mps.x = 0.0
-		surface_velocity_mps.z = 0.0
+		# Allow sliding along a sloping bank, retaining the depth component.
+		var old: Vector3 = marker.global_position
+		if bool(surface_allowed.call(Vector3(candidate.x,candidate.y,old.z))):
+			candidate.z = old.z
+			surface_velocity_mps.z = 0.0
+		elif bool(surface_allowed.call(Vector3(old.x,candidate.y,candidate.z))):
+			candidate.x = old.x
+			surface_velocity_mps.x = 0.0
+		else:
+			candidate.x = old.x
+			candidate.z = old.z
+			surface_velocity_mps.x = 0.0
+			surface_velocity_mps.z = 0.0
 	marker.global_position = candidate
-	if not load_model.broken and not winding and tackle_mode != "float":
+	# An open feed for sinking tackle would bypass the clutch on a hooked fish.
+	if hooked == null and not load_model.broken and not winding and tackle_mode != "float":
 		var required: float = tip_world().distance_to(marker.global_position)+0.05+AirLine.path_length(guide_route_world())-air_line.guide_reference_m
 		var sinking_payout: float = minf(load_model.payout_limit_mps*Physics.STEP,maxf(0.0,required-air_line.deployed_m))
 		air_line.deployed_m += sinking_payout
@@ -537,6 +666,13 @@ func step_surface(winding: bool) -> void:
 			load_model.tension_n = 0.0
 			air_line.start_force_n = Vector3.ZERO
 			air_line.end_force_n = Vector3.ZERO
+		elif hooked != null:
+			if winding and load_model.wound_m-hooked.wound_at_hook_m >= 0.12 and load_model.tension_n > 0.02 and within_net_reach():
+				hooked.landed = true
+			if water_ripple.is_valid() and not hooked.passive and candidate.y > -0.36 and hooked.elapsed_s >= next_ripple_s:
+				var energy: float = minf(1.0,0.3+surface_velocity_mps.length()*0.24+hooked.thrust_n.length()*0.035)
+				water_ripple.call(candidate,energy*(1.0+candidate.y/0.36))
+				next_ripple_s = hooked.elapsed_s+0.38
 	sample_free_line()
 
 func advance_load(delta: float, winding: bool) -> void:
@@ -556,6 +692,7 @@ func advance_load(delta: float, winding: bool) -> void:
 	animate_physical_reel()
 	update_fisher_pose()
 	refresh_line()
+	update_fish_visual(delta)
 
 static func elastic_energy_j(stiffness_npm: float, displacement_m: float) -> float:
 	return 0.5*stiffness_npm*displacement_m*displacement_m
@@ -598,6 +735,11 @@ func start_cast(point: Vector3, mode: String) -> void:
 	load_model = Physics.new()
 	load_model.rod_length_m = rod_length_m
 	load_model.rod_ei_nm2 = 200.0*pow(rod_length_m/2.0,2.0)
+	if equipped_line >= 0:
+		load_model.line_break_n = equipped_limit_kg*Physics.G
+		load_model.line_diameter_m = float(LINE_MM[equipped_line])*0.001
+		load_model.line_e_pa = 3.0e9 if equipped_line < 3 else 6.0e9
+		set_drag_fraction(drag_fraction)
 	air_line.diameter_m = load_model.line_diameter_m
 	air_line.modulus_pa = load_model.line_e_pa
 	air_line.reset_routed(guide_route_world(),marker.global_position)
@@ -695,9 +837,18 @@ func advance_flight(delta: float) -> void:
 		air_line.step_routed(guide_route_world(),marker.global_position,cast_wind_mps,dt,true,true,surface_current_mps)
 		if not airborne:
 			initialize_load()
+			if water_ripple.is_valid():
+				water_ripple.call(marker.global_position,clampf(0.5+cast_mass_kg*6.0,0.5,1.0))
 	refresh_line()
 
 func reset_cast() -> void:
+	if is_instance_valid(fish_mesh):
+		fish_mesh.hide()
+	float_body.position = Vector3.UP*0.025
+	float_tip.position = Vector3.UP*0.07
+	hooked = null
+	bite_active = false
+	bite_elapsed_s = 0.0
 	cast_started = false
 	airborne = false
 	winding_up = false
