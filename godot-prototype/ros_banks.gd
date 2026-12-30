@@ -91,6 +91,10 @@ func setup(scene) -> void:
 	flexible.shader.code = RIPARIAN
 	weed_material = flexible
 	_publish(scene.world,"RosPondweed",weeds,_blades(),flexible,WATER_LAYER,true)
+	var flowers := Group.new()
+	_meadow(scene.terrain,flowers)
+	# Use the same gust at the same world position as neighbouring grass.
+	_publish(scene.world,"RosWildflowers",flowers,_daisy(),scene.blades,scene.MIRROR_LAYER,true)
 	set_tier(scene.render_budget.tier)
 
 func _publish(world: Node3D, label: String, group: Group, mesh: Mesh, material: Material, layer: int, thin := false) -> void:
@@ -212,6 +216,65 @@ func _beds(terrain, rng: RandomNumberGenerator, pads: Group, blooms: Group, weed
 				var color := Color("#577446") if n==0 else Color("#8a9a4a")
 				var size := Vector3(0.14,h,0.14)
 				weeds.add(base-Vector3.UP*0.024,size,a,color.darkened(rng.randf()*0.27))
+
+# Daisy colonies sit beside the footpath, biased towards sunny openings.
+# Their own seed preserves identical driftwood, pads and ambush coordinates.
+static func _meadow(terrain, flowers: Group) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = SEED+772
+	for j in range(73):
+		var x := rng.randf_range(-47.0,47.0)
+		var offset := (1.0 if j%3==0 else -1.0)*rng.randf_range(0.76,1.63)
+		var colour: Color = [Color("#fff9e2"),Color("#ffd056"),Color("#b5b2fa"),Color("#ffefb4")][j%4]
+		if j<5:
+			x = [0.93,0.28,-0.61,1.28,-0.18][j]
+			offset = [-1.04,0.94,-0.92,0.87,-1.54][j]
+		for i in range(7):
+			var px := x+rng.randf_range(-0.27,0.27)
+			var d: float = terrain.trail_axis(px)+offset+rng.randf_range(-0.26,0.26)
+			if d<0.92:
+				continue
+			var root := _ground(terrain,px,d,false)
+			if terrain.path_weight(Vector2(px,root.z))>0.09:
+				continue
+			var h := rng.randf_range(0.25,0.47)
+			var r := rng.randf_range(0.031,0.053)
+			flowers.add(root,Vector3(r,h,r),rng.randf()*TAU,colour.lightened(rng.randf()*0.13))
+
+static func _daisy() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var head := Vector3(0.56,1.0,0.22)
+	# A crossed stem, folded leaf and asymmetrical head in a single mesh.
+	for direction in [Vector3.RIGHT,Vector3.FORWARD]:
+		var edge: Vector3 = direction*0.032
+		st.set_normal((edge.cross(Vector3.UP)+Vector3.UP*0.018).normalized())
+		st.set_color(Color("#728346"))
+		for p: Vector3 in [edge-Vector3.UP*0.036,-edge-Vector3.UP*0.036,head-edge,head-edge,head+edge,edge-Vector3.UP*0.036]:
+			st.add_vertex(p)
+	st.set_normal(Vector3.UP)
+	st.set_color(Color("#abb74f"))
+	st.add_vertex(head*0.41)
+	st.add_vertex(head*0.48+Vector3(-0.33,0,0.12))
+	st.add_vertex(head*0.60+Vector3(-0.59,0,0.03))
+	for i in range(9):
+		var a := TAU*i/9.0
+		var out := Vector3(cos(a),0,sin(a))
+		var edge := out.cross(Vector3.UP)*0.147
+		var middle := head+out*0.16
+		var tip := head+out*0.70+Vector3.UP*(0.017+0.024*sin(a))
+		st.set_normal((Vector3.UP-0.18*out).normalized())
+		st.set_color(Color("#f5ac28"))
+		st.add_vertex(head+Vector3.UP*0.012)
+		st.add_vertex(middle-edge*0.43)
+		st.add_vertex(middle+edge*0.43)
+		st.set_color(Color("#ffebaf"))
+		st.add_vertex(middle)
+		st.set_color(Color.WHITE)
+		st.add_vertex(tip-edge)
+		st.add_vertex(tip+edge)
+	st.index()
+	return st.commit()
 
 # Leaf sectors stop short of a full circle, leaving the characteristic
 # cleft. Raised green rims and two whorls of petals catch grazing light.

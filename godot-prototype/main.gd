@@ -1024,6 +1024,11 @@ const RosDive = preload("res://ros_dive.gd")
 var ros_dive: RosDive
 var dive_button: Button
 var dive_species: HBoxContainer
+var dive_nav: VBoxContainer
+var dive_free: Button
+var dive_controls: HBoxContainer
+var dive_readout: Label
+var dive_hint: Label
 var bite_record := {}
 var ros_bait_point := Vector3.INF
 var cast_limit_kg: float = 0.0
@@ -1669,7 +1674,7 @@ func capture_home_preview(path: String) -> void:
 			return
 		chart_page.hide()
 		_process(1.0/30.0)
-		for preset in [2,3,4,5]:
+		for preset in [1,2,3,4,5]:
 			river_scene.weather.select(preset)
 			for frame in range(4):
 				await RenderingServer.frame_post_draw
@@ -1706,6 +1711,45 @@ func capture_home_preview(path: String) -> void:
 			if capture.save_png(path.get_base_dir().path_join("ros-dive-%d.png"%species))!=OK:
 				get_tree().quit(1)
 				return
+		start_free_dive()
+		for frame in range(3):
+			await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(path.get_base_dir().path_join("ros-swim.png"))
+		leave_dive()
+		# Limit only the preview pool, leaving the encounter and hook set intact.
+		var water_id := int(catalog.data.locations[0].water)
+		var demo_pool: Array[Dictionary] = [catalog.data.fish[6]]
+		bait_pool_cache[water_id][selected_bait] = demo_pool
+		cast_uv = Vector2(0.53,0.38)
+		cast_limit_kg = 8.0
+		set_cast_state(CastState.IN_WATER)
+		bite_time_left = 3.8
+		var visit := world_fishing_rig.visitor
+		for step in range(420):
+			_process(1.0/30.0)
+			visit.declines = false
+			if visit.phase==visit.Phase.INSPECT:
+				break
+		assert(visit.phase==visit.Phase.INSPECT)
+		var body := world_fishing_rig.fish_mesh.mesh
+		toggle_dive()
+		for step in range(5):
+			_process(1.0/30.0)
+		for frame in range(3):
+			await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(path.get_base_dir().path_join("ros-inspect.png"))
+		for step in range(200):
+			if cast_state==CastState.BITE:
+				break
+			_process(1.0/30.0)
+		assert(cast_state==CastState.BITE)
+		toggle_cast()
+		assert(cast_state==CastState.HOOKED and body==world_fishing_rig.fish_mesh.mesh)
+		for step in range(6):
+			_process(1.0/30.0)
+		for frame in range(3):
+			await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(path.get_base_dir().path_join("ros-strike.png"))
 		leave_dive()
 		print("ROS_UNDERWATER_CAPTURE_PASS")
 	get_tree().quit()
@@ -2037,11 +2081,15 @@ func _process(delta: float):
 		ros_bait_point = Vector3.INF
 		if world_cast and cast_state in [CastState.IN_WATER,CastState.BITE] and not world_fishing_rig.winding_up and not world_fishing_rig.airborne:
 			ros_bait_point = world_fishing_rig.marker.global_position
-			ros_bait_point.y = -active_fishing_depth()
+			if world_mode=="float":
+				var depth := river_scene.depth_at_world(ros_bait_point)
+				ros_bait_point.y = minf(-0.014,maxf(-depth+0.044,minf(0.0,ros_bait_point.y)-selected_depth))
 		if was_airborne and not world_fishing_rig.airborne and ros_bait_point.is_finite():
 			ros_shoals.splash(ros_bait_point)
 		ros_shoals.conditions(river_scene.weather,walk_mode and walk_direction.length_squared()>0.05)
 		ros_shoals.moving_spoon = spin_mode and reeling and ros_bait_point.is_finite()
+		if ros_bait_point.is_finite() and delta>0 and delta<=WorldFishingRig.Physics.MAX_FRAME:
+			present_visit(delta)
 		if ros_dive and ros_dive.active:
 			track_dive(delta)
 		ros_shoals.step(delta,river_scene.camera.global_position,ros_bait_point,river_scene.render_budget.tier>=2)
@@ -2118,6 +2166,10 @@ func _draw():
 		draw_texture_rect(river_scene.texture(),photo_rect,false)
 	else:
 		draw_texture_rect(photo, photo_rect, false)
+	if ros_dive and ros_dive.swim.active and ros_dive.swim.move_id>=0:
+		var stick := ros_dive.swim
+		draw_circle(stick.origin,stick.STICK,Color("#0d292779"),true,-1,true)
+		draw_circle(stick.origin+stick.stick*stick.STICK,17.0,Color("#cfecd1be"),true,-1,true)
 	if walk_mode and rig_visible_last and river_scene.active:
 		var font: Font = ThemeDB.fallback_font
 		var hint: String = "Ліворуч — рух   |   Праворуч — огляд"
@@ -2197,6 +2249,8 @@ func set_cast_state(next_state: CastState) -> void:
 	cast_state = next_state
 	if next_state == CastState.IDLE or next_state == CastState.AIMING:
 		leave_dive()
+		if is_instance_valid(ros_shoals):
+			ros_shoals.reserve(null)
 		world_cast = false
 		cast_endpoint = Vector3.INF
 		bite_record = {}
@@ -2254,10 +2308,18 @@ func set_cast_state(next_state: CastState) -> void:
 				set_cast_state(CastState.IDLE)
 				cast_button.text = "На цю наживку тут не клює"
 				return
-			hooked_fish = choose_catch(pool, active_fishing_depth())
-			if world_cast and ros_bait_point.is_finite():
-				bite_record = ros_shoals.scatter(int(hooked_fish.id),ros_bait_point)
-			hooked_weight = sample_weight(hooked_fish, randf())
+			if world_cast and ros_bait_point.is_finite() and not world_fishing_rig.visitor.fish.is_empty():
+				var visitor := world_fishing_rig.visitor
+				hooked_fish = visitor.fish
+				hooked_weight = visitor.mass
+				if visitor.school!=null:
+					visitor.present(world_fishing_rig.fish_mesh,river_scene.terrain,ros_bait_point,0.0,0.0,true)
+					bite_record = visitor.school.q
+					ros_shoals.scatter(int(hooked_fish.id),ros_bait_point)
+					river_scene.add_water_ripple(world_fishing_rig.marker.global_position,0.24)
+			else:
+				hooked_fish = choose_catch(pool, active_fishing_depth())
+				hooked_weight = sample_weight(hooked_fish, randf())
 			bite_time_left = BITE_WINDOW
 			cast_button.text = "Клює! Підсікти"
 		CastState.HOOKED:
@@ -2330,6 +2392,35 @@ func bite_rate() -> float:
 		return clampf(lerpf(0.79,1.48,ros_shoals.interest)*ros_shoals.climate,0.44,1.95)
 	return 1.0
 
+# Plan once after splash, independent of which camera the player uses.
+# A refusal doesn't roll a catch, consume a second bait, or remove stock.
+func present_visit(dt: float) -> void:
+	var rig := world_fishing_rig
+	var visit := rig.visitor
+	if visit.fish.is_empty() and cast_state==CastState.IN_WATER:
+		if spin_mode and not reeling:
+			return
+		var pool := active_catch_pool()
+		if pool.is_empty():
+			return
+		var entry := choose_catch(pool,active_fishing_depth())
+		visit.begin(entry,sample_weight(entry,randf()),ros_shoals,ros_bait_point,bite_time_left,spin_mode,randf())
+		if visit.school!=null:
+			ros_shoals.reserve(visit.school)
+			rig.show_visitor()
+	if visit.school!=null:
+		visit.present(rig.fish_mesh,river_scene.terrain,ros_bait_point,bite_time_left,dt,cast_state==CastState.BITE)
+
+func finish_approach() -> void:
+	if world_cast and world_fishing_rig.visitor.phase==world_fishing_rig.visitor.Phase.SPIT:
+		world_fishing_rig.visitor.retreat()
+		world_fishing_rig.fish_mesh.hide()
+		ros_shoals.reserve(null)
+		bite_time_left = randf_range(2.7,4.1)
+		cast_button.text = "Риба відпустила наживку / Витягнути снасть"
+		return
+	set_cast_state(CastState.BITE)
+
 func advance_spin(delta: float) -> void:
 	if not reeling:
 		if world_cast and fight_ui_elapsed >= FIGHT_UI_INTERVAL:
@@ -2346,7 +2437,7 @@ func advance_spin(delta: float) -> void:
 		set_cast_state(CastState.IDLE)
 		cast_button.text = "Приманку витягнуто / Закинути знову"
 	elif bite_time_left <= 0.0:
-		set_cast_state(CastState.BITE)
+		finish_approach()
 	elif fight_ui_elapsed >= FIGHT_UI_INTERVAL:
 		update_spin_display()
 
@@ -2705,7 +2796,7 @@ func advance_bite(delta: float) -> void:
 	bite_time_left = maxf(0.0, bite_time_left - delta*(bite_rate() if cast_state==CastState.IN_WATER else 1.0))
 	if bite_time_left <= 0.0:
 		if cast_state == CastState.IN_WATER:
-			set_cast_state(CastState.BITE)
+			finish_approach()
 		else:
 			set_cast_state(CastState.IDLE)
 			cast_button.text = "Клювання пропущено / Закинути знову"
@@ -2990,6 +3081,10 @@ func set_walk_mode(enabled: bool) -> void:
 # Start touches only on the unobstructed scene (_unhandled_input), but
 # receive captured drag/release even when a finger crosses a HUD control.
 func _input(event: InputEvent) -> void:
+	if ros_dive and ros_dive.swim.active and ros_dive.swim.capture(event):
+		queue_redraw()
+		get_viewport().set_input_as_handled()
+		return
 	if not walk_mode:
 		return
 	if event is InputEventScreenDrag:
@@ -3015,6 +3110,10 @@ func _input(event: InputEvent) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if ros_dive and ros_dive.active and cast_state==CastState.IDLE:
+		if ros_dive.swim.active and event is InputEventScreenTouch and event.pressed:
+			ros_dive.swim.press(event.index,event.position,get_viewport_rect().size.x)
+			get_viewport().set_input_as_handled()
+			queue_redraw()
 		return
 	if walk_mode:
 		if event is InputEventScreenTouch and event.pressed:
@@ -3263,6 +3362,32 @@ func setup_legacy_import():
 		_dive_tool(dive_species,RosDive.NAMES[index],choose_dive_species.bind(index))
 	_dive_tool(dive_species,"На берег",toggle_dive)
 	dive_species.hide()
+	dive_nav = VBoxContainer.new()
+	overlay.add_child(dive_nav)
+	dive_nav.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	dive_nav.offset_left = 12
+	dive_nav.offset_right = -12
+	dive_nav.offset_bottom = -14
+	dive_nav.offset_top = -58
+	dive_nav.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	dive_free = _dive_tool(dive_nav,"Вільна камера",start_free_dive)
+	dive_hint = Label.new()
+	dive_hint.text = "Ліворуч — рух     •     Праворуч — огляд"
+	dive_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	dive_hint.add_theme_font_size_override("font_size",13)
+	dive_hint.add_theme_constant_override("outline_size",4)
+	dive_nav.add_child(dive_hint)
+	dive_controls = HBoxContainer.new()
+	dive_nav.add_child(dive_controls)
+	_dive_tool(dive_controls,"Вище",move_dive_depth.bind(-0.35))
+	dive_readout = Label.new()
+	dive_readout.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	dive_readout.add_theme_font_size_override("font_size",13)
+	dive_readout.add_theme_constant_override("outline_size",4)
+	dive_readout.custom_minimum_size.x = 120.0
+	dive_controls.add_child(dive_readout)
+	_dive_tool(dive_controls,"Глибше",move_dive_depth.bind(0.35))
+	dive_nav.hide()
 	hud_strip = HBoxContainer.new()
 	hud_strip.hide()
 	hud.add_child(hud_strip)
@@ -9610,9 +9735,22 @@ func _dive_tool(parent: Node, title: String, action: Callable) -> Button:
 	parent.add_child(key)
 	return key
 
+func start_free_dive() -> void:
+	if not ros_dive or not ros_dive.active or cast_state!=CastState.IDLE:
+		return
+	ros_dive.swim.enter(ros_dive.camera)
+	track_dive(0.0)
+	refresh_dive_controls(true)
+	queue_redraw()
+
+func move_dive_depth(amount: float) -> void:
+	if ros_dive and ros_dive.swim.active:
+		ros_dive.swim.depth_change(amount)
+
 func choose_dive_species(index: int) -> void:
 	if ros_dive and ros_dive.active:
 		ros_dive.choose(index)
+		queue_redraw()
 		track_dive(0.0)
 		refresh_dive_controls(true)
 
@@ -9623,9 +9761,16 @@ func refresh_dive_controls(rendering: bool) -> void:
 	var ready := (idle and hud_compact) or ros_bait_point.is_finite() or cast_state==CastState.HOOKED
 	dive_species.visible = diving and idle and can_watch
 	dive_button.visible = can_watch and ready and not dive_species.visible
+	dive_nav.visible = dive_species.visible
 	if dive_species.visible:
+		var swimmer := ros_dive.swim
+		dive_controls.visible = swimmer.active
+		dive_hint.visible = swimmer.active
+		dive_free.visible = not swimmer.active
+		if swimmer.active:
+			set_hud_label(dive_readout,"Глибина %.1f м\nДо дна %.1f м" % [-ros_dive.camera.position.y,maxf(0.0,swimmer.sounder+ros_dive.camera.position.y)])
 		for i in range(3):
-			dive_species.get_child(i).disabled = i==ros_dive.species
+			dive_species.get_child(i).disabled = not swimmer.active and i==ros_dive.species
 	if dive_button.visible:
 		dive_button.text = "На берег" if diving else "Під воду"
 		var y := get_viewport_rect().size.y-123.0 if idle else maxf(70.0,controls_panel.get_global_rect().end.y+5.0)

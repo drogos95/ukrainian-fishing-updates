@@ -1,8 +1,8 @@
 extends RefCounted
 # Original river angler. Build a single indexed surface in the rig's rest
 # space once. The renderer skins it with the same joints that drive the rod.
-const SHELL := Color("#b56738")
-const GOLD := Color("#d3a564")
+const SHELL := Color("#9e5e38")
+const GOLD := Color("#c99f65")
 const VEST := Color("#304747")
 const DARK := Color("#1c3034")
 const CLOTH := Color("#435254")
@@ -13,6 +13,14 @@ const LENS := Color("#243e48")
 const TAILORING := """shader_type spatial;
 render_mode diffuse_burley, specular_schlick_ggx;
 uniform sampler2D weave : filter_linear_mipmap, repeat_enable;
+void vertex() {
+	// The cuffs and load-bearing straps remain pinned. Rest-space alpha
+	// marks the loose shell between seams, including the hood and waist.
+	if (UV2.y<0.5 && COLOR.a<0.999) {
+		float gust = sin(TIME*2.29+UV.y*1.83+UV.x)+0.44*sin(TIME*3.51-UV.x*2.1);
+		VERTEX += NORMAL*((1.0-COLOR.a)*0.0028*gust);
+	}
+}
 void fragment() {
 	// Material identifiers are constant over each piece of the indexed skin.
 	float kind = UV2.y;
@@ -38,7 +46,13 @@ void fragment() {
 		ALBEDO += vec3(0.075,0.16,0.22)*(sky+0.6*grazing);
 	}
 	if (textile) {
-		NORMAL = normalize(NORMAL+vec3(cloth.gb-0.5,0.0)*0.13);
+		// Twill shadow at mid distance and a woven surface close up.
+		vec2 broad = texture(weave,UV*0.048).rg-0.5;
+		float bias = sin(UV.y*9.1+sin(UV.x*3.8)*1.7+broad.y*0.8);
+		float ripple = smoothstep(0.45,1.0,bias);
+		float drape = (1.0-COLOR.a)*(1.0-smoothstep(0.06,0.34,fwidth(UV.y)));
+		ALBEDO *= 1.0+0.19*broad.x-0.155*ripple*drape;
+		NORMAL = normalize(NORMAL+vec3(cloth.gb-0.5,0.0)*0.13+vec3(broad*0.092,0.0));
 	}
 	ROUGHNESS = clamp(UV2.x+grain*(textile ? 0.14 : 0.035),0.08,1.0);
 	SPECULAR = glass ? 0.72 : (skin ? 0.32 : 0.4);
@@ -135,10 +149,31 @@ func loft(label: String, at: Vector3, tint: Color, rows: Array, sides: int = 12,
 				p.z = z+(p.z-z)*fold
 				p.y += crease*(0.68*x*bearing+0.31*f+0.20*corrugation)
 				shade *= 0.95+0.05*corrugation
+			if label.ends_with("_upper_arm") and tint==SHELL:
+				# Deltoid taper, rolled inner elbow and a raised outer seam.
+				var delta := smoothstep(-0.24,-0.06,p.y)*(1.0-smoothstep(0.0,0.065,p.y))
+				p.x += bearing*0.006*delta
+				var fold := maxf(0.0,1.0-absf(p.y+0.33)*8.0)
+				shade *= 1.0-0.23*fold*maxf(0.0,-f)
+				p.z += 0.005*fold*maxf(0.0,f)
+			if label.ends_with("_thigh") and tint==CLOTH:
+				# Fabric tension around the hamstring, curved side seam and
+				# the dark compressed folds inside the knee.
+				var fold := maxf(0.0,1.0-absf(p.y+0.43)*9.0)
+				p.z -= fold*0.012*maxf(0.0,f)
+				shade *= 1.0-0.30*fold*maxf(0.0,f)
+				p.x += bearing*0.006*smoothstep(-0.43,-0.16,p.y)
 			vertices.append(center+p+axis_shift*blend)
 			textile_uv(vertices[-1],tint)
 			normals.append(Vector3.ZERO)
-			colors.append(Color(tint.r*shade,tint.g*shade,tint.b*shade))
+			var loose := 0.0
+			if tint==SHELL or tint==CLOTH:
+				loose = 0.42 if crease==0.0 else 0.88
+				if label.ends_with("_upper_arm"):
+					loose *= smoothstep(-0.56,-0.47,p.y)*(1.0-smoothstep(-0.16,0.03,p.y))
+				elif label=="pelvis":
+					loose *= 1.0-smoothstep(0.0,0.06,p.y)
+			colors.append(Color(tint.r*shade,tint.g*shade,tint.b*shade,1.0-loose))
 			bones.append_array(PackedInt32Array([bone,second,0,0]))
 			weights.append_array(PackedFloat32Array([1.0-blend,blend,0.0,0.0]))
 	for row in range(rows.size()-1):
@@ -189,8 +224,11 @@ func sweep(label: String, path: Array, radius: float, axis: Vector3, tint: Color
 		var width: float = radius
 		if not opened.is_empty():
 			var end: int = path.size()-1
-			width *= 0.34 if i==end else (0.79 if i==end-1 else (0.92 if i==end-2 else 1.0))
-			cloth = tint.darkened(0.095 if i==2 or i==4 else 0.012)
+			# Rounded pad, interphalangeal creases and tapered nail.
+			width *= 0.41 if i==end else (0.84 if i==end-1 else (0.89 if i==end-2 else 1.0))
+			if i in [3,5] and end>=7:
+				width *= 0.90
+			cloth = tint.darkened(0.115 if i in [3,5] else 0.012)
 		for k in range(count):
 			var a: float = TAU*float(k)/count
 			var dx: float = width*cos(a)
@@ -200,7 +238,10 @@ func sweep(label: String, path: Array, radius: float, axis: Vector3, tint: Color
 			vertices.append(base+path[i]+u*dx+v*dy)
 			textile_uv(vertices[-1],tint)
 			normals.append(Vector3.ZERO)
-			colors.append(cloth)
+			var tone := cloth
+			if not opened.is_empty() and i>=path.size()-2 and sin(a)>0.58:
+				tone = SKIN.lerp(Color("#f4d6bd"),0.45)
+			colors.append(tone)
 			bones.append_array(PackedInt32Array([joint,0,0,0]))
 			weights.append_array(PackedFloat32Array([1.0,0.0,0.0,0.0]))
 		if i==0:
@@ -281,6 +322,12 @@ func details() -> void:
 		pad("chest",Vector3(0.116*side,-0.096,-0.162),Vector3(0.013,0.01,0.004),METAL)
 		sweep("chest",[Vector3(0.108*side,-0.118,0.281),Vector3(0.088*side,-0.139,0.283),Vector3(0,-0.142,0.283)],0.003,Vector3.BACK,DARK)
 		sweep("chest",[Vector3(0,-0.175,0.296),Vector3(0.063*side,-0.175,0.296),Vector3(0.092*side,-0.19,0.289),Vector3(0.093*side,-0.249,0.288)],0.003,Vector3.BACK,SEAM)
+		# Arced piping at the flap edge and two straps at the pocket.
+		sweep("chest",[Vector3(0,-0.116,0.292),Vector3(0.064*side,-0.116,0.289),Vector3(0.105*side,-0.112,0.283),Vector3(0.125*side,-0.094,0.279)],0.0037,Vector3.UP,Color("#a6ac79"))
+		pad("chest",Vector3(0.07*side,-0.224,0.297),Vector3(0.008,0.04,0.004),DARK)
+		pad("chest",Vector3(0.07*side,-0.233,0.303),Vector3(0.012,0.011,0.005),LEATHER)
+		pad("chest",Vector3(0.07*side,-0.232,0.308),Vector3(0.006,0.004,0.002),METAL)
+		pad("pelvis",Vector3(0.101*side,0.049,0.128),Vector3(0.009,0.027,0.009),LEATHER)
 	# Slim flask on the right of the pack, with retention band.
 	loft("chest",Vector3(0.173,-0.21,0.173),METAL,[[-0.073,0.031,0.031],[0.07,0.031,0.031],[0.087,0.021,0.021]],10)
 	loft("chest",Vector3(0.173,-0.21,0.173),DARK,[[0.084,0.024,0.024],[0.103,0.024,0.024]],10)
@@ -301,7 +348,14 @@ func limb_details(side: String) -> void:
 	pad(thigh,Vector3(0.111*s,-0.166,0.005),Vector3(0.009,0.025,0.072),CLOTH)
 	pad(thigh,Vector3(0.115*s,-0.189,0.005),Vector3(0.005,0.033,0.014),DARK)
 	pad(thigh,Vector3(0.121*s,-0.174,0.005),Vector3(0.003,0.005,0.006),LEATHER)
-	pad(thigh,Vector3(0,-0.405,-0.07),Vector3(0.067,0.068,0.028),VEST,0.74)
+	pad(thigh,Vector3(0,-0.405,-0.07),Vector3(0.065,0.062,0.026),VEST,0.84)
+	# Elbow and boot reinforcement along the rear silhouette.
+	pad(upper,Vector3(0,-0.263,0.066),Vector3(0.05,0.047,0.013),LINING,0.76)
+	sweep(upper,[Vector3(-0.036,-0.228,0.067),Vector3(0,-0.223,0.078),Vector3(0.036,-0.228,0.067)],0.0022,Vector3.UP,GOLD)
+	sweep(thigh,[Vector3(0.063*s,-0.277,0.075),Vector3(0.052*s,-0.305,0.08),Vector3(0.036*s,-0.357,0.075)],0.003,Vector3.RIGHT,VEST)
+	var shin := side+"_shin"
+	sweep(shin,[Vector3(0,-0.348,0.074),Vector3(0,-0.287,0.084),Vector3(0,-0.212,0.097)],0.005,Vector3.RIGHT,LEATHER)
+	pad(shin,Vector3(0,-0.171,0.103),Vector3(0.016,0.026,0.005),LEATHER)
 
 func sleeves(side: String) -> void:
 	var upper: String = side+"_upper_arm"
@@ -313,16 +367,20 @@ func sleeves(side: String) -> void:
 		[-0.565,0.053,0.055,0,1.0,0.005,0.92],
 		[-0.539,0.055,0.057,0,1.0],
 		[-0.509,0.055,0.059,0,1.0,-0.004],
+		[-0.487,0.061,0.064,0,1.0,-0.008,1.0],
+		[-0.474,0.055,0.058,0,1.0,-0.009,0.84],
 		[-0.458,0.062,0.063,0,1.0,0.009,1.04],
 		[-0.423,0.068,0.066,0,1.0,0.012],
 		[-0.401,0.064,0.066,0,1.0,0.008,0.88],
 		[-0.378,0.073,0.074,0,0.96,0.006],
 		[-0.353,0.079,0.079,0,0.83,-0.008],
-		[-0.33,0.082,0.083,0,0.5,-0.006,0.92],
+		[-0.33,0.077,0.081,0,0.5,-0.006,0.92],
 		[-0.308,0.074,0.075,0,0.13,0.004],
 		[-0.282,0.066,0.071,0,0.01,0.008,0.88],
 		[-0.261,0.07,0.073,0,0,0.006,1.04],
 		[-0.238,0.066,0.069,0,0,-0.009,0.9],
+		[-0.219,0.075,0.078,0,0,-0.013,1.02],
+		[-0.211,0.069,0.071,0,0,-0.014,0.89],
 		[-0.203,0.071,0.074,0,0,-0.009],
 		[-0.167,0.073,0.076],
 		[-0.135,0.074,0.077],
@@ -357,7 +415,9 @@ func waders(side: String) -> void:
 		[-0.394,0.074,0.081,-0.004,0.04,0.01,0.9],
 		[-0.372,0.081,0.088,-0.003,0,0.008],
 		[-0.345,0.079,0.089,-0.002,0,-0.01,0.91],
-		[-0.312,0.085,0.098,0,0,-0.014],
+		[-0.322,0.085,0.098,0,0,-0.016],
+		[-0.304,0.08,0.089,0,0,-0.011,0.85],
+		[-0.292,0.088,0.098,0,0,-0.009,1.02],
 		[-0.256,0.089,0.107,0,0,0.015],
 		[-0.172,0.097,0.115,0,0,0.017,1.05],
 		[-0.133,0.1,0.117,0,0,0.013],
@@ -381,18 +441,25 @@ func waders(side: String) -> void:
 # (+Z). The wrist remains at the actual attachment on the imported model.
 func finger_path(left: bool, finger: int, opening: float) -> Array:
 	var lengths := Vector3(0.032,0.022,0.016) if not left else Vector3(0.029,0.022,0.017)
-	var scale_factor: float = [0.98,1.0,0.95,0.85][finger]
+	var scale_factor: float = [0.96,1.0,0.95,0.81][finger]
 	var axis: Vector3 = Vector3.BACK if left else Vector3.RIGHT
 	var radial: Vector3 = Vector3.RIGHT if left else Vector3.BACK
 	var spread: float = (0.004 if left else 0.032)-finger*0.0195
-	var root := axis*spread+radial*(0.024 if left else 0.031)+Vector3.UP*(0.009 if left else -0.006)
+	var arch: float = [-0.001,0.0,0.001,0.004][finger]
+	var root := axis*spread+radial*((0.024 if left else 0.031)-arch)+Vector3.UP*((0.009 if left else -0.006)+arch)
 	var angles: Vector3 = Vector3(0.35,1.64,2.65) if left else Vector3(0.99,1.96,2.85)
-	angles -= Vector3(0.25,0.72,0.98)*opening
+	# The small finger closes further and the index finger releases first.
+	# For each release the middle joint straightens ahead of the tip.
+	var curve: float = [-0.035,0.0,0.036,0.10][finger]
+	angles += Vector3(curve*0.5,curve,curve*1.15)
+	var ease := opening*(1.0-0.065*finger)
+	angles -= Vector3(0.28,0.95,1.39)*ease
 	var points: Array = [root+Vector3.UP*0.011,root]
 	for j in range(3):
 		var direction: Vector3 = Vector3.DOWN*cos(angles[j])-radial*sin(angles[j])
 		var segment: Vector3 = direction*lengths[j]*scale_factor
-		segment += axis*((1.5-finger)*opening*0.0016)
+		segment += axis*((1.5-finger)*ease*0.0018)
+		segment -= axis*(0.0005*(1.5-finger)*(1.0-ease))
 		# A shallow pad broadens each phalanx before the joint crease.
 		points.append(root+segment*(0.72 if j==2 else 0.48))
 		root += segment
@@ -419,7 +486,7 @@ func hand(left: bool) -> void:
 	for i in range(4):
 		var width: float = 0.0094-i*0.00045
 		var rest := finger_path(left,i,0.0)
-		var open := finger_path(left,i,1.0 if left else 0.45)
+		var open := finger_path(left,i,1.0 if left else (0.66 if i==0 else 0.31))
 		sweep(label,rest,width,axis,SKIN,open,10)
 	var thumb: Array
 	var released: Array
@@ -478,18 +545,23 @@ func outfit() -> void:
 	pad("pelvis",Vector3(0,0.048,-0.148),Vector3(0.031,0.021,0.005),METAL)
 	pad("pelvis",Vector3(0,0.048,-0.154),Vector3(0.024,0.014,0.003),DARK)
 	loft("chest",Vector3.ZERO,VEST,[
-		[-0.348,0.197,0.148,0,0.78,0,0.76],
-		[-0.332,0.203,0.152,0,0.72],
-		[-0.308,0.197,0.149,0,0.59,0.008,0.94],
+		[-0.348,0.187,0.143,0,0.78,0,0.76],
+		[-0.332,0.196,0.151,0,0.72],
+		[-0.308,0.19,0.144,0,0.59,0.008,0.94],
 		[-0.254,0.2,0.156,0,0.4,-0.006],
 		[-0.191,0.211,0.159,0,0.17],
-		[-0.137,0.22,0.163,0,0.06],
+		[-0.137,0.227,0.163,0,0.06],
 		[-0.084,0.225,0.159],
 		[-0.021,0.216,0.146],
 		[0.013,0.197,0.134],
 		[0.038,0.153,0.112],
 		[0.053,0.09,0.09]],20,0.89,"pelvis")
 	loft("chest",Vector3.ZERO,SHELL,[[0.0,0.117,0.129,0.035],[0.024,0.155,0.137,0.042],[0.049,0.164,0.134,0.043,0,0.007],[0.062,0.149,0.127,0.036,0,0.004,0.9],[0.079,0.137,0.118,0.03],[0.093,0.09,0.095,0.03]],18)
+	# A gathered hood resting on the shoulders. The centre falls lower
+	# on the back, leaving room for the head to turn above the collar.
+	for side in [-1,1]:
+		sweep("chest",[Vector3(0.14*side,0.052,0.028),Vector3(0.127*side,0.049,0.103),Vector3(0.094*side,0.036,0.155),Vector3(0.059*side,0.024,0.179),Vector3(0.003*side,0.018,0.186)],0.023,Vector3.UP,SHELL,[],10)
+		sweep("chest",[Vector3(0.121*side,0.053,0.115),Vector3(0.109*side,0.035,0.145),Vector3(0.073*side,0.015,0.185),Vector3(0.003*side,0.003,0.201)],0.0045,Vector3.UP,LINING)
 	# Rounded canvas day pack with a reinforced base and exterior pocket.
 	loft("chest",Vector3(0,0,0.157),DARK,[[-0.333,0.113,0.074],[-0.322,0.142,0.083],[-0.295,0.157,0.089],[-0.208,0.16,0.091],[-0.108,0.155,0.091],[-0.032,0.147,0.086],[0.012,0.134,0.081],[0.034,0.104,0.067]],16,0.59)
 	loft("chest",Vector3(0,0,0.193),Color("#616e4b"),[[-0.307,0.116,0.059,0,0,0,0.71],[-0.291,0.138,0.076],[-0.226,0.149,0.085],[-0.164,0.145,0.089,0,0,0.004,0.96],[-0.094,0.14,0.087],[-0.038,0.134,0.08],[0.014,0.103,0.059]],16,0.55)
@@ -549,6 +621,7 @@ func build(skeleton: FisherRig, rest: Dictionary) -> MeshInstance3D:
 		skin.add_bind(i,rig.get_bone_global_rest(i).affine_inverse())
 	var model := MeshInstance3D.new()
 	model.name = "RiverAngler"
+	model.layers = 2 # Scenery mirror pass, excluded by the dive camera.
 	model.mesh = mesh
 	model.skin = skin
 	model.skeleton = NodePath("..")

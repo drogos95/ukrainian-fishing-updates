@@ -39,6 +39,7 @@ var active: bool = false
 var water_material: ShaderMaterial
 const RosWater = preload("res://ros_water.gd")
 const MIRROR_LAYER := 2
+const MIRROR_SHORE := 4
 var reflection: SubViewport
 var mirror_camera: Camera3D
 var mirror_stale := true
@@ -66,8 +67,10 @@ void vertex() {
 	vec3 base = MODEL_MATRIX[3].xyz;
 	float height = clamp(VERTEX.y-base.y,0.0,1.35);
 	float phase = dot(base.xz,vec2(0.68,0.39));
+	float front = 1.0+0.22*sin(0.65*TIME)+0.27*sin(1.31*TIME-0.064*base.x+0.032*base.z);
 	float gust = sin(phase-TIME*2.3) + sin(phase*1.42-TIME*3.82)*0.4;
-	VERTEX.xz += vec2(0.114,-0.068)*height*height*wind*(0.62+gust);
+	VERTEX.xz += vec2(0.114,-0.068)*height*height*wind*front*(0.62+gust);
+	COLOR.rgb *= mix(vec3(1.0),vec3(1.08,1.07,0.96),smoothstep(0.45,1.25,height));
 }
 void fragment() {
 	ALBEDO = COLOR.rgb;
@@ -123,6 +126,7 @@ func initialize(poly: PackedVector2Array,source_size: Vector2) -> bool:
 	view.add_child(world)
 	camera = Camera3D.new()
 	camera.keep_aspect = Camera3D.KEEP_HEIGHT
+	camera.cull_mask &= ~MIRROR_SHORE
 	camera.fov = FOV
 	camera.near = 0.08
 	camera.far = 2000.0
@@ -207,15 +211,18 @@ func set_third_person(enabled: bool) -> bool:
 			follow_camera = Camera3D.new()
 			follow_camera.name = "BankFollowCamera"
 			follow_camera.fov = camera.fov
+			follow_camera.cull_mask = camera.cull_mask
 			follow_camera.near = camera.near
 			follow_camera.far = camera.far
 			world.add_child(follow_camera)
 		third_person = true
+		mirror_stale = true
 		shore_material.set_shader_parameter("cast_contact",true)
 		update_follow_camera()
 		follow_camera.make_current()
 	else:
 		third_person = false
+		mirror_stale = true
 		shore_material.set_shader_parameter("cast_contact",false)
 		camera.make_current()
 	return true
@@ -471,7 +478,42 @@ func build_water() -> void:
 	river_mesh.mesh = mesh
 	world.add_child(river_mesh)
 
+# Sample just the dry rows for a cheap horizon below the reflected trees.
+# Including the complete terrain here would put the viewer behind the bed.
+func _mirror_shoreline() -> void:
+	var data := banks_mesh.mesh.surface_get_arrays(0)
+	var points: PackedVector3Array = data[Mesh.ARRAY_VERTEX]
+	var colors: PackedColorArray = data[Mesh.ARRAY_COLOR]
+	var normals: PackedVector3Array = data[Mesh.ARRAY_NORMAL]
+	var cols: int = banks_mesh.mesh.get_meta("wet_columns")
+	var dry := terrain.DRY_ROWS.size()
+	var ribbon := SurfaceTool.new()
+	ribbon.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var cursor := 0
+	for sign_i: int in [-1,1]:
+		for inset: int in [0,5,15,23,28,dry]:
+			var row: int = inset+terrain.WATER_STEPS if sign_i>0 else posmod(-inset,terrain.WATER_STEPS+1+2*dry)
+			for col in range(cols):
+				var i := row*cols+col
+				var vertex := points[i]
+				vertex.y = maxf(0.0,vertex.y)
+				ribbon.set_color(colors[i])
+				ribbon.set_normal(normals[i])
+				ribbon.add_vertex(vertex)
+				if inset>0 and col>0:
+					for v: int in [cursor-cols-1,cursor-1,cursor-cols,cursor-cols,cursor-1,cursor]:
+						ribbon.add_index(v)
+				cursor += 1
+	var proxy := MeshInstance3D.new()
+	proxy.name = "ReflectedDryBanks"
+	proxy.layers = MIRROR_SHORE
+	proxy.mesh = ribbon.commit()
+	proxy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	proxy.material_override = material_for(Color("#c8c5b9"),true)
+	world.add_child(proxy)
+
 func build_reflection() -> void:
+	_mirror_shoreline()
 	# Only dry scenery has layer 2. In particular, never sample this target
 	# from the water material during its own reflection pass.
 	reflection = SubViewport.new()
@@ -481,7 +523,7 @@ func build_reflection() -> void:
 	reflection.world_3d = view.find_world_3d()
 	add_child(reflection)
 	mirror_camera = Camera3D.new()
-	mirror_camera.cull_mask = MIRROR_LAYER
+	mirror_camera.cull_mask = MIRROR_LAYER | MIRROR_SHORE
 	mirror_camera.far = 296.0
 	reflection.add_child(mirror_camera)
 	mirror_camera.current = true
@@ -493,14 +535,22 @@ func update_reflection(delta: float) -> void:
 	mirror_age += delta
 	var eye: Camera3D = follow_camera if third_person else camera
 	var pose: Transform3D = eye.global_transform
-	if not mirror_stale and (mirror_age < mirror_interval or (last_mirror_pose.is_equal_approx(pose) and mirror_age < mirror_interval*2.5)):
-		return
+	if not mirror_stale:
+		# Reproject through minor movement. A large turn exposes previously
+		# unseen scenery, so shorten the refresh interval temporarily.
+		var turn := last_mirror_pose.basis.z.dot(pose.basis.z)<0.998
+		var interval := mirror_interval*0.52 if turn else mirror_interval
+		if not third_person and last_mirror_pose.is_equal_approx(pose):
+			interval *= 2.0
+		if mirror_age<interval:
+			return
 	mirror_camera.fov = eye.fov
 	mirror_camera.keep_aspect = eye.keep_aspect
 	var flip := Basis.from_scale(Vector3(1,-1,1))
 	var reflected := flip*pose.basis*Basis.from_scale(Vector3(-1,1,1))
 	mirror_camera.global_transform = Transform3D(reflected,flip*pose.origin)
 	last_mirror_pose = pose
+	water_material.set_shader_parameter("reflected_view",pose.affine_inverse())
 	mirror_age = 0.0
 	mirror_stale = false
 	reflection.render_target_update_mode = SubViewport.UPDATE_ONCE
@@ -660,7 +710,7 @@ func apply_render_tier() -> void:
 	atmosphere.material.set_shader_parameter("economy",tier>=2)
 	banks.set_tier(tier)
 	lod.set_tier(tier)
-	var mirror_height: int = [320,256,176,128][tier]
+	var mirror_height: int = [384,288,176,128][tier]
 	reflection.size = Vector2i(roundi(mirror_height*source_aspect),mirror_height)
 	mirror_interval = [0.12,0.18,0.25,0.5][tier]
 	reflect_scenery = tier<3
@@ -686,7 +736,11 @@ func _process(delta: float) -> void:
 	var eye: Camera3D = follow_camera if third_person else camera
 	if weather.tick(delta,eye,render_budget.tier>=2):
 		atmosphere.sync(self)
-		blades.set_shader_parameter("wind",water_material.get_shader_parameter("wind"))
+		var wind: float = water_material.get_shader_parameter("wind")
+		blades.set_shader_parameter("wind",wind)
+		var foliage: ShaderMaterial = world.get_node("BranchFoliage").material_override as ShaderMaterial
+		if foliage:
+			foliage.set_shader_parameter("wind",wind)
 		mirror_stale = true
 	reaches.tick(self,delta)
 	wildlife.tick(delta,eye,render_budget.tier)

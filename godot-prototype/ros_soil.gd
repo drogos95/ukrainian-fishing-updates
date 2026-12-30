@@ -23,8 +23,10 @@ uniform sampler2D loam_n : filter_linear_mipmap, repeat_enable;
 uniform sampler2D shade_tex : filter_linear,repeat_disable;
 uniform bool relief = true;
 varying vec3 terrain_world;
+varying float scarp;
 void vertex() {
 	terrain_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	scarp = smoothstep(0.046,0.29,1.0-NORMAL.y);
 }
 void fragment() {
 	vec2 p = terrain_world.xz;
@@ -37,16 +39,30 @@ void fragment() {
 	if (use_vertex_color && detail_fade>0.0) {
 		// UV.x is metres inland, UV.y is wear from the footpath.
 		float reach = UV.x + 0.73*(broad-0.5) + 0.42*(grain.r-0.5);
-		float grass_zone = smoothstep(0.32,1.55,reach);
-		float fine = smoothstep(0.47,0.87,grain.r*0.52+broad*0.62+wet*0.11);
-		float litter = max(UV.y, smoothstep(0.47,0.78,1.0-broad+0.29*(grain.g-0.5))*0.76);
+		float trail = smoothstep(0.12,0.76,UV.y+(grain.r-0.51)*0.51+(grain.g-0.5)*0.18);
+		float wall = scarp*smoothstep(0.0,0.19,UV.x);
+		float grass_zone = smoothstep(0.32,1.55,reach)*(1.0-wall);
+		float fine = smoothstep(0.47,0.87,grain.r*0.52+broad*0.62+wet*0.11+wall*0.17);
+		float litter = max(trail, smoothstep(0.47,0.78,1.0-broad+0.29*(grain.g-0.5))*0.76);
 		vec4 mix4 = vec4((1.0-grass_zone)*vec2(1.0-fine,fine),grass_zone*vec2(1.0-litter,litter));
 		vec2 s = p*0.32+0.034*(grain-0.5);
+		// Sloped cut faces expose damp horizontal layers. Feed the
+		// local elevation into the texture to avoid vertical smearing.
 		vec2 m = vec2(p.x-p.y,p.x+p.y)*0.29;
+		m.y += wall*terrain_world.y*0.76;
 		vec2 g = p*0.27+0.044*(grain-0.5);
 		vec2 l = vec2(p.x+p.y,p.y-p.x)*0.31;
-		vec3 tex = texture(sand,s).rgb*mix4.x+texture(mud,m).rgb*mix4.y
+		vec3 grains = texture(sand,s).rgb;
+		vec3 tex = grains*mix4.x+texture(mud,m).rgb*mix4.y
 			+ texture(grass,g).rgb*mix4.z*vec3(0.87,1.09,0.84)+texture(loam,l).rgb*mix4.w;
+		// Packed soil gives way to scattered litter at the path edges.
+		// Reuse the existing sand sample, including at the fishing spots.
+		vec3 path = grains*vec3(0.98,0.79,0.59);
+		tex = mix(tex,path,trail*(0.48+0.33*grain.r));
+		float band = sin(terrain_world.y*38.0+3.5*grain.r+6.3*broad);
+		tex *= mix(vec3(1.0),vec3(0.77,0.62,0.46)*(0.97+0.13*band),wall);
+		float edge = 1.0-smoothstep(0.055,0.32,abs(UV.x+0.08*(grain.r-0.5)));
+		tex *= 1.0-edge*(0.24+0.14*grain.g);
 		ALBEDO = mix(ALBEDO,tex*(0.90+0.23*broad)+base*0.10,detail_fade*0.94);
 		if (relief) {
 			vec2 dn = (texture(sand_n,s).xy-0.5)*mix4.x+(texture(grass_n,g).xy-0.5)*mix4.z;

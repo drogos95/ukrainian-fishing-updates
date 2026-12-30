@@ -1,0 +1,106 @@
+extends RefCounted
+# Juveniles are nursery detail. Only adult population records can take bait.
+# Attach schools to stable patches in the riverbed, not to the moving camera.
+const FRY := """shader_type spatial;
+render_mode cull_disabled;
+void vertex(){
+	float t = TIME * 1.32 + INSTANCE_CUSTOM.x*6.28318;
+	float burst = smoothstep(0.47,0.98,sin(t*0.72));
+	float swim = sin(t*6.6+VERTEX.x*4.8);
+	VERTEX.z += max(0.0,VERTEX.x+0.23)*swim*(0.10+0.12*burst);
+	VERTEX.x -= 1.85*sin(0.89*t)+0.84*burst;
+	VERTEX.y += 0.31*sin(t*1.4+INSTANCE_CUSTOM.y);
+	VERTEX.z += sin(t*0.75+INSTANCE_CUSTOM.y)*0.58;
+}
+void fragment(){
+	ALBEDO = COLOR.rgb;
+	METALLIC = 0.37;
+	ROUGHNESS = 0.30;
+}
+"""
+const GAS := """shader_type spatial;
+render_mode cull_disabled, unshaded, blend_mix, depth_draw_never;
+varying float visible_amount;
+void vertex(){
+	vec3 p=MODEL_MATRIX[3].xyz;
+	float a=fract(TIME*(0.18+INSTANCE_CUSTOM.y*0.13)+INSTANCE_CUSTOM.x);
+	float travel=max(-p.y-0.012,0.0);
+	float spin=a*12.0+INSTANCE_CUSTOM.x*6.283;
+	vec2 flow=INSTANCE_CUSTOM.zw*2.0-1.0;
+	vec3 lift=vec3(flow.x*travel*a + 0.019*cos(spin),travel*a,flow.y*travel*a+0.022*sin(spin));
+	visible_amount=smoothstep(0.0,0.12,a)*(1.0-smoothstep(0.9,1.0,a));
+	float size=(0.006+0.017*INSTANCE_CUSTOM.y)*(0.7+0.3*a);
+	VERTEX=lift+(INV_VIEW_MATRIX[0].xyz*VERTEX.x+INV_VIEW_MATRIX[1].xyz*VERTEX.y)*size;
+}
+void fragment(){
+	vec2 d=UV*2.0-1.0;
+	float r=length(d);
+	float rim=smoothstep(0.57,0.90,r)*(1.0-smoothstep(0.89,1.0,r));
+	float glint=1.0-smoothstep(0.04,0.31,length(d+vec2(0.28,0.49)));
+	ALBEDO=vec3(0.56,0.79,0.73)+glint*0.41;
+	ALPHA=(0.06*(1.0-step(0.9,r))+0.44*rim+glint*0.91)*visible_amount;
+}
+"""
+const WOOD := """shader_type spatial;
+render_mode cull_disabled;
+uniform sampler2D bark : source_color,filter_linear_mipmap,repeat_enable;
+void fragment(){
+	vec3 grain=texture(bark,UV*vec2(1.4,2.3)).rgb;
+	ALBEDO=(grain*0.93+vec3(0.09,0.10,0.06))*COLOR.rgb;
+	ROUGHNESS=0.85;
+}
+"""
+
+static func _trunk(tool: SurfaceTool, start: Vector3, end: Vector3, a: float, b: float, first: int) -> void:
+	var axis := (end-start).normalized()
+	var side := axis.cross(Vector3.UP).normalized()
+	var up := side.cross(axis)
+	for j in range(2):
+		for i in range(8):
+			var theta := TAU*i/7.0
+			var normal := side*cos(theta)+up*sin(theta)
+			tool.set_normal(normal)
+			tool.set_uv(Vector2(i/7.0,j))
+			tool.set_color(Color("#735841").lerp(Color("#75894b"),smoothstep(-0.15,0.7,normal.y)*0.69))
+			tool.add_vertex((start if j==0 else end)+normal*(a if j==0 else b))
+			if j==1 and i>0:
+				for k in [0,8,1,1,8,9]:
+					tool.add_index(first+i-1+k)
+
+static func snag() -> ArrayMesh:
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var nodes := [Vector3(-0.59,-0.07,0),Vector3(-0.26,0.11,-0.08),Vector3(0.23,0.19,0.05),Vector3(0.65,0.08,0.17)]
+	for i in range(3):
+		_trunk(tool,nodes[i],nodes[i+1],0.093-0.021*i,0.073-0.023*i,16*i)
+	for j in range(7):
+		var start: Vector3 = nodes[1+j%2]
+		var theta := j*2.38
+		var elbow := start+Vector3(cos(theta)*0.21,0.07+0.07*cos(theta),sin(theta)*0.24)
+		var tip := elbow+Vector3(cos(theta+0.4)*0.24,0.23*sin(1.62*j),sin(theta+0.4)*0.21)
+		_trunk(tool,start,elbow,0.035,0.022,48+32*j)
+		_trunk(tool,elbow,tip,0.024,0.005,64+32*j)
+	return tool.commit()
+
+static func minnow() -> ArrayMesh:
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for j in range(6):
+		var h: float = [0.022,0.083,0.091,0.052,0.014,0.079][j]
+		var x: float = [-0.48,-0.36,-0.20,0.085,0.29,0.47][j]
+		for i in range(8):
+			var a := TAU*i/8
+			var normal := Vector3(-0.24 if j==0 else 0.0,cos(a),sin(a)).normalized()
+			var c := Color("#d7d9ac").lerp(Color("#3c6755"),smoothstep(-0.24,0.82,normal.y))
+			if j==1 and i in [2,6]:
+				c = Color("#15221e")
+			if j==5:
+				c = Color("#b78a53")
+			tool.set_color(c)
+			tool.set_normal(normal)
+			tool.add_vertex(Vector3(x,h*cos(a),h*0.55*sin(a)))
+			if j>0:
+				var start := (j-1)*8
+				for k in [i,(i+1)%8,i+8,i+8,(i+1)%8,8+(i+1)%8]:
+					tool.add_index(start+k)
+	return tool.commit()

@@ -1,5 +1,5 @@
 extends Node3D
-# Detail for the submerged Ros camera. Five instanced batches only. Static
+# Detail for the submerged Ros camera. Fixed-size instanced batches. Static
 # decorations are anchored to individual bed triangles, so a moving diver
 # sees the same stones and rooted leaves from both directions.
 const WEEDS := """shader_type spatial;
@@ -105,6 +105,10 @@ var _plants: Batch
 var _rocks: Batch
 var _shells: Batch
 var _motes: Batch
+const Nursery = preload("res://ros_nursery.gd")
+var _fries: Batch
+var _bubbles: Batch
+var _trunks: Batch
 var _rays: Batch
 var _weed_material: ShaderMaterial
 var _shaft_material: ShaderMaterial
@@ -194,7 +198,7 @@ func _batch(label: String,mesh: Mesh,material: Material,limit: int,custom: bool)
 	part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	part.multimesh = batch
 	part.material_override = material
-	part.extra_cull_margin = 6.0 if label=="SurfaceRays" else 1.1
+	part.extra_cull_margin = 6.0 if label in ["SurfaceRays","RiverBubbles"] else 1.1
 	add_child(part)
 	return group
 
@@ -217,10 +221,15 @@ func setup(scene) -> void:
 	pebbles.roughness = 0.78
 	var pearl: StandardMaterial3D = pebbles.duplicate()
 	pearl.roughness = 0.34
+	var wood := _shader(Nursery.WOOD)
+	wood.set_shader_parameter("bark",load("res://materials/bark.jpg"))
+	_trunks = _batch("SunkenTimber",Nursery.snag(),wood,36,false)
+	_fries = _batch("Minnows",Nursery.minnow(),_shader(Nursery.FRY),144,true)
+	_bubbles = _batch("RiverBubbles",QuadMesh.new(),_shader(Nursery.GAS),160,true)
 	_weed_material = _shader(WEEDS)
-	_plants = _batch("WaterGrass",_ribbons(),_weed_material,320,true)
+	_plants = _batch("WaterGrass",_ribbons(),_weed_material,530,true)
 	_rocks = _batch("RiverCobbles",_valve(false),pebbles,540,false)
-	_shells = _batch("MusselBeds",_valve(true),pearl,170,false)
+	_shells = _batch("MusselBeds",_valve(true),pearl,260,false)
 	_motes = _batch("CurrentMotes",QuadMesh.new(),_shader(DUST),490,true)
 	_shaft_material = _shader(LIGHT)
 	_rays = _batch("SurfaceRays",QuadMesh.new(),_shaft_material,32,true)
@@ -230,7 +239,7 @@ static func _floor_basis(normal: Vector3,yaw: float,scale: Vector3) -> Basis:
 	return Basis(Quaternion(Vector3.UP,normal))*Basis(Vector3.UP,yaw)*Basis.from_scale(scale)
 
 func _scatter(centre: Vector2,tier: int) -> void:
-	var groups: Array[Batch] = [_plants,_rocks,_shells,_motes,_rays]
+	var groups: Array[Batch] = [_plants,_rocks,_shells,_motes,_rays,_trunks,_fries,_bubbles]
 	for batch in groups:
 		batch.count = 0
 	var rng := RandomNumberGenerator.new()
@@ -276,18 +285,37 @@ func _scatter(centre: Vector2,tier: int) -> void:
 			var tangent := right-_bed[i]
 			var f := (float(row)+0.5)/_rows
 			var drift := Vector2(tangent.x,tangent.z).normalized()*(0.084+1.19*f*(1.0-f))+Vector2.ONE*0.5
-			if patch>0.12 and value<0.66 and up.y>0.53:
+			if p.y< -0.86 and d2<45.0 and up.y>0.79 and i%23==4:
+				var length := rng.randf_range(0.68,1.45)
+				_trunks.put(p,_floor_basis(up,yaw,Vector3.ONE*length),Color.WHITE)
+			if p.y< -0.61 and d2<31.0 and i%13==1:
+				for b in range(7-tier):
+					_bubbles.put(p,Basis.IDENTITY,Color.WHITE,Color(rng.randf(),rng.randf(),drift.x,drift.y))
+			if patch> -0.12 and value<0.71 and up.y>0.53:
 				var h := minf(-p.y*0.70,rng.randf_range(0.20,0.68)*(1.0+0.19*patch))
 				var span := Vector3(0.54+h,h,0.54+h)
 				var tint := Color("#9eb987").lerp(Color("#fff3ad"),rng.randf())
 				_plants.put(p-Vector3.UP*0.032,Basis(Vector3.UP,yaw)*Basis.from_scale(span),tint,Color(drift.x,drift.y,rng.randf(),1.0))
+				if tier<2 and d2<19.0:
+					var side := up.cross(Vector3.RIGHT).normalized()
+					for k in [-1,1]:
+						var root_pos: Vector3 = p+side*(0.123*k)-up*0.048
+						_plants.put(root_pos,Basis(Vector3.UP,yaw+k)*Basis.from_scale(span*0.81),tint,Color(drift.x,drift.y,rng.randf(),1.0))
+				if d2<24.0 and p.y< -1.26 and i%9==1:
+					var seed_value := rng.randf()
+					for j in range(11-2*tier):
+						var pos3 := p+Vector3(rng.randf_range(-0.31,0.31),h+0.14+rng.randf()*0.16,rng.randf_range(-0.18,0.18))
+						var orient := Basis(Vector3.UP,rng.randf_range(-0.25,0.25)-atan2(tangent.z,tangent.x))
+						_fries.put(pos3,orient.scaled(Vector3.ONE*rng.randf_range(0.052,0.106)),Color.WHITE,Color(seed_value,rng.randf(),0,1))
 			elif value<0.51:
 				var size := 0.031+0.223*pow(rng.randf(),2.9)
 				var axes := _floor_basis(up,yaw,Vector3(size,size*rng.randf_range(0.48,1.0),size))
 				_rocks.put(p,axes,Color("#88857a").lerp(Color("#ffeecb"),rng.randf()))
 			elif value<0.65 and up.y>0.62:
 				var size := rng.randf_range(0.038,0.087)
-				_shells.put(p,_floor_basis(up,yaw,Vector3.ONE*size),Color.WHITE)
+				for k in range(4 if tier<2 else 2):
+					var pose := _floor_basis(up,yaw+2.4*k,Vector3.ONE*size)
+					_shells.put(p+pose.z*k*0.94,pose,Color.WHITE)
 			if p.y< -0.52 and d2<66.0:
 				var at := Vector3(p.x,rng.randf_range(p.y+0.14,-0.14),p.z)
 				_motes.put(at,Basis.IDENTITY,Color.WHITE,Color(rng.randf(),rng.randf(),drift.x,drift.y))

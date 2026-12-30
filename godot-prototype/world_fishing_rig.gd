@@ -95,6 +95,7 @@ var surface_accumulator_s: float = 0.0
 var surface_allowed: Callable
 var water_ripple: Callable
 var hooked: HookedCatch
+var visitor := preload("res://ros_encounter.gd").new()
 var fish_mesh: RiverFish
 var leader_m: float = 1.0
 var next_ripple_s: float = 0.0
@@ -521,6 +522,13 @@ func set_drag_fraction(fraction: float) -> void:
 	drag_fraction = clampf(fraction,0.2,1.0)
 	load_model.drag_n = load_model.line_break_n*drag_fraction
 
+func show_visitor() -> void:
+	if not is_instance_valid(fish_mesh):
+		fish_mesh = RiverFish.new()
+		marker.add_child(fish_mesh)
+	fish_mesh.build(int(visitor.fish.id),visitor.mass)
+	fish_mesh.show()
+
 func begin_fight(entry: Dictionary, mass_kg: float) -> bool:
 	if not cast_started or airborne or winding_up or load_model.broken or hooked != null or mass_kg <= 0.0 or not is_finite(mass_kg):
 		return false
@@ -531,8 +539,25 @@ func begin_fight(entry: Dictionary, mass_kg: float) -> bool:
 		if not is_instance_valid(fish_mesh):
 			fish_mesh = RiverFish.new()
 			marker.add_child(fish_mesh)
-		fish_mesh.build(int(entry.get("id",0)),mass_kg)
+		var caught := visitor.matches(entry,mass_kg) and fish_mesh.visible
+		if caught:
+			visitor.clock_at_hook = visitor.elapsed
+			var mouth := fish_mesh.global_position
+			if tackle_mode=="float":
+				leader_m = air_line.include_leader(mouth)
+				load_model.line_length_m = air_line.deployed_m
+				marker.global_position = mouth
+				sample_free_line()
+				refresh_line()
+			fish_mesh.position = Vector3.ZERO
+			fish_mesh.set_mouth(0.23)
+			fish_mesh.set_turn(0.0)
+		else:
+			visitor.clear()
+			fish_mesh.position = Vector3.ZERO
+			fish_mesh.build(int(entry.get("id",0)),mass_kg)
 		fish_mesh.show()
+		lure.hide()
 		update_fish_visual(0.0)
 	# Inelastic capture of the existing tackle. No teleport, cable reset
 	# or spool reset at the moment of the hook set.
@@ -570,8 +595,13 @@ func update_fish_visual(delta: float) -> void:
 		tail = tail.normalized()
 		var side := tail.cross(Vector3.UP).normalized()
 		var wanted := Basis(tail,side.cross(tail).normalized(),side)
-		fish_mesh.global_basis = fish_mesh.global_basis.slerp(wanted,1.0-exp(-delta*9.0)) if delta>0.0 else wanted
-	fish_mesh.pose(hooked.elapsed_s,hooked.stamina*(0.45+0.28*surface_velocity_mps.length()))
+		var steering := fish_mesh.global_basis.x.cross(wanted.x).y
+		fish_mesh.set_turn(clampf(steering,-0.86,0.86))
+		if delta>0.0:
+			fish_mesh.global_basis = fish_mesh.global_basis.slerp(wanted,1.0-exp(-delta*9.0))
+		elif visitor.phase!=visitor.Phase.HOLD:
+			fish_mesh.global_basis = wanted
+	fish_mesh.pose(hooked.elapsed_s+visitor.clock_at_hook,hooked.stamina*(0.45+0.28*surface_velocity_mps.length()))
 
 func step_strike() -> void:
 	# Rotate the grip and all guide anchors together. The short lift loads
@@ -655,6 +685,8 @@ func step_surface(winding: bool) -> void:
 	if hooked != null:
 		surface_velocity_mps = hooked.step_velocity(marker.global_position,tip_world(),surface_velocity_mps,surface_current_mps,force,surface_mass_kg,tackle_volume_m3,surface_drag_area_m2,water_column(marker.global_position),Physics.STEP)
 	else:
+		if visitor.pull>0 and not bite_active:
+			force += Vector3.DOWN*visitor.pull*(0.19 if visitor.predator else 0.065)
 		if bite_active:
 			# A short, intermittent tug sinks a float or moves submerged gear.
 			bite_elapsed_s += Physics.STEP
@@ -895,6 +927,7 @@ func advance_flight(delta: float) -> void:
 	refresh_line()
 
 func reset_cast() -> void:
+	visitor.clear()
 	if is_instance_valid(fish_mesh):
 		fish_mesh.hide()
 	if is_instance_valid(landing_net):

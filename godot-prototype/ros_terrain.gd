@@ -100,10 +100,13 @@ func path_weight(p: Vector2) -> float:
 	var from_far: float = far_z(p.x)-p.y
 	return _path(p.x,maxf(from_near,from_far),from_far>0.0)
 
+func trail_axis(x: float) -> float:
+	return 3.04+0.56*sin(x*0.22)+0.22*sin(x*0.53+0.6)
+
 func _path(x: float, d: float, opposite: bool) -> float:
 	if d <= 0.0 or d > 5.6:
 		return 0.0
-	var axis: float = 3.04+0.56*sin(x*0.22)+0.22*sin(x*0.53+0.6)
+	var axis := trail_axis(x)
 	var width: float = 0.69+0.09*sin(x*0.91)
 	var trail: float = 1.0-smoothstep(0.18,width,absf(d-axis))
 	if opposite:
@@ -125,8 +128,19 @@ func _dry_height(x: float, d: float, opposite: bool, relief: float, path: float)
 	# Exposed shelves where the outside bank erodes. Taper before
 	# reaching any walking path and leave the strand at exactly y=0.
 	var cut := smoothstep(0.63,0.94,bluff)*(1.0 if opposite else smoothstep(49.0,61.0,absf(x)))
-	var shelf := smoothstep(0.0,0.44+rough*2.0,d)*(1.0-smoothstep(0.6,4.0,d))
-	return rise+terrace+ridge+relief*(mound+cut*shelf*(0.51+2.0*rough))-0.032*path
+	# Short shelves break away in scallops. The old wet grid, soundings,
+	# shore crossing and approach paths remain at their original positions.
+	var wave := sin(1.17*x+phase)+0.54*cos(2.21*x-0.43*d)
+	var pocket := smoothstep(0.13,1.34,wave)
+	var toe := 0.039+0.24*pocket
+	var shelf := smoothstep(toe,toe+0.33+rough,d)*(1.0-smoothstep(0.69,3.8,d))
+	var face := cut*shelf*(0.61+1.5*rough-0.31*pocket)
+	# Small slumps along the walkable side soften out before the track.
+	var erosion := smoothstep(0.47,0.88,bluff)*smoothstep(1.45,2.65,absf(x))
+	var lip := smoothstep(0.01+toe,0.38+toe,d)*(1.0-smoothstep(0.57,1.58,d))
+	var slump := erosion*lip*(0.155-0.12*pocket+0.52*rough)*(1.0-path)
+	var fan := cut*pocket*0.081*smoothstep(0.0,0.16,d)*(1.0-smoothstep(0.25,0.74,d))
+	return rise+terrace+ridge+relief*(mound+face+slump+fan)-0.032*path
 
 func _tint(x: float, z: float, d: float, height: float, path: float) -> Color:
 	var fleck: float = 0.54*sin(x*1.72+z*0.91)+0.46*cos(x*0.77-z*2.41)

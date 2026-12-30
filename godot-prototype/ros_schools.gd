@@ -15,6 +15,7 @@ class Shoal:
 	var phase: float
 	var depth: float
 	var retarget: float
+	var turn := 0.0
 	var heading := Vector2.RIGHT
 	var grazing := false
 	var ambush := false
@@ -48,7 +49,14 @@ var cover := PackedVector2Array()
 var moving_spoon := false
 var focus := Vector2.INF
 var watched: Shoal
+var reserved: Shoal
 var _redraw := false
+
+# While one individual leaves its school, the group slot cannot draw
+# that same fish a second time next to the dedicated bite actor.
+func reserve(value: Shoal) -> void:
+	reserved = value
+	_redraw = true
 
 func watch(group: Shoal, at: Vector2) -> void:
 	if group!=watched or focus.is_finite()!=at.is_finite():
@@ -237,7 +245,9 @@ func step(dt: float, eye: Vector3, hook: Vector3, economy: bool) -> void:
 				desired = (g.home-g.p)*0.8+Vector2(0.0,sin(clock+g.phase)*0.014)
 			g.v = g.v.move_toward(desired,0.13)
 			var facing: Vector2 = -terrain.current(g.p) if g.ambush else g.v
+			g.turn *= 0.66
 			if facing.length_squared()>0.0004:
+				g.turn = clampf(g.heading.angle_to(facing),-1.0,1.0)
 				g.heading = Vector2.from_angle(lerp_angle(g.heading.angle(),facing.angle(),0.34))
 			var next := g.p+g.v*STEP
 			var column: float = terrain.depth(next)
@@ -262,10 +272,16 @@ func step(dt: float, eye: Vector3, hook: Vector3, economy: bool) -> void:
 	if redraw:
 		_draw_nearby(focus if focus.is_finite() else shore,economy)
 	# Shader phase stays continuous between the 10 Hz steering samples.
-	for id in shoal_meshes:
+	# Animate only visible species, even after a long exploration.
+	for slot in range(0,members.size(),3):
+		if not members[slot].visible:
+			continue
+		var active: Shoal = members[slot].get_meta("group")
+		var id := active.id
 		var swim_effort := 0.26
 		if watched and watched.id==id:
 			swim_effort = 0.025 if watched.ambush else clampf(watched.v.length()*0.8,0.10,0.92)
+		shoal_meshes[id].set_turn(active.turn)
 		shoal_meshes[id].pose(clock+remainder,swim_effort)
 	for i in range(0,members.size(),3):
 		var g: Shoal = members[i].get_meta("group",null) if members[i].visible else null
@@ -286,6 +302,8 @@ func step(dt: float, eye: Vector3, hook: Vector3, economy: bool) -> void:
 func _draw_nearby(eye: Vector2, economy: bool) -> void:
 	var near: Array[Shoal] = []
 	for g in groups:
+		if g==reserved:
+			continue
 		var dist := eye.distance_squared_to(g.p)
 		if g!=watched and watched!=null and watched.id==7 and g.id==7 and dist<3.2:
 			continue

@@ -62,6 +62,7 @@ static func build(scene) -> void:
 		rng.seed = SEED + (101 if far_bank else 1)
 		_shore(scene,rng,far_bank,grass,reeds,stones)
 	_landing(scene,grass,reeds,stones)
+	_verge(scene,grass,stones)
 	_willow(scene,wood,crowns,leaves)
 	var branch := CylinderMesh.new()
 	branch.radial_segments = 8
@@ -152,11 +153,18 @@ uniform float wind = 0.35;
 void vertex() {
 	vec3 centre = MODEL_MATRIX[3].xyz;
 	float a = dot(centre.xz,vec2(0.68,0.39));
-	float wave = sin(a-TIME*2.3)+sin(a*1.42-TIME*3.82)*0.4;
+	float gust = 1.0+0.22*sin(0.65*TIME)+0.27*sin(1.31*TIME-0.064*centre.x+0.032*centre.z);
+	float wave = gust*(sin(a-TIME*2.3)+sin(a*1.42-TIME*3.82)*0.4);
 	float rustle = sin(TIME*5.7+dot(VERTEX,vec3(2.7,1.3,-0.8)));
 	if (COLOR.a<0.5) {
 		float end = UV.y*UV.y;
 		VERTEX.xz += vec2(0.41,-0.23)*wind*end*(0.59+wave+rustle*0.28);
+	} else {
+		// Offset the apex of each leafy spray. Offsets are continuous in
+		// world space, independent of the instance order used by LOD.
+		float arch = 1.0-UV.y;
+		VERTEX.y += arch*min(0.26,length(VERTEX-centre)*0.17)*sin(a+VERTEX.z*2.2);
+		VERTEX.xz += vec2(sin(a),cos(a))*arch*0.081;
 	}
 	// Branches flex at their ends. Close to the trunk the tufts stay put.
 	VERTEX.xz += vec2(0.089,-0.052)*wind*(wave+0.22*rustle)*min(1.0,length(VERTEX-centre));
@@ -165,9 +173,16 @@ void fragment() {
 	vec3 sprig = texture(leaves,UV).rgb;
 	bool willow = COLOR.a<0.5;
 	float cover = willow ? sprig.b : sprig.r;
-	if (cover < (willow ? 0.28 : 0.41)) { discard; }
-	float lightness = willow ? 0.58+0.65*sprig.b : 0.44+sprig.g*1.23;
-	ALBEDO = COLOR.rgb * vec3(0.96,1.0,0.95)*lightness;
+	float edge = smoothstep(3.0,34.0,length(VERTEX));
+	// Separate tapering willow shoots survive minification at bank distance.
+	if (cover < (willow ? mix(0.31,0.163,edge) : mix(0.46,0.34,edge))) { discard; }
+	float tone = willow ? 0.19+0.81*sprig.b : sprig.g/max(0.53,sprig.r);
+	float lightness = (0.38+tone*1.09)*(1.0-0.18*UV.y);
+	vec3 green = mix(vec3(0.78,0.91,1.07),vec3(1.13,1.05,0.88),tone);
+	float twig = willow ? 0.0 : 1.0-smoothstep(0.08,0.23,tone);
+	ALBEDO = mix(COLOR.rgb*green*lightness,vec3(0.19,0.145,0.085),twig);
+	// Thin leaves glow when viewed against the sun.
+	BACKLIGHT = ALBEDO*0.19*(1.0-twig);
 	ROUGHNESS = 0.92;
 	SPECULAR = 0.16;
 }
@@ -210,41 +225,63 @@ static func _detail_tiles(scene) -> void:
 # A twig with clusters of lanceolate leaves. Red stores coverage rather
 # than alpha, so minified branches keep their density in the mip chain.
 static func _leaves() -> ImageTexture:
-	var mask := Image.create(128,128,false,Image.FORMAT_RGB8)
+	var mask := Image.create(160,160,false,Image.FORMAT_RGB8)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = SEED+124
-	for i in range(44):
-		var angle := 2.4*i
-		var radial := Vector2(cos(angle),sin(angle))
-		var centre := Vector2(64,64)+radial*sqrt(i/44.0)*rng.randf_range(45.0,52.0)
-		var occlusion := rng.randf_range(0.36,0.68)
-		for k in range(12):
-			var dir := radial.rotated(rng.randf_range(-1.91,1.91))
+	# Forking twigs support the larger leaf shapes. Preserve gaps between
+	# the lateral shoots, even at the centre of a clump.
+	var centres := PackedVector2Array()
+	var angles := PackedFloat32Array()
+	for i in range(12):
+		var a := TAU*i/12.0+rng.randf_range(-0.15,0.15)
+		var radial := Vector2.from_angle(a)
+		var start := Vector2(80,86)
+		var bend := start+radial.rotated(0.31)*28.0
+		for j in range(2):
+			var end := start+radial.rotated((j-0.5)*0.36)*rng.randf_range(48.0,65.0)
+			var from := start if j==0 else bend
+			for t in range(70):
+				var next := from.lerp(bend if j==0 else end,t/69.0)
+				mask.set_pixelv(Vector2i(next),Color(1,0.055,0))
+			if j==0:
+				# Keep both ends attached to the same fork.
+				for t in range(40):
+					mask.set_pixelv(Vector2i(bend.lerp(end,t/39.0)),Color(1,0.055,0))
+			centres.append(end)
+			angles.append(a)
+			centres.append(bend.lerp(end,0.38) if j==0 else bend*0.65+start*0.35)
+			angles.append(a+0.56)
+	for i in range(centres.size()):
+		var occlusion := rng.randf_range(0.38,0.75)
+		for k in range(11):
+			var dir := Vector2.from_angle(angles[i]+rng.randf_range(-2.38,2.38))
 			var across := dir.orthogonal()
-			var offset := centre+dir*rng.randf_range(0.2,10.0)
-			var size := rng.randf_range(3.7,7.2)
-			var shade := occlusion+rng.randf_range(-0.19,0.19)
+			var offset := centres[i]+dir*rng.randf_range(0.5,11.5)
+			var size := rng.randf_range(4.7,9.5)
+			var shade := occlusion+rng.randf_range(-0.14,0.14)
 			for y in range(ceili(-size),ceili(size)+1):
-				var width := size*0.43*(1.0-pow(absf(y)/size,1.65))
+				var fraction := y/size
+				var width := size*(0.50-0.11*fraction)*(1.0-pow(absf(fraction),1.68))
 				for x in range(ceili(-width),floori(width)+1):
-					var p := Vector2i(offset+dir*y+across*x)
-					if p.x>0 and p.y>0 and p.x<127 and p.y<127:
-						mask.set_pixelv(p,Color(1.0,shade+(0.12 if x==0 else 0.0),0.0))
-	# Long, interrupted tassels use the third channel of the same atlas.
-	# The tips separate and shorten unevenly like a willow over the water.
+					var p := Vector2i(offset+dir*y+across*(x+fraction*fraction))
+					if p.x>0 and p.y>0 and p.x<159 and p.y<159:
+						var rib := 0.11 if x==0 else (0.06 if x>0 else -0.05)
+						mask.set_pixelv(p,Color(1.0,shade+rib,0.0))
+	# Alternating, drooping lanceolate willow leaves alongside a fine shoot.
 	for i in range(17):
-		var x0 := 7.0+i*7.0
-		var length := int(rng.randf_range(94.0,126.0)-absf(i-8)*2.6)
+		var x0 := 8.0+i*9.0
+		var length := int(rng.randf_range(116.0,152.0)-absf(i-8)*3.3)
 		var wave := rng.randf_range(1.8,5.5)
-		var tint := rng.randf_range(0.66,0.99)
+		var tint := rng.randf_range(0.55,0.94)
 		for y in range(3,length):
-			var x := roundi(x0+wave*sin(0.072*y+i*1.9)+1.8*sin(y*0.18))
-			var w := 1 if y>length-13 else 2
-			var direction := 1 if (y/5)%2==0 else -1
-			for j in range(-w,w+1):
-				var p := Vector2i(clampi(x+direction*(j+1),0,127),y+absi(j))
+			var x := roundi(x0+wave*sin(0.064*y+i*1.9)+1.8*sin(y*0.18))
+			var tip := smoothstep(length-26.0,length,y)
+			var direction := 1 if (y/7)%2==0 else -1
+			var length_px := roundi((1.0-tip)*4.0*sin(PI*(y%7)/7.0))
+			for j in range(length_px+1):
+				var p := Vector2i(clampi(x+direction*j,0,159),y+j)
 				var color := mask.get_pixelv(p)
-				color.b = tint*rng.randf_range(0.44,1.0)
+				color.b = 0.39 if j==0 else tint*(0.72+0.07*j)
 				mask.set_pixelv(p,color)
 	mask.generate_mipmaps()
 	return ImageTexture.create_from_image(mask)
@@ -254,6 +291,7 @@ static func _leaves() -> ImageTexture:
 static func _sprays() -> ArrayMesh:
 	var mesh := SurfaceTool.new()
 	mesh.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var index := 0
 	for i in range(4):
 		var a := i*PI/3
 		var x := Vector3(cos(a),0.0,sin(a))
@@ -265,8 +303,20 @@ static func _sprays() -> ArrayMesh:
 			mesh.set_color(Color.WHITE.darkened(0.24*corner.y))
 			mesh.set_uv(corner)
 			mesh.add_vertex(origin+p)
-		for k: int in [0,1,2,0,2,3]:
-			mesh.add_index(4*i+k)
+		# Bow the two upright cards outwards for relief when seen
+		# obliquely. The two other faces stay inexpensive at distance.
+		if i==0 or i==2:
+			mesh.set_normal((x.cross(y)+Vector3.UP*0.68).normalized())
+			mesh.set_color(Color(0.84,0.84,0.84))
+			mesh.set_uv(Vector2(0.5,0.5))
+			mesh.add_vertex(origin+x.cross(y)*0.16)
+			for k: int in [0,1,4,1,2,4,2,3,4,3,0,4]:
+				mesh.add_index(index+k)
+			index += 5
+		else:
+			for k: int in [0,1,2,0,2,3]:
+				mesh.add_index(index+k)
+			index += 4
 	return mesh.commit()
 
 
@@ -322,6 +372,12 @@ static func _willow(scene, wood: Batch, crowns: Batch, leaves: Batch) -> void:
 			var tip := origin+direction*radius+Vector3.UP*rise
 			wood.branch(origin,elbow,h*0.02,bark)
 			wood.branch(elbow,tip,h*0.012,bark)
+			# Small hanging forks following the weight of the outer bough.
+			var joint := elbow.lerp(tip,0.64)
+			var side := direction.rotated(Vector3.UP,1.17 if i%2==0 else -1.17)
+			var shoot := joint+(side*0.11+direction*0.05)*h
+			wood.branch(joint,shoot,h*0.007,bark)
+			wood.branch(shoot,shoot+(direction*0.036-Vector3.UP*0.11)*h,h*0.004,bark)
 			var tint := Color("#617632").lerp(Color("#9fa849"),rng.randf())
 			leaves.add(tip,Vector3(0.32,0.28,0.33)*h,tint,a)
 			# Each branch carries two curtains of different lengths. Keep one
@@ -412,7 +468,7 @@ static func _grove(scene, rng: RandomNumberGenerator, far_bank: bool, wood: Batc
 				width *= 0.38
 			elif birch:
 				width *= 0.86
-			var head := Vector3(width,(0.63 if poplar else 0.49)*h,width*0.87)
+			var head := Vector3(width,(0.67 if poplar else 0.43 if birch else 0.46)*h,width*(0.84+0.12*cos(yaw)))
 			crowns.add(top,head*Vector3(0.58,0.61,0.58),tint.darkened(0.30),yaw)
 			leaves.crown(top+Vector3.UP*h*0.025,head*1.12,tint,yaw+0.35)
 			# The off-axis leader and smaller crown break up the skyline.
@@ -433,7 +489,10 @@ static func _grove(scene, rng: RandomNumberGenerator, far_bank: bool, wood: Batc
 					wood.branch(bend,tip,gauge*0.73,bark)
 					var twig := bend+direction.rotated(Vector3.UP,1.07)*width*0.19+Vector3.UP*h*0.095
 					wood.branch(bend,twig,gauge*0.38,bark)
-					leaves.add(twig,Vector3(width*0.39,h*0.19,width*0.46),tint,a+1.0)
+					var droop := -0.056 if birch else (0.12 if poplar else 0.043)
+					var apex := twig+direction.rotated(Vector3.UP,1.91)*width*0.13+Vector3.UP*(droop*h)
+					wood.branch(twig,apex,gauge*0.22,bark)
+					leaves.add(apex,Vector3(width*0.34,h*0.19,width*0.37),tint,a+1.0)
 				else:
 					wood.branch(origin,tip,gauge,bark)
 				var span := width*rng.randf_range(0.57,0.95)
@@ -510,6 +569,57 @@ static func _shore(scene, rng: RandomNumberGenerator, far_bank: bool, grass: Bat
 			var hue := Color("#645b4d").lerp(Color("#b8b2a4"),rng.randf())
 			stones.add(root,Vector3(w,w*rng.randf_range(0.36,0.78),w*0.78),hue,rng.randf()*TAU)
 
+# Mown centre and irregular, taller margins of the footpath. The clumps
+# use their own stream so adding cover does not move any trees or reeds.
+static func _verge(scene, grass: Batch, stones: Batch) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = SEED+7245
+	for i in range(176):
+		var x := rng.randf_range(-49.0,49.0)
+		var side := 1.0 if i%2==0 else -1.0
+		var colour := Color("#68813d").lerp(Color("#c1ad60"),rng.randf()*0.72)
+		for j in range(5):
+			var px := x+rng.randf_range(-0.72,0.72)
+			var distance := rng.randf_range(0.46,1.27)
+			var d: float = scene.terrain.trail_axis(px)+side*distance
+			var root := _ground(scene,px,d,false)
+			var path: float = scene.terrain.path_weight(Vector2(px,root.z))
+			if path>0.56:
+				continue
+			var height := rng.randf_range(0.17,0.42)*(1.0-0.91*path)
+			var radius := rng.randf_range(0.21,0.54)
+			scene.vegetation_roots.append(root)
+			grass.add(root,Vector3(radius,height,radius),colour.darkened(rng.randf()*0.18),rng.randf()*TAU)
+	# A few broken slabs marking the foot of the taller cut banks.
+	for i in range(44):
+		var x := rng.randf_range(-69.0,69.0)
+		if x>3.8 and x<11.9:
+			continue
+		var top := _ground(scene,x,0.57,true)
+		if top.y<0.33:
+			continue
+		for j in range(4):
+			var px := x+rng.randf_range(-0.74,0.74)
+			var root := _ground(scene,px,rng.randf_range(0.05,0.23),true)
+			var w := rng.randf_range(0.18,0.91)
+			stones.add(root,Vector3(w,w*0.47,w*0.81),Color("#9d998b").darkened(rng.randf()*0.28),rng.randf()*TAU)
+	# Gravel dislodged from the bank gathers into fans. Flatten the pieces
+	# on the path and sink them slightly for contact along the slope.
+	for i in range(66):
+		var x := rng.randf_range(-51.0,51.0)
+		var by_water := i%3!=0
+		var d: float = rng.randf_range(0.14,0.55) if by_water else scene.terrain.trail_axis(x)+rng.randf_range(-0.65,0.65)
+		if i<5:
+			x = [-0.91,-0.33,0.48,0.91,1.05][i]
+			d = [0.35,0.27,0.18,0.68,3.71][i]
+		for j in range(7):
+			var px := x+rng.randf_range(-0.33,0.33)
+			var root := _ground(scene,px,maxf(0.05,d+rng.randf_range(-0.16,0.16)),false)
+			var width := rng.randf_range(0.024,0.112)*(1.0 if by_water else 0.58)
+			var h := width*rng.randf_range(0.29,0.66)
+			var tint := Color("#797260").lerp(Color("#d0c3a6"),rng.randf())
+			stones.add(root-Vector3.UP*0.07*h,Vector3(width,h,width*0.71),tint,rng.randf()*TAU)
+
 # Make a closed, uneven one-metre hull with shared vertices. Darker
 # undersides and angled normals give volume even without shadow maps.
 static func _clump(sides: int, variation: float) -> ArrayMesh:
@@ -542,14 +652,23 @@ static func _blades(tall: bool) -> ArrayMesh:
 	mesh.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = SEED
-	for i in range(9 if tall else 11):
+	for i in range(9 if tall else 16):
 		var angle := i*2.4
 		var outward := Vector3(cos(angle),0.0,sin(angle))
 		var half_width := outward.cross(Vector3.UP)*(0.026 if tall else 0.028)
 		var foot := outward*rng.randf_range(0.04,0.33)-Vector3.UP*0.09
 		var tip := foot+Vector3.UP*rng.randf_range(0.58,1.02)+outward*rng.randf_range(0.08,0.36)
-		var lower := Color("#6a6132")
-		var upper := Color("#d0d87c") if i%4==0 else Color("#fffcc1")
+		var lower := Color("#565a37")
+		var upper := Color("#d4e781") if i%4==0 else Color("#fffcc1")
+		if not tall:
+			# Nested rosettes with newer green shoots inside dry, splayed
+			# blades. This increases density without another draw call.
+			tip.y *= 0.68+0.4*absf(sin(i*2.1))
+			half_width *= 0.61+0.52*absf(cos(i*1.78))
+			if i%5==0:
+				upper = Color("#ffe896")
+			elif i%3==0:
+				upper = Color("#9ddc83")
 		var mid := foot.lerp(tip,0.56)-outward*0.11+Vector3.UP*(0.028*i if i<6 else 0.0)
 		# Wind shader is two-sided. Share the four corners of a tapered
 		# blade, including its bend, instead of submitting back faces.
@@ -570,18 +689,23 @@ static func _blades(tall: bool) -> ArrayMesh:
 		mesh.set_color(upper)
 		mesh.add_vertex(tip)
 	if tall:
-		# A stem with a brown cattail above the fan.
-		for band in range(2):
-			var bottom := -0.05 if band == 0 else 0.93
-			var top := 0.93 if band == 0 else 1.09
-			var radius := 0.014 if band == 0 else 0.039
-			mesh.set_color(Color("#e3da91") if band == 0 else Color("#9d4826"))
-			for i in range(4):
-				var a := TAU*i/4.0
+		# Narrow, round seed heads with a pale tapered tip and bevel.
+		var stem := Vector3(0.047,1.0,-0.027)
+		for band in range(3):
+			var bottom: float = [-0.05,0.87,1.04][band]
+			var top: float = [0.88,1.04,1.093][band]
+			var r0: float = [0.009,0.023,0.023][band]
+			var r1: float = [0.008,0.023,0.002][band]
+			var sides := 3 if band==0 else 6
+			mesh.set_color([Color("#d6dd8e"),Color("#a95634"),Color("#cf8355")][band])
+			for i in range(sides):
+				var a := TAU*i/sides
+				var b := TAU*(i+1)/sides
 				var r := Vector3(cos(a),0.0,sin(a))
-				var s := r.cross(Vector3.UP)
-				mesh.set_normal((r+s).normalized())
-				for p: Vector3 in [r*radius+Vector3.UP*bottom,s*radius+Vector3.UP*bottom,r*radius+Vector3.UP*top,s*radius+Vector3.UP*bottom,s*radius+Vector3.UP*top,r*radius+Vector3.UP*top]:
-					mesh.add_vertex(p)
+				var s := Vector3(cos(b),0.0,sin(b))
+				for k: int in [0,1,2,1,3,2]:
+					var radial := r if k%2==0 else s
+					mesh.set_normal((radial+Vector3.UP*(0.3 if band==2 else 0.0)).normalized())
+					mesh.add_vertex(stem*bottom+radial*r0 if k<2 else stem*top+radial*r1)
 	mesh.index()
 	return mesh.commit()

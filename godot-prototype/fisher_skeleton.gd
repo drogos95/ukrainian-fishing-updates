@@ -49,6 +49,11 @@ var action_angles: Vector3 = Vector3.ZERO
 var action_active: bool = false
 var previous_cast: float = 0.0
 var crank_phase := Vector2.ZERO
+var breath_cycle := 0.0
+var gaze_pitch := 0.0
+
+func _advance_breath(delta: float, rate: float) -> void:
+	breath_cycle = fposmod(breath_cycle+clampf(delta,0.0,0.1)*rate,TAU)
 
 func reset_action_pose() -> void:
 	action_offset = Vector3.ZERO
@@ -71,6 +76,7 @@ func cast_body_pose(angle: float, maximum: float) -> void:
 
 func load_body_pose(force_world_n: Vector3, winding: bool, dt: float) -> void:
 	var force: Vector3 = global_basis.inverse()*force_world_n
+	_advance_breath(dt,1.47+minf(force.length()*0.046,1.25))
 	# Oppose the pull through a low stance, turning into a side run. The
 	# support shoulder follows a fraction of the *actual* crank orbit. Use
 	# the last solved position so both arm IK passes see identical anchors.
@@ -137,6 +143,9 @@ func reset_gait() -> void:
 # Step distance is measured from the real camera/root displacement,
 # not joystick input. World-space stance foot remains planted.
 func advance_gait(camera: Camera3D, delta: float, enabled: bool, ground: Callable = Callable()) -> void:
+	_advance_breath(delta,1.43+gait_blend*0.78)
+	# Track the camera vertically without moving either arm's IK target.
+	gaze_pitch = lerpf(gaze_pitch,clampf(-camera.global_basis.z.y*0.58,-0.37,0.24),1.0-exp(-maxf(0.0,delta)*6.0))
 	if gait_ground!=ground:
 		stance_feet.clear()
 		stance_pitch.clear()
@@ -372,10 +381,14 @@ func update_pose() -> void:
 		write_joint("spine",pelvis+pelvis_basis*(Vector3(joint_rest["spine"])-Vector3(joint_rest["pelvis"])),pelvis_basis.slerp(chest.basis,0.62))
 		write_joint("chest",chest.origin,chest.basis)
 		var neck: Vector3 = chest*(Vector3(joint_rest["neck"])-Vector3(joint_rest["chest"]))
-		var neck_basis: Basis = Basis.IDENTITY.slerp(chest.basis,0.58)
+		var inhale := sin(breath_cycle)+0.15*sin(2.0*breath_cycle)
+		var glance := gaze_pitch+0.012*inhale-0.041*gait_blend
+		var head_turn := clampf(-action_angles.y*0.42,-0.12,0.12)
+		neck.y += 0.003*inhale
+		var neck_basis: Basis = Basis.IDENTITY.slerp(chest.basis,0.58)*Basis.from_euler(Vector3(glance*0.44,head_turn*0.47,0.0))
 		var head: Vector3 = neck+neck_basis*(Vector3(joint_rest["head"])-Vector3(joint_rest["neck"]))
 		write_joint("neck",neck,neck_basis)
-		write_joint("head",head,Basis.IDENTITY.slerp(chest.basis,0.21)*Basis(Vector3.RIGHT,action_offset.y*1.55))
+		write_joint("head",head,Basis.IDENTITY.slerp(chest.basis,0.21)*Basis.from_euler(Vector3(glance+action_offset.y*1.55,head_turn,-0.04*gait_pelvis_basis.x.y)))
 		for side in ["right","left"]:
 			pose_leg(side)
 	else:
@@ -393,14 +406,15 @@ func update_pose() -> void:
 	turn = turn.limit_length(1.0)
 	crank_phase = turn
 	var effort: float = clampf(grip_shift.length()/MAX_GRIP_SHIFT_M,0.0,1.0)
-	var bend: float = 0.26*turn.y-0.12*turn.x
+	var bend: float = 0.28*turn.y-0.10*turn.x+0.035*turn.y*turn.x
 	pose_arm("right",grip,grip_basis_world*Basis(Vector3.RIGHT,0.07*effort))
 	pose_arm("left",support_target_world,grip_basis_world*Basis(Vector3.BACK,bend))
 	if is_instance_valid(hand_model) and hand_model.visible:
 		# Keep the sum at or below one for the normalised shape mixer.
 		var engaged: float = smoothstep(0.12,0.96,turn.length())
 		hand_model.set_blend_shape_value(0,1.0-engaged)
-		hand_model.set_blend_shape_value(1,0.40*(1.0-effort)*engaged)
+		var release := 0.38-0.075*turn.y-0.053*turn.x
+		hand_model.set_blend_shape_value(1,release*(1.0-effort)*engaged)
 
 func reset_reaction() -> void:
 	grip_shift = Vector3.ZERO

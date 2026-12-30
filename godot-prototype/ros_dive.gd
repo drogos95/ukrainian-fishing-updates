@@ -27,6 +27,7 @@ var schools
 var camera: Camera3D
 var bed := preload("res://ros_submerged.gd").new()
 var observer: Node3D
+var swim := preload("res://ros_swim.gd").new()
 var active := false
 var species := 0
 var group
@@ -37,6 +38,7 @@ var leader: MeshInstance3D
 var puffs: Array[MeshInstance3D] = []
 var next_puff := 0.0
 var _yaw := 0.0
+var _span := 0.91
 var _snap := true
 var _rig_visible := false
 
@@ -135,6 +137,7 @@ func leave() -> void:
 	if not active:
 		return
 	active = false
+	swim.stop()
 	observer.hide()
 	schools.watch(null,Vector2.INF)
 	group = null
@@ -144,6 +147,7 @@ func leave() -> void:
 	scene.mirror_stale = true
 
 func choose(index: int) -> void:
+	swim.stop()
 	species = posmod(index,SPECIES.size())
 	var best := INF
 	group = null
@@ -190,6 +194,11 @@ func _silt(dt: float) -> void:
 func track(dt: float, rig, point: Vector3, fighting: bool) -> void:
 	if not active:
 		return
+	if swim.active and not point.is_finite():
+		target = swim.advance(dt,camera,scene.terrain)
+		schools.watch(null,Vector2(camera.position.x,camera.position.z))
+		_illuminate(dt)
+		return
 	var fishing := point.is_finite()
 	_snap = _snap or fishing!=_rig_visible
 	_rig_visible = fishing
@@ -200,14 +209,31 @@ func track(dt: float, rig, point: Vector3, fighting: bool) -> void:
 	var approach := Vector2(0.68,-0.73)
 	if fishing:
 		schools.watch(null,Vector2(point.x,point.z))
-		point.y = clampf(point.y,-scene.depth_at_world(point)+0.047,-0.037)
+		if not fighting:
+			point.y = minf(-0.012,point.y)
 		bait.position = point
 		spoon.position = point
 		spoon.rotation = Vector3(0.52*sin(schools.clock*6.0),0.11,0.19*sin(schools.clock*4.3))
 		if leader.visible:
 			leader.position = point.lerp(rig.marker.global_position,0.5)
 			leader.scale.y = maxf(0.005,point.distance_to(rig.marker.global_position))
-		if fighting and is_instance_valid(rig.fish_mesh) and rig.fish_mesh.visible:
+		var close: bool = is_instance_valid(rig.fish_mesh) and rig.fish_mesh.visible
+		if not fighting and close:
+			var mouth: Vector3 = rig.fish_mesh.global_position
+			var length_m: float = rig.fish_mesh.length_m
+			var fluke: Vector3 = rig.fish_mesh.global_basis.x
+			var alongside := Vector2(-fluke.z,fluke.x).normalized()
+			# Keep the camera on the same side when the fish turns to taste.
+			if alongside.dot(approach if _snap else Vector2.from_angle(_yaw))<0:
+				alongside *= -1.0
+			var amount := 1.0-smoothstep(0.46,1.35,point.distance_to(mouth))
+			approach = approach.lerp(alongside,amount*0.88)
+			span = lerpf(0.91,clampf((length_m+minf(0.50,point.distance_to(mouth)))*2.75,0.94,4.0),amount)
+			point = point.lerp(mouth+fluke*length_m*0.80,amount*0.41)
+			if rig.visitor.phase==rig.visitor.Phase.HOLD:
+				bait.hide()
+				spoon.hide()
+		if fighting and close:
 			var body: float = rig.fish_mesh.length_m
 			point += rig.fish_mesh.global_basis.x*body*0.41
 			span = clampf(body*3.0,0.92,3.95)
@@ -227,11 +253,14 @@ func track(dt: float, rig, point: Vector3, fighting: bool) -> void:
 	var angle := approach.angle()
 	if _snap:
 		_yaw = angle
+		_span = span
 		target = point
 	else:
+		_span = lerpf(_span,span,1.0-exp(-dt*8.0))
 		_yaw = lerp_angle(_yaw,angle,1.0-exp(-dt*3.3))
 		target = target.lerp(point,1.0-exp(-dt*(18.0 if fishing else 11.0)))
 	_snap = false
+	span = _span
 	var at := Vector2(target.x,target.z)
 	var offset := Vector2.from_angle(_yaw)*span
 	var eye := at+offset
@@ -244,6 +273,9 @@ func track(dt: float, rig, point: Vector3, fighting: bool) -> void:
 	var height := clampf(target.y+0.106*span,-column+0.16,-0.104)
 	camera.position = Vector3(eye.x,height,eye.y)
 	camera.look_at(target,Vector3.UP)
+	_illuminate(dt)
+
+func _illuminate(dt: float) -> void:
 	var env := camera.environment
 	var daylight: float = 1.0-0.74*scene.weather.night
 	env.background_color = Color("#286663")*daylight

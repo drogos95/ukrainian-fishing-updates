@@ -2,7 +2,7 @@ extends MeshInstance3D
 # X points from the mouth to the tail. All stations are fractions of body
 # length. Shape and length-at-mass are artistic estimates; they do not feed
 # back into line tension, weight or the population model.
-const SIDES := 22
+const SIDES := 24
 const BANDS := 36
 const SKIN := """shader_type spatial;
 render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
@@ -13,24 +13,55 @@ uniform float scale_rows = 34.0;
 uniform float gill_end = 0.2;
 uniform float aspect = 0.13;
 uniform int species = 0;
+uniform float jaw_hinge;
+uniform float jaw_angle;
+uniform float vent;
+uniform float steering;
 
 void vertex() {
 	// A rigid skull, a travelling bend and a flexible peduncle. Each
 	// section turns with the local tangent instead of shearing sideways.
 	float x = clamp(VERTEX.x / length_m,0.0,1.0);
+	float kind = UV2.x;
+	// The upper lip remains at the line's knot. The mandible rotates
+	// around the jaw joint. Vertex alpha stores flexion weights, including
+	// those of the chin barbels, throat and recessed inner lips.
+	if (COLOR.a > 0.001 && x < jaw_hinge) {
+		float angle = COLOR.a*jaw_angle;
+		float c = cos(angle);
+		float s = sin(angle);
+		mat2 rot = mat2(vec2(c,s),vec2(-s,c));
+		vec2 pivot = vec2(jaw_hinge*length_m,0.0);
+		VERTEX.xy = pivot + rot*(VERTEX.xy-pivot);
+		NORMAL.xy = rot*NORMAL.xy;
+	}
+	if (kind > 2.5 && kind < 3.5) {
+		// Operculum hinges at the preopercle. Dorsal and ventral
+		// attachments stay fixed while the free edge lifts.
+		VERTEX.z += sign(VERTEX.z)*length_m*(vent*0.013)*UV.y*UV2.y;
+		NORMAL.x -= vent*0.17*UV2.y;
+	} else if (kind < 0.5) {
+		float throat = max(0.0,1.0-abs(x-gill_end+0.042)*10.0);
+		VERTEX.y -= length_m*0.0035*throat*max(0.0,-UV.y)*vent;
+	}
 	float start = gill_end * 0.81;
 	float t = max(0.0,(x-start)/(1.0-start));
 	float k = species == 9 ? 6.1 : 4.5;
 	float wave = phase - t*k;
 	float speed = amplitude/(1.0-start);
 	float gradient = speed*t*(2.0*sin(wave)-t*k*cos(wave));
+	// An arcing turn is independent of tail beat. Shorten the projected
+	// centreline by the foreshortening of the curved rear body.
+	float curve = steering*0.21;
+	float turn_rate = 2.0*curve/(1.0-start);
+	gradient += turn_rate*t;
 	float dx = inversesqrt(1.0+gradient*gradient);
 	float dz = gradient*dx;
 	float z = VERTEX.z;
 	VERTEX.x -= z*dz+length_m*(0.17*k*k*amplitude*amplitude)*t*t*t*t*t;
-	VERTEX.z = z*dx + length_m*amplitude*t*t*sin(wave);
+	VERTEX.x -= length_m*turn_rate*curve*t*t*t/3.0;
+	VERTEX.z = z*dx + length_m*t*t*(amplitude*sin(wave)+curve);
 	NORMAL.xz = mat2(vec2(dx,dz),vec2(-dz,dx))*NORMAL.xz;
-	float kind = UV2.x;
 	if (kind > 0.5 && kind < 1.5) {
 		// Leading edge remains attached. The membrane trails behind
 		// the rays as the paired fins scull and steer.
@@ -38,8 +69,6 @@ void vertex() {
 		float beat = sin(phase - 1.3*UV.y);
 		VERTEX.y += length_m*strength*UV2.y*beat*0.027;
 		VERTEX.z += length_m*strength*(UV2.y*sign(z)*0.026+0.007)*beat;
-	} else if (kind > 2.5 && kind < 3.5) {
-		VERTEX.z += length_m*sign(z)*0.002*(1.0+sin(phase))*UV.y;
 	}
 }
 
@@ -48,28 +77,35 @@ void fragment() {
 	float kind = UV2.x;
 	vec3 n = normalize(NORMAL);
 	if (dot(n,VIEW)<0.0) { n = -n; }
-	float rough = 0.316;
+	float rough = 0.37;
 	float metallic = 0.14;
 	float sheen = 0.13;
 	if (kind < 0.5) {
 		float x = UV.x;
 		float y = UV.y;
 		float flank = smoothstep(gill_end-0.03,gill_end+0.04,x);
+		float grain = sin(139.0*x+8.0*y)*sin(x*73.0+19.0*y);
+		float speck = smoothstep(0.5,0.91,grain)*(1.0-smoothstep(0.2,0.68,fwidth(x)*14.0));
+		pigment *= 1.0-0.11*speck*smoothstep(-0.42,0.84,y);
+		// Cool dorsal reflection and a softer warm belly.
+		pigment += vec3(0.015,0.039,0.046)*smoothstep(0.24,0.92,y);
+		pigment *= 1.0+0.058*sin(18.0*x+2.6*y)*flank;
 		// Low-contrast lateral line, fading under the operculum.
 		float lateral = y+0.065*sin(6.5*x);
 		float line = 1.0-smoothstep(0.0,0.014+fwidth(y),abs(lateral));
 		pigment *= 1.0-0.21*line*flank;
 		if (species == 2 || species == 8) {
-			float bars = species == 2 ? 8.5 : 10.5;
+			float bars = species == 2 ? 8.2 : 10.5;
 			float stripe = cos(6.283185*(x*bars+0.076*sin(5.0*y+12.0*x)+0.14*y));
-			float reach = smoothstep(-0.6,0.41,y+0.14*sin(x*24.0));
+			float reach = smoothstep(-0.61,0.36,y+0.19*sin(x*24.0)+0.083*grain);
 			pigment *= 1.0-smoothstep(0.25,0.88,stripe)*reach*flank*0.62;
 		} else if (species == 7) {
 			vec2 q = vec2(x*18.0+y*0.7,y*2.7+0.57*sin(x*21.0));
 			q.x += floor(q.y)*0.5;
-			vec2 spot = fract(q)-0.5;
-			float fleck = 1.0-smoothstep(0.11,0.32,length(spot*vec2(1.0,0.81)));
-			pigment = mix(pigment,vec3(0.88,0.83,0.47),fleck*flank*0.77);
+			float seed = sin(dot(floor(q),vec2(63.8,94.0)));
+			vec2 spot = fract(q)-0.5+vec2(0.07,0.15)*seed;
+			float fleck = 1.0-smoothstep(0.05,0.29+seed*0.07,length(spot*vec2(0.82,1.06)));
+			pigment = mix(pigment,vec3(0.82,0.80,0.45),fleck*flank*(0.58+seed*0.18));
 		} else if (species == 9 || species == 45 || species == 49) {
 			float marks = sin(x*48.0+3.0*sin(y*6.4))+sin(11.0*y+4.0*cos(x*24.0));
 			pigment *= 0.9+0.27*smoothstep(-0.48,0.52,marks);
@@ -90,6 +126,14 @@ void fragment() {
 		pigment *= 1.0+(glint*0.145-seam*0.26)*scales;
 		rough += (seam*0.2-glint*0.12)*scales;
 		metallic += 0.12*scales;
+		float seam_y = abs(y);
+		// The two independent lip rims close over the recessed tongue.
+		// At maximum gape the front part of the oral slit is open.
+		float opening = smoothstep(0.08,0.34,jaw_angle);
+		float corner = 1.0-smoothstep(0.32,0.89,x/jaw_hinge);
+		if (seam_y < opening*corner*0.038) { discard; }
+		float mouth_mask = (1.0-smoothstep(0.014,0.078,seam_y))*(1.0-smoothstep(0.47,1.0,x/jaw_hinge));
+		pigment = mix(pigment,vec3(0.15,0.077,0.057),mouth_mask*0.95);
 	} else if (kind < 1.5) {
 		float ray = 0.5+0.5*cos(UV.x*6.283185);
 		float weight = 1.0-smoothstep(0.15,0.58,fwidth(UV.x));
@@ -100,6 +144,9 @@ void fragment() {
 		rough = 0.11;
 		metallic = 0.18;
 		sheen = 0.07;
+	} else if (kind<3.5) {
+		pigment *= 1.0-0.32*vent*(1.0-UV2.y)*UV.y;
+		rough = 0.27;
 	}
 	float edge = 1.0-clamp(dot(n,VIEW),0.0,1.0);
 	vec3 reflection = reflect(-VIEW,n);
@@ -110,7 +157,7 @@ void fragment() {
 	ALBEDO = pigment;
 	ROUGHNESS = rough;
 	METALLIC = metallic;
-	SPECULAR = 0.525;
+	SPECULAR = 0.47;
 }
 """
 # Ros catalogue. Half height and width, peak, back rise, caudal base, tail
@@ -151,14 +198,18 @@ var _h: float
 var _w: float
 var _end: float
 var _gill: float
+var _hinge: float
+var _strike := 0.0
+var _inhalation := 0.0
+var _effort := 0.0
 var _back: Color
 var _side: Color
 var _median: Color
 var _fin_color: Color
 
-func _point(p: Vector3, tint: Color, uv: Vector2 = Vector2.ZERO, kind: float = 4.0, amount: float = 0.0) -> int:
+func _point(p: Vector3, tint: Color, uv: Vector2 = Vector2.ZERO, kind: float = 4.0, amount: float = 0.0, jaw: float = 0.0) -> int:
 	_vertices.append(p*length_m)
-	_colors.append(tint)
+	_colors.append(Color(tint,jaw))
 	_normals.append(Vector3.ZERO)
 	_uv.append(uv)
 	_part.append(Vector2(kind,amount))
@@ -208,7 +259,11 @@ func _surface(x: float, y: float, side: float) -> Vector3:
 	return Vector3(x,section.x+y*section.y,side*section.z*sqrt(maxf(0.0,1.0-y*y)))
 
 func _body() -> void:
-	var nose := _point(Vector3.ZERO,_side.darkened(0.36),Vector2.ZERO,0.0)
+	# Separate upper and lower lip fans, so the nose remains at the
+	# attachment when the jaw opens without stretching a membrane across it.
+	var nose := _point(Vector3.ZERO,_side.darkened(0.28),Vector2(0.0,0.078),0.0)
+	var chin := _point(Vector3(0,-0.001,0),_side,Vector2(0.0,-0.078),0.0,0.0,1.0)
+	var ring := _vertices.size()
 	var scale_strength := 0.0 if _id==9 else (0.62 if _id in [4,7,11] else 1.0)
 	for i in range(BANDS+1):
 		var t := float(i)/BANDS
@@ -217,16 +272,28 @@ func _body() -> void:
 		for j in range(SIDES):
 			var angle := TAU*j/SIDES
 			var y := cos(angle)
+			# Close stations above and below the oral fissure, one
+			# recessed row along it. Opening the jaw exposes the palate.
+			var jaw := 0.0
+			var recess := 0.0
+			if x<_hinge:
+				var cut := 1.0-smoothstep(0.54,1.0,x/_hinge)
+				jaw = 1.0-smoothstep(-0.18,0.18,y)
+				if absf(y)<0.01:
+					recess = 0.23*cut
+				elif absf(y)<0.27:
+					y *= 1.0-0.82*cut
 			var tint := _side.lerp(_back,smoothstep(-0.05,0.91,y))
 			tint = tint.lerp(Color("#e8e1c8"),smoothstep(0.19,0.98,-y))
 			tint = tint.darkened(0.16*(1.0-smoothstep(0.0,_gill,x)))
-			var p := Vector3(x,station.x+y*station.y,sin(angle)*station.z)
-			_point(p,tint,Vector2(x,y),0.0,scale_strength)
+			var z := signf(sin(angle))*sqrt(maxf(0.0,1.0-y*y))*station.z
+			var p := Vector3(x,station.x+y*station.y,z*(1.0-recess))
+			_point(p,tint,Vector2(x,y),0.0,scale_strength,jaw)
 		for j in range(SIDES):
-			var a := 1+i*SIDES+j
-			var b := 1+i*SIDES+(j+1)%SIDES
+			var a := ring+i*SIDES+j
+			var b := ring+i*SIDES+(j+1)%SIDES
 			if i==0:
-				_triangle(nose,a,b)
+				_triangle(chin if j*4>=SIDES and j*4<SIDES*3 else nose,a,b)
 			else:
 				_triangle(a-SIDES,a,b-SIDES)
 				_triangle(b-SIDES,a,b)
@@ -370,7 +437,7 @@ func _eye(s: float) -> void:
 		_triangle(apex,apex-count+(i+1)%count,apex-count+i)
 
 # Tapered tubes for lips, the raised operculum and species-specific barbels.
-func _tube(path: PackedVector3Array, width: float, tint: Color, taper: float = 0.7, gill: bool = false) -> void:
+func _tube(path: PackedVector3Array, width: float, tint: Color, taper: float = 0.7, gill: bool = false, jaw := 0.0) -> void:
 	var start := _vertices.size()
 	var cross_axis := Vector3.BACK
 	for i in range(path.size()):
@@ -383,7 +450,7 @@ func _tube(path: PackedVector3Array, width: float, tint: Color, taper: float = 0
 		for k in range(6):
 			var a := TAU*k/6
 			var p := path[i]+(cos(a)*cross_axis+sin(a)*other)*width*lerpf(1.0,taper,f)
-			_point(p,tint,Vector2(f,sin(PI*f)),3.0 if gill else 4.0)
+			_point(p,tint,Vector2(f,sin(PI*f)),3.0 if gill else 4.0,1.0 if gill else 0.0,jaw)
 		if i==0:
 			continue
 		for k in range(6):
@@ -396,43 +463,55 @@ func _tube(path: PackedVector3Array, width: float, tint: Color, taper: float = 0
 		_triangle(start,start+i+1,start+i)
 		_triangle(last,last+i,last+i+1)
 
+# The curved plate rises over a recessed gill slit with a fleshy inner
+# edge. All connected strips belong to the same GPU surface as the body.
+func _operculum(s: float) -> void:
+	var rim := PackedVector3Array()
+	for i in range(15):
+		var t := float(i)/14.0
+		var hinge_weight := sin(t*PI)
+		var x := _gill-0.052+0.055*hinge_weight
+		var y := lerpf(0.74,-0.79,t)
+		for k in range(6):
+			var dx: float = [-0.05,-0.029,-0.012,-0.004,0.00,0.005][k]
+			var bulge: float = [0.98,1.031,1.054,1.048,1.011,0.975][k]
+			var lift: float = [0.0,0.22,0.76,1.0,0.0,0.0][k]
+			var tint := _side.lerp(_back,smoothstep(-0.05,0.91,y)).lerp(Color("#e8e1c8"),smoothstep(0.19,0.98,-y))
+			if k==4:
+				tint = Color("#67382b")
+			elif k==5:
+				tint = _back.darkened(0.20)
+			else:
+				tint = tint.lightened(0.066*lift)
+			var a := _point(_surface(x+dx,y,s*bulge),tint,Vector2(t,hinge_weight),3.0,lift)
+			if k>0 and i>0:
+				_triangle(a-7,a-6,a-1)
+				_triangle(a-1,a-6,a)
+		rim.append(_surface(x-0.004,y,s*1.05))
+	_tube(rim,0.0022,_side.lightened(0.105),0.56,true)
+
 func _head() -> void:
 	for s: float in [-1,1]:
 		_eye(s)
-		var groove := PackedVector3Array()
-		var rim := PackedVector3Array()
-		for i in range(13):
-			var t := float(i)/12.0
-			var x := _gill-0.052+0.055*sin(t*PI)
-			var y := lerpf(0.74,-0.79,t)
-			groove.append(_surface(x,y,s*1.005))
-			rim.append(_surface(x-0.006,y,s*1.017))
-		_tube(groove,0.0032,_back.darkened(0.26),0.72,true)
-		_tube(rim,0.003,_side.lightened(0.135),0.69,true)
-		var jaw := 0.067
-		if _id in [2,8,45,49]:
-			jaw = 0.131
-		elif _id in [7,9]:
-			jaw = 0.191 if _id==7 else 0.096
+		_operculum(s)
 		var mouth := PackedVector3Array()
 		var lip := PackedVector3Array()
 		for i in range(9):
-			var x := lerpf(0.004,jaw,i/8.0)
-			var y := -0.22*sin(i*PI/13.0)
-			mouth.append(_surface(x,y,s*1.01))
-			lip.append(_surface(x,y-0.24,s*1.017))
-		_tube(mouth,0.0036,Color("#33291f"),0.55)
-		_tube(lip,0.004,_side.lightened(0.23),0.47)
+			var x := lerpf(0.003,_hinge,i/8.0)
+			mouth.append(_surface(x,0.046,s*1.01))
+			lip.append(_surface(x,-0.046,s*1.011))
+		_tube(mouth,0.0025,_side.darkened(0.25),0.40)
+		_tube(lip,0.0034,_side.lightened(0.15),0.45,false,1.0)
 		if _id==9:
 			var root := _surface(0.044,-0.12,s)
 			_tube(PackedVector3Array([root,root+Vector3(0.024,0.001,s*0.066),root+Vector3(0.088,0.004,s*0.108),root+Vector3(0.196,-0.012,s*0.15),root+Vector3(0.332,-0.085,s*0.17)]),0.0048,_side.lightened(0.16),0.14)
 			for i in range(2):
 				root = _surface(0.037+i*0.039,-0.88,s)
-				_tube(PackedVector3Array([root,root+Vector3(0.01,-0.026,s*0.042),root+Vector3(0.041,-0.054,s*0.064),root+Vector3(0.087+i*0.036,-0.08,s*0.074)]),0.0034,_side.lightened(0.31),0.14)
+				_tube(PackedVector3Array([root,root+Vector3(0.01,-0.026,s*0.042),root+Vector3(0.041,-0.054,s*0.064),root+Vector3(0.087+i*0.036,-0.08,s*0.074)]),0.0034,_side.lightened(0.31),0.14,false,1.0)
 		elif _id in [3,4]:
 			for i in range(2 if _id==3 else 1):
 				var root := _surface(0.02+i*0.025,-0.28,s)
-				_tube(PackedVector3Array([root,root+Vector3(0.006,-0.022,s*0.012),root+Vector3(0.026,-0.041,s*0.017)]),0.003,_fin_color,0.21)
+				_tube(PackedVector3Array([root,root+Vector3(0.006,-0.022,s*0.012),root+Vector3(0.026,-0.041,s*0.017)]),0.003,_fin_color,0.21,false,1.0)
 
 func build(species_id: int, mass_kg: float) -> void:
 	_id = species_id
@@ -441,6 +520,11 @@ func build(species_id: int, mass_kg: float) -> void:
 	_w = _profile[1]
 	_end = _profile[4]
 	_gill = _profile[9]
+	_hinge = 0.067
+	if _id in [2,8,45,49]:
+		_hinge = 0.131
+	elif _id in [7,9]:
+		_hinge = 0.191 if _id==7 else 0.096
 	_back = Color(_profile[12])
 	_side = Color(_profile[13])
 	_median = Color(_profile[14])
@@ -474,17 +558,42 @@ func build(species_id: int, mass_kg: float) -> void:
 	skin_material.set_shader_parameter("species",_id)
 	skin_material.set_shader_parameter("length_m",length_m)
 	skin_material.set_shader_parameter("gill_end",_gill)
+	skin_material.set_shader_parameter("jaw_hinge",_hinge)
+	_strike = 0.0
+	set_turn(0.0)
 	skin_material.set_shader_parameter("aspect",_h)
 	skin_material.set_shader_parameter("scale_rows",float(_profile[10]))
 	body.surface_set_material(0,skin_material)
 	mesh = body
-	extra_cull_margin = length_m*0.21
+	extra_cull_margin = length_m*0.37
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	pose(0.0,0.0)
 
 func pose(elapsed_s: float, effort: float) -> void:
 	if skin_material==null:
 		return
-	var rate := clampf(2.25/sqrt(length_m),1.6,5.0)
-	skin_material.set_shader_parameter("phase",fposmod(elapsed_s*TAU*rate,TAU))
-	skin_material.set_shader_parameter("amplitude",lerpf(0.022,0.145,clampf(effort,0.0,1.0)))
+	_effort = clampf(effort,0.0,1.0)
+	var rate := clampf(1.42/sqrt(length_m),1.1,4.1)
+	var phase := elapsed_s*TAU*rate
+	var cycle := elapsed_s*TAU*clampf(0.68/sqrt(length_m),0.66,1.91)+_id*1.9
+	_inhalation = 0.5+0.5*sin(cycle)
+	skin_material.set_shader_parameter("phase",fposmod(phase+0.37*sin(cycle),TAU))
+	skin_material.set_shader_parameter("amplitude",lerpf(0.016,0.13,_effort))
+	# Buccal intake precedes opening of the opercular valves.
+	var vent := (0.5+0.5*sin(cycle-1.92))*(0.53+0.47*_effort)
+	skin_material.set_shader_parameter("vent",vent)
+	_update_jaw()
+
+func _update_jaw() -> void:
+	var breath := 0.013+(0.044+0.055*_effort)*_inhalation
+	var limit := 0.53 if _id==7 else (0.61 if _id in [2,8,9,45,49] else 0.49)
+	skin_material.set_shader_parameter("jaw_angle",lerpf(breath,limit,_strike))
+
+func set_mouth(amount: float) -> void:
+	_strike = clampf(amount,0.0,1.0)
+	if skin_material:
+		_update_jaw()
+
+func set_turn(amount: float) -> void:
+	if skin_material:
+		skin_material.set_shader_parameter("steering",clampf(amount,-1.0,1.0))

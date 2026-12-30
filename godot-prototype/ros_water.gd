@@ -14,6 +14,9 @@ uniform vec4 sky_tint : source_color = vec4(0.56, 0.68, 0.72, 1.0);
 uniform sampler2D slopes_tex : filter_linear_mipmap, repeat_enable;
 uniform sampler2D mirror_tex : source_color, filter_linear, repeat_disable;
 uniform bool reflections_enabled = false;
+uniform mat4 reflected_view;
+varying vec4 mirror_projection;
+varying float gust;
 uniform float clarity = 0.78;
 #ifdef ROS_REFRACTION
 uniform sampler2D river_buffer : hint_screen_texture, repeat_disable, filter_linear;
@@ -22,7 +25,12 @@ uniform vec4 impacts[%d];
 varying vec2 water_xz;
 
 void vertex() {
-	water_xz = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
+	vec4 world = MODEL_MATRIX * vec4(VERTEX,1.0);
+	water_xz = world.xz;
+	// Register the last mirror exposure with the current camera, including
+	// frames where adaptive updates have skipped a reflection draw.
+	mirror_projection = PROJECTION_MATRIX * reflected_view * world;
+	gust = 1.0+0.22*sin(0.65*TIME)+0.27*sin(1.31*TIME-0.064*world.x+0.032*world.z);
 }
 
 // A stretched patch of capillary waves and a shorter, crossing wave train.
@@ -37,7 +45,7 @@ vec2 surface_slope(vec2 p, vec2 d) {
 		- fract(vec2(drift * 0.28, -drift * 0.12))).rg * 2.0 - 1.0;
 	vec2 wave = broad * vec2(0.64,0.31) + vec2(0.78*fine.x-0.36*fine.y,0.63*fine.x+0.45*fine.y)*0.52;
 	wave.x += 0.024 * cos(q.x*4.1 - drift*4.1 + sin(q.y*1.3 + TIME*0.38));
-	return (d*wave.x + across*wave.y) * (0.34 + wind*1.38 + rain*0.22);
+	return (d*wave.x + across*wave.y) * (0.34 + wind*gust*1.29 + rain*0.22);
 }
 
 // One compact expanding ring per staggered cell. The changing centre stays
@@ -57,20 +65,53 @@ vec3 raindrop(vec2 cell) {
 	return vec3((off/r) * (x*crest*0.53),crest*0.19)*weight;
 }
 
+#ifdef ROS_REFRACTION
+// A lee pocket behind a bank projection. Coordinates are longitudinal
+// station and normalised cross-section, so no patch can drift over land.
+// Opposite margins circulate in opposite senses. The envelope goes to
+// zero before a new cell starts, avoiding seams in foam and normals.
+vec2 backwater(vec2 st,float edge,float depth_m) {
+	float bank = st.y<12.5 ? 1.0 : -1.0;
+	float x = st.x+bank*2.3;
+	float cell = floor(x*0.125);
+	vec2 seed = fract(vec2(cell*0.61803,cell*0.41421)+bank*vec2(0.31,0.65));
+	float radius = 0.65+0.64*seed.x;
+	vec2 centre = vec2(3.5+seed.y,1.24+0.87*seed.x);
+	vec2 offset = vec2(x-cell*8.0,edge)-centre;
+	vec2 q = offset*vec2(0.71,1.0)/radius;
+	float r2 = dot(q,q);
+	float wake = (1.0-smoothstep(0.04,1.0,r2))*smoothstep(0.08,0.54,depth_m);
+	// Sum an advected swirl with the ordinary flow. The oscillating
+	// cross-current gives the eddy a small moving core.
+	vec2 tangent = vec2(-q.y,q.x*bank);
+	float phase = TIME*flow_speed*(0.71+seed.y*0.51);
+	return (tangent*0.93+vec2(0.12*sin(phase),0.085*cos(phase)))*wake;
+}
+#endif
 void fragment() {
 	vec2 p = water_xz;
 	vec2 d = flow_direction * inversesqrt(max(dot(flow_direction,flow_direction),0.0001));
 	// UV.y follows each bend. Using world Z here makes foam slide
 	// through the banks whenever the channel turns.
 	vec2 channel = vec2(p.x,UV.y);
-	vec2 slope = surface_slope(channel,d);
 	float edge = min(UV.y,25.0-UV.y);
 	float core = clamp(0.16*UV.y*(1.0-UV.y/25.0),0.0,1.0);
 	float depth_m = max(UV.x,0.0);
+	vec2 curl = vec2(0.0);
+#ifdef ROS_REFRACTION
+	if(edge<3.5 && CAMERA_POSITION_WORLD.y>0.0){
+		curl = backwater(channel,edge,depth_m);
+		channel += curl;
+	}
+#endif
+	vec2 slope = surface_slope(channel,d);
+	slope += curl*0.061;
+	slope *= 0.89+0.13*gust;
 	vec2 froth = texture(slopes_tex,channel*vec2(0.32,1.18)-vec2(fract(TIME*flow_speed*0.092),0.0)).rg;
 	float eddy = texture(slopes_tex,channel*vec2(0.101,0.50)-vec2(fract(TIME*flow_speed*0.035),0.0)).r;
 	float foam = smoothstep(0.585,0.704,froth.r*0.61+froth.g*0.39+0.22*(eddy-0.5));
 	foam *= smoothstep(0.025,0.21,edge)*(1.0-smoothstep(0.12,1.25,depth_m)+0.12*core);
+	foam += smoothstep(0.06,0.20,dot(curl,curl))*smoothstep(0.49,0.68,froth.g)*0.34;
 	// Short transverse riffles and longitudinal streaks on quicker water.
 	float swell = sin(1.58*channel.y+0.45*channel.x-TIME*1.07+0.46*sin(0.88*channel.x-TIME*0.7));
 	slope.y += swell*(0.007+wind*0.018)+0.011*sin(7.2*channel.y-2.11*TIME+eddy*2.0)*core;
@@ -117,19 +158,22 @@ void fragment() {
 	if (reflections_enabled) {
 		// The mirror camera reflects Y and flips local X to retain handedness.
 		// A flat normal samples the exact corresponding pixel at any pitch.
-		vec2 mirror_uv = vec2(1.0 - SCREEN_UV.x,SCREEN_UV.y);
+		vec2 screen = mirror_projection.xy/max(mirror_projection.w,0.001);
+		vec2 mirror_uv = vec2(0.5)+screen*vec2(-0.5,0.5);
 		vec3 delta = ray * vec3(1.0,-1.0,1.0) + eye;
-		vec2 shift = (VIEW_MATRIX * vec4(delta,0.0)).xy;
-		shift *= vec2(PROJECTION_MATRIX[0][0],PROJECTION_MATRIX[1][1])*0.095;
+		vec2 shift = (reflected_view * vec4(delta,0.0)).xy;
+		shift *= vec2(-PROJECTION_MATRIX[0][0],PROJECTION_MATRIX[1][1])*0.082;
 		vec2 margin = min(mirror_uv,1.0-mirror_uv);
-		mirror_uv -= clamp(shift,-margin,margin);
-		reflection = texture(mirror_tex,mirror_uv).rgb;
+		// Out-of-frame samples during a quick turn fade back to the sky.
+		float within = smoothstep(-0.015,0.018,min(margin.x,margin.y));
+		mirror_uv += shift*smoothstep(vec2(0.0),vec2(0.038),margin);
+		reflection = mix(reflection,texture(mirror_tex,mirror_uv).rgb,within);
 	}
 	// Freshwater absorption and a grazing reflection, combined before
 	// straight-alpha blending so the riverbed is attenuated exactly once.
 	float cosine = clamp(dot(n,eye),0.0,1.0);
 	float grazing = 1.0-cosine;
-	float fresnel = 0.057 + 0.92*grazing*grazing*grazing;
+	float fresnel = 0.064 + 0.925*grazing*grazing*(0.26+0.74*grazing);
 	// A scattering layer replaces the bottom progressively with depth,
 	// especially with rain and suspended solids at the strand.
 	float path = depth_m * inversesqrt(0.44 + 0.56*cosine*cosine);
@@ -213,6 +257,7 @@ static func create(count: int) -> ShaderMaterial:
 	material.set_shader_parameter("deep_color",Color(0.19,0.34,0.36,1.0))
 	material.set_shader_parameter("sky_tint",Color(0.56,0.68,0.72,1.0))
 	material.set_shader_parameter("reflections_enabled",false)
+	material.set_shader_parameter("reflected_view",Transform3D.IDENTITY)
 	material.set_shader_parameter("wind",0.35)
 	material.set_shader_parameter("rain",0.0)
 	material.set_shader_parameter("daylight",1.0)
@@ -226,7 +271,7 @@ static func set_detail(material: ShaderMaterial, full: bool) -> void:
 		return
 	var saved := {}
 	for key in ["flow_speed","flow_direction","deep_color","sky_tint","reflections_enabled",
-			"wind","rain","daylight","sun_dir","impacts","slopes_tex","mirror_tex"]:
+			"wind","rain","daylight","sun_dir","impacts","slopes_tex","mirror_tex","reflected_view"]:
 		saved[key] = material.get_shader_parameter(key)
 	material.shader = variant
 	for key in saved:

@@ -422,3 +422,33 @@ func clear() -> void:
 	end_force_n = Vector3.ZERO
 	peak_tension_n = 0.0
 	ticks = 0
+
+# While the float is free the terminal leader hangs below its attachment
+# and isn't in the rod-to-float constraint. At the strike include this
+# existing length in the terminal span, without resetting the spool,
+# guide contacts, velocity field or physical clock.
+func include_leader(hook: Vector3) -> float:
+	if full_route.is_empty() or not hook.is_finite():
+		return 0.0
+	var joint := full_route[-1]
+	var length := joint.distance_to(hook)
+	if length<0.001:
+		return 0.0
+	var old_points := full_route.duplicate()
+	var old_v := full_velocities.duplicate()
+	var before := full_material_m.duplicate()
+	deployed_m += length
+	allocate_rest_lengths(hook)
+	update_material_labels()
+	for i in range(guide_indices[-1]+1,full_route.size()):
+		var at := full_material_m[i]+length
+		if at<0.0:
+			full_route[i] = sample_coordinate(old_points,before,at)
+			full_velocities[i] = sample_coordinate(old_v,before,at)
+		else:
+			full_route[i] = joint.lerp(hook,clampf(at/length,0.0,1.0))
+			full_velocities[i] = old_v[-1]
+	full_route[-1] = hook
+	last_b = hook
+	publish()
+	return length

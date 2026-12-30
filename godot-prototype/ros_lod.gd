@@ -1,9 +1,11 @@
 extends RefCounted
-# Grass and reeds use one mesh/material each. Split their transforms once
+# Grass, reeds and stones share one mesh per group. Split transforms once
 # so frustum and distance culling operate on short stretches of shoreline.
 # Keep the original six batches as the recipe and as a renderer fallback.
 const GRASS := &"BankGrasses"
 const REEDS := &"ShoreReeds"
+const STONES := &"RiverStones"
+const STONE_DISTANCE := [52.0,41.0,34.0,24.0]
 const GRASS_DISTANCE := [56.0,46.0,36.0,24.0]
 const REED_DISTANCE := [82.0,68.0,54.0,44.0]
 const GRASS_FRACTION := [1.0,0.82,0.60,0.32]
@@ -15,7 +17,7 @@ const STRIDE := 16
 
 var _originals: Array[MultiMeshInstance3D] = []
 var _chunks: Array[MultiMeshInstance3D] = []
-var _grass: Array[bool] = []
+var _kind: Array[StringName] = []
 
 func setup(scene) -> void:
 	for chunk in _chunks:
@@ -25,10 +27,10 @@ func setup(scene) -> void:
 		if is_instance_valid(source):
 			source.show()
 	_chunks.clear()
-	_grass.clear()
+	_kind.clear()
 	_originals.clear()
 	for source: MultiMeshInstance3D in scene.vegetation_batches:
-		if not source.visible or (source.name!=GRASS and source.name!=REEDS):
+		if not source.visible or source.name not in [GRASS,REEDS,STONES]:
 			continue
 		var batch := source.multimesh
 		if batch.transform_format!=MultiMesh.TRANSFORM_3D or not batch.use_colors or batch.use_custom_data:
@@ -91,7 +93,7 @@ func _split(source: MultiMeshInstance3D, data: PackedFloat32Array) -> void:
 		chunk.visibility_range_end_margin = 2.0
 		source.get_parent().add_child(chunk)
 		_chunks.append(chunk)
-		_grass.append(source.name==GRASS)
+		_kind.append(source.name)
 	source.hide()
 	_originals.append(source)
 
@@ -99,9 +101,16 @@ func set_tier(tier: int) -> void:
 	var index := clampi(tier,0,3)
 	for i in range(_chunks.size()):
 		var chunk := _chunks[i]
-		chunk.visibility_range_end = GRASS_DISTANCE[index] if _grass[i] else REED_DISTANCE[index]
 		var mm := chunk.multimesh
-		# Grasses are pre-shuffled at build time. Keeping that order within
-		# each cell preserves even ground cover when quality changes.
-		if _grass[i]:
-			mm.visible_instance_count = roundi(mm.instance_count*GRASS_FRACTION[index])
+		match _kind[i]:
+			GRASS:
+				chunk.visibility_range_end = GRASS_DISTANCE[index]
+				# Clumps within each cell retain the seeded shuffle.
+				mm.visible_instance_count = roundi(mm.instance_count*GRASS_FRACTION[index])
+			STONES:
+				# Fine gravel lies at the end of the buffer. Distance culling
+				# removes whole cells before thinning within the nearby strip.
+				chunk.visibility_range_end = STONE_DISTANCE[index]
+				mm.visible_instance_count = ceili(mm.instance_count*[1.0,0.94,0.84,0.72][index])
+			REEDS:
+				chunk.visibility_range_end = REED_DISTANCE[index]
