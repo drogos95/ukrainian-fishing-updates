@@ -15,6 +15,10 @@ class Shoal:
 	var phase: float
 	var depth: float
 	var retarget: float
+	var heading := Vector2.RIGHT
+	var grazing := false
+	var ambush := false
+	var chasing := false
 	var scatter := 0.0
 	var seeking := false
 	var alert := 0.0
@@ -40,6 +44,18 @@ var _last_eye := Vector2.INF
 var _motion := 0.0
 var _ripple_cd := 0.0
 var ripple := Callable()
+var cover := PackedVector2Array()
+var moving_spoon := false
+var focus := Vector2.INF
+var watched: Shoal
+var _redraw := false
+
+func watch(group: Shoal, at: Vector2) -> void:
+	if group!=watched or focus.is_finite()!=at.is_finite():
+		_redraw = true
+	watched = group
+	focus = at
+
 
 func conditions(weather, moving: bool) -> void:
 	_temperature = weather.temperature
@@ -84,6 +100,7 @@ func setup(bed, population: Array, entries: Array) -> void:
 	catalogue.clear()
 	for entry in entries:
 		catalogue[int(entry.id)] = entry
+	var lairs := PackedVector2Array()
 	for q in records:
 		var id: int = int(q.id)
 		if not catalogue.has(id) or catalogue[id].get("permit")=="trash":
@@ -99,8 +116,25 @@ func setup(bed, population: Array, entries: Array) -> void:
 			if id%4==2:
 				inset = 2.1+float(q.y)*1.7
 			g.home = Vector2(x,terrain.near_z(x)-inset)
+			if id==7 and not cover.is_empty():
+				# A pike faces upstream at the deep edge of a real weed bed.
+				var best := INF
+				var rest := g.home
+				for weed in cover:
+					var r := weed.distance_squared_to(g.home)
+					for used in lairs:
+						r += 150.0*maxf(0.0,1.0-used.distance_squared_to(weed)/6.25)
+					if r<best:
+						rest = weed+Vector2(0.05,-0.28)
+						best = r
+				g.home = rest
+				lairs.append(rest)
 			g.p = g.home
 			g.v = Vector2.from_angle(g.phase)*0.25
+			g.heading = g.v.normalized()
+			if g.id==7:
+				g.v = Vector2.LEFT*0.01
+				g.heading = Vector2.LEFT
 			g.depth = minf(g.preferred,terrain.depth(g.p)*0.62)
 			groups.append(g)
 	if members.is_empty():
@@ -121,6 +155,10 @@ func offer(pool: Array, feed_ids: Array) -> void:
 
 func _forage(g: Shoal) -> void:
 	# Compare patches at the channel edge and over deeper feeding areas.
+	if g.id==7 and not cover.is_empty() and sin(clock*0.37+g.phase)>-0.7:
+		g.target = g.home
+		g.retarget = 4.0
+		return
 	var best := -INF
 	g.target = g.home
 	for i in range(5):
@@ -144,7 +182,10 @@ func step(dt: float, eye: Vector3, hook: Vector3, economy: bool) -> void:
 	if shore.distance_squared_to(_last_eye)>25.0:
 		_motion = 0.0
 	_last_eye = shore
+	var redraw := _redraw
+	_redraw = false
 	while remainder >= STEP:
+		redraw = true
 		remainder -= STEP
 		clock += STEP
 		interest = 0.0
@@ -174,14 +215,30 @@ func step(dt: float, eye: Vector3, hook: Vector3, economy: bool) -> void:
 				effort += g.activity*(1.0-g.alert*0.68)
 				visitors += 1
 			var range_sq := g.p.distance_squared_to(bait) if hook.is_finite() else INF
+			var hunt := g.id==2 and moving_spoon and can_bite
+			if hunt:
+				radius *= 1.37
 			g.seeking = (can_bite or fed) and range_sq<radius*radius and g.scatter<=0.0
+			g.chasing = hunt and g.seeking
+			var free := not g.seeking and g.scatter<=0.0
+			g.ambush = free and g.id==7 and not cover.is_empty() and g.p.distance_squared_to(g.home)<0.16 and g.target==g.home
+			g.grazing = free and g.id==0 and sin(clock*0.53+g.phase)>-0.55
 			var dest := bait if g.seeking else g.target
 			var direction := (dest-g.p).limit_length(1.0)
 			var speed := (0.91 if g.seeking else 0.32)*sqrt(g.activity)
+			if g.chasing:
+				speed = 1.42
+			elif g.grazing:
+				speed *= 0.22
 			if g.scatter>0.0:
 				speed = 1.38
 			var desired: Vector2 = direction*speed+terrain.current(g.p)*0.21+Vector2(0,0.036*sin(g.phase+clock*1.5))
+			if g.ambush:
+				desired = (g.home-g.p)*0.8+Vector2(0.0,sin(clock+g.phase)*0.014)
 			g.v = g.v.move_toward(desired,0.13)
+			var facing: Vector2 = -terrain.current(g.p) if g.ambush else g.v
+			if facing.length_squared()>0.0004:
+				g.heading = Vector2.from_angle(lerp_angle(g.heading.angle(),facing.angle(),0.34))
 			var next := g.p+g.v*STEP
 			var column: float = terrain.depth(next)
 			if column<0.28 or absf(next.x)>65.0:
@@ -191,40 +248,53 @@ func step(dt: float, eye: Vector3, hook: Vector3, economy: bool) -> void:
 				continue
 			g.p = next
 			var preferred := -hook.y if g.seeking else g.preferred+0.12*sin(clock+g.phase)
-			g.depth = clampf(move_toward(g.depth,preferred,0.048),0.13,column-0.11)
+			if g.grazing:
+				preferred = column-0.115
+			elif g.ambush:
+				preferred = column-0.30
+			g.depth = clampf(move_toward(g.depth,preferred,0.095 if g.chasing else 0.048),0.13,column-0.11)
 			if g.depth<0.46 and close<125.0 and g.v.length_squared()>0.18 and _ripple_cd<=0.0 and ripple.is_valid():
 				ripple.call(Vector3(g.p.x,0,g.p.y),0.21 if g.scatter<=0 else 0.43)
 				_ripple_cd = 0.85 if economy else 0.46
 			if g.seeking and can_bite:
 				interest = maxf(interest,float(g.q.stock)*(1.0-g.alert)*exp(-range_sq/12.0-absf(hook.y+g.depth)))
 		climate = clampf(effort/visitors,0.46,1.46) if visitors>0 else 1.0
-		_draw_nearby(Vector2(eye.x,eye.z),economy)
+	if redraw:
+		_draw_nearby(focus if focus.is_finite() else shore,economy)
 	# Shader phase stays continuous between the 10 Hz steering samples.
 	for id in shoal_meshes:
-		shoal_meshes[id].pose(clock+remainder,0.26)
+		var swim_effort := 0.26
+		if watched and watched.id==id:
+			swim_effort = 0.025 if watched.ambush else clampf(watched.v.length()*0.8,0.10,0.92)
+		shoal_meshes[id].pose(clock+remainder,swim_effort)
 	for i in range(0,members.size(),3):
 		var g: Shoal = members[i].get_meta("group",null) if members[i].visible else null
 		if g==null:
 			continue
 		var p := g.p+g.v*remainder
-		var heading := g.v.normalized()
+		var heading := g.heading
 		var side := Vector2(-heading.y,heading.x)
 		for j in range(3):
 			var fish := members[i+j]
 			var offset: Vector2 = p-heading*(0.37 if j else 0.0)+side*([0.0,-0.27,0.31][j]+0.05*sin(clock*2+g.phase+j))
 			var d: float = terrain.depth(offset)
-			fish.visible = d>0.24 and (j==0 or float(g.q.stock)>0.24*j)
+			fish.visible = d>0.24 and (j==0 or (g.id!=7 and float(g.q.stock)>0.24*j))
 			fish.rotation.y = atan2(heading.y,-heading.x)
+			fish.rotation.z = 0.33+0.12*sin(clock*4.0+g.phase) if g.grazing else 0.0
 			fish.position = Vector3(offset.x,-minf(g.depth,d-0.1),offset.y)
 
 func _draw_nearby(eye: Vector2, economy: bool) -> void:
 	var near: Array[Shoal] = []
 	for g in groups:
 		var dist := eye.distance_squared_to(g.p)
-		if dist>144.0 or g.depth>1.8:
+		if g!=watched and watched!=null and watched.id==7 and g.id==7 and dist<3.2:
+			continue
+		if g==watched:
+			dist = -1.0
+		elif dist>144.0 or (not focus.is_finite() and g.depth>1.8):
 			continue
 		var k := 0
-		while k<near.size() and eye.distance_squared_to(near[k].p)<dist:
+		while k<near.size() and (near[k]==watched or eye.distance_squared_to(near[k].p)<dist):
 			k += 1
 		near.insert(k,g)
 		if near.size()>(1 if economy else DRAW_LIMIT):

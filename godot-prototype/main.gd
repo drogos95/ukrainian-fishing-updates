@@ -1020,6 +1020,10 @@ var hooked_weight: float = 0.0
 var world_cast: bool = false
 const RosSchools = preload("res://ros_schools.gd")
 var ros_shoals: RosSchools
+const RosDive = preload("res://ros_dive.gd")
+var ros_dive: RosDive
+var dive_button: Button
+var dive_species: HBoxContainer
 var bite_record := {}
 var ros_bait_point := Vector3.INF
 var cast_limit_kg: float = 0.0
@@ -1357,6 +1361,8 @@ func _exit_tree() -> void:
 	guard_lab_scene(false)
 
 func apply_lab_presentation() -> void:
+	if river_scene_ready:
+		river_scene.atmosphere.sync(river_scene)
 	if native_rig_ready:
 		native_rig.set_reel_body_overrides(lab_content_runtime.visual.get("reel_bodies",{}))
 		native_rig.set_rod_body_overrides(lab_content_runtime.visual.get("rod_bodies",{}))
@@ -1687,6 +1693,21 @@ func capture_home_preview(path: String) -> void:
 				await RenderingServer.frame_post_draw
 			var bank := "upstream" if side<0 else "downstream"
 			river_scene.texture().get_image().save_png(path.get_base_dir().path_join("ros-"+bank+".png"))
+		river_scene.return_to_landing()
+		toggle_dive()
+		for species in range(3):
+			choose_dive_species(species)
+			for frame in range(15):
+				_process(1.0/30.0)
+			for frame in range(3):
+				await RenderingServer.frame_post_draw
+			assert(river_scene.view.get_camera_3d()==ros_dive.camera)
+			var capture: Image = get_viewport().get_texture().get_image()
+			if capture.save_png(path.get_base_dir().path_join("ros-dive-%d.png"%species))!=OK:
+				get_tree().quit(1)
+				return
+		leave_dive()
+		print("ROS_UNDERWATER_CAPTURE_PASS")
 	get_tree().quit()
 
 # Diagnostic data is local, bounded and independent of the save system.
@@ -1911,6 +1932,7 @@ func suspend_android_rendering() -> void:
 	if android_render_suspended:
 		return
 	android_render_suspended = true
+	leave_dive()
 	clear_walk_input()
 	guard_lab_scene(false)
 	ros_trace_mark("suspending render targets")
@@ -1950,6 +1972,8 @@ func _process(delta: float):
 		reel_visual_angle = fposmod(reel_visual_angle + deg_to_rad(520.0 + 65.0 * int(tackle_selection["reel"])) * delta, TAU * 5.0)
 		queue_redraw()
 	var render_river: bool = guard_lab_scene(river_scene_ready and active_location_id == 0 and river_3d_enabled and rig_visible)
+	if not render_river:
+		leave_dive()
 	if walk_mode and (not render_river or cast_state!=CastState.IDLE):
 		set_walk_mode(false)
 	if walk_mode and render_river:
@@ -1992,6 +2016,7 @@ func _process(delta: float):
 			world_fishing_rig.surface_current_mps = Vector3(flow.x,0.0,flow.y)
 		if not is_instance_valid(ros_shoals):
 			ros_shoals = RosSchools.new()
+			ros_shoals.cover = river_scene.banks.cover
 			ros_shoals.ripple = river_scene.add_water_ripple
 			river_scene.world.add_child(ros_shoals)
 		if not is_same(ros_shoals.records,fish_population.get(0,{}).get("schools")):
@@ -2016,6 +2041,9 @@ func _process(delta: float):
 		if was_airborne and not world_fishing_rig.airborne and ros_bait_point.is_finite():
 			ros_shoals.splash(ros_bait_point)
 		ros_shoals.conditions(river_scene.weather,walk_mode and walk_direction.length_squared()>0.05)
+		ros_shoals.moving_spoon = spin_mode and reeling and ros_bait_point.is_finite()
+		if ros_dive and ros_dive.active:
+			track_dive(delta)
 		ros_shoals.step(delta,river_scene.camera.global_position,ros_bait_point,river_scene.render_budget.tier>=2)
 	elif is_instance_valid(world_fishing_rig):
 		world_fishing_rig.hide()
@@ -2045,8 +2073,9 @@ func _process(delta: float):
 		if home_panel.visible:
 			refresh_home_header()
 	if is_instance_valid(controls_panel):
-		controls_panel.visible = not home_open and not menu_open
-		fishing_bottom.visible = controls_panel.visible
+		controls_panel.visible = not home_open and not menu_open and not (ros_dive and ros_dive.active and cast_state==CastState.IDLE)
+		refresh_dive_controls(render_river)
+		fishing_bottom.visible = controls_panel.visible and not dive_species.visible
 		if controls_panel.visible:
 			hud_refresh_elapsed += delta
 			if hud_refresh_elapsed >= 0.15:
@@ -2167,6 +2196,7 @@ func set_cast_state(next_state: CastState) -> void:
 		refresh_feeder_inventory()
 	cast_state = next_state
 	if next_state == CastState.IDLE or next_state == CastState.AIMING:
+		leave_dive()
 		world_cast = false
 		cast_endpoint = Vector3.INF
 		bite_record = {}
@@ -2902,7 +2932,7 @@ func _notification(what: int) -> void:
 		save_native_progress()
 
 func toggle_cast() -> void:
-	if walk_mode:
+	if walk_mode or (ros_dive and ros_dive.active and cast_state==CastState.IDLE):
 		return
 	if cast_state == CastState.IDLE:
 		if active_lowest_condition() <= 0:
@@ -2948,6 +2978,8 @@ func clear_walk_input() -> void:
 	queue_redraw()
 
 func set_walk_mode(enabled: bool) -> void:
+	if enabled:
+		leave_dive()
 	var wanted: bool = enabled and river_mode_available() and river_3d_enabled and cast_state==CastState.IDLE and not home_open and not permit_clock_paused()
 	if wanted and not river_scene.begin_walk():
 		wanted = false
@@ -2982,6 +3014,8 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 func _unhandled_input(event: InputEvent) -> void:
+	if ros_dive and ros_dive.active and cast_state==CastState.IDLE:
+		return
 	if walk_mode:
 		if event is InputEventScreenTouch and event.pressed:
 			if event.position.x<get_viewport_rect().size.x*0.5 and walk_move_touch==-1:
@@ -3215,6 +3249,20 @@ func setup_legacy_import():
 	fishing_choices = MenuCards.new()
 	column.add_child(fishing_choices)
 	fishing_choices.item_selected.connect(select_fishing_consumable)
+	dive_button = _dive_tool(overlay,"Під воду",toggle_dive)
+	dive_button.custom_minimum_size.x = 98
+	dive_button.hide()
+	dive_species = HBoxContainer.new()
+	overlay.add_child(dive_species)
+	dive_species.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	dive_species.offset_left = 12
+	dive_species.offset_right = -12
+	dive_species.offset_top = 12
+	dive_species.offset_bottom = 56
+	for index in range(3):
+		_dive_tool(dive_species,RosDive.NAMES[index],choose_dive_species.bind(index))
+	_dive_tool(dive_species,"На берег",toggle_dive)
+	dive_species.hide()
 	hud_strip = HBoxContainer.new()
 	hud_strip.hide()
 	hud.add_child(hud_strip)
@@ -9525,7 +9573,69 @@ func set_hud_label(label: Label, value: String) -> void:
 func river_mode_available() -> bool:
 	return river_scene_ready and active_location_id == 0
 
+func leave_dive() -> void:
+	if ros_dive and ros_dive.active:
+		ros_dive.leave()
+		queue_redraw()
+
+func track_dive(delta: float) -> void:
+	var fight := cast_state==CastState.HOOKED
+	var point := world_fishing_rig.marker.global_position if fight else ros_bait_point
+	ros_dive.track(delta,world_fishing_rig,point,fight)
+
+func toggle_dive() -> void:
+	if ros_dive and ros_dive.active:
+		leave_dive()
+	elif river_mode_available() and river_3d_enabled and river_scene.active and not walk_mode and shared_rig_active:
+		if cast_state!=CastState.IDLE and not ros_bait_point.is_finite() and cast_state!=CastState.HOOKED:
+			return
+		if ros_dive==null:
+			ros_dive = RosDive.new()
+			ros_dive.setup(river_scene,ros_shoals)
+		ros_dive.enter()
+		track_dive(0.0)
+		queue_redraw()
+	refresh_dive_controls(river_scene.active)
+
+func _dive_tool(parent: Node, title: String, action: Callable) -> Button:
+	var key := Button.new()
+	key.text = title
+	key.custom_minimum_size.y = 44
+	key.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	key.add_theme_font_size_override("font_size",14)
+	key.add_theme_stylebox_override("normal",mobile_style(Color("#11372ed9"),Color("#a0c4ab88"),10))
+	key.add_theme_stylebox_override("disabled",mobile_style(Color("#cbe4b9"),Color("#f2fbd5"),10))
+	key.add_theme_color_override("font_disabled_color",Color("#12342e"))
+	key.pressed.connect(action)
+	parent.add_child(key)
+	return key
+
+func choose_dive_species(index: int) -> void:
+	if ros_dive and ros_dive.active:
+		ros_dive.choose(index)
+		track_dive(0.0)
+		refresh_dive_controls(true)
+
+func refresh_dive_controls(rendering: bool) -> void:
+	var idle := cast_state==CastState.IDLE
+	var diving := ros_dive!=null and ros_dive.active
+	var can_watch := rendering and not walk_mode and shared_rig_active
+	var ready := (idle and hud_compact) or ros_bait_point.is_finite() or cast_state==CastState.HOOKED
+	dive_species.visible = diving and idle and can_watch
+	dive_button.visible = can_watch and ready and not dive_species.visible
+	if dive_species.visible:
+		for i in range(3):
+			dive_species.get_child(i).disabled = i==ros_dive.species
+	if dive_button.visible:
+		dive_button.text = "На берег" if diving else "Під воду"
+		var y := get_viewport_rect().size.y-123.0 if idle else maxf(70.0,controls_panel.get_global_rect().end.y+5.0)
+		dive_button.position = Vector2(get_viewport_rect().size.x-110.0,y)
+	if diving and idle:
+		controls_panel.hide()
+		fishing_bottom.hide()
+
 func toggle_angler_view() -> void:
+	leave_dive()
 	if cast_state!=CastState.IDLE or not river_mode_available() or not river_3d_enabled or not native_rig_ready:
 		return
 	if river_scene.set_third_person(not river_scene.third_person):
@@ -9566,6 +9676,8 @@ func refresh_river_mode_controls() -> void:
 func set_river_mode(enabled: bool) -> void:
 	if cast_state == CastState.IDLE and river_scene_ready:
 		river_3d_enabled = enabled
+		if not enabled:
+			leave_dive()
 		if not enabled and walk_mode:
 			set_walk_mode(false)
 		var wanted: bool = android_render_allowed() and river_mode_available() and enabled and not home_open and not permit_clock_paused()

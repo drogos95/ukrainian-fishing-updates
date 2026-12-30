@@ -9,6 +9,46 @@ const CLOTH := Color("#435254")
 const BOOT := Color("#37362e")
 const LEATHER := Color("#654935")
 const SKIN := Color("#c38c69")
+const LENS := Color("#243e48")
+const TAILORING := """shader_type spatial;
+render_mode diffuse_burley, specular_schlick_ggx;
+uniform sampler2D weave : filter_linear_mipmap, repeat_enable;
+void fragment() {
+	// Material identifiers are constant over each piece of the indexed skin.
+	float kind = UV2.y;
+	bool textile = kind < 0.5;
+	bool skin = kind > 0.5 && kind < 1.5;
+	bool glass = kind > 2.5 && kind < 3.5;
+	bool metal = kind > 3.5;
+	vec3 cloth = texture(weave,UV).rgb;
+	float grain = cloth.r-0.5;
+	float variation = textile ? 0.23 : (skin ? 0.065 : 0.09);
+	vec3 pigment = COLOR.rgb;
+	if (!OUTPUT_IS_SRGB) {
+		pigment = pow(pigment,vec3(2.2));
+	}
+	ALBEDO = pigment*(1.0+variation*grain);
+	float grazing = 1.0-clamp(dot(NORMAL,VIEW),0.0,1.0);
+	if (skin) {
+		ALBEDO += vec3(0.042,0.012,0.005)*grazing;
+	}
+	if (glass) {
+		vec3 refl = reflect(-VIEW,NORMAL);
+		float sky = smoothstep(-0.16,0.22,refl.y);
+		ALBEDO += vec3(0.075,0.16,0.22)*(sky+0.6*grazing);
+	}
+	if (textile) {
+		NORMAL = normalize(NORMAL+vec3(cloth.gb-0.5,0.0)*0.13);
+	}
+	ROUGHNESS = clamp(UV2.x+grain*(textile ? 0.14 : 0.035),0.08,1.0);
+	SPECULAR = glass ? 0.72 : (skin ? 0.32 : 0.4);
+	METALLIC = metal ? 0.84 : (glass ? 0.42 : 0.0);
+	RIM = textile ? 0.16 : (skin ? 0.12 : 0.02);
+	RIM_TINT = 0.72;
+}
+"""
+var uvs := PackedVector2Array()
+var surfaces := PackedVector2Array()
 var joints: Dictionary
 var rig: Skeleton3D
 var vertices := PackedVector3Array()
@@ -17,6 +57,37 @@ var colors := PackedColorArray()
 var bones := PackedInt32Array()
 var weights := PackedFloat32Array()
 var indices := PackedInt32Array()
+
+# UVs are established in rest space before any skeletal deformation.
+# The same single surface carries cloth, skin, leather, glass and metal.
+func textile_uv(p: Vector3, tint: Color) -> void:
+	var info := Vector2(0.81,0.0)
+	if tint==SKIN:
+		info = Vector2(0.56,1.0)
+	elif tint==LEATHER or tint==BOOT or tint==HAIR:
+		info = Vector2(0.65,2.0)
+	elif tint==LENS:
+		info = Vector2(0.13,3.0)
+	elif tint==METAL:
+		info = Vector2(0.28,4.0)
+	uvs.append(Vector2(p.x+0.62*p.z,p.y-0.3*p.z)*7.5)
+	surfaces.append(info)
+
+# A small tile of staggered warp and weft with fibre variation. The
+# mip chain removes unresolved threads behind the chase camera.
+static func fabric() -> ImageTexture:
+	var data := Image.create(64,64,false,Image.FORMAT_RGB8)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 83168
+	for x in range(64):
+		for y in range(64):
+			var warp: float = sin(TAU*x/4.0)
+			var weft: float = sin(TAU*y/4.0)
+			var thread: float = warp if ((x>>2)+(y>>2))%2==0 else weft
+			var shade: float = 0.5+0.21*thread+0.07*warp*weft+rng.randf_range(-0.16,0.16)
+			data.set_pixel(x,y,Color(shade,0.5+0.41*warp,0.5+0.41*weft))
+	data.generate_mipmaps()
+	return ImageTexture.create_from_image(data)
 
 func triangle(a: int,b: int,c: int) -> void:
 	indices.push_back(a)
@@ -52,6 +123,11 @@ func loft(label: String, at: Vector3, tint: Color, rows: Array, sides: int = 12,
 			var f: float = sin(angle)
 			var p := Vector3(row[1]*signf(x)*pow(absf(x),power),row[0],z+row[2]*signf(f)*pow(absf(f),power))
 			var shade: float = tone
+			if label=="head" and tint==SKIN and at==Vector3.ZERO and p.z<0.0:
+				# Model the zygomatic arch in the face itself. Its normals
+				# now run continuously from the temples into the cheeks.
+				var d := Vector2((absf(p.x)-0.048)/0.029,(p.y+0.039)/0.022)
+				p.z -= 0.006*exp(-d.length_squared())
 			if crease!=0.0:
 				var corrugation: float = cos(3.0*angle+8.0*p.y*bearing)
 				var fold: float = 1.0+0.031*corrugation
@@ -60,6 +136,7 @@ func loft(label: String, at: Vector3, tint: Color, rows: Array, sides: int = 12,
 				p.y += crease*(0.68*x*bearing+0.31*f+0.20*corrugation)
 				shade *= 0.95+0.05*corrugation
 			vertices.append(center+p+axis_shift*blend)
+			textile_uv(vertices[-1],tint)
 			normals.append(Vector3.ZERO)
 			colors.append(Color(tint.r*shade,tint.g*shade,tint.b*shade))
 			bones.append_array(PackedInt32Array([bone,second,0,0]))
@@ -111,7 +188,9 @@ func sweep(label: String, path: Array, radius: float, axis: Vector3, tint: Color
 			v2 = u2.cross(relaxed_tangent)
 		var width: float = radius
 		if not opened.is_empty():
-			width *= 0.60 if i==path.size()-1 else (0.87 if i==path.size()-2 else 1.0)
+			var end: int = path.size()-1
+			width *= 0.34 if i==end else (0.79 if i==end-1 else (0.92 if i==end-2 else 1.0))
+			cloth = tint.darkened(0.095 if i==2 or i==4 else 0.012)
 		for k in range(count):
 			var a: float = TAU*float(k)/count
 			var dx: float = width*cos(a)
@@ -119,6 +198,7 @@ func sweep(label: String, path: Array, radius: float, axis: Vector3, tint: Color
 			if not opened.is_empty():
 				relaxed[vertices.size()] = base+opened[i]+u2*dx+v2*dy
 			vertices.append(base+path[i]+u*dx+v*dy)
+			textile_uv(vertices[-1],tint)
 			normals.append(Vector3.ZERO)
 			colors.append(cloth)
 			bones.append_array(PackedInt32Array([joint,0,0,0]))
@@ -135,22 +215,35 @@ func sweep(label: String, path: Array, radius: float, axis: Vector3, tint: Color
 		triangle(first,first+k+1,first+k)
 		triangle(last,last+k,last+k+1)
 
+func ear(side: int) -> void:
+	var base := Vector3(0.087*side,-0.031,0.001)
+	loft("head",base,SKIN,[[-0.031,0.005,0.007,-0.004],[-0.024,0.011,0.012,-0.003],[-0.008,0.012,0.016],[0.009,0.013,0.019,0.002],[0.022,0.011,0.017,0.004],[0.029,0.006,0.01,0.004]],12)
+	loft("head",base+Vector3(0.0115*side,0,0),Color("#9d6049"),[[-0.016,0.002,0.004],[-0.009,0.003,0.009],[0.007,0.003,0.012],[0.017,0.002,0.007]],10)
+	var rim := []
+	for q in [Vector2(-0.012,0.003),Vector2(-0.015,0.017),Vector2(-0.007,0.026),Vector2(0.006,0.029),Vector2(0.017,0.023),Vector2(0.019,0.011),Vector2(0.014,-0.004),Vector2(0.008,-0.016),Vector2(0.003,-0.021)]:
+		rim.append(base+Vector3(0.011*side,q.y,q.x))
+	sweep("head",rim,0.0032,Vector3.RIGHT,SKIN,[],8)
+	sweep("head",[base+Vector3(0.015*side,-0.012,0.0),base+Vector3(0.015*side,-0.003,0.006),base+Vector3(0.015*side,0.007,0.006),base+Vector3(0.015*side,0.014,-0.002)],0.0023,Vector3.RIGHT,SKIN)
+
 func head_and_cap() -> void:
 	loft("neck",Vector3.ZERO,SKIN,[[-0.075,0.108,0.078,0.009],[-0.033,0.078,0.067,0.008],[0.019,0.063,0.064,0.004],[0.04,0.064,0.066,0.003,0.3,0,0.87],[0.087,0.069,0.07,0,0.75,0,0.8]],16,1.0,"head")
-	loft("head",Vector3.ZERO,SKIN,[[-0.129,0.036,0.042,-0.057],[-0.106,0.063,0.071,-0.032],[-0.076,0.077,0.086,-0.021],[-0.038,0.088,0.104,-0.007],[0.004,0.09,0.103,-0.002],[0.05,0.089,0.108],[0.108,0.063,0.075]],20,0.88)
+	loft("head",Vector3.ZERO,SKIN,[[-0.129,0.036,0.042,-0.057],[-0.106,0.063,0.071,-0.032],[-0.076,0.077,0.086,-0.021],[-0.06,0.081,0.094,-0.014],[-0.047,0.086,0.099,-0.011],[-0.034,0.088,0.103,-0.008],[-0.019,0.089,0.102,-0.005],[0.004,0.09,0.103,-0.002],[0.05,0.089,0.108],[0.108,0.063,0.075]],28,0.88)
 	# Short beard and stubble follow the jaw. The nose projects clear of
 	# the bridge between the two dark polarised lenses.
 	loft("head",Vector3.ZERO,HAIR,[[-0.139,0.034,0.04,-0.065],[-0.116,0.061,0.061,-0.051],[-0.087,0.078,0.079,-0.029],[-0.064,0.081,0.076,-0.018]],18,0.82)
 	loft("head",Vector3(0,0,-0.103),SKIN,[[-0.064,0.011,0.01,-0.008],[-0.055,0.017,0.017,-0.013],[-0.043,0.011,0.016,-0.014],[0.003,0.008,0.01,0.003]],10)
-	pad("head",Vector3(0,-0.083,-0.109),Vector3(0.026,0.004,0.005),Color("#733f33"))
+	loft("head",Vector3(0,-0.083,-0.109),Color("#854f43"),[[-0.006,0.012,0.004],[-0.003,0.021,0.007],[0.001,0.026,0.006],[0.004,0.017,0.004]],14)
+	sweep("head",[Vector3(-0.021,-0.083,-0.112),Vector3(0,-0.084,-0.116),Vector3(0.021,-0.083,-0.112)],0.0012,Vector3.UP,HAIR)
 	pad("head",Vector3(0,-0.004,-0.108),Vector3(0.016,0.004,0.005),DARK)
 	for side in [-1,1]:
-		pad("head",Vector3(0.087*side,-0.031,0.001),Vector3(0.014,0.028,0.018),SKIN,1.0)
-		pad("head",Vector3(0.097*side,-0.031,0.001),Vector3(0.005,0.015,0.01),Color("#9c593b"),1.0)
+		ear(side)
+		# Ala and nostril at the base of the nose.
+		loft("head",Vector3(0.014*side,-0.055,-0.111),SKIN,[[-0.007,0.004,0.006],[-0.003,0.008,0.011],[0.004,0.007,0.012],[0.009,0.003,0.007]],12)
+		pad("head",Vector3(0.012*side,-0.06,-0.122),Vector3(0.004,0.002,0.004),Color("#643932"),0.96)
 		sweep("head",[Vector3(0.002*side,-0.068,-0.11),Vector3(0.017*side,-0.071,-0.108),Vector3(0.032*side,-0.082,-0.1)],0.007,Vector3.BACK,HAIR)
 		sweep("head",[Vector3(0.076*side,-0.075,-0.041),Vector3(0.081*side,-0.045,-0.037),Vector3(0.083*side,0.018,-0.033)],0.009,Vector3.BACK,HAIR)
 		pad("head",Vector3(0.043*side,-0.011,-0.096),Vector3(0.037,0.024,0.013),SEAM,0.75)
-		pad("head",Vector3(0.043*side,-0.012,-0.103),Vector3(0.032,0.019,0.009),Color("#284657"),0.74)
+		pad("head",Vector3(0.043*side,-0.012,-0.103),Vector3(0.032,0.019,0.009),LENS,0.74)
 		sweep("head",[Vector3(0.067*side,0.002,-0.098),Vector3(0.089*side,0.002,-0.064),Vector3(0.095*side,0.0,0.013)],0.004,Vector3.UP,DARK)
 		sweep("head",[Vector3(0.016*side,0.017,-0.107),Vector3(0.041*side,0.02,-0.101),Vector3(0.063*side,0.015,-0.083)],0.004,Vector3.UP,HAIR)
 	# A tapered nape follows the back of the head below the cap band.
@@ -300,20 +393,24 @@ func finger_path(left: bool, finger: int, opening: float) -> Array:
 		var direction: Vector3 = Vector3.DOWN*cos(angles[j])-radial*sin(angles[j])
 		var segment: Vector3 = direction*lengths[j]*scale_factor
 		segment += axis*((1.5-finger)*opening*0.0016)
-		if j==2:
-			points.append(root+segment*0.76)
+		# A shallow pad broadens each phalanx before the joint crease.
+		points.append(root+segment*(0.72 if j==2 else 0.48))
 		root += segment
 		points.append(root)
 	return points
 
 func hand(left: bool) -> void:
 	var label: String = "left_hand" if left else "right_hand"
+	# The raised thenar pad and knuckles remain part of the grip while
+	# the more distal joints open around the reel handle.
 	if left:
-		pad(label,Vector3(0,0.026,-0.029),Vector3(0.033,0.015,0.041),LEATHER,0.76)
-		pad(label,Vector3(-0.019,0.027,-0.029),Vector3(0.022,0.018,0.035),BOOT,0.76)
+		loft(label,Vector3(0,0.026,-0.029),SKIN,[[-0.014,0.024,0.037],[-0.009,0.033,0.043],[0.004,0.036,0.044],[0.014,0.03,0.038],[0.018,0.016,0.023]],16,0.77)
+		pad(label,Vector3(-0.021,0.028,-0.03),Vector3(0.022,0.018,0.036),LEATHER,0.8)
+		sweep(label,[Vector3(-0.029,0.022,-0.048),Vector3(-0.032,0.019,-0.032),Vector3(-0.027,0.02,-0.019)],0.013,Vector3.UP,SKIN,[],10)
 	else:
-		pad(label,Vector3(-0.003,0.009,0.031),Vector3(0.047,0.025,0.015),LEATHER,0.72)
-		pad(label,Vector3(-0.012,0.007,0.045),Vector3(0.031,0.019,0.005),BOOT)
+		loft(label,Vector3(-0.003,0.009,0.031),SKIN,[[-0.02,0.034,0.009],[-0.014,0.046,0.016],[-0.003,0.048,0.018],[0.012,0.046,0.017],[0.021,0.037,0.013],[0.026,0.023,0.009]],16,0.76)
+		pad(label,Vector3(-0.012,0.009,0.045),Vector3(0.033,0.018,0.007),LEATHER,0.72)
+		sweep(label,[Vector3(-0.032,0.012,0.031),Vector3(-0.026,0.022,0.027),Vector3(-0.017,0.023,0.019)],0.015,Vector3.BACK,SKIN,[],10)
 	# Only the digits deform relative to their wrist. All of the hand and
 	# clothing geometry belongs to one surface with the original 19 binds.
 	relaxed.clear()
@@ -323,7 +420,7 @@ func hand(left: bool) -> void:
 		var width: float = 0.0094-i*0.00045
 		var rest := finger_path(left,i,0.0)
 		var open := finger_path(left,i,1.0 if left else 0.45)
-		sweep(label,rest,width,axis,SKIN,open,7)
+		sweep(label,rest,width,axis,SKIN,open,10)
 	var thumb: Array
 	var released: Array
 	if left:
@@ -332,7 +429,7 @@ func hand(left: bool) -> void:
 	else:
 		thumb = [Vector3(-0.031,0.019,0.03),Vector3(-0.022,0.031,0.019),Vector3(-0.003,0.03,-0.002),Vector3(0.017,0.025,-0.016),Vector3(0.025,0.02,-0.019)]
 		released = [thumb[0],thumb[1],Vector3(-0.002,0.036,0.002),Vector3(0.021,0.034,-0.005),Vector3(0.029,0.033,-0.007)]
-	sweep(label,thumb,0.011,Vector3.UP,SKIN,released,8)
+	sweep(label,thumb,0.011,Vector3.UP,SKIN,released,10)
 	hand_shapes.append([first,indices.size(),relaxed.duplicate()])
 
 func finger_shape(data: Array) -> Array:
@@ -433,12 +530,13 @@ func build(skeleton: FisherRig, rest: Dictionary) -> MeshInstance3D:
 	arrays[Mesh.ARRAY_BONES] = bones
 	arrays[Mesh.ARRAY_WEIGHTS] = weights
 	arrays[Mesh.ARRAY_COLOR] = colors
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_TEX_UV2] = surfaces
 	arrays[Mesh.ARRAY_INDEX] = indices
-	var material := StandardMaterial3D.new()
-	material.vertex_color_use_as_albedo = true
-	material.vertex_color_is_srgb = true
-	material.metallic_specular = 0.25
-	material.roughness = 0.87
+	var material := ShaderMaterial.new()
+	material.shader = Shader.new()
+	material.shader.code = TAILORING
+	material.set_shader_parameter("weave",fabric())
 	var mesh := ArrayMesh.new()
 	mesh.blend_shape_mode = Mesh.BLEND_SHAPE_MODE_NORMALIZED
 	mesh.add_blend_shape("ReleaseKnob")

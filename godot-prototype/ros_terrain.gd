@@ -122,7 +122,11 @@ func _dry_height(x: float, d: float, opposite: bool, relief: float, path: float)
 	# The LAB relief setting adjusts only positive, dry elevations. It
 	# cannot move a shoreline, deepen the channel or lift the outer edge.
 	var mound: float = (0.105+0.11*bluff+rough)*smoothstep(0.0,1.9,d)*(1.0-smoothstep(16.0,38.0,d))
-	return rise+terrace+ridge+relief*mound-0.032*path
+	# Exposed shelves where the outside bank erodes. Taper before
+	# reaching any walking path and leave the strand at exactly y=0.
+	var cut := smoothstep(0.63,0.94,bluff)*(1.0 if opposite else smoothstep(49.0,61.0,absf(x)))
+	var shelf := smoothstep(0.0,0.44+rough*2.0,d)*(1.0-smoothstep(0.6,4.0,d))
+	return rise+terrace+ridge+relief*(mound+cut*shelf*(0.51+2.0*rough))-0.032*path
 
 func _tint(x: float, z: float, d: float, height: float, path: float) -> Color:
 	var fleck: float = 0.54*sin(x*1.72+z*0.91)+0.46*cos(x*0.77-z*2.41)
@@ -155,10 +159,12 @@ func mesh(material: ShaderMaterial, relief: float) -> ArrayMesh:
 	var rows: int = WATER_STEPS+1+2*dry
 	var vertices := PackedVector3Array()
 	var colors := PackedColorArray()
+	var strand := PackedVector2Array()
 	var normals := PackedVector3Array()
 	var indices := PackedInt32Array()
 	vertices.resize(rows*cols)
 	colors.resize(rows*cols)
+	strand.resize(rows*cols)
 	normals.resize(rows*cols)
 	indices.resize(6*(rows-1)*(cols-1))
 	# Put the invariant submerged rows first, from the far to the near
@@ -186,6 +192,7 @@ func mesh(material: ShaderMaterial, relief: float) -> ArrayMesh:
 				h = -_bed(x,close_z-z,z-distant_z)
 			vertices[index] = Vector3(x,h,z)
 			colors[index] = _tint(x,z,d,h,path)
+			strand[index] = Vector2(d,path)
 	var cursor: int = 0
 	for row in range(-dry,WATER_STEPS+dry+1):
 		var offset: int = posmod(row,rows)*cols
@@ -211,6 +218,7 @@ func mesh(material: ShaderMaterial, relief: float) -> ArrayMesh:
 	arrays[Mesh.ARRAY_VERTEX] = vertices
 	arrays[Mesh.ARRAY_NORMAL] = normals
 	arrays[Mesh.ARRAY_COLOR] = colors
+	arrays[Mesh.ARRAY_TEX_UV] = strand
 	arrays[Mesh.ARRAY_INDEX] = indices
 	var result := ArrayMesh.new()
 	result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)

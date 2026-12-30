@@ -334,9 +334,17 @@ func pose_arm(side: String, target_world: Vector3, wrist_basis_world: Basis) -> 
 	var points: PackedVector3Array = solve_arm(shoulder,to_local(target_world),Vector3(sign_x*0.82,-0.88,0.34))
 	var upper_basis := Basis(Quaternion(Vector3.DOWN,(points[1]-points[0]).normalized()))
 	var lower_basis := Basis(Quaternion(Vector3.DOWN,(points[2]-points[1]).normalized()))
+	# Share pronation with the radius/ulna. This rotates only the sleeve
+	# about its long axis and leaves the solved hand and elbow in place.
+	var wrist := global_basis.inverse()*wrist_basis_world
+	var forearm_axis := -lower_basis.y
+	var palm_axis := (wrist.z if side=="right" else wrist.y).slide(forearm_axis)
+	if palm_axis.length_squared()>0.001:
+		var roll := lower_basis.z.signed_angle_to(palm_axis.normalized(),forearm_axis)
+		lower_basis = lower_basis.rotated(forearm_axis,0.46*sin(roll))
 	write_joint(upper,points[0],upper_basis)
 	write_joint(forearm,points[1],lower_basis)
-	write_joint(hand,points[2],global_basis.inverse()*wrist_basis_world)
+	write_joint(hand,points[2],wrist)
 	return to_global(points[2])
 
 func solve_grip(wanted: Vector3) -> Vector3:

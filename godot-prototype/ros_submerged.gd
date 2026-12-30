@@ -1,0 +1,329 @@
+extends Node3D
+# Detail for the submerged Ros camera. Five instanced batches only. Static
+# decorations are anchored to individual bed triangles, so a moving diver
+# sees the same stones and rooted leaves from both directions.
+const WEEDS := """shader_type spatial;
+render_mode world_vertex_coords, cull_disabled;
+uniform vec3 watch_point;
+void vertex(){
+	vec2 current = 2.0*INSTANCE_CUSTOM.rg-1.0;
+	float phase = TIME*1.73 - dot(VERTEX.xz,current)*4.2 + INSTANCE_CUSTOM.b*3.8;
+	float reach = max(0.0,VERTEX.y-MODEL_MATRIX[3].y);
+	VERTEX.xz += current*reach*UV.y*(0.8+0.29*sin(phase-UV.y*2.6));
+	// Bend only the close foreground fronds between the lens and the
+	// observed fish. Preserve silhouettes behind and to either side.
+	if (CAMERA_POSITION_WORLD.y < -0.01) {
+		vec2 line=watch_point.xz-CAMERA_POSITION_WORLD.xz;
+		vec2 root_delta=MODEL_MATRIX[3].xz-CAMERA_POSITION_WORLD.xz;
+		float t=clamp(dot(line,root_delta)/max(dot(line,line),0.01),0.0,1.0);
+		float away=length(root_delta-t*line);
+		float strength=(1.0-smoothstep(0.12,0.46,away))*(1.0-smoothstep(0.78,1.0,t));
+		VERTEX.y=mix(VERTEX.y,MODEL_MATRIX[3].y+(VERTEX.y-MODEL_MATRIX[3].y)*0.14,strength);
+	}
+}
+void fragment(){
+	float rim = abs(UV.x*2.0-1.0);
+	float vein = 1.0-smoothstep(0.03,0.19,rim);
+	ALBEDO = COLOR.rgb*(0.75+0.18*rim+0.32*vein);
+	ROUGHNESS = 0.53;
+	SPECULAR = 0.21;
+}
+"""
+const DUST := """shader_type spatial;
+render_mode unshaded, blend_mix, cull_disabled, depth_draw_never;
+varying float glimmer;
+void vertex(){
+	vec3 origin = MODEL_MATRIX[3].xyz;
+	float t = TIME*(0.58 + 0.35*INSTANCE_CUSTOM.x) + 40.0*INSTANCE_CUSTOM.y;
+	float phase = fract(t*0.106);
+	vec2 flow = INSTANCE_CUSTOM.zw*2.0-1.0;
+	origin.xz += flow*(phase-0.5)*3.7 + vec2(0.16*cos(t),0.09*sin(t*0.85));
+	origin.y += 0.084*sin(1.4*t);
+	float range_m = distance(CAMERA_POSITION_WORLD,origin);
+	glimmer = smoothstep(0.35,1.6,range_m)*(1.0-smoothstep(5.2,9.0,range_m));
+	glimmer *= smoothstep(0.0,0.17,phase)*(1.0-smoothstep(0.83,1.0,phase));
+	glimmer *= 0.13 + 0.25*INSTANCE_CUSTOM.x;
+	float size = (0.006+0.015*INSTANCE_CUSTOM.y)*max(1.0,range_m*0.39);
+	VERTEX = origin-MODEL_MATRIX[3].xyz +
+		(INV_VIEW_MATRIX[0].xyz*VERTEX.x+INV_VIEW_MATRIX[1].xyz*VERTEX.y)*size;
+}
+void fragment(){
+	vec2 v = UV*2.0-1.0;
+	ALBEDO=vec3(0.80,0.86,0.66);
+	ALPHA=glimmer*(1.0-smoothstep(0.0,1.0,dot(v,v)));
+}
+"""
+const LIGHT := """shader_type spatial;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_never, fog_disabled;
+uniform vec3 shaft_slope;
+uniform vec3 beam_color;
+varying float strength;
+varying float phase;
+void vertex(){
+	vec3 origin=MODEL_MATRIX[3].xyz;
+	float t = 0.5-VERTEX.y;
+	float h = INSTANCE_CUSTOM.x*5.6;
+	phase = TIME*0.52 + INSTANCE_CUSTOM.z*40.0;
+	vec3 end = shaft_slope*(h*t);
+	vec3 across = INV_VIEW_MATRIX[0].xyz;
+	across.y = 0.0;
+	float width=(0.16+INSTANCE_CUSTOM.y*0.93)*(1.0+0.44*t);
+	VERTEX = end+across*(width*VERTEX.x + 0.09*sin(phase+t));
+	float d = distance(CAMERA_POSITION_WORLD,origin+end);
+	strength = smoothstep(0.6,1.8,d)*(1.0-smoothstep(6.8,12.0,d));
+	strength *= 0.026+0.053*INSTANCE_CUSTOM.w;
+}
+void fragment(){
+	float width = abs(2.0*UV.x-1.0);
+	float glow = 1.0-smoothstep(0.0,1.0,width);
+	float shimmer = 0.72 + 0.12*sin(phase+26.0*UV.x) + 0.12*cos(phase*0.75-43.0*UV.x);
+	ALBEDO=beam_color;
+	ALPHA=strength*shimmer*glow*(1.0-smoothstep(0.02,1.0,UV.y));
+}
+"""
+class Batch:
+	var mm := MultiMesh.new()
+	var count := 0
+
+	func put(at: Vector3,axes: Basis,tint: Color,custom: Color=Color.WHITE) -> void:
+		if count>=mm.instance_count:
+			return
+		mm.set_instance_transform(count,Transform3D(axes,at))
+		if mm.use_colors:
+			mm.set_instance_color(count,tint)
+		if mm.use_custom_data:
+			mm.set_instance_custom_data(count,custom)
+		count += 1
+
+var _scene: WeakRef
+var _bed := PackedVector3Array()
+var _xs := PackedFloat32Array()
+var _rows := 0
+var _last := Vector2.INF
+var _tier := -1
+var _plants: Batch
+var _rocks: Batch
+var _shells: Batch
+var _motes: Batch
+var _rays: Batch
+var _weed_material: ShaderMaterial
+var _shaft_material: ShaderMaterial
+
+static func _shader(code: String) -> ShaderMaterial:
+	var material := ShaderMaterial.new()
+	material.shader = Shader.new()
+	material.shader.code = code
+	return material
+
+static func _ribbons() -> ArrayMesh:
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for blade in range(7):
+		var a := 2.4*blade
+		var out := Vector3(sin(a),0,cos(a))
+		var side := Vector3(cos(a),0,-sin(a))
+		var height := 1.0-0.09*blade
+		for row in range(6):
+			var t := row*0.20
+			var width := (0.021+0.011*sin(a))*(0.8+0.5*sin(t*PI))*(1.0-0.96*pow(t,5))
+			var centre := out*(0.069+0.29*t*t*(1.2-height))+Vector3.UP*(t*height)
+			centre += side*0.047*sin(t*5.0+a)
+			for hand: float in [-1.0,1.0]:
+				tool.set_uv(Vector2(0.5+0.5*hand,t))
+				tool.set_normal((out+Vector3.UP*(0.52+t)).normalized())
+				tool.set_color(Color("#304321").lerp(Color("#97b74a"),t))
+				tool.add_vertex(centre+side*(width*hand))
+			if row>0:
+				var base := blade*12+(row-1)*2
+				for i in [0,2,1,1,2,3]:
+					tool.add_index(base+i)
+	return tool.commit()
+
+# Low granite cobbles and the curved upper valve of a river mussel. The
+# asymmetric bands on the latter taper to the hinge at one end.
+static func _valve(shell: bool) -> ArrayMesh:
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var n := 12 if shell else 8
+	var widths := [1.0,0.92,0.76,0.56,0.32,0.03] if shell else [1.0,0.855,0.51,0.025]
+	var heights := [-0.12,0.07,0.198,0.28,0.327,0.35] if shell else [-0.29,0.33,0.71,0.81]
+	for row in range(widths.size()):
+		var radius := float(widths[row])
+		var y := float(heights[row])
+		for i in range(n):
+			var a := TAU*i/n
+			var p := Vector3(cos(a),0,sin(a))*radius
+			if shell:
+				p.z *= 0.54+0.23*p.x
+				p.x -= (1.0-radius)*0.55
+				p.y = y
+			else:
+				p.z *= 0.85+0.11*cos(3.0*a)
+				p.x *= 1.0+0.13*sin(2.0*a)
+				p.y = y+0.093*radius*cos(a*3.0)
+			var shade := Color("#aca390").darkened(0.28-0.26*y+0.04*sin(a))
+			if shell:
+				shade = [Color("#4d4634"),Color("#dac184"),Color("#878161"),Color("#605843"),Color("#83755a"),Color("#c4b585")][row]
+			tool.set_normal((Vector3(p.x+0.18*(1.0-radius),maxf(0.11,1.25-radius),p.z)).normalized())
+			tool.set_color(shade)
+			tool.add_vertex(p)
+			if row>0:
+				var u := (row-1)*n+i
+				var v := (row-1)*n+(i+1)%n
+				for k in [u,v,u+n,v,v+n,u+n]:
+					tool.add_index(k)
+	# Close the small crown of the last ring.
+	var top := (widths.size()-1)*n
+	for i in range(1,n-1):
+		for k in [top,top+i,top+i+1]:
+			tool.add_index(k)
+	return tool.commit()
+
+func _batch(label: String,mesh: Mesh,material: Material,limit: int,custom: bool) -> Batch:
+	var group := Batch.new()
+	var batch := group.mm
+	batch.transform_format = MultiMesh.TRANSFORM_3D
+	batch.mesh = mesh
+	batch.use_custom_data = custom
+	batch.use_colors = label!="CurrentMotes" and label!="SurfaceRays"
+	batch.instance_count = limit
+	batch.visible_instance_count = 0
+	var part := MultiMeshInstance3D.new()
+	part.name = label
+	part.layers = 1
+	part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	part.multimesh = batch
+	part.material_override = material
+	part.extra_cull_margin = 6.0 if label=="SurfaceRays" else 1.1
+	add_child(part)
+	return group
+
+func setup(scene) -> void:
+	if _scene!=null:
+		return
+	_scene = weakref(scene)
+	# These first rows also define the water surface. Cache only the wet
+	# triangles once. No mesh reads or CPU particle updates per frame.
+	var mesh: ArrayMesh = scene.banks_mesh.mesh
+	var cols: int = mesh.get_meta("wet_columns")
+	_rows = scene.terrain.WATER_STEPS
+	var all: PackedVector3Array = mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	_bed = all.slice(0,cols*(_rows+1))
+	for i in range(cols):
+		_xs.append(_bed[i].x)
+	var pebbles := StandardMaterial3D.new()
+	pebbles.vertex_color_use_as_albedo = true
+	pebbles.cull_mode = BaseMaterial3D.CULL_DISABLED
+	pebbles.roughness = 0.78
+	var pearl: StandardMaterial3D = pebbles.duplicate()
+	pearl.roughness = 0.34
+	_weed_material = _shader(WEEDS)
+	_plants = _batch("WaterGrass",_ribbons(),_weed_material,320,true)
+	_rocks = _batch("RiverCobbles",_valve(false),pebbles,540,false)
+	_shells = _batch("MusselBeds",_valve(true),pearl,170,false)
+	_motes = _batch("CurrentMotes",QuadMesh.new(),_shader(DUST),490,true)
+	_shaft_material = _shader(LIGHT)
+	_rays = _batch("SurfaceRays",QuadMesh.new(),_shaft_material,32,true)
+	hide()
+
+static func _floor_basis(normal: Vector3,yaw: float,scale: Vector3) -> Basis:
+	return Basis(Quaternion(Vector3.UP,normal))*Basis(Vector3.UP,yaw)*Basis.from_scale(scale)
+
+func _scatter(centre: Vector2,tier: int) -> void:
+	var groups: Array[Batch] = [_plants,_rocks,_shells,_motes,_rays]
+	for batch in groups:
+		batch.count = 0
+	var rng := RandomNumberGenerator.new()
+	var radius := 12.0-1.5*tier
+	var area := radius*radius
+	var width := _xs.size()
+	var first := maxi(0,_xs.bsearch(centre.x-radius)-1)
+	var last := mini(width-1,_xs.bsearch(centre.x+radius))
+	for x in range(first,last):
+		for row in range(_rows):
+			var i := row*width+x
+			# Alternate dense columns. Keep the coarser outer reach intact.
+			if _xs[x+1]-_xs[x]<0.75 and ((x+row)&1)==0:
+				continue
+			var root := _bed[i]
+			var right := _bed[i+1]
+			var far := _bed[i+width]
+			if absf(root.z-centre.y)>radius+1.0:
+				continue
+			# Cell identity, never the camera, selects the site and appearance.
+			rng.seed = 81327+i*7159
+			if rng.randf()<0.17*tier:
+				continue
+			var u := rng.randf()
+			var v := rng.randf()
+			if u+v>1.0:
+				root = _bed[i+width+1]
+				u = 1.0-u
+				v = 1.0-v
+			var p := root+(right-root)*u+(far-root)*v
+			var pos := Vector2(p.x,p.z)
+			var d2 := pos.distance_squared_to(centre)
+			if p.y> -0.15 or d2>area:
+				continue
+			var up := (far-root).cross(right-root).normalized()
+			if up.y<0.0:
+				up = -up
+			var yaw := rng.randf()*TAU
+			var patch := sin(p.x*1.13+p.z*0.64)+0.72*cos(p.z*1.86-p.x*0.41)
+			var value := rng.randf()
+			# Wet rows follow the same streamlines as terrain.current. Use the
+			# cached tangent instead of solving the bed again per instance.
+			var tangent := right-_bed[i]
+			var f := (float(row)+0.5)/_rows
+			var drift := Vector2(tangent.x,tangent.z).normalized()*(0.084+1.19*f*(1.0-f))+Vector2.ONE*0.5
+			if patch>0.12 and value<0.66 and up.y>0.53:
+				var h := minf(-p.y*0.70,rng.randf_range(0.20,0.68)*(1.0+0.19*patch))
+				var span := Vector3(0.54+h,h,0.54+h)
+				var tint := Color("#9eb987").lerp(Color("#fff3ad"),rng.randf())
+				_plants.put(p-Vector3.UP*0.032,Basis(Vector3.UP,yaw)*Basis.from_scale(span),tint,Color(drift.x,drift.y,rng.randf(),1.0))
+			elif value<0.51:
+				var size := 0.031+0.223*pow(rng.randf(),2.9)
+				var axes := _floor_basis(up,yaw,Vector3(size,size*rng.randf_range(0.48,1.0),size))
+				_rocks.put(p,axes,Color("#88857a").lerp(Color("#ffeecb"),rng.randf()))
+			elif value<0.65 and up.y>0.62:
+				var size := rng.randf_range(0.038,0.087)
+				_shells.put(p,_floor_basis(up,yaw,Vector3.ONE*size),Color.WHITE)
+			if p.y< -0.52 and d2<66.0:
+				var at := Vector3(p.x,rng.randf_range(p.y+0.14,-0.14),p.z)
+				_motes.put(at,Basis.IDENTITY,Color.WHITE,Color(rng.randf(),rng.randf(),drift.x,drift.y))
+				if tier<3 and p.y< -1.1 and rng.randf()<0.092:
+					var ray := Color(-p.y/5.6,rng.randf(),rng.randf(),rng.randf())
+					_rays.put(Vector3(p.x,-0.028,p.z),Basis.IDENTITY,Color.WHITE,ray)
+
+	# Changing visible count can invalidate the culling volume. Publish
+	# once per batch rather than after every transform in the buffer.
+	for batch in groups:
+		batch.mm.visible_instance_count = batch.count
+
+func refresh(p: Vector3,tier: int) -> void:
+	if _scene==null or not p.is_finite():
+		hide()
+		return
+	var scene = _scene.get_ref()
+	if not is_instance_valid(scene):
+		hide()
+		return
+	_weed_material.set_shader_parameter("watch_point",p)
+	scene.banks.weed_material.set_shader_parameter("watch_point",p)
+	var focus := Vector2(p.x,p.z)
+	var level := clampi(tier,0,3)
+	if level!=_tier or focus.distance_squared_to(_last)>2.25:
+		_tier = level
+		_last = focus
+		_scatter(focus,level)
+	if level<3:
+		# Refract the sunlight into the water (index ~1.33). Shafts
+		# weaken at dusk and in rain and vanish at night.
+		var sun: DirectionalLight3D = scene.river_sun
+		var horizontal := Vector2(sun.basis.z.x,sun.basis.z.z)*(-0.75)
+		var slope := horizontal/sqrt(1.0-horizontal.length_squared())
+		var c := sun.light_color
+		var power: float = clampf(sun.light_energy,0.0,1.3)*(1.0-scene.weather.night)
+		_shaft_material.set_shader_parameter("shaft_slope",Vector3(slope.x,-1.0,slope.y))
+		_shaft_material.set_shader_parameter("beam_color",Vector3(c.r,c.g,c.b)*power)
+	show()

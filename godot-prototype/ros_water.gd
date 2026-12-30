@@ -14,6 +14,10 @@ uniform vec4 sky_tint : source_color = vec4(0.56, 0.68, 0.72, 1.0);
 uniform sampler2D slopes_tex : filter_linear_mipmap, repeat_enable;
 uniform sampler2D mirror_tex : source_color, filter_linear, repeat_disable;
 uniform bool reflections_enabled = false;
+uniform float clarity = 0.78;
+#ifdef ROS_REFRACTION
+uniform sampler2D river_buffer : hint_screen_texture, repeat_disable, filter_linear;
+#endif
 uniform vec4 impacts[%d];
 varying vec2 water_xz;
 
@@ -67,7 +71,10 @@ void fragment() {
 	float eddy = texture(slopes_tex,channel*vec2(0.101,0.50)-vec2(fract(TIME*flow_speed*0.035),0.0)).r;
 	float foam = smoothstep(0.585,0.704,froth.r*0.61+froth.g*0.39+0.22*(eddy-0.5));
 	foam *= smoothstep(0.025,0.21,edge)*(1.0-smoothstep(0.12,1.25,depth_m)+0.12*core);
-	slope *= 0.67+0.45*core;
+	// Short transverse riffles and longitudinal streaks on quicker water.
+	float swell = sin(1.58*channel.y+0.45*channel.x-TIME*1.07+0.46*sin(0.88*channel.x-TIME*0.7));
+	slope.y += swell*(0.007+wind*0.018)+0.011*sin(7.2*channel.y-2.11*TIME+eddy*2.0)*core;
+	slope *= (0.61+0.34*core)*smoothstep(0.0,0.25,edge);
 	vec2 dx = dFdx(p);
 	vec2 dy = dFdy(p);
 	float glint = 0.0;
@@ -122,22 +129,51 @@ void fragment() {
 	// straight-alpha blending so the riverbed is attenuated exactly once.
 	float cosine = clamp(dot(n,eye),0.0,1.0);
 	float grazing = 1.0-cosine;
-	float fresnel = 0.085 + 0.89*grazing*grazing*grazing;
+	float fresnel = 0.057 + 0.92*grazing*grazing*grazing;
+	// A scattering layer replaces the bottom progressively with depth,
+	// especially with rain and suspended solids at the strand.
 	float path = depth_m * inversesqrt(0.44 + 0.56*cosine*cosine);
-	float absorbed = 1.0 - exp2(-(1.10+0.72*rain)*path);
+	float turbidity = 1.60 - 0.96*clarity + 0.62*rain + 0.28*(1.0-core)*eddy;
+	float absorbed = 1.0-exp2(-turbidity*path);
 	vec3 water = deep_color.rgb * mix(vec3(1.39,1.23,0.96),vec3(0.77,0.87,0.91),absorbed) * light;
 	float opacity = fresnel + (1.0-fresnel)*absorbed;
 	vec3 radiance = water*((1.0-fresnel)*absorbed) + reflection*fresnel;
 	// Narrow flashes ride the small waves, with a broader warm halo.
 	vec3 sun = sun_dir * inversesqrt(max(dot(sun_dir,sun_dir),0.0001));
 	float separation = dot(ray-sun,ray-sun);
-	float flash = 1.23*exp2(-640.0*separation)+0.23*exp2(-52.0*separation);
+	float flash = 1.25*exp2(-890.0*separation)+0.17*exp2(-46.0*separation);
+	flash += 0.52*pow(max(dot(normalize(eye+sun+vec3(0.0,0.0001,0.0)),n),0.0),360.0);
 	flash *= smoothstep(-0.03,0.12,sun.y) * daylight * (1.0-0.96*rain);
 	radiance += vec3(1.0,0.92,0.73)*flash + sky_tint.rgb*light*min(glint,0.42);
 	ALPHA = min(1.0,opacity + flash + 0.28*glint);
 	float white = clamp(foam,0.0,0.74);
 	ALBEDO = mix(radiance/max(ALPHA,0.001),vec3(0.85,0.89,0.80)*light,white);
 	ALPHA = mix(ALPHA,1.0,white);
+#ifdef ROS_REFRACTION
+	// Sample the rendered bed and actual opaque fish. The displacement
+	// follows Snell's law and vanishes at shore, horizon and screen edges.
+	if (CAMERA_POSITION_WORLD.y>0.0 && ALPHA<0.98) {
+		vec2 margin = min(SCREEN_UV,vec2(1.0)-SCREEN_UV);
+		float window = smoothstep(0.0,0.035,min(margin.x,margin.y));
+		vec3 incident = refract(-eye,n,0.7502);
+		vec3 flat_ray = refract(-eye,vec3(0.0,1.0,0.0),0.7502);
+		vec2 offset = (mat3(VIEW_MATRIX)*(incident-flat_ray)).xy;
+		offset *= vec2(PROJECTION_MATRIX[0][0],PROJECTION_MATRIX[1][1]);
+		offset *= 0.44*min(1.2,depth_m)*window/max(1.0,length(VERTEX));
+		vec2 warped = clamp(SCREEN_UV+offset,vec2(0.002),vec2(0.998));
+		vec3 bottom = texture(river_buffer,warped).rgb;
+		ALBEDO = mix(bottom,ALBEDO,ALPHA);
+		ALPHA = 1.0;
+	}
+#endif
+	if (CAMERA_POSITION_WORLD.y < -0.01) {
+		float sky_window = smoothstep(0.52,0.86,-eye.y+slope.y*0.7);
+		float crest = smoothstep(0.31,0.68,-eye.y+dot(slope,vec2(1.9,1.1)));
+		float light_band = 0.056*(froth.r-0.5)+0.028*sin(3.5*channel.x+19.0*channel.y-2.3*TIME);
+		vec3 underside = vec3(0.12,0.32,0.31)+vec3(0.19,0.31,0.24)*(crest+light_band);
+		ALBEDO = mix(underside,sky_tint.rgb,sky_window)*light + glint*0.35;
+		ALPHA = 0.94;
+	}
 }
 """
 
@@ -160,7 +196,11 @@ static func create(count: int) -> ShaderMaterial:
 	var material := ShaderMaterial.new()
 	var shader := Shader.new()
 	var capacity: int = maxi(1,count)
-	shader.code = WATER_SHADER % capacity
+	shader.code = (WATER_SHADER % capacity).replace("shader_type spatial;","shader_type spatial;\n#define ROS_REFRACTION")
+	var simple := Shader.new()
+	simple.code = WATER_SHADER % capacity
+	material.set_meta("economy_shader",simple)
+	material.set_meta("full_shader",shader)
 	material.shader = shader
 	var waves := PackedVector4Array()
 	waves.resize(capacity)
@@ -178,3 +218,16 @@ static func create(count: int) -> ShaderMaterial:
 	material.set_shader_parameter("daylight",1.0)
 	material.set_shader_parameter("sun_dir",Vector3(-0.5,0.53,0.69).normalized())
 	return material
+
+
+static func set_detail(material: ShaderMaterial, full: bool) -> void:
+	var variant: Shader = material.get_meta("full_shader" if full else "economy_shader")
+	if variant==material.shader:
+		return
+	var saved := {}
+	for key in ["flow_speed","flow_direction","deep_color","sky_tint","reflections_enabled",
+			"wind","rain","daylight","sun_dir","impacts","slopes_tex","mirror_tex"]:
+		saved[key] = material.get_shader_parameter(key)
+	material.shader = variant
+	for key in saved:
+		material.set_shader_parameter(key,saved[key])

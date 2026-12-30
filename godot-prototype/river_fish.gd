@@ -1,38 +1,168 @@
 extends MeshInstance3D
-# Local origin is the hook. Profiles and length-at-mass are visual estimates
-# for the Ros catalogue, independent of the forces at the end of the line.
-const SIDES := 14
-const BANDS := 24
+# X points from the mouth to the tail. All stations are fractions of body
+# length. Shape and length-at-mass are artistic estimates; they do not feed
+# back into line tension, weight or the population model.
+const SIDES := 22
+const BANDS := 36
 const SKIN := """shader_type spatial;
-render_mode cull_disabled;
+render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
 uniform float length_m = 1.0;
 uniform float phase = 0.0;
 uniform float amplitude = 0.0;
+uniform float scale_rows = 34.0;
+uniform float gill_end = 0.2;
+uniform float aspect = 0.13;
+uniform int species = 0;
+
 void vertex() {
-	float t = clamp(VERTEX.x / length_m, 0.0, 1.0);
-	float a = phase - t * 5.4;
-	float gradient = amplitude * t * (2.0 * sin(a) - 5.4 * t * cos(a));
-	VERTEX.z += length_m * amplitude * t * t * sin(a);
-	NORMAL = normalize(vec3(NORMAL.x - NORMAL.z * gradient, NORMAL.yz));
+	// A rigid skull, a travelling bend and a flexible peduncle. Each
+	// section turns with the local tangent instead of shearing sideways.
+	float x = clamp(VERTEX.x / length_m,0.0,1.0);
+	float start = gill_end * 0.81;
+	float t = max(0.0,(x-start)/(1.0-start));
+	float k = species == 9 ? 6.1 : 4.5;
+	float wave = phase - t*k;
+	float speed = amplitude/(1.0-start);
+	float gradient = speed*t*(2.0*sin(wave)-t*k*cos(wave));
+	float dx = inversesqrt(1.0+gradient*gradient);
+	float dz = gradient*dx;
+	float z = VERTEX.z;
+	VERTEX.x -= z*dz+length_m*(0.17*k*k*amplitude*amplitude)*t*t*t*t*t;
+	VERTEX.z = z*dx + length_m*amplitude*t*t*sin(wave);
+	NORMAL.xz = mat2(vec2(dx,dz),vec2(-dz,dx))*NORMAL.xz;
+	float kind = UV2.x;
+	if (kind > 0.5 && kind < 1.5) {
+		// Leading edge remains attached. The membrane trails behind
+		// the rays as the paired fins scull and steer.
+		float strength = UV.y*UV.y;
+		float beat = sin(phase - 1.3*UV.y);
+		VERTEX.y += length_m*strength*UV2.y*beat*0.027;
+		VERTEX.z += length_m*strength*(UV2.y*sign(z)*0.026+0.007)*beat;
+	} else if (kind > 2.5 && kind < 3.5) {
+		VERTEX.z += length_m*sign(z)*0.002*(1.0+sin(phase))*UV.y;
+	}
 }
+
 void fragment() {
-	ALBEDO = COLOR.rgb;
-	ROUGHNESS = 0.28;
-	SPECULAR = 0.52;
+	vec3 pigment = COLOR.rgb;
+	float kind = UV2.x;
+	vec3 n = normalize(NORMAL);
+	if (dot(n,VIEW)<0.0) { n = -n; }
+	float rough = 0.316;
+	float metallic = 0.14;
+	float sheen = 0.13;
+	if (kind < 0.5) {
+		float x = UV.x;
+		float y = UV.y;
+		float flank = smoothstep(gill_end-0.03,gill_end+0.04,x);
+		// Low-contrast lateral line, fading under the operculum.
+		float lateral = y+0.065*sin(6.5*x);
+		float line = 1.0-smoothstep(0.0,0.014+fwidth(y),abs(lateral));
+		pigment *= 1.0-0.21*line*flank;
+		if (species == 2 || species == 8) {
+			float bars = species == 2 ? 8.5 : 10.5;
+			float stripe = cos(6.283185*(x*bars+0.076*sin(5.0*y+12.0*x)+0.14*y));
+			float reach = smoothstep(-0.6,0.41,y+0.14*sin(x*24.0));
+			pigment *= 1.0-smoothstep(0.25,0.88,stripe)*reach*flank*0.62;
+		} else if (species == 7) {
+			vec2 q = vec2(x*18.0+y*0.7,y*2.7+0.57*sin(x*21.0));
+			q.x += floor(q.y)*0.5;
+			vec2 spot = fract(q)-0.5;
+			float fleck = 1.0-smoothstep(0.11,0.32,length(spot*vec2(1.0,0.81)));
+			pigment = mix(pigment,vec3(0.88,0.83,0.47),fleck*flank*0.77);
+		} else if (species == 9 || species == 45 || species == 49) {
+			float marks = sin(x*48.0+3.0*sin(y*6.4))+sin(11.0*y+4.0*cos(x*24.0));
+			pigment *= 0.9+0.27*smoothstep(-0.48,0.52,marks);
+		} else if (species == 32 || species == 47) {
+			float stripe = 1.0-smoothstep(0.02,0.17,abs(y+0.18));
+			pigment = mix(pigment,vec3(0.09,0.35,0.4),stripe*smoothstep(0.21,0.61,x));
+		}
+		// Staggered overlapping scales. Fade arcs before a scale occupies
+		// less than two pixels to avoid shimmer near the water surface.
+		vec2 cell = vec2(x,y*aspect)*scale_rows;
+		float lod = 1.0-smoothstep(0.17,0.54,max(fwidth(cell.x),fwidth(cell.y)));
+		cell.x += 0.5*floor(cell.y);
+		vec2 q = fract(cell)-0.5;
+		float arc = q.x+0.93*q.y*q.y-0.24;
+		float seam = exp2(-90.0*arc*arc);
+		float glint = exp2(-180.0*(arc+0.145)*(arc+0.145));
+		float scales = flank*lod*UV2.y;
+		pigment *= 1.0+(glint*0.145-seam*0.26)*scales;
+		rough += (seam*0.2-glint*0.12)*scales;
+		metallic += 0.12*scales;
+	} else if (kind < 1.5) {
+		float ray = 0.5+0.5*cos(UV.x*6.283185);
+		float weight = 1.0-smoothstep(0.15,0.58,fwidth(UV.x));
+		pigment *= 1.0+(ray*ray-0.44)*0.36*weight;
+		rough = 0.39;
+		metallic = 0.04;
+	} else if (kind < 2.5) {
+		rough = 0.11;
+		metallic = 0.18;
+		sheen = 0.07;
+	}
+	float edge = 1.0-clamp(dot(n,VIEW),0.0,1.0);
+	vec3 reflection = reflect(-VIEW,n);
+	float band = exp2(-45.0*(reflection.y-0.46)*(reflection.y-0.46));
+	pigment += vec3(0.79,0.95,1.0)*sheen*(0.67*edge*edge+0.36*band);
+	if (!OUTPUT_IS_SRGB) { pigment = pow(max(pigment,vec3(0.0)),vec3(2.2)); }
+	NORMAL = n;
+	ALBEDO = pigment;
+	ROUGHNESS = rough;
+	METALLIC = metallic;
+	SPECULAR = 0.525;
 }
 """
+# Ros catalogue. Half height and width, peak, back rise, caudal base, tail
+# radius and notch, eye x/y, gill cover x, scales per length, 1 kg length,
+# then dorsal, flank, median and paired fin pigment.
+const PROFILES := {
+	0: [0.161,0.070,0.38,0.027,0.819,0.131,0.072,0.096,0.31,0.211,34,0.357,"3d5146","bbc3b4","6d7a70","938768"], # silver crucian
+	1: [0.127,0.061,0.39,0.016,0.801,0.128,0.090,0.094,0.29,0.201,46,0.391,"334c50","bac9c6","796c56","ca5830"], # roach
+	2: [0.129,0.068,0.35,0.021,0.825,0.119,0.059,0.102,0.34,0.254,56,0.385,"2d452e","a7ae5a","726f39","dd5a24"], # perch
+	3: [0.153,0.086,0.36,0.036,0.81,0.143,0.091,0.105,0.21,0.218,34,0.36,"484128","d0a056","775a34","a56932"], # common carp
+	4: [0.133,0.077,0.41,0.008,0.804,0.115,0.025,0.091,0.24,0.204,105,0.372,"324127","8d9049","4c5137","655635"], # tench
+	5: [0.138,0.06,0.425,0.009,0.797,0.144,0.114,0.086,0.23,0.184,43,0.377,"4b572f","c6b46b","a34e29","d83823"], # rudd
+	6: [0.176,0.054,0.427,0.038,0.78,0.165,0.125,0.08,0.23,0.175,56,0.403,"49504c","bbaa7d","515754","665f4c"], # bream
+	7: [0.074,0.051,0.435,0.002,0.835,0.099,0.063,0.167,0.32,0.282,112,0.523,"283d28","788d4c","8c7a40","b87a37"], # pike
+	8: [0.09,0.052,0.37,0.011,0.823,0.109,0.066,0.119,0.34,0.264,82,0.462,"3c4e37","adb89c","79867a","858769"], # zander
+	9: [0.078,0.094,0.24,0.002,0.913,0.064,0.003,0.074,0.41,0.212,38,0.531,"222d2a","615b49","4e4e3f","6f654e"], # wels catfish
+	10:[0.103,0.075,0.385,0.016,0.818,0.128,0.079,0.114,0.14,0.22,43,0.414,"3c4b35","b4ad77","717453","89815c"], # grass carp
+	11:[0.144,0.066,0.397,0.005,0.797,0.144,0.099,0.13,-0.34,0.274,99,0.401,"455952","c4cbc5","65726b","817c67"], # silver carp
+	24:[0.088,0.041,0.399,-0.009,0.771,0.117,0.111,0.08,0.23,0.189,49,0.479,"365864","ced8de","617988","8e9693"], # bleak
+	28:[0.16,0.055,0.42,0.028,0.793,0.152,0.113,0.084,0.27,0.182,46,0.396,"405355","bbbfaf","655f51","ae6240"], # silver bream
+	29:[0.099,0.063,0.382,0.006,0.793,0.139,0.107,0.098,0.264,0.22,67,0.44,"29434b","b5c4c4","5d6e69","b46749"], # asp
+	32:[0.159,0.053,0.414,0.01,0.797,0.148,0.083,0.091,0.26,0.202,38,0.353,"334b46","90bba9","597c77","bd7756"], # bitterling
+	45:[0.123,0.09,0.284,0.006,0.784,0.104,0.0,0.104,0.392,0.324,55,0.365,"3d3729","756647","504935","675236"], # Amur sleeper
+	47:[0.101,0.054,0.407,0.009,0.791,0.113,0.076,0.095,0.21,0.209,37,0.425,"46584a","adba9d","68765d","8f855a"], # topmouth gudgeon
+	49:[0.094,0.071,0.279,0.012,0.814,0.099,0.0,0.092,0.54,0.265,53,0.411,"534e39","aa9d72","79704f","91805c"] # monkey goby
+}
 var length_m: float
 var skin_material: ShaderMaterial
 var _vertices := PackedVector3Array()
 var _normals := PackedVector3Array()
 var _colors := PackedColorArray()
 var _indices := PackedInt32Array()
+var _uv := PackedVector2Array()
+var _part := PackedVector2Array()
+var _id: int
+var _profile: Array
+var _h: float
+var _w: float
+var _end: float
+var _gill: float
+var _back: Color
+var _side: Color
+var _median: Color
+var _fin_color: Color
 
-func _point(p: Vector3, tint: Color) -> int:
-	_vertices.append(p * length_m)
+func _point(p: Vector3, tint: Color, uv: Vector2 = Vector2.ZERO, kind: float = 4.0, amount: float = 0.0) -> int:
+	_vertices.append(p*length_m)
 	_colors.append(tint)
 	_normals.append(Vector3.ZERO)
-	return _vertices.size() - 1
+	_uv.append(uv)
+	_part.append(Vector2(kind,amount))
+	return _vertices.size()-1
 
 func _triangle(a: int, b: int, c: int) -> void:
 	_indices.append(a)
@@ -43,96 +173,282 @@ func _triangle(a: int, b: int, c: int) -> void:
 	_normals[b] += n
 	_normals[c] += n
 
-func _fin(base: Vector3, tips: Array[Vector3], tint: Color) -> void:
-	var root: int = _point(base, tint.darkened(0.32))
-	for tip in tips:
-		var i: int = _point(tip, tint)
-		if i > root + 1:
-			_triangle(root, i - 1, i)
+# Centre, vertical radius and transverse radius at a station. The gill,
+# eye, jaw, fins and barbels sample the same profile as the body mesh.
+func _station(x: float) -> Vector3:
+	var peak: float = _profile[2]
+	var aft := clampf((x-peak)/(_end-peak),0.0,1.0)
+	var front := clampf(x/peak,0.0,1.0)
+	var neck := 0.265 if _id in [0,3,4,6,28,32] else 0.34
+	var body := 0.112+0.888*sin(PI*0.5*pow(front,0.86))
+	body -= (1.0-neck)*smoothstep(0.0,0.94,aft)
+	body += 0.037*smoothstep(0.91,1.0,aft)
+	var breadth: float = 0.11+0.89*sin(PI*0.5*pow(front,0.7))-0.84*smoothstep(0.0,1.0,aft)
+	var arch: float = _profile[3]*sin(PI*x/_end)
+	if _id==7:
+		# Flat duckbill and distinct break behind the orbit.
+		body *= 0.49+0.51*smoothstep(0.123,0.272,x)
+		body += 0.202*(1.0-smoothstep(0.036,0.13,x))
+		breadth += 0.36*(1.0-smoothstep(0.041,0.17,x))
+	elif _id==9:
+		breadth = (0.28+0.72*sin(PI*0.5*minf(x/0.105,1.0)))*(1.0-0.89*smoothstep(0.177,_end,x))
+		body = (0.23+0.77*smoothstep(-0.07,0.273,x))*(1.0-0.63*smoothstep(0.36,_end,x))
+		arch -= 0.009*sin(TAU*x/_end)
+	elif _id in [45,49]:
+		breadth = (0.32+0.68*sin(PI*0.5*minf(x/0.13,1.0)))*(1.0-0.82*smoothstep(0.17,_end,x))
+		arch += 0.016*smoothstep(0.0,0.12,x)*(1.0-smoothstep(0.16,0.36,x))
+	elif _id in [5,11,24,29,47]:
+		arch -= 0.019*smoothstep(0.0,0.1,x)*(1.0-smoothstep(0.1,0.37,x))
+	elif _id in [3,6,28]:
+		body *= 0.89+0.11*smoothstep(0.12,0.31,x)
+	return Vector3(arch,_h*body,_w*breadth)
+
+func _surface(x: float, y: float, side: float) -> Vector3:
+	var section := _station(x)
+	return Vector3(x,section.x+y*section.y,side*section.z*sqrt(maxf(0.0,1.0-y*y)))
+
+func _body() -> void:
+	var nose := _point(Vector3.ZERO,_side.darkened(0.36),Vector2.ZERO,0.0)
+	var scale_strength := 0.0 if _id==9 else (0.62 if _id in [4,7,11] else 1.0)
+	for i in range(BANDS+1):
+		var t := float(i)/BANDS
+		var x := 0.005+(_end-0.005)*(t-0.048*sin(TAU*t))
+		var station := _station(x)
+		for j in range(SIDES):
+			var angle := TAU*j/SIDES
+			var y := cos(angle)
+			var tint := _side.lerp(_back,smoothstep(-0.05,0.91,y))
+			tint = tint.lerp(Color("#e8e1c8"),smoothstep(0.19,0.98,-y))
+			tint = tint.darkened(0.16*(1.0-smoothstep(0.0,_gill,x)))
+			var p := Vector3(x,station.x+y*station.y,sin(angle)*station.z)
+			_point(p,tint,Vector2(x,y),0.0,scale_strength)
+		for j in range(SIDES):
+			var a := 1+i*SIDES+j
+			var b := 1+i*SIDES+(j+1)%SIDES
+			if i==0:
+				_triangle(nose,a,b)
+			else:
+				_triangle(a-SIDES,a,b-SIDES)
+				_triangle(b-SIDES,a,b)
+	var cap := _point(Vector3(_end,0,0),_median,Vector2(_end,0.0),0.0)
+	for j in range(SIDES):
+		_triangle(cap,cap-SIDES+(j+1)%SIDES,cap-SIDES+j)
+
+# A ray is a tapered ribbon from the inserted root to the margin. Alternating
+# high and low ridges give a visible fan even when viewed end-on.
+func _ray(base: Vector3, tip: Vector3, i: int, tint: Color, paired: bool = false) -> void:
+	var offset := _vertices.size()
+	for k in range(3):
+		var u := float(k)*0.5
+		var p := base.lerp(tip,u)
+		var rib := 0.0016 if i%2==0 else -0.0016
+		if paired:
+			p.x += rib+0.005*sin(u*PI)
+		else:
+			p.z += rib+0.004*sin(u*PI)
+		var shade := tint.lerp(_back,0.3*(1.0-u))
+		if k==2:
+			shade = tint.lightened(0.2)
+		_point(p,shade,Vector2(0.5*i,u),1.0,1.0 if paired else 0.0)
+	if i>0:
+		for k in range(2):
+			var a := offset+k
+			_triangle(a-3,a,a-2)
+			_triangle(a-2,a,a+1)
+
+func _tail() -> void:
+	var radius: float = _profile[5]
+	var notch: float = _profile[6]
+	var bream := _id in [6,28]
+	var color := _fin_color if _id in [1,2,3,5,7,32] else _median
+	for i in range(33):
+		var y := i/16.0-1.0
+		var a := absf(y)
+		var edge: float
+		if notch<0.035:
+			edge = 1.0-0.098*(1.0-sqrt(maxf(0.0,1.0-y*y)))-notch*(1.0-a)
+		else:
+			edge = 1.0-notch*(1.0-pow(a,1.4))-0.027*smoothstep(0.87,1.0,a)
+		var hook := -0.016*smoothstep(0.1,1.0,y) if bream else 0.0
+		var tip := Vector3(edge+hook,y*radius*(1.12 if bream and y<0.0 else 1.0),0.0)
+		var base := _surface(_end-0.038+0.028*a,0.91*y,0.0)
+		_ray(base,tip,i,color)
+
+func _crest(a: float, b: float, amount: float, spines: int, tint: Color, rake: float, spiny: bool = false, long_base: bool = false) -> void:
+	var sign_y := signf(amount)
+	for i in range(spines*2+1):
+		var t := float(i)/(2*spines)
+		var x := lerpf(a,b,t)
+		var outline := 0.12+0.88*pow(maxf(0.0,sin(PI*pow(t,0.63))),0.66)
+		if long_base:
+			outline = smoothstep(0.0,0.16,t)*(1.0-0.65*t)*0.83+0.14
+		if spiny and i%2!=0:
+			outline *= 0.81
+		var base := _surface(x,sign_y*0.77,0.0)
+		var tip := _surface(x,sign_y,0.0)
+		tip.x += rake*(0.72+0.28*outline)
+		tip.y += amount*outline
+		var color := tint
+		if _id==2 and spiny and t>0.69 and t<0.92:
+			color = _back.darkened(0.56)
+		_ray(base,tip,i,color)
+
+func _fins() -> void:
+	_tail()
+	if _id in [2,8]:
+		_crest(0.259,0.508,0.081 if _id==2 else 0.059,13,_median,0.057,true)
+		_crest(0.514,0.679,0.057 if _id==2 else 0.049,11,_median,0.067)
+	elif _id==7:
+		_crest(0.601,0.756,0.066,14,_median,0.066)
+	elif _id==9:
+		_crest(0.247,0.303,0.045,6,_median,0.034)
+	elif _id in [45,49]:
+		_crest(0.281,0.438,0.044,7,_median,0.033)
+		_crest(0.46,0.699,0.052,13,_median,0.046,false,true)
+	elif _id in [0,3]:
+		_crest(0.299,0.654,0.091,18,_median,0.037,false,true)
+	elif _id in [6,28]:
+		_crest(0.391,0.502,0.119,10,_median,0.053)
+	elif _id in [4,5,24,32]:
+		_crest(0.427,0.567,0.061,10,_median,0.065)
+	else:
+		_crest(0.362,0.494,0.077,10,_median,0.049)
+	if _id==9:
+		_crest(0.364,0.88,-0.041,33,_median,0.035,false,true)
+	elif _id in [6,24,28,45,49]:
+		_crest(0.445,0.716,-0.052,21,_median,0.045,false,true)
+	else:
+		_crest(0.602 if _id==7 else 0.559,0.714 if _id==7 else 0.671,-0.047,10,_fin_color,0.065)
+	for s: float in [-1,1]:
+		for pelvic in [false,true]:
+			var root_x: float = _gill+0.004
+			var spread: float = 0.105
+			if pelvic:
+				root_x = 0.271 if _id in [2,8,45,49] else 0.419
+				spread = 0.064
+			for i in range(15):
+				var u := float(i)/14.0
+				var y := lerpf(-0.81,-0.94,u) if pelvic else lerpf(-0.13,-0.53,u)
+				var base := _surface(root_x+u*0.033,y,s*0.93)
+				var edge := 0.51+0.49*pow(maxf(0.0,sin(PI*pow(u,0.71))),0.6)
+				var sweep := 0.109 if pelvic else 0.164
+				var tip := base+Vector3(sweep,-0.034-u*0.034,s*spread)*edge
+				_ray(base,tip,i,_fin_color,true)
+
+# Rounded iris, limbal ring, pupil and a little corneal catchlight.
+func _eye(s: float) -> void:
+	var radius := 0.021 if _id in [2,8,24,28,32,47] else 0.016
+	if _id==9:
+		radius = 0.009
+	var center := _surface(_profile[7],_profile[8],s)
+	var iris := Color("#cda449")
+	if _id in [1,4,5]:
+		iris = Color("#dc5e2e")
+	if _id in [8,11,24]:
+		iris = Color("#c3d1b1")
+	var pupil := Color("#0e1618")
+	var count := 16
+	var start := _vertices.size()
+	for ring in range(6):
+		var r: float = [1.18,1.01,0.91,0.6,0.54,0.22][ring]
+		var z: float = [-0.48,0.15,0.31,0.48,0.51,0.61][ring]
+		for i in range(count):
+			var angle := TAU*i/count
+			var color: Color = [_back,pupil,iris,iris.lightened(0.19),pupil,pupil][ring]
+			if ring==5 and i==6:
+				color = Color("#efeee4")
+			_point(center+Vector3(cos(angle)*r,sin(angle)*r,s*z)*radius,color,Vector2.ZERO,2.0)
+		if ring==0:
+			continue
+		for i in range(count):
+			var a: int = start+ring*count+i
+			var b: int = start+ring*count+(i+1)%count
+			_triangle(a-count,a,b-count)
+			_triangle(b-count,a,b)
+	var apex := _point(center+Vector3(0,0,s*radius*0.64),pupil,Vector2.ZERO,2.0)
+	for i in range(count):
+		_triangle(apex,apex-count+(i+1)%count,apex-count+i)
+
+# Tapered tubes for lips, the raised operculum and species-specific barbels.
+func _tube(path: PackedVector3Array, width: float, tint: Color, taper: float = 0.7, gill: bool = false) -> void:
+	var start := _vertices.size()
+	var cross_axis := Vector3.BACK
+	for i in range(path.size()):
+		var f := float(i)/(path.size()-1)
+		var tangent := (path[mini(i+1,path.size()-1)]-path[maxi(i-1,0)]).normalized()
+		if absf(cross_axis.dot(tangent))>0.97:
+			cross_axis = Vector3.UP if absf(tangent.y)<0.96 else Vector3.RIGHT
+		cross_axis = cross_axis.slide(tangent).normalized()
+		var other := cross_axis.cross(tangent)
+		for k in range(6):
+			var a := TAU*k/6
+			var p := path[i]+(cos(a)*cross_axis+sin(a)*other)*width*lerpf(1.0,taper,f)
+			_point(p,tint,Vector2(f,sin(PI*f)),3.0 if gill else 4.0)
+		if i==0:
+			continue
+		for k in range(6):
+			var a := start+6*i+k
+			var b := start+6*i+(k+1)%6
+			_triangle(a-6,b-6,a)
+			_triangle(b-6,b,a)
+	var last := _vertices.size()-6
+	for i in range(1,5):
+		_triangle(start,start+i+1,start+i)
+		_triangle(last,last+i,last+i+1)
+
+func _head() -> void:
+	for s: float in [-1,1]:
+		_eye(s)
+		var groove := PackedVector3Array()
+		var rim := PackedVector3Array()
+		for i in range(13):
+			var t := float(i)/12.0
+			var x := _gill-0.052+0.055*sin(t*PI)
+			var y := lerpf(0.74,-0.79,t)
+			groove.append(_surface(x,y,s*1.005))
+			rim.append(_surface(x-0.006,y,s*1.017))
+		_tube(groove,0.0032,_back.darkened(0.26),0.72,true)
+		_tube(rim,0.003,_side.lightened(0.135),0.69,true)
+		var jaw := 0.067
+		if _id in [2,8,45,49]:
+			jaw = 0.131
+		elif _id in [7,9]:
+			jaw = 0.191 if _id==7 else 0.096
+		var mouth := PackedVector3Array()
+		var lip := PackedVector3Array()
+		for i in range(9):
+			var x := lerpf(0.004,jaw,i/8.0)
+			var y := -0.22*sin(i*PI/13.0)
+			mouth.append(_surface(x,y,s*1.01))
+			lip.append(_surface(x,y-0.24,s*1.017))
+		_tube(mouth,0.0036,Color("#33291f"),0.55)
+		_tube(lip,0.004,_side.lightened(0.23),0.47)
+		if _id==9:
+			var root := _surface(0.044,-0.12,s)
+			_tube(PackedVector3Array([root,root+Vector3(0.024,0.001,s*0.066),root+Vector3(0.088,0.004,s*0.108),root+Vector3(0.196,-0.012,s*0.15),root+Vector3(0.332,-0.085,s*0.17)]),0.0048,_side.lightened(0.16),0.14)
+			for i in range(2):
+				root = _surface(0.037+i*0.039,-0.88,s)
+				_tube(PackedVector3Array([root,root+Vector3(0.01,-0.026,s*0.042),root+Vector3(0.041,-0.054,s*0.064),root+Vector3(0.087+i*0.036,-0.08,s*0.074)]),0.0034,_side.lightened(0.31),0.14)
+		elif _id in [3,4]:
+			for i in range(2 if _id==3 else 1):
+				var root := _surface(0.02+i*0.025,-0.28,s)
+				_tube(PackedVector3Array([root,root+Vector3(0.006,-0.022,s*0.012),root+Vector3(0.026,-0.041,s*0.017)]),0.003,_fin_color,0.21)
 
 func build(species_id: int, mass_kg: float) -> void:
-	var pike: bool = species_id == 7
-	var cat: bool = species_id == 9
-	var perch: bool = species_id in [2,8]
-	var carp: bool = species_id in [3,4]
-	var deep: bool = species_id in [0,3,6,11,28,32]
-	var slender: bool = species_id in [7,8,9,24,29,47]
-	var h: float = 0.077 if slender else (0.162 if deep else 0.122)
-	var w: float = 0.09 if cat else (0.057 if slender else (0.088 if carp else 0.069))
-	var back := Color("#344c48")
-	var side := Color("#b3bfb8")
-	var fin := Color("#a69775")
-	if carp:
-		back = Color("#47442b")
-		side = Color("#ca9e53") if species_id == 3 else Color("#8d8a46")
-		fin = Color("#a16a38")
-	elif perch:
-		back = Color("#303e24")
-		side = Color("#9eab53") if species_id == 2 else Color("#a4ad91")
-		fin = Color("#db5d24") if species_id == 2 else Color("#84876f")
-	elif pike:
-		back = Color("#35442b")
-		side = Color("#848e44")
-		fin = Color("#ad7f41")
-	elif cat:
-		back = Color("#2c3331")
-		side = Color("#655d4d")
-		fin = Color("#675845")
-	elif species_id in [1,5]:
-		fin = Color("#c75b36")
-	length_m = clampf(pow(maxf(0.002, mass_kg), 1.0/3.0) * (0.52 if slender else (0.365 if deep else 0.414)), 0.055, 2.3)
-	var nose: int = _point(Vector3.ZERO, side.darkened(0.35))
-	var end_x: float = 0.9 if cat else 0.825
-	for i in range(BANDS+1):
-		var t: float = float(i) / BANDS
-		var x: float = end_x*t
-		var girth: float = 0.235 + 0.78 * sin(PI * pow(t, 0.8))
-		var width: float = girth * w
-		if cat:
-			width = w * (0.22 + 0.78 * smoothstep(0.0, 0.12, t)) * (1.0 - 0.86 * smoothstep(0.18, 1.0, t))
-		if pike:
-			girth *= 0.42 + 0.58 * smoothstep(0.14, 0.39, t)
-		var arch: float = (0.025 if deep else 0.009) * sin(PI*t)
-		for j in range(SIDES):
-			var angle: float = TAU * j / SIDES
-			var y: float = cos(angle)
-			var tint: Color = side.lerp(back, smoothstep(0.0, 0.91, y))
-			tint = tint.lerp(Color("#e6dec3"), smoothstep(0.16, 0.97, -y))
-			if perch and i > 5 and i % 3 == 1:
-				tint = tint.lerp(back, 0.9 * smoothstep(-0.4, 0.55, y))
-			if pike and i > 6 and (i + mini(j,SIDES-j)*2) % 5 == 0:
-				tint = tint.lerp(Color("#d9cc7a"), 0.69)
-			_point(Vector3(x, arch + y*h*girth, sin(angle)*width), tint)
-		for j in range(SIDES):
-			var a: int = 1 + i*SIDES + j
-			var b: int = 1 + i*SIDES + (j+1)%SIDES
-			if i == 0:
-				_triangle(nose, a, b)
-			else:
-				_triangle(a-SIDES, a, b-SIDES)
-				_triangle(b-SIDES, a, b)
-	var cap: int = _point(Vector3(end_x,0,0),fin)
-	for j in range(SIDES):
-		_triangle(cap, cap-SIDES+(j+1)%SIDES, cap-SIDES+j)
-	# Forked caudal fin, rear-set dorsal on pike and low rounded tail on catfish.
-	var tail: float = 0.075 if cat else (0.11 if slender else 0.138)
-	for s: float in [-1.0,1.0]:
-		_fin(Vector3(end_x-0.03,0,0), [Vector3(end_x,0.32*tail*s,0), Vector3(0.982,tail*s,0), Vector3(1.0,0.84*tail*s,0), Vector3(1.0 if cat else 0.916,0,0)], fin)
-		_fin(Vector3(0.21,-h*0.18,s*w*0.52), [Vector3(0.27,-h*0.35,s*w),Vector3(0.395,-h*0.83,s*w*1.83),Vector3(0.32,-h*0.66,s*w*1.66)],fin)
-		if cat:
-			_fin(Vector3(0.028,0,s*w*0.39), [Vector3(0.035,0.007,s*w*0.46),Vector3(0.12,-0.018,s*0.14),Vector3(0.2,-0.07,s*0.165)],back)
-		var eye: Vector3 = _vertices[1+4*SIDES+3]/length_m
-		eye.z *= s * 1.03
-		var pupil: int = _point(eye + Vector3(0,0,s*0.006),Color("#101510"))
-		for k in range(10):
-			var angle: float = TAU*k/10.0
-			_point(eye+Vector3(cos(angle),sin(angle),0)*0.017,Color("#d7b458"))
-		for k in range(10):
-			_triangle(pupil,pupil+1+k,pupil+1+(k+1)%10)
-	var dx: float = 0.61 if pike else 0.285
-	var height: float = h * (1.87 if perch else (1.25 if cat else 1.55))
-	_fin(Vector3(dx,h*0.45,0), [Vector3(dx+0.07,height,0),Vector3(dx+0.16,height*0.82,0),Vector3(0.79 if pike else 0.62,h*0.42,0)],back.lightened(0.12))
-	_fin(Vector3(0.39 if cat else 0.58,-h*0.27,0), [Vector3(0.65,-h*1.11,0),Vector3(0.89 if cat else 0.755,-h*0.51,0)],fin)
+	_id = species_id
+	_profile = PROFILES.get(_id,PROFILES[1])
+	_h = _profile[0]
+	_w = _profile[1]
+	_end = _profile[4]
+	_gill = _profile[9]
+	_back = Color(_profile[12])
+	_side = Color(_profile[13])
+	_median = Color(_profile[14])
+	_fin_color = Color(_profile[15])
+	length_m = clampf(pow(maxf(0.002,mass_kg),1.0/3.0)*float(_profile[11]),0.055,2.3)
+	_body()
+	_head()
+	_fins()
 	for i in range(_normals.size()):
 		_normals[i] = _normals[i].normalized()
 	var arrays: Array = []
@@ -140,27 +456,35 @@ func build(species_id: int, mass_kg: float) -> void:
 	arrays[Mesh.ARRAY_VERTEX] = _vertices
 	arrays[Mesh.ARRAY_NORMAL] = _normals
 	arrays[Mesh.ARRAY_COLOR] = _colors
+	arrays[Mesh.ARRAY_TEX_UV] = _uv
+	arrays[Mesh.ARRAY_TEX_UV2] = _part
 	arrays[Mesh.ARRAY_INDEX] = _indices
 	var body := ArrayMesh.new()
-	body.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	body.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
 	_vertices.clear()
 	_normals.clear()
 	_colors.clear()
+	_uv.clear()
+	_part.clear()
 	_indices.clear()
-	if skin_material == null:
+	if skin_material==null:
 		skin_material = ShaderMaterial.new()
 		skin_material.shader = Shader.new()
 		skin_material.shader.code = SKIN
+	skin_material.set_shader_parameter("species",_id)
 	skin_material.set_shader_parameter("length_m",length_m)
+	skin_material.set_shader_parameter("gill_end",_gill)
+	skin_material.set_shader_parameter("aspect",_h)
+	skin_material.set_shader_parameter("scale_rows",float(_profile[10]))
 	body.surface_set_material(0,skin_material)
 	mesh = body
-	extra_cull_margin = length_m * 0.16
+	extra_cull_margin = length_m*0.21
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	pose(0.0, 0.0)
+	pose(0.0,0.0)
 
 func pose(elapsed_s: float, effort: float) -> void:
-	if skin_material == null:
+	if skin_material==null:
 		return
-	var rate: float = clampf(2.25 / sqrt(length_m), 1.6, 5.0)
+	var rate := clampf(2.25/sqrt(length_m),1.6,5.0)
 	skin_material.set_shader_parameter("phase",fposmod(elapsed_s*TAU*rate,TAU))
 	skin_material.set_shader_parameter("amplitude",lerpf(0.022,0.145,clampf(effort,0.0,1.0)))
