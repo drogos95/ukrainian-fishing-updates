@@ -9,14 +9,18 @@ uniform float wind : hint_range(0.0, 1.0) = 0.35;
 uniform float rain : hint_range(0.0, 1.0) = 0.0;
 uniform float daylight : hint_range(0.0, 1.0) = 1.0;
 uniform vec3 sun_dir = vec3(-0.5, 0.53, 0.69);
-uniform vec4 deep_color : source_color = vec4(0.19, 0.34, 0.36, 1.0);
-uniform vec4 sky_tint : source_color = vec4(0.56, 0.68, 0.72, 1.0);
+uniform vec4 deep_color : source_color = vec4(0.115, 0.278, 0.266, 1.0);
+uniform vec4 sky_tint : source_color = vec4(0.45, 0.65, 0.80, 1.0);
 uniform sampler2D slopes_tex : filter_linear_mipmap, repeat_enable;
 uniform sampler2D mirror_tex : source_color, filter_linear, repeat_disable;
 uniform bool reflections_enabled = false;
 uniform mat4 reflected_view;
 varying vec4 mirror_projection;
 varying float gust;
+varying vec2 advection;
+varying vec2 wave_train;
+uniform vec3 glint_color : source_color = vec3(1.0,0.93,0.75);
+uniform float direct_sun = 1.0;
 uniform float clarity = 0.78;
 #ifdef ROS_REFRACTION
 uniform sampler2D river_buffer : hint_screen_texture, repeat_disable, filter_linear;
@@ -30,6 +34,11 @@ void vertex() {
 	// Register the last mirror exposure with the current camera, including
 	// frames where adaptive updates have skipped a reflection draw.
 	mirror_projection = PROJECTION_MATRIX * reflected_view * world;
+	// Phase and drift live on the river grid. Long waves travel faster
+	// than the surface flecks. No discontinuity at a bend or sector edge.
+	float t = TIME * flow_speed;
+	advection = vec2(t*0.16, TIME*0.006);
+	wave_train = vec2(sin(1.46*UV.y+0.46*world.x-t*1.34),cos(1.32*world.x-0.55*UV.y-t*1.9));
 	gust = 1.0+0.22*sin(0.65*TIME)+0.27*sin(1.31*TIME-0.064*world.x+0.032*world.z);
 }
 
@@ -38,14 +47,13 @@ void vertex() {
 vec2 surface_slope(vec2 p, vec2 d) {
 	vec2 across = vec2(-d.y,d.x);
 	vec2 q = vec2(dot(p,d),dot(p,across));
-	float drift = TIME * flow_speed;
-	vec2 broad = texture(slopes_tex, q * vec2(0.16,0.077)
-		- fract(vec2(drift * 0.16, TIME * 0.006))).rg * 2.0 - 1.0;
+	float drift = advection.x;
+	vec2 broad = texture(slopes_tex, q * vec2(0.136,0.103)
+		- fract(advection)).rg * 2.0 - 1.0;
 #ifdef ROS_REFRACTION
-	vec2 fine = texture(slopes_tex, vec2(0.78*q.x+0.63*q.y,0.78*q.y-0.63*q.x) * vec2(0.49,0.28)
-		- fract(vec2(drift * 0.28, -drift * 0.12))).rg * 2.0 - 1.0;
-	vec2 wave = broad * vec2(0.64,0.31) + vec2(0.78*fine.x-0.36*fine.y,0.63*fine.x+0.45*fine.y)*0.52;
-	wave.x += 0.024 * cos(q.x*4.1 - drift*4.1 + sin(q.y*1.3 + TIME*0.38));
+	vec2 fine = texture(slopes_tex, vec2(0.78*q.x+0.63*q.y,0.78*q.y-0.63*q.x) * vec2(0.65,0.36)
+		- fract(vec2(drift * 2.03, -drift * 1.1))).rg * 2.0 - 1.0;
+	vec2 wave = broad * vec2(0.54,0.41) + vec2(0.78*fine.x-0.36*fine.y,0.63*fine.x+0.45*fine.y)*0.44;
 #else
 	vec2 wave = broad*vec2(0.79,0.39);
 #endif
@@ -110,20 +118,22 @@ void fragment() {
 #endif
 	vec2 slope = surface_slope(channel,d);
 	slope += curl*0.061;
-	slope *= 0.89+0.13*gust;
-	vec2 froth = texture(slopes_tex,channel*vec2(0.32,1.18)-vec2(fract(TIME*flow_speed*0.092),0.0)).rg;
+	// Converging surface currents form narrow calm streaks. Both drift
+	// and roughness follow the cross-section of the winding channel.
+	slope *= 0.82+0.19*gust;
+	vec3 froth = texture(slopes_tex,channel*vec2(0.39,1.07)-vec2(fract(advection.x*0.76),0.0)).rgb;
 #ifdef ROS_REFRACTION
-	float eddy = texture(slopes_tex,channel*vec2(0.101,0.50)-vec2(fract(TIME*flow_speed*0.035),0.0)).r;
+	float eddy = texture(slopes_tex,channel*vec2(0.095,0.43)-vec2(fract(advection.x*0.24),0.0)).b;
 #else
-	float eddy = froth.g;
+	float eddy = froth.b;
 #endif
-	float foam = smoothstep(0.585,0.704,froth.r*0.61+froth.g*0.39+0.22*(eddy-0.5));
-	foam *= smoothstep(0.025,0.21,edge)*(1.0-smoothstep(0.12,1.25,depth_m)+0.12*core);
-	foam += smoothstep(0.06,0.20,dot(curl,curl))*smoothstep(0.49,0.68,froth.g)*0.34;
-	// Short transverse riffles and longitudinal streaks on quicker water.
-	float swell = sin(1.58*channel.y+0.45*channel.x-TIME*1.07+0.46*sin(0.88*channel.x-TIME*0.7));
-	slope.y += swell*(0.007+wind*0.018)+0.011*sin(7.2*channel.y-2.11*TIME+eddy*2.0)*core;
-	slope *= (0.61+0.34*core)*smoothstep(0.0,0.25,edge);
+	float flecks = smoothstep(0.64,0.83,0.63*froth.b+0.37*froth.r);
+	float foam = flecks*(0.12+0.40*smoothstep(0.48,0.78,eddy));
+	foam *= smoothstep(0.012,0.09,edge)*(1.0-smoothstep(0.05,0.65,depth_m)+0.11*core);
+	foam += smoothstep(0.06,0.20,dot(curl,curl))*smoothstep(0.51,0.72,froth.b)*0.28;
+	float lanes = smoothstep(0.25,0.69,eddy);
+	slope += wave_train.yx*(0.006+wind*0.027);
+	slope *= (0.62+0.49*core)*(0.57+0.70*lanes)*smoothstep(0.0,0.24,edge);
 	vec2 dx = dFdx(p);
 	vec2 dy = dFdy(p);
 	float glint = 0.0;
@@ -170,7 +180,8 @@ void fragment() {
 		vec2 mirror_uv = vec2(0.5)+screen*vec2(-0.5,0.5);
 		vec3 delta = ray * vec3(1.0,-1.0,1.0) + eye;
 		vec2 shift = (reflected_view * vec4(delta,0.0)).xy;
-		shift *= vec2(-PROJECTION_MATRIX[0][0],PROJECTION_MATRIX[1][1])*0.082;
+		shift *= vec2(-PROJECTION_MATRIX[0][0],PROJECTION_MATRIX[1][1])
+			* mix(0.128,0.043,clamp(eye.y*1.7,0.0,1.0));
 		vec2 margin = min(mirror_uv,1.0-mirror_uv);
 		// Out-of-frame samples during a quick turn fade back to the sky.
 		float within = smoothstep(-0.015,0.018,min(margin.x,margin.y));
@@ -181,24 +192,37 @@ void fragment() {
 	// straight-alpha blending so the riverbed is attenuated exactly once.
 	float cosine = clamp(dot(n,eye),0.0,1.0);
 	float grazing = 1.0-cosine;
-	float fresnel = 0.064 + 0.925*grazing*grazing*(0.26+0.74*grazing);
+	float grazing2 = grazing*grazing;
+	float fresnel = 0.049 + 0.93*grazing2*(0.32+0.68*grazing2);
+	// Resolve the narrow highlight on the smoother side of each
+	// current seam. Lift the blue of open sky without tinting reeds.
+	vec3 sheen = reflection*(vec3(0.84,0.94,0.99)+0.06*lanes);
 	// A scattering layer replaces the bottom progressively with depth,
 	// especially with rain and suspended solids at the strand.
 	float path = depth_m * inversesqrt(0.44 + 0.56*cosine*cosine);
 	float turbidity = 1.60 - 0.96*clarity + 0.62*rain + 0.28*(1.0-core)*eddy;
 	float absorbed = 1.0-exp2(-turbidity*path);
-	vec3 water = deep_color.rgb * mix(vec3(1.39,1.23,0.96),vec3(0.77,0.87,0.91),absorbed) * light;
+	vec3 scatter = mix(vec3(1.83,1.21,0.85),vec3(0.67,0.84,0.93),absorbed);
+	// Light reflected by suspended silt softens the transition over sandbars.
+	vec3 water = deep_color.rgb * scatter * light * (0.90+0.17*eddy+0.15*rain);
+	water += vec3(0.065,0.062,0.024)*light*rain*(1.0-core*0.62);
 	float opacity = fresnel + (1.0-fresnel)*absorbed;
-	vec3 radiance = water*((1.0-fresnel)*absorbed) + reflection*fresnel;
+	vec3 radiance = water*((1.0-fresnel)*absorbed) + sheen*fresnel;
 	// Narrow flashes ride the small waves, with a broader warm halo.
 	vec3 sun = sun_dir * inversesqrt(max(dot(sun_dir,sun_dir),0.0001));
 	float separation = dot(ray-sun,ray-sun);
-	float flash = 1.25*exp2(-890.0*separation)+0.17*exp2(-46.0*separation);
+	float flash = 1.35*exp2(-1100.0*separation)+0.19*exp2(-53.0*separation);
 #ifdef ROS_REFRACTION
-	flash += 0.52*pow(max(dot(normalize(eye+sun+vec3(0.0,0.0001,0.0)),n),0.0),360.0);
+	// Secondary capillary sparkle. Only resolve it on the sun path.
+	if (separation < 0.38) {
+		vec2 facets = slope + (froth.rg-0.5)*(0.21+wind*0.5);
+		vec3 halfway = normalize(eye+sun+vec3(0.0,0.0001,0.0));
+		vec2 sparkle = halfway.xz+facets;
+		flash += 0.87*exp2(-1050.0*dot(sparkle,sparkle));
+	}
 #endif
-	flash *= smoothstep(-0.03,0.12,sun.y) * daylight * (1.0-0.96*rain);
-	radiance += vec3(1.0,0.92,0.73)*flash + sky_tint.rgb*light*min(glint,0.42);
+	flash *= smoothstep(-0.03,0.12,sun.y) * daylight * direct_sun;
+	radiance += glint_color*flash + sky_tint.rgb*light*min(glint,0.42);
 	ALPHA = min(1.0,opacity + flash + 0.28*glint);
 	float white = clamp(foam,0.0,0.74);
 	ALBEDO = mix(radiance/max(ALPHA,0.001),vec3(0.85,0.89,0.80)*light,white);
@@ -235,7 +259,15 @@ static func _wave_texture() -> ImageTexture:
 	noise.fractal_octaves = 3
 	noise.fractal_gain = 0.38
 	var image := noise.get_seamless_image(128,128,false,false,0.24)
+	var height := image.get_data()
 	image.bump_map_to_normal_map(2.0)
+	image.convert(Image.FORMAT_RGB8)
+	# Slopes use RG. Retain the noise height in B for current streaks
+	# and broken foam instead of adding a fifth colour texture lookup.
+	var bytes := image.get_data()
+	for i in range(height.size()):
+		bytes[3*i+2] = height[i]
+	image.set_data(128,128,false,Image.FORMAT_RGB8,bytes)
 	image.generate_mipmaps()
 	return ImageTexture.create_from_image(image)
 
@@ -257,10 +289,13 @@ static func create(count: int) -> ShaderMaterial:
 	# Explicit defaults are also available to the headless PCK rollback checks.
 	material.set_shader_parameter("flow_speed",0.65)
 	material.set_shader_parameter("flow_direction",Vector2.RIGHT)
-	material.set_shader_parameter("deep_color",Color(0.19,0.34,0.36,1.0))
-	material.set_shader_parameter("sky_tint",Color(0.56,0.68,0.72,1.0))
+	material.set_shader_parameter("deep_color",Color(0.115,0.278,0.266,1.0))
+	material.set_shader_parameter("sky_tint",Color(0.45,0.65,0.80,1.0))
 	material.set_shader_parameter("reflections_enabled",false)
 	material.set_shader_parameter("reflected_view",Transform3D.IDENTITY)
+	material.set_shader_parameter("glint_color",Color("#ffe8c3"))
+	material.set_shader_parameter("direct_sun",1.0)
+	material.set_shader_parameter("clarity",0.78)
 	material.set_shader_parameter("wind",0.35)
 	material.set_shader_parameter("rain",0.0)
 	material.set_shader_parameter("daylight",1.0)
@@ -274,7 +309,7 @@ static func set_detail(material: ShaderMaterial, full: bool) -> void:
 		return
 	var saved := {}
 	for key in ["flow_speed","flow_direction","deep_color","sky_tint","reflections_enabled",
-			"wind","rain","daylight","sun_dir","impacts","slopes_tex","mirror_tex","reflected_view"]:
+			"glint_color","direct_sun","clarity","wind","rain","daylight","sun_dir","impacts","slopes_tex","mirror_tex","reflected_view"]:
 		saved[key] = material.get_shader_parameter(key)
 	material.shader = variant
 	for key in saved:

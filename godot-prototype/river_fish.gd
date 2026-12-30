@@ -17,6 +17,9 @@ uniform float jaw_hinge;
 uniform float jaw_angle;
 uniform float vent;
 uniform float steering;
+uniform sampler2D caustic_tex : hint_default_black,filter_linear_mipmap,repeat_enable;
+uniform vec3 sun_flecks = vec3(0.0);
+varying vec3 water_position;
 
 void vertex() {
 	// A rigid skull, a travelling bend and a flexible peduncle. Each
@@ -73,6 +76,7 @@ void vertex() {
 		VERTEX.y += length_m*strength*UV2.y*beat*0.027;
 		VERTEX.z += length_m*strength*(UV2.y*sign(z)*0.026+0.007)*beat;
 	}
+	water_position = (MODEL_MATRIX * vec4(VERTEX,1.0)).xyz;
 }
 
 void fragment() {
@@ -80,9 +84,16 @@ void fragment() {
 	float kind = UV2.x;
 	vec3 n = normalize(NORMAL);
 	if (dot(n,VIEW)<0.0) { n = -n; }
-	float rough = 0.37;
-	float metallic = 0.14;
-	float sheen = 0.13;
+	float rough = 0.39;
+	float metallic = 0.08;
+	float sheen = 0.14;
+	float facing = clamp(dot(n,VIEW),0.0,1.0);
+	float edge = 1.0-facing;
+	vec3 reflection = reflect(-VIEW,n);
+	// Project the bright surface window onto the curved flank, in
+	// world space, so rolling the camera doesn't roll the highlight.
+	float sky = dot(reflection,VIEW_MATRIX[1].xyz);
+	float band = exp2(-12.0*(sky-0.68)*(sky-0.68));
 	if (kind < 0.5) {
 		float x = UV.x;
 		float y = UV.y;
@@ -98,17 +109,19 @@ void fragment() {
 		float line = 1.0-smoothstep(0.0,0.014+fwidth(y),abs(lateral));
 		pigment *= 1.0-0.21*line*flank;
 		if (species == 2 || species == 8) {
-			float bars = species == 2 ? 8.2 : 10.5;
+			float bars = species == 2 ? 8.6 : 10.5;
 			float stripe = cos(6.283185*(x*bars+0.076*sin(5.0*y+12.0*x)+0.14*y));
 			float reach = smoothstep(-0.61,0.36,y+0.19*sin(x*24.0)+0.083*grain);
-			pigment *= 1.0-smoothstep(0.25,0.88,stripe)*reach*flank*0.62;
+			pigment *= 1.0-smoothstep(0.14,0.92,stripe+0.19*grain)*reach*flank*0.55;
+			pigment += vec3(0.047,0.036,0.003)*flank*(1.0-reach);
 		} else if (species == 7) {
 			vec2 q = vec2(x*18.0+y*0.7,y*2.7+0.57*sin(x*21.0));
 			q.x += floor(q.y)*0.5;
 			float seed = sin(dot(floor(q),vec2(63.8,94.0)));
 			vec2 spot = fract(q)-0.5+vec2(0.07,0.15)*seed;
 			float fleck = 1.0-smoothstep(0.05,0.29+seed*0.07,length(spot*vec2(0.82,1.06)));
-			pigment = mix(pigment,vec3(0.82,0.80,0.45),fleck*flank*(0.58+seed*0.18));
+			pigment = mix(pigment,vec3(0.93,0.89,0.55),fleck*flank*(0.73+seed*0.17));
+			pigment *= 1.0 - 0.24*flank*smoothstep(0.18,0.86,sin(x*67.0+y*1.72)+grain*0.58);
 		} else if (species == 9 || species == 45 || species == 49) {
 			float marks = sin(x*48.0+3.0*sin(y*6.4))+sin(11.0*y+4.0*cos(x*24.0));
 			pigment *= 0.9+0.27*smoothstep(-0.48,0.52,marks);
@@ -119,16 +132,34 @@ void fragment() {
 		// Staggered overlapping scales. Fade arcs before a scale occupies
 		// less than two pixels to avoid shimmer near the water surface.
 		vec2 cell = vec2(x,y*aspect)*scale_rows;
-		float lod = 1.0-smoothstep(0.17,0.54,max(fwidth(cell.x),fwidth(cell.y)));
-		cell.x += 0.5*floor(cell.y);
-		vec2 q = fract(cell)-0.5;
-		float arc = q.x+0.93*q.y*q.y-0.24;
-		float seam = exp2(-90.0*arc*arc);
-		float glint = exp2(-180.0*(arc+0.145)*(arc+0.145));
+		vec2 rate = fwidth(cell);
+		float lod = 1.0-smoothstep(0.20,0.68,max(rate.x,rate.y));
 		float scales = flank*lod*UV2.y;
-		pigment *= 1.0+(glint*0.145-seam*0.26)*scales;
-		rough += (seam*0.2-glint*0.12)*scales;
-		metallic += 0.12*scales;
+		// Soft countershading and the faint longitudinal glint from
+		// layers of iridescent guanine, even beyond scale resolution.
+		float silver = 1.0-smoothstep(0.0,0.48,abs(y-0.12+0.19*edge));
+		if (species != 9) {
+			pigment += silver*flank*vec3(0.025,0.063,0.082);
+			pigment += vec3(0.06,0.036,0.021)*smoothstep(0.32,0.85,-y);
+		}
+		if (scales > 0.001) {
+			cell.x += 0.5*floor(cell.y);
+			vec2 q = fract(cell)-0.5;
+			float arc = q.x+0.97*q.y*q.y-0.24;
+			float seam = exp2(-76.0*arc*arc);
+			float glint = exp2(-96.0*(arc+0.16)*(arc+0.16));
+			// A stable per-scale tilt breaks up the highlights. The
+			// scales follow the fish even when the tail is bent.
+			vec2 id = floor(cell);
+			float seed = fract((id.x*0.4387+id.y*0.723)*(id.x+id.y*1.37));
+			float sparkle = glint*smoothstep(0.6,1.0,seed+0.20*band);
+			pigment *= 1.0+scales*(glint*0.14-seam*0.34+(seed-0.5)*0.14);
+			pigment += scales*sparkle*vec3(0.17,0.19,0.21);
+			rough += (seam*0.14-glint*0.076)*scales;
+			metallic += 0.065*scales;
+		}
+		float pore = 0.5+0.5*cos(x*scale_rows*6.283185);
+		pigment *= 1.0-0.30*line*scales*pore;
 		float seam_y = abs(y);
 		// The two independent lip rims close over the recessed tongue.
 		// At maximum gape the front part of the oral slit is open.
@@ -140,21 +171,45 @@ void fragment() {
 	} else if (kind < 1.5) {
 		float ray = 0.5+0.5*cos(UV.x*6.283185);
 		float weight = 1.0-smoothstep(0.15,0.58,fwidth(UV.x));
-		pigment *= 1.0+(ray*ray-0.44)*0.36*weight;
-		rough = 0.39;
+		// Tapered translucent-looking membranes with a dark rim and
+		// milky rays. Keep them opaque for correct mobile depth sorting.
+		pigment *= 1.0+(ray*ray-0.44)*0.52*weight;
+		pigment *= 1.0-0.26*smoothstep(0.85,1.0,UV.y);
+		if (species == 7 || species == 8) {
+			float dot_mark = sin(UV.x*2.86+UV.y*3.8)*sin(15.0*UV.y-UV.x*0.43);
+			pigment *= 1.0-0.46*smoothstep(0.13,0.82,dot_mark)*weight;
+		}
+		float transmitted = (0.075+0.23*UV.y)*(1.0-ray*weight);
+		pigment = mix(pigment,vec3(0.43,0.62,0.52),transmitted);
+		sheen = 0.065;
+		rough = 0.48;
 		metallic = 0.04;
 	} else if (kind < 2.5) {
-		rough = 0.11;
-		metallic = 0.18;
-		sheen = 0.07;
+		// Rounded corneal catchlight with an antialiased edge.
+		vec2 hit = UV-vec2(-0.26,0.31);
+		float radius = length(hit);
+		float blur = clamp(fwidth(radius)*0.56,0.06,0.34);
+		float spark = 1.0-smoothstep(0.22-blur,0.22+blur,radius);
+		pigment = mix(pigment,vec3(1.0,0.98,0.82),spark);
+		rough = 0.23;
+		metallic = 0.0;
+		sheen = 0.065;
 	} else if (kind<3.5) {
-		pigment *= 1.0-0.32*vent*(1.0-UV2.y)*UV.y;
-		rough = 0.27;
+		pigment *= 1.0-(0.11+0.32*vent)*(1.0-UV2.y)*UV.y;
+		pigment += vec3(0.092,0.078,0.045)*UV2.y*UV.y;
+		rough = 0.35;
 	}
-	float edge = 1.0-clamp(dot(n,VIEW),0.0,1.0);
-	vec3 reflection = reflect(-VIEW,n);
-	float band = exp2(-45.0*(reflection.y-0.46)*(reflection.y-0.46));
-	pigment += vec3(0.79,0.95,1.0)*sheen*(0.67*edge*edge+0.36*band);
+	pigment += vec3(0.79,0.95,1.0)*sheen*(0.67*edge*edge+0.88*band);
+	if (CAMERA_POSITION_WORLD.y < -0.01) {
+		float deep = smoothstep(0.1,4.3,-water_position.y);
+		pigment *= mix(vec3(1.0),vec3(0.62,0.91,0.88),deep);
+		if (sun_flecks.z>0.01) {
+			vec2 p = water_position.xz - water_position.y*sun_flecks.xy;
+			float a = texture(caustic_tex,p*0.34+vec2(-0.045,0.014)*TIME).r;
+			float b = texture(caustic_tex,vec2(p.x+p.y,p.y-p.x)*0.224-vec2(0.012,0.026)*TIME).r;
+			pigment *= 1.0+sun_flecks.z*(1.0-deep*0.66)*(a*b+0.12*(a+b)-0.07);
+		}
+	}
 	if (!OUTPUT_IS_SRGB) { pigment = pow(max(pigment,vec3(0.0)),vec3(2.2)); }
 	NORMAL = n;
 	ALBEDO = pigment;
@@ -167,14 +222,14 @@ void fragment() {
 # radius and notch, eye x/y, gill cover x, scales per length, 1 kg length,
 # then dorsal, flank, median and paired fin pigment.
 const PROFILES := {
-	0: [0.161,0.070,0.38,0.027,0.819,0.131,0.072,0.096,0.31,0.211,34,0.357,"3d5146","bbc3b4","6d7a70","938768"], # silver crucian
+	0: [0.161,0.070,0.38,0.027,0.819,0.131,0.072,0.096,0.31,0.211,34,0.357,"414735","c5c4ae","6d7a70","938768"], # silver crucian
 	1: [0.127,0.061,0.39,0.016,0.801,0.128,0.090,0.094,0.29,0.201,46,0.391,"334c50","bac9c6","796c56","ca5830"], # roach
-	2: [0.129,0.068,0.35,0.021,0.825,0.119,0.059,0.102,0.34,0.254,56,0.385,"2d452e","a7ae5a","726f39","dd5a24"], # perch
+	2: [0.129,0.068,0.35,0.021,0.825,0.119,0.059,0.102,0.34,0.254,56,0.385,"273e32","a2ad6a","665f39","c0542d"], # perch
 	3: [0.153,0.086,0.36,0.036,0.81,0.143,0.091,0.105,0.21,0.218,34,0.36,"484128","d0a056","775a34","a56932"], # common carp
 	4: [0.133,0.077,0.41,0.008,0.804,0.115,0.025,0.091,0.24,0.204,105,0.372,"324127","8d9049","4c5137","655635"], # tench
 	5: [0.138,0.06,0.425,0.009,0.797,0.144,0.114,0.086,0.23,0.184,43,0.377,"4b572f","c6b46b","a34e29","d83823"], # rudd
 	6: [0.176,0.054,0.427,0.038,0.78,0.165,0.125,0.08,0.23,0.175,56,0.403,"49504c","bbaa7d","515754","665f4c"], # bream
-	7: [0.074,0.051,0.435,0.002,0.835,0.099,0.063,0.167,0.32,0.282,112,0.523,"283d28","788d4c","8c7a40","b87a37"], # pike
+	7: [0.074,0.051,0.435,0.002,0.835,0.099,0.063,0.167,0.32,0.282,112,0.523,"233b2f","667d42","7e783f","ae7336"], # pike
 	8: [0.09,0.052,0.37,0.011,0.823,0.109,0.066,0.119,0.34,0.264,82,0.462,"3c4e37","adb89c","79867a","858769"], # zander
 	9: [0.078,0.094,0.24,0.002,0.913,0.064,0.003,0.074,0.41,0.212,38,0.531,"222d2a","615b49","4e4e3f","6f654e"], # wels catfish
 	10:[0.103,0.075,0.385,0.016,0.818,0.128,0.079,0.114,0.14,0.22,43,0.414,"3c4b35","b4ad77","717453","89815c"], # grass carp
@@ -413,7 +468,7 @@ func _fins() -> void:
 
 # Rounded iris, limbal ring, pupil and a little corneal catchlight.
 func _eye(s: float) -> void:
-	var radius := 0.021 if _id in [2,8,24,28,32,47] else 0.016
+	var radius := 0.023 if _id in [2,8,24,28,32,47] else 0.018
 	if _id==9:
 		radius = 0.009
 	var center := _surface(_profile[7],_profile[8],s)
@@ -431,9 +486,8 @@ func _eye(s: float) -> void:
 		for i in range(count):
 			var angle := TAU*i/count
 			var color: Color = [_back,pupil,iris,iris.lightened(0.19),pupil,pupil][ring]
-			if ring==5 and i==6:
-				color = Color("#efeee4")
-			_point(center+Vector3(cos(angle)*r,sin(angle)*r,s*z)*radius,color,Vector2.ZERO,2.0)
+			var disc := Vector2(cos(angle),sin(angle))*r
+			_point(center+Vector3(disc.x,disc.y,s*z)*radius,color,disc,2.0)
 		if ring==0:
 			continue
 		for i in range(count):

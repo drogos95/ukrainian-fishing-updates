@@ -1,4 +1,4 @@
-extends Node
+extends Node2D
 # Native 3D river. The original photo coordinates stay available for legacy data.
 # This is a constructed scene inspired by the original photograph, not a survey.
 const FOV: float = 58.0
@@ -83,6 +83,7 @@ void vertex() {
 }
 void fragment() {
 	ALBEDO = COLOR.rgb;
+	BACKLIGHT = ALBEDO * 0.18;
 	ROUGHNESS = 0.96;
 	SPECULAR = 0.18;
 }
@@ -103,6 +104,56 @@ const WALK_CLEARANCE_M: float = 0.32
 var walk_yaw: float = 0.0
 var walk_pitch: float = 0.0
 var walking_started: bool = false
+
+# Reuse the one canvas draw that scales the 3D image to the display.
+# Only the river uses this material. Controls, line guides and location
+# photos remain in the parent canvas with their original pixel values.
+const FINISH := """shader_type canvas_item;
+render_mode unshaded;
+uniform bool soften = false;
+void fragment() {
+	vec3 source = COLOR.rgb;
+	vec3 col = source;
+	const vec3 luma = vec3(0.2126,0.7152,0.0722);
+	if (soften) {
+		// Two bilinear samples along the local edge reduce staircase
+		// shimmer while retaining fine vertical line and reed contrast.
+		float level = dot(source,luma);
+		vec2 gradient = vec2(dFdx(level),dFdy(level));
+		float strength = dot(gradient,gradient);
+		if (strength>0.0020) {
+			vec2 tangent = vec2(-gradient.y,gradient.x)*inversesqrt(strength);
+			vec2 span = tangent*TEXTURE_PIXEL_SIZE*0.79;
+			vec3 smooth_pair = (textureLod(TEXTURE,UV+span,0.0).rgb+textureLod(TEXTURE,UV-span,0.0).rgb)*0.5;
+			float preserve = 1.0-smoothstep(0.14,0.42,abs(dot(smooth_pair-source,luma)));
+			col = mix(col,smooth_pair,0.52*preserve*smoothstep(0.002,0.035,strength));
+		}
+	}
+	// A restrained display curve with cool shade and a warm shoulder.
+	// Fixed black and white points preserve fireflies and night fishing.
+	float y = dot(col,luma);
+	vec3 tint = mix(vec3(-0.017,0.002,0.016),vec3(0.011,0.005,-0.006),y);
+	col += col*(1.0-col)*((y-0.45)*0.43+tint);
+	vec2 centred = UV*2.0-1.0;
+	float corner = dot(centred*vec2(0.72,1.0),centred);
+	col *= 1.0-0.046*corner*corner;
+	COLOR.rgb = clamp(col,vec3(0.0),vec3(1.0));
+}
+"""
+var photo_rect: Callable
+
+func bind_display(rectangle: Callable) -> void:
+	photo_rect = rectangle
+	show_behind_parent = true
+	var finish := ShaderMaterial.new()
+	finish.shader = Shader.new()
+	finish.shader.code = FINISH
+	material = finish
+	get_viewport().size_changed.connect(queue_redraw)
+
+func _draw() -> void:
+	if active and photo_rect.is_valid():
+		draw_texture_rect(texture(),photo_rect.call(get_viewport_rect().size),false)
 
 func initialize(poly: PackedVector2Array,source_size: Vector2) -> bool:
 	if poly.size() < 3 or source_size.x <= 0.0 or source_size.y <= 0.0:
@@ -396,31 +447,31 @@ func build_lighting() -> void:
 	var env := Environment.new()
 	var sky := Sky.new()
 	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color("#548ac0")
+	sky_mat.sky_top_color = Color("#397abb")
 	sky_mat.sky_curve = 0.23
-	sky_mat.sky_horizon_color = Color("#eee3cb")
+	sky_mat.sky_horizon_color = Color("#c9deed")
 	sky_mat.ground_bottom_color = Color("#344b2c")
 	sky_mat.ground_horizon_color = Color("#b9bf9a")
 	sky.sky_material = sky_mat
 	env.sky = sky
 	env.background_mode = Environment.BG_SKY
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color("#c9dfec")
-	env.ambient_light_energy = 0.63
+	env.ambient_light_color = Color("#bed4e8")
+	env.ambient_light_energy = 0.50
 	# Separate the winding reaches in the distance in the clear-day preset.
 	env.fog_enabled = true
-	env.fog_density = 0.0034
-	env.fog_light_color = Color("#bdcaca")
+	env.fog_density = 0.0029
+	env.fog_light_color = Color("#b8ccdc")
 	env.fog_sky_affect = 0.08
 	environment_node.environment = env
 	world.add_child(environment_node)
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-32,-36,0)
-	sun.light_color = Color("#fff0cd")
-	sun.light_energy = 1.16
+	sun.light_color = Color("#ffe8c3")
+	sun.light_energy = 0.95
 	sun.shadow_bias = 0.041
 	sun.shadow_normal_bias = 1.2
-	sun.shadow_blur = 1.65
+	sun.shadow_blur = 1.4
 	sun.shadow_enabled = false
 	world.add_child(sun)
 	river_environment = env
@@ -614,6 +665,8 @@ func build_terrain() -> void:
 	shore_material = terrain_material(Color.WHITE,true)
 	banks_mesh = MeshInstance3D.new()
 	banks_mesh.name = "ShoreTerrain"
+	# The dive camera uses a wet-only subset of this indexed surface.
+	banks_mesh.layers = DRY_DETAIL
 	banks_mesh.mesh = create_bank_mesh(1.0)
 	world.add_child(banks_mesh)
 
@@ -752,6 +805,8 @@ func apply_render_tier() -> void:
 		return
 	var tier := render_budget.tier
 	view.size = render_budget.render_size(source_aspect)
+	if material is ShaderMaterial:
+		material.set_shader_parameter("soften",tier==0)
 	shore_material.set_shader_parameter("relief",tier<2)
 	RosWater.set_detail(water_material,tier<2)
 	atmosphere.material.set_shader_parameter("economy",tier>=2)
@@ -769,13 +824,23 @@ func apply_render_tier() -> void:
 		update_reflection(0.0)
 	# One orthographic map covers the immediate bank. The distant
 	# canopy uses the baked shade mask at every detail level.
-	river_sun.directional_shadow_max_distance = 21.0
+	river_sun.directional_shadow_max_distance = 18.0
 	river_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	_sync_shadows()
 	river_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 func _sync_shadows() -> void:
 	var near_sun := not submerged and weather.night<0.83 and weather._rain<0.76
+	# At a grazing angle the bank can shelter the strand. At midday
+	# keep it as a receiver without redrawing the entire bed into the atlas.
+	var elevation := river_sun.basis.z.y
+	banks_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if elevation<0.34 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	shore_material.set_shader_parameter("rain_wet",weather._rain)
+	shore_material.set_shader_parameter("sun_beam",river_sun.basis.z)
+	var daylight := smoothstep(0.02,0.49,elevation)*clampf(river_sun.light_energy,0.0,1.0)*(1.0-weather._rain)
+	shore_material.set_shader_parameter("sun_flux",daylight)
+	water_material.set_shader_parameter("glint_color",river_sun.light_color)
+	water_material.set_shader_parameter("direct_sun",minf(1.0,river_sun.light_energy)*(1.0-0.96*weather._rain))
 	river_sun.shadow_enabled = near_sun and render_budget.tier==0 and (quality_index==3 or adaptive_render_enabled)
 
 func set_submerged(value: bool) -> void:
@@ -818,6 +883,7 @@ func _process(delta: float) -> void:
 		wildlife.tick(delta,eye,render_budget.tier)
 		update_reflection(delta)
 	elif changed:
+		_sync_shadows()
 		_underside = RosWater.underside(water_material,_underside)
 	if water_ripples[0].w > 0.0:
 		advance_water_ripples(delta)
@@ -853,6 +919,7 @@ func update_view(visible_now: bool) -> bool:
 		parked = false
 		apply_render_tier()
 	active = visible_now
+	queue_redraw()
 	performance.reset_window()
 	render_budget.reset_samples()
 	if not active and water_ripples[0].w > 0.0:

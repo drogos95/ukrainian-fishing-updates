@@ -10,6 +10,8 @@ uniform vec3 horizon : source_color;
 uniform vec3 light_colour : source_color;
 uniform vec3 sun;
 uniform float night;
+uniform float twilight;
+uniform vec3 haze_colour : source_color;
 uniform float overcast;
 uniform float mist;
 uniform bool economy;
@@ -26,48 +28,67 @@ float hash(vec2 p){
 void fragment(){
 	vec3 v=normalize(ray);
 	float elevation=max(0.0,v.y);
-	vec3 sky=mix(horizon,zenith,1.0-exp(-elevation*3.8));
 	float dist=length(v-sun);
-	float halo=exp(-dist*6.1);
-	sky+=light_colour*(halo*0.36+0.26*exp(-dist*27.0))*(1.0-overcast);
-	if(night>0.02){
-		vec2 grid=v.xz/(0.92+v.y)*152.0;
+	float clear=1.0-overcast;
+	float sunset=twilight*(1.0-night);
+	float haze=exp(-elevation*6.3);
+	// The horizon facing away from a low sun stays cool. The warm band
+	// is confined to the last few degrees above the water.
+	float forward_light=clamp(1.0-0.64*dist,0.0,1.0);
+	vec3 low=mix(horizon,haze_colour,sunset*(1.0-forward_light)*0.76);
+	vec3 sky=mix(zenith,low,exp(-elevation*mix(4.3,5.7,sunset)));
+	sky+=vec3(0.15,0.048,0.01)*sunset*forward_light*haze;
+	vec3 glow=light_colour*(1.0-0.54*night);
+	float halo=exp(-dist*mix(5.4,3.6,sunset));
+	sky+=glow*(halo*0.32+0.38*exp(-dist*26.0))*clear;
+	if(night>0.32){
+		vec2 grid=v.xz/(0.96+v.y)*157.0;
 		float star=hash(floor(grid));
-		float point=1.0-smoothstep(0.0,0.22,length(fract(grid)-0.5));
-		sky+=vec3(0.9,0.94,1.0)*point*step(0.974,star)*night*smoothstep(0.02,0.23,v.y);
+		float point=1.0-smoothstep(0.02,0.23,length(fract(grid)-0.5));
+		sky+=vec3(0.86,0.91,1.0)*point*smoothstep(0.964,0.998,star)*smoothstep(0.32,0.98,night)*smoothstep(0.04,0.3,v.y);
 	}
-	float disc=1.0-smoothstep(0.010+0.006*night,0.013+0.006*night,dist);
-	float lunar=texture(cloud_map,v.xy*2.0).r;
-	sky=mix(sky,mix(vec3(1.0,0.998,0.915),vec3(0.86,0.93,1.0)*(0.81+0.29*lunar),night),disc);
-	// A slow upper front overtakes the smaller, faster moving lower
-	// deck. Both move independently from the eye and the reflection.
-	vec2 projection=v.xz/(elevation+0.089);
-	vec2 front_uv=projection*vec2(0.024,0.053)-vec2(0.00071,-0.00027)*TIME;
+	float disc=(1.0-smoothstep(0.009+0.005*night,0.012+0.005*night,dist))*clear;
+	vec3 orb=mix(vec3(1.0,0.998,0.915),vec3(0.86,0.93,1.0),night);
+	if(night>0.32){
+		orb*=mix(1.0,0.81+0.29*texture(cloud_map,v.xy*5.0).r,night);
+	}
+	sky=mix(sky,orb,disc);
+
+	// Perspective compression near the horizon. Both decks are anchored
+	// to the same direction in the primary camera and the planar mirror.
+	vec2 projection=v.xz/(elevation+0.064);
+	vec2 front_uv=projection*vec2(0.017,0.032)-vec2(0.00057,-0.00018)*TIME;
 	float front=texture(cloud_map,front_uv).r;
-	float bank=smoothstep(0.35,0.69,front);
-	vec2 q=projection*0.112-vec2(0.0024,-0.00081)*TIME;
-	q+=vec2(0.0006,-0.00032)*sin(0.65*TIME);
+	float bank=smoothstep(0.28,0.72,front);
+	vec2 q=projection*vec2(0.065,0.088)-vec2(0.0013,-0.00056)*TIME;
+	// Rotate the higher frequency billows to break up repeating rows.
+	vec2 folded=vec2(q.x+q.y,q.y-q.x)*1.85+vec2(0.13,TIME*0.00057);
 	float a=texture(cloud_map,q).r;
-	float b=texture(cloud_map,q*2.72+vec2(0.13,TIME*0.0009)).r;
-	float depth=0.64*a+0.36*b+0.24*overcast+0.115*(bank-0.38);
+	float b=texture(cloud_map,folded).r;
+	float depth=0.62*a+0.38*b+0.24*overcast+0.14*(bank-0.5);
 	if(!economy){
-		depth+=(texture(cloud_map,q*7.4).r-0.5)*0.16;
-		depth+=(texture(cloud_map,q*16.1).r-0.5)*0.07;
+		float detail=texture(cloud_map,q*8.5).r-0.5;
+		depth+=detail*0.20+(texture(cloud_map,folded*7.8).r-0.5)*0.086;
+		vec2 high=front_uv*vec2(0.94,6.8)+vec2(0.22,TIME*0.00053+detail*0.006);
+		float cirrus=smoothstep(0.43,0.74,texture(cloud_map,high).r);
+		sky=mix(sky,mix(horizon,light_colour,0.48),cirrus*bank*0.32*(1.0-night)*clear);
 	}
-	float coverage=smoothstep(0.54,0.65,depth)*smoothstep(0.006,0.16,elevation);
-	if(!economy){
-		vec2 high=front_uv*vec2(0.87,3.96)+vec2(0.22,TIME*0.0007);
-		float cirrus=smoothstep(0.48,0.76,texture(cloud_map,high).r);
-		sky=mix(sky,horizon,cirrus*bank*0.21*(1.0-night));
-	}
-	float bright=clamp((a-texture(cloud_map,q+sun.xz*0.018).r)*1.8+0.52,0.0,1.0);
-	vec3 rim=mix(vec3(1.0),light_colour,0.66);
-	vec3 fill=mix(horizon,zenith,0.36)*mix(0.92,0.65,overcast);
-	vec3 lit=mix(fill,rim,bright*(1.0-overcast*0.86)*(1.0-night*0.96));
-	lit *= 1.0-(0.075+overcast*0.19)*bank*smoothstep(0.58,0.78,depth);
-	lit += 0.19*light_colour*halo*(1.0-coverage)*(1.0-overcast)*(1.0-night);
-	sky=mix(sky,lit,coverage*0.94);
-	ALBEDO=mix(sky,horizon,mist*0.86);
+	float soft=smoothstep(0.47,0.68,depth);
+	float mass=smoothstep(0.55,0.69,depth);
+	float coverage=mix(soft,mass,0.64)*smoothstep(0.003,0.125,elevation);
+	// Approximate self-shadowing by sampling the thickest layer towards
+	// the sun. The silver edge is bright when viewed against the light.
+	float shade=texture(cloud_map,q+sun.xz*0.013).r;
+	float exposed=clamp(0.73+(a-shade)*1.9+0.42*(b-0.5)-mass*0.30,0.0,1.0);
+	float direct=clear*(1.0-night);
+	vec3 rim=mix(vec3(1.0),light_colour,0.26+0.58*sunset);
+	vec3 shadow=mix(haze_colour,zenith,0.33)*(0.87-overcast*0.14);
+	vec3 lit=mix(shadow,rim,exposed*direct);
+	lit*=1.0-(0.08+overcast*0.29)*bank*mass;
+	lit+=glow*(0.19+halo*0.56)*(1.0-mass)*direct;
+	lit=mix(lit,low,haze*0.52);
+	sky=mix(sky,lit,coverage*(0.99-0.49*disc*(1.0-mass)));
+	ALBEDO=mix(sky,haze_colour,mist*0.95);
 }
 """
 
@@ -97,5 +118,7 @@ func sync(scene) -> void:
 	material.set_shader_parameter("light_colour",scene.river_sun.light_color)
 	material.set_shader_parameter("sun",scene.river_sun.basis.z.normalized())
 	material.set_shader_parameter("night",scene.weather.night)
+	material.set_shader_parameter("twilight",scene.weather.twilight)
+	material.set_shader_parameter("haze_colour",env.fog_light_color)
 	material.set_shader_parameter("overcast",scene.weather._rain)
-	material.set_shader_parameter("mist",smoothstep(0.007,0.05,env.fog_density))
+	material.set_shader_parameter("mist",smoothstep(0.007,0.05,env.fog_density) if env.fog_enabled else 0.0)

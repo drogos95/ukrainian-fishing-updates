@@ -9,6 +9,8 @@ uniform vec3 watch_point;
 void vertex() {
 	vec3 root = MODEL_MATRIX[3].xyz;
 	float height = max(VERTEX.y-root.y,0.0);
+	// Deep, shaded stems become warm translucent tips over the waterline.
+	COLOR.rgb *= mix(vec3(0.56,0.76,0.79),vec3(0.98,0.96,0.81),smoothstep(-0.46,0.14,VERTEX.y));
 	// The blades are pinned at their submerged bases. A slow push
 	// downstream gives way to a faster breeze above the water.
 	float ripple = sin(dot(root.xz,vec2(1.2,-0.7))-TIME*1.5);
@@ -27,6 +29,7 @@ void vertex() {
 }
 void fragment() {
 	ALBEDO = COLOR.rgb;
+	BACKLIGHT = ALBEDO*0.21;
 	SPECULAR = 0.21;
 	ROUGHNESS = 0.84;
 }
@@ -282,14 +285,14 @@ static func _lily(flower: bool) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	st.set_normal(Vector3.UP)
-	st.set_color(Color("#788e42"))
+	st.set_color(Color("#849244"))
 	st.add_vertex(Vector3.ZERO)
 	for i in range(17):
 		var angle := 0.19+i*(TAU-0.38)/16.0
 		var radial := Vector3(cos(angle),0,sin(angle))
-		var height := 0.027+0.018*cos(i*2.1)
-		st.set_normal((Vector3.UP-0.11*radial).normalized())
-		st.set_color(Color("#3c6a3a") if i%2==0 else Color("#4f783d"))
+		var height := 0.037+0.029*cos(i*2.1)
+		st.set_normal((Vector3.UP-(0.16+0.13*cos(i*2.1))*radial).normalized())
+		st.set_color(Color("#315b37") if i%3==0 else Color("#486b3c"))
 		st.add_vertex(radial*(0.96+0.053*sin(i*1.86))+Vector3.UP*height)
 		if i>0:
 			st.add_index(0)
@@ -302,14 +305,17 @@ static func _lily(flower: bool) -> ArrayMesh:
 				var out := Vector3(cos(a),0,sin(a))
 				var foot := Vector3.UP*0.075
 				var centre := foot+out*(0.23-0.09*j)+Vector3.UP*(0.13+0.06*j)
-				var side := out.cross(Vector3.UP)*0.116
+				var side := out.cross(Vector3.UP)*(0.126-0.048*j)
 				var tip := foot+out*(0.44-0.22*j)+Vector3.UP*(0.32+0.10*j)
-				st.set_normal((Vector3.UP-out*0.4).normalized())
+				st.set_normal((Vector3.UP-out*(0.47+0.57*j)).normalized())
 				st.set_color(Color("#e7ac2e"))
 				st.add_vertex(foot)
-				st.set_color(Color("#fcf4d7"))
+				st.set_color(Color("#fff6d5") if j==0 else Color("#f8da84"))
+				st.set_normal((Vector3.UP-out*0.39-side*3.2).normalized())
 				st.add_vertex(centre+side)
+				st.set_normal((Vector3.UP-out*0.39+side*3.2).normalized())
 				st.add_vertex(centre-side)
+				st.set_normal((Vector3.UP-out*(0.52+0.72*j)).normalized())
 				st.set_color(Color.WHITE)
 				st.add_vertex(tip)
 				var first := 18+4*(i+8*j)

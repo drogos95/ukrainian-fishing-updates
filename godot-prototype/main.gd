@@ -1262,6 +1262,7 @@ func _ready():
 	native_rig_ready = native_rig.initialize()
 	river_scene = RiverScene.new()
 	add_child(river_scene)
+	river_scene.bind_display(get_photo_rect)
 	var ros_photo: Dictionary = catalog.scenes[0]
 	river_scene_ready = river_scene.initialize(read_water_outline(ros_photo),Vector2(float(ros_photo["width"]),float(ros_photo["height"])))
 	if run_model_tests:
@@ -1324,6 +1325,10 @@ func _ready():
 		var visual_pack: Dictionary = lab_content_runtime.prepare(lab_updater.current_code,LabContentRuntime.pinned_key())
 		if not visual_pack.is_empty():
 			if LabContentRuntime.apply_visual(visual_pack,river_scene.water_material,river_scene.shore_material,river_scene.crown_batch,river_scene.base_crown,river_scene.river_environment,river_scene.river_sun,river_scene):
+				# Rebind the day, reflection and underwater light to the
+				# newly mounted atmosphere before the first river frame.
+				river_scene.weather.setup(river_scene)
+				river_scene.sync_surface()
 				lab_starting = true
 				confirm_lab_visual_ready.call_deferred()
 			else:
@@ -2181,9 +2186,7 @@ func _draw():
 		return
 	var size: Vector2 = get_viewport_rect().size
 	var photo_rect: Rect2 = get_photo_rect(size)
-	if river_scene_ready and river_scene.active and active_location_id == 0 and river_3d_enabled:
-		draw_texture_rect(river_scene.texture(),photo_rect,false)
-	else:
+	if not (river_scene_ready and river_scene.active and active_location_id==0 and river_3d_enabled):
 		draw_texture_rect(photo, photo_rect, false)
 	if ros_dive and ros_dive.swim.active and ros_dive.swim.move_id>=0:
 		var stick := ros_dive.swim

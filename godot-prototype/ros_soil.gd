@@ -22,6 +22,12 @@ uniform sampler2D grass_n : filter_linear_mipmap, repeat_enable;
 uniform sampler2D loam_n : filter_linear_mipmap, repeat_enable;
 uniform sampler2D shade_tex : filter_linear,repeat_disable;
 uniform bool relief = true;
+uniform sampler2D caustic_tex : filter_linear_mipmap,repeat_enable;
+uniform vec4 fish_shadow = vec4(0.0);
+uniform vec2 fish_axis = vec2(1.0,0.0);
+uniform float rain_wet = 0.0;
+uniform vec3 sun_beam = vec3(0.0,1.0,0.0);
+uniform float sun_flux = 0.0;
 varying vec3 terrain_world;
 varying float scarp;
 void vertex() {
@@ -34,7 +40,10 @@ void fragment() {
 	vec2 grain = texture(grit,p*0.73).rg;
 	float detail_fade = 1.0 - smoothstep(23.0,63.0,length(VERTEX));
 	vec3 base = use_vertex_color ? COLOR.rgb : terrain_tint.rgb;
-	float wet = 1.0-smoothstep(-0.08,0.11,terrain_world.y);
+	float elevation = terrain_world.y;
+	float tide = elevation + 0.032*(grain.r-0.5) + 0.075*(broad-0.5);
+	float wet = (1.0-smoothstep(-0.045,0.095,tide));
+	float damp = max(wet,rain_wet*(0.65+0.35*grain.g));
 	ALBEDO = base * (0.53+broad*0.51+grain.r*0.26);
 	if (use_vertex_color && detail_fade>0.0) {
 		// UV.x is metres inland, UV.y is wear from the footpath.
@@ -56,17 +65,20 @@ void fragment() {
 		vec3 tex = grains*mix4.x+texture(mud,m).rgb*mix4.y;
 		// The two dry layers have exactly zero weight on the riverbed.
 		if (grass_zone>0.0) {
-			tex += texture(grass,g).rgb*mix4.z*vec3(0.87,1.09,0.84)+texture(loam,l).rgb*mix4.w;
+			vec3 turf = texture(grass,g).rgb;
+			// Dark roots, dry straw and walked earth share the same coverage.
+			vec3 meadow = mix(vec3(0.53,0.69,0.61),vec3(0.87,0.86,0.64),smoothstep(0.31,0.68,broad));
+			tex += turf*mix4.z*meadow + texture(loam,l).rgb*mix4.w*0.86;
 		}
 		// Packed soil gives way to scattered litter at the path edges.
 		// Reuse the existing sand sample, including at the fishing spots.
-		vec3 path = grains*vec3(0.98,0.79,0.59);
+		vec3 path = grains*vec3(0.84,0.76,0.64);
 		tex = mix(tex,path,trail*(0.48+0.33*grain.r));
 		float band = sin(terrain_world.y*38.0+3.5*grain.r+6.3*broad);
 		tex *= mix(vec3(1.0),vec3(0.77,0.62,0.46)*(0.97+0.13*band),wall);
 		float edge = 1.0-smoothstep(0.055,0.32,abs(UV.x+0.08*(grain.r-0.5)));
 		tex *= 1.0-edge*(0.24+0.14*grain.g);
-		ALBEDO = mix(ALBEDO,tex*(0.90+0.23*broad)+base*0.10,detail_fade*0.94);
+		ALBEDO = mix(ALBEDO,tex*(0.79+0.28*broad)+base*0.058,detail_fade*0.94);
 		if (relief) {
 			vec2 dn = (texture(sand_n,s).xy-0.5)*mix4.x;
 			vec2 mn = texture(mud_n,m).xy-0.5;
@@ -83,10 +95,30 @@ void fragment() {
 		float shade = texture(shade_tex,shade_uv).r;
 		ALBEDO *= mix(vec3(1.0), vec3(shade,shade,0.1+0.9*shade),detail_fade);
 	}
-	ALBEDO *= mix(vec3(1.0),vec3(0.64,0.72,0.70),wet);
-	if (wet>0.0 && detail_fade>0.0) {
-		float caustic = 1.0 - smoothstep(0.0,0.065,abs(texture(grit,p*0.43-TIME*0.042).r-grain.g));
-		ALBEDO *= 1.0+caustic*wet*detail_fade*0.23;
+	ALBEDO *= mix(vec3(1.0),vec3(0.62,0.71,0.68),damp);
+	// Dark saturated band above the waterline. The glancing highlight
+	// tracks the local slope and breaks up where the sediment dries.
+	float film = (1.0-smoothstep(0.0,0.065,abs(tide-0.017)))*(0.35+0.65*grain.g);
+	ALBEDO *= 1.0-0.19*film;
+	if (elevation<0.0 && detail_fade>0.0 && relief) {
+		// Refraction bends sunlight towards the vertical. The two wave
+		// trains share their coordinates with the shoal and bottom cover.
+		float depth_m = -elevation;
+		float beam = sun_flux*(1.0-smoothstep(0.35,3.65,depth_m));
+		if (beam>0.008) {
+			vec2 q = p + sun_beam.xz*(depth_m*0.78);
+			float a = texture(caustic_tex,q*0.34+vec2(-0.045,0.014)*TIME).r;
+			float b = texture(caustic_tex,vec2(q.x+q.y,q.y-q.x)*0.224-vec2(0.012,0.026)*TIME).r;
+			ALBEDO *= 1.0+(0.65*a*b+0.097*(a+b)-0.09)*beam*detail_fade*smoothstep(0.0,0.22,depth_m);
+		}
+		if (fish_shadow.w>0.0 && fish_shadow.z<1.6) {
+			float gap = max(fish_shadow.z,0.0);
+			vec2 d = p-fish_shadow.xy+sun_beam.xz*gap*0.53;
+			vec2 body = vec2(dot(d,fish_axis),dot(d,vec2(-fish_axis.y,fish_axis.x)));
+			body /= fish_shadow.w*vec2(0.52,0.16)+vec2(0.027+gap*0.21);
+			float contact = max(0.0,1.0-dot(body,body)*0.61);
+			ALBEDO *= 1.0-contact*contact*(0.24+0.45*sun_flux)*(1.0-smoothstep(0.0,1.6,gap));
+		}
 	}
 	if (use_shore_detail) {
 		vec3 detail = texture(shore_detail, p * 0.65).rgb;
@@ -102,8 +134,8 @@ void fragment() {
 		vec2 soft = local*vec2(1.9,2.5);
 		ALBEDO *= 1.0 - 0.52*exp2(-dot(sole,sole)) - 0.25*exp2(-dot(soft,soft));
 	}
-	ROUGHNESS = mix(0.94,0.51,wet);
-	SPECULAR = 0.12+0.18*wet;
+	ROUGHNESS = mix(0.94,0.49,damp)-0.21*film;
+	SPECULAR = 0.12+0.17*damp+0.14*film;
 	if (CAMERA_POSITION_WORLD.y < -0.01) {
 		// Light lost on the way from surface to bed. Suspended sediment
 		// between bed and the lens is applied independently by the camera.
@@ -117,6 +149,7 @@ void fragment() {
 	mat.shader = shader
 	mat.set_shader_parameter("grit",grain)
 	if use_vertex_color:
+		mat.set_shader_parameter("caustic_tex",caustic_field())
 		for key in LAYERS:
 			mat.set_shader_parameter(key,load("res://materials/"+key+".jpg"))
 			mat.set_shader_parameter(key+"_n",load("res://materials/"+key+"_n.jpg"))
@@ -124,6 +157,28 @@ void fragment() {
 	mat.set_shader_parameter("use_vertex_color", use_vertex_color)
 	mat.set_shader_parameter("use_shore_detail", false)
 	return mat
+
+# One 128 x 128 mipped field for all sunlit underwater materials.
+# The difference between the two nearest sites is zero on each fold.
+static func caustic_field() -> ImageTexture:
+	var noise := FastNoiseLite.new()
+	noise.seed = 7065
+	noise.noise_type = FastNoiseLite.TYPE_CELLULAR
+	noise.fractal_type = FastNoiseLite.FRACTAL_NONE
+	noise.cellular_distance_function = FastNoiseLite.DISTANCE_EUCLIDEAN
+	noise.cellular_return_type = FastNoiseLite.RETURN_DISTANCE2_SUB
+	noise.frequency = 0.073
+	var field := noise.get_seamless_image(128,128,false,false,0.18)
+	var bytes := field.get_data()
+	var curve := PackedByteArray()
+	for i in range(256):
+		var t := float(i)/255.0
+		curve.append(roundi(255.0*(1.0-smoothstep(0.0,0.34,t))))
+	for i in range(bytes.size()):
+		bytes[i] = curve[bytes[i]]
+	var image := Image.create_from_data(128,128,false,Image.FORMAT_R8,bytes)
+	image.generate_mipmaps()
+	return ImageTexture.create_from_image(image)
 
 # Fixed contact shading beneath the tree canopy, including on devices
 # without a shadow map. One 50 KiB mask shared by all terrain sections.

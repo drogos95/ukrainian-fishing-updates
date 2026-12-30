@@ -16,21 +16,21 @@ var twilight := 0.0
 const DROP_COUNT := 320
 const PROFILES := [
 	{},
-	{"top":Color("#728fb3"),"horizon":Color("#ffd3a4"),"ambient":Color("#bec4dc"),"fill":0.62,
-	"sun":Color("#ffd598"),"power":0.89,"angles":Vector2(-9.0,167.0),"fog":Color("#ecd0b3"),
-	"density":0.009,"sky_tint":Color("#dfb99e"),"wind":0.12,"rain":0.0,"daylight":0.79},
-	{"top":Color("#4c5685"),"horizon":Color("#ffa36e"),"ambient":Color("#b3a3c4"),"fill":0.56,
-	"sun":Color("#ffac61"),"power":1.05,"angles":Vector2(-6.5,-169.0),"fog":Color("#d3988b"),
-	"density":0.006,"sky_tint":Color("#f69468"),"wind":0.21,"rain":0.0,"daylight":0.67},
-	{"top":Color("#080e23"),"horizon":Color("#34466a"),"ambient":Color("#95aed4"),"fill":0.32,
+	{"top":Color("#52729a"),"horizon":Color("#ffcca0"),"ambient":Color("#adc2dc"),"fill":0.61,
+	"sun":Color("#ffc47f"),"power":0.89,"angles":Vector2(-9.0,167.0),"fog":Color("#c5bdc2"),
+	"density":0.0068,"sky_tint":Color("#dfb99e"),"wind":0.12,"rain":0.0,"daylight":0.79},
+	{"top":Color("#364b7d"),"horizon":Color("#ff9753"),"ambient":Color("#aba4c8"),"fill":0.56,
+	"sun":Color("#ffa357"),"power":1.05,"angles":Vector2(-6.5,-169.0),"fog":Color("#bf8d8b"),
+	"density":0.0053,"sky_tint":Color("#f69468"),"wind":0.21,"rain":0.0,"daylight":0.67},
+	{"top":Color("#070e21"),"horizon":Color("#344d75"),"ambient":Color("#95aed4"),"fill":0.32,
 	"sun":Color("#c1dcff"),"power":0.19,"angles":Vector2(-27.0,153.0),"fog":Color("#263854"),
 	"density":0.005,"sky_tint":Color("#577baa"),"wind":0.08,"rain":0.0,"daylight":0.10},
-	{"top":Color("#475867"),"horizon":Color("#adbcc2"),"ambient":Color("#bdd0d9"),"fill":0.66,
+	{"top":Color("#415969"),"horizon":Color("#9eb4c2"),"ambient":Color("#bdd0d9"),"fill":0.66,
 	"sun":Color("#cedbe2"),"power":0.16,"angles":Vector2(-36.0,-58.0),"fog":Color("#9aafb8"),
-	"density":0.019,"sky_tint":Color("#8ea4ad"),"wind":0.91,"rain":1.0,"daylight":0.68},
+	"density":0.015,"sky_tint":Color("#8ea4ad"),"wind":0.91,"rain":1.0,"daylight":0.68},
 	{"top":Color("#aabbbd"),"horizon":Color("#d1d9d4"),"ambient":Color("#d6dfda"),"fill":0.78,
-	"sun":Color("#fff2d1"),"power":0.20,"angles":Vector2(-17.0,145.0),"fog":Color("#cad3d1"),
-	"density":0.052,"sky_tint":Color("#bccacb"),"wind":0.04,"rain":0.0,"daylight":0.86}
+	"sun":Color("#fff2d1"),"power":0.20,"angles":Vector2(-17.0,145.0),"fog":Color("#c2cdcc"),
+	"density":0.046,"sky_tint":Color("#bccacb"),"wind":0.04,"rain":0.0,"daylight":0.86}
 ]
 
 # A single instanced draw. The world-aligned box follows the eye while
@@ -49,12 +49,14 @@ void vertex() {
 	float d2 = dot(delta,delta);
 	strength = smoothstep(0.32,2.5,d2) * (1.0-smoothstep(31.0,61.0,d2));
 	strength *= smoothstep(0.0,0.15,origin.y+local.y) * intensity;
-	VERTEX = local + INV_VIEW_MATRIX[0].xyz * VERTEX.x * 0.009
+	strength *= mix(0.53,1.16,INSTANCE_CUSTOM.w);
+	VERTEX = local + INV_VIEW_MATRIX[0].xyz * VERTEX.x * (0.005+0.005*INSTANCE_CUSTOM.w)
 		+ (speed+gust) * VERTEX.y * 0.019;
 }
 void fragment() {
 	ALBEDO = vec3(0.80,0.88,0.95);
-	ALPHA = strength * 0.34 * (1.0-abs(UV.y*2.0-1.0));
+	float drop = 1.0-abs(UV.y*2.0-1.0);
+	ALPHA = strength * drop * (0.21+0.26*(1.0-UV.y));
 }
 """
 var _scene: WeakRef

@@ -49,7 +49,7 @@ func build(base: int, revision: int, speed: float, key_path: String, output: Str
 		visual = {"schema":3,"flow_speed":speed,"shore_texture":"rgb64","crown_mesh":"tri-f32"}
 	if with_atmosphere:
 		visual["schema"] = 4
-		visual["atmosphere"] = {"sky_top":"#7899bb","sky_horizon":"#d9d5c2","ambient":"#d1e1ef","sun_color":"#ffe5b9","water_deep":"#31555a","water_sky":"#8ba8b7","ambient_energy":0.8,"sun_energy":1.05}
+		visual["atmosphere"] = {"sky_top":"#397abb","sky_horizon":"#c9deed","ambient":"#bed4e8","sun_color":"#ffe8c3","water_deep":"#1d4744","water_sky":"#73a6cc","ambient_energy":0.50,"sun_energy":0.95}
 	if with_terrain:
 		visual["schema"] = 5
 		visual["bank_relief"] = 1.75
@@ -59,7 +59,7 @@ func build(base: int, revision: int, speed: float, key_path: String, output: Str
 		visual["architecture"] = {"church":[],"bell":[]}
 	if with_weather:
 		visual["schema"] = 7
-		visual["weather"] = {"fog_enabled":true,"fog_density":0.004,"fog_color":"#b4c4cf","sun_pitch":-26.0,"sun_yaw":-36.0}
+		visual["weather"] = {"fog_enabled":true,"fog_density":0.0029,"fog_color":"#b8ccdc","sun_pitch":-32.0,"sun_yaw":-36.0}
 	if with_audio:
 		visual["schema"] = 8
 		# Quiet procedural river ambience only. Preserve silence in the menu
@@ -163,29 +163,18 @@ func build(base: int, revision: int, speed: float, key_path: String, output: Str
 			return false
 	var crown_path: String = "user://content-builder-crown.tri"
 	if with_crown:
-		# Use a small irregular sphere. A future publisher can replace this
-		# triangle payload while the existing instance transforms remain fixed.
-		var source := SphereMesh.new()
-		source.radius = 0.5
-		source.height = 1.0
-		source.radial_segments = 14
-		source.rings = 8
-		var arrays: Array = source.get_mesh_arrays()
+		# Match the crown budget of the bundled forest. Signed geometry
+		# uses the same vertices as the eight-sided native silhouette.
+		var source := preload("res://ros_flora.gd")._clump(8,0.17)
+		var arrays := source.surface_get_arrays(0)
 		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
 		var coords := PackedFloat32Array()
-		for i in range(0,indices.size(),3):
-			var tri := PackedVector3Array()
-			for j in range(3):
-				var p: Vector3 = vertices[indices[i+j]]
-				p *= 1.0 + 0.16*sin(p.x*9.0+p.z*7.0)*cos(p.y*10.0) + 0.09*cos(p.z*13.0-p.y*8.0)*sin(p.x*12.0) + 0.055*sin(p.y*23.0+p.z*15.0) + 0.035*cos(p.x*21.0-p.y*17.0)
-				tri.append(p)
-			if (tri[2]-tri[0]).cross(tri[1]-tri[0]).length_squared() < 0.0000000001:
-				continue
-			for p in tri:
-				coords.append(p.x)
-				coords.append(p.y)
-				coords.append(p.z)
+		for index in indices:
+			var p := vertices[index]
+			coords.append(p.x)
+			coords.append(p.y)
+			coords.append(p.z)
 		if Runtime.mesh_from_bytes(coords.to_byte_array()) == null or not Pack.write_bytes(crown_path,coords.to_byte_array()) or packer.add_file(prefix+"crown.tri",crown_path) != OK:
 			return false
 	var ambient_path: String = "user://content-builder-ambient.pcm"

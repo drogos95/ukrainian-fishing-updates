@@ -132,7 +132,9 @@ uniform float length_m = 2.0;
 uniform float grip_x_m = 0.0;
 uniform float tip_shift_m = 0.0;
 uniform vec3 bend_direction = vec3(0.0,-1.0,0.0);
+varying vec3 blank_pos;
 void vertex() {
+	blank_pos = VERTEX;
 	float t = clamp((VERTEX.x-grip_x_m) / length_m, 0.0, 1.0);
 	float offset = tip_shift_m * t*t*(3.0-t)*0.5;
 	float slope = tip_shift_m * (3.0*t-1.5*t*t) / length_m;
@@ -144,9 +146,23 @@ void vertex() {
 	NORMAL = normalize(NORMAL);
 }
 void fragment() {
-	ALBEDO = original_color.rgb;
+	// The original r247 palette was authored in display space and
+	// exported as GLB baseColorFactor. Undo the extra transfer curve.
+	vec3 paint = original_color.rgb;
+	if (OUTPUT_IS_SRGB) { paint *= paint; }
+	float x = blank_pos.x;
+	float footprint = max(0.00001,fwidth(x));
+	float detail = 1.0-smoothstep(0.003,0.018,footprint);
+	// Lacquer has a long directional sheen. The fine fibres disappear
+	// before one pixel spans an entire weave at the tip.
+	float angle = dot(blank_pos.yz,vec2(824.0,427.0));
+	float fibre = 0.5+0.5*sin(angle+1.5*sin(17.0*x));
+	float sheen = 1.0-clamp(dot(VIEW,NORMAL),0.0,1.0);
+	float varnish = 1.0-smoothstep(0.59,0.79,original_roughness);
+	ALBEDO = paint*(0.93+detail*(fibre-0.5)*0.19)+vec3(0.05,0.075,0.084)*sheen*sheen*varnish;
 	METALLIC = original_metallic;
-	ROUGHNESS = original_roughness;
+	ROUGHNESS = max(0.14,original_roughness+detail*(fibre-0.5)*0.075);
+	SPECULAR = 0.26+0.18*varnish;
 }
 """
 	fisher = FisherSkeleton.new()

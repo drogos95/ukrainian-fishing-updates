@@ -54,36 +54,8 @@ func setup(scene) -> void:
 	rng.seed = 40124
 	# Reuse the near-bank materials and foliage masks. A few separate
 	# silhouettes cost much less than extending the full groves and grass.
-	var batches := {}
-	for source in scene.vegetation_batches:
-		if source.name not in [&"TreeTrunks",&"TreeAndShrubCrowns",&"BranchFoliage"]:
-			continue
-		var label := "Outer"+String(source.name)
-		var count := 256 if source.name==&"TreeTrunks" else 768
-		batches[source.name] = _batch(scene,label,source.multimesh.mesh,count,scene.MIRROR_LAYER)
-		scene.world.get_node(label).material_override = source.material_override
-	var trunks: MultiMesh = batches[&"TreeTrunks"]
-	var distant: MultiMesh = batches[&"TreeAndShrubCrowns"]
-	var tips: MultiMesh = batches[&"BranchFoliage"]
-	for i in range(trunks.instance_count):
-		var far_bank := i%2==0
-		var x := rng.randf_range(78.0,181.0)*(-1 if i%4<2 else 1)
-		var inset := rng.randf_range(5.2,31.0)
-		var z: float = scene.terrain.far_z(x)-inset if far_bank else scene.terrain.near_z(x)+inset
-		var h := rng.randf_range(4.5,10.0)+0.14*inset
-		var p := Vector3(x,scene.terrain.height_at(Vector2(x,z)),z)
-		trunks.set_instance_transform(i,Transform3D(Basis.from_scale(Vector3(h*0.054,h*0.8,h*0.054)),p+Vector3.UP*h*0.37))
-		trunks.set_instance_color(i,Color("#5d503c"))
-		var tone := Color("#304734").lerp(Color("#839753"),rng.randf()).lerp(Color("#899894"),0.4*smoothstep(76,146,absf(x)))
-		for j in range(3):
-			var a := 2.0*j+i*1.71
-			var offset := Vector3(cos(a)*0.14,0.77-0.095*j,sin(a)*0.14)*h
-			var basis := Basis(Vector3.UP,a)*Basis.from_scale(Vector3(0.42,0.51,0.37)*h)
-			var index := i*3+j
-			distant.set_instance_transform(index,Transform3D(basis,p+offset))
-			distant.set_instance_color(index,tone.darkened(0.11*j))
-			tips.set_instance_transform(index,Transform3D(basis.scaled(Vector3.ONE*1.4),p+offset))
-			tips.set_instance_color(index,tone.lightened(0.05))
+	for direction in [-1,1]:
+		_grove(scene,rng,direction)
 	var leaf := SphereMesh.new()
 	leaf.radial_segments = 5
 	leaf.rings = 1
@@ -94,6 +66,62 @@ func setup(scene) -> void:
 		_streams.append(Vector2(rng.randf_range(-75.0,75.0),rng.randf_range(0.61,0.973)))
 		_leaves.set_instance_color(i,Color("#71843c").lerp(Color("#cc913d"),rng.randf()))
 	tick(scene,0.10)
+
+# Give the two meanders separate bounds. When looking across the
+# river neither grove has to render. No per-frame CPU visibility loop.
+func _grove(scene, rng: RandomNumberGenerator, direction: int) -> void:
+	var batches := {}
+	var prefix := "Upper" if direction<0 else "Outer"
+	const TREES := 128
+	const UNDERSTOREY := 64
+	for source in scene.vegetation_batches:
+		if source.name not in [&"TreeTrunks",&"TreeAndShrubCrowns",&"BranchFoliage"]:
+			continue
+		var label := prefix+String(source.name)
+		var count := TREES if source.name==&"TreeTrunks" else TREES*3+UNDERSTOREY
+		var batch := _batch(scene,label,source.multimesh.mesh,count,scene.MIRROR_LAYER)
+		batches[source.name] = batch
+		var node: MultiMeshInstance3D = scene.world.get_node(label)
+		node.material_override = source.material_override
+		node.extra_cull_margin = 2.5
+	var trunks: MultiMesh = batches[&"TreeTrunks"]
+	var distant: MultiMesh = batches[&"TreeAndShrubCrowns"]
+	var tips: MultiMesh = batches[&"BranchFoliage"]
+	for i in range(TREES):
+		var far_bank := i%2==0
+		# Follow both curves without planting the outer trees on a grid.
+		var x := (74.0+float(i>>1)*1.98+rng.randf_range(-1.35,1.35))*direction
+		var inset := rng.randf_range(3.7,24.0)
+		var z: float = scene.terrain.far_z(x)-inset if far_bank else scene.terrain.near_z(x)+inset
+		var h := rng.randf_range(4.5,10.8)+0.14*inset
+		var p := Vector3(x,scene.terrain.height_at(Vector2(x,z)),z)
+		trunks.set_instance_transform(i,Transform3D(Basis.from_scale(Vector3(h*0.042,h*0.8,h*0.042)),p+Vector3.UP*h*0.37))
+		trunks.set_instance_color(i,Color("#463f32"))
+		var tone := Color("#203e33").lerp(Color("#667c3b"),rng.randf()).lerp(Color("#587173"),0.24*smoothstep(76,146,absf(x)))
+		for j in range(3):
+			var a := 2.0*j+i*1.71
+			var offset := Vector3(cos(a)*0.17,0.76-0.128*j,sin(a)*0.17)*h
+			var shape := Vector3(0.43,0.55,0.41)*h
+			shape.y *= 0.85+0.26*absf(cos(i*0.71))
+			var basis := Basis(Vector3.UP,a)*Basis.from_scale(shape)
+			var index := i*3+j
+			distant.set_instance_transform(index,Transform3D(basis,p+offset))
+			distant.set_instance_color(index,tone.darkened(0.13*j))
+			tips.set_instance_transform(index,Transform3D(basis.scaled(Vector3.ONE*1.42),p+offset))
+			tips.set_instance_color(index,tone.lightened(0.03))
+	for i in range(UNDERSTOREY):
+		var x := (72.0+float(i>>1)*3.65+rng.randf_range(-1.0,1.0))*direction
+		var inset := rng.randf_range(1.4,5.4)
+		var z: float = scene.terrain.far_z(x)-inset if i%2==0 else scene.terrain.near_z(x)+inset
+		var h := rng.randf_range(0.84,3.5)
+		var p := Vector3(x,scene.terrain.height_at(Vector2(x,z))+h*0.38,z)
+		var tone := Color("#2f4d32").lerp(Color("#778446"),rng.randf())
+		var basis := Basis(Vector3.UP,i*2.4)*Basis.from_scale(Vector3(h*1.93,h,h*1.14))
+		var idx := TREES*3+i
+		distant.set_instance_transform(idx,Transform3D(basis,p))
+		distant.set_instance_color(idx,tone.darkened(0.15))
+		tips.set_instance_transform(idx,Transform3D(basis.scaled(Vector3.ONE*1.36),p))
+		tips.set_instance_color(idx,tone)
 
 func tick(scene,dt: float) -> void:
 	_accum += clampf(dt,0.0,0.25)

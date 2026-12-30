@@ -42,6 +42,10 @@ var _yaw := 0.0
 var _span := 0.91
 var _snap := true
 var _rig_visible := false
+var _lit: ShaderMaterial
+var _last_light := Vector3.ZERO
+var _last_bed := Vector2.INF
+var _bottom := 0.0
 
 func setup(river, shoals) -> void:
 	scene = river
@@ -59,7 +63,7 @@ func setup(river, shoals) -> void:
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color("#afd9bd")
+	env.ambient_light_color = Color("#c7e4da")
 	env.fog_enabled = true
 	env.fog_sky_affect = 1.0
 	env.fog_light_energy = 1.0
@@ -98,18 +102,53 @@ func _piece(parent: Node3D, pos: Vector3, size: Vector3, tint: Color, metal := f
 	parent.add_child(part)
 	return part
 
+# A single continuous, tapered tube replaces nine overlapping spheres.
+# Offset the ridges around a gently flexed centreline. Its origin stays
+# exactly at the point used by the approach and hook-set simulation.
+func _worm() -> MeshInstance3D:
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	const RINGS := 28
+	const SIDES := 8
+	for row in range(RINGS+1):
+		var t := float(row)/RINGS
+		var curve := Vector3(0.008*sin(6.2*t),0.019-0.049*t,0.003*cos(4.1*t))
+		var tangent := Vector3(0.0496*cos(6.2*t),-0.049,-0.0123*sin(4.1*t)).normalized()
+		var across := Vector3.BACK.cross(tangent).normalized()
+		var side := tangent.cross(across)
+		var band := smoothstep(0.24,0.31,t)*(1.0-smoothstep(0.38,0.43,t))
+		var size := 0.0036+0.00053*band-0.00033*(row%2)
+		size *= smoothstep(0.0,0.12,t)*(1.0-smoothstep(0.73,1.0,t))
+		var tone := Color("#a54a37").lerp(Color("#c97b5b"),band)
+		for j in range(SIDES):
+			var phi := TAU*j/SIDES
+			var n := across*cos(phi)+side*sin(phi)
+			tool.set_normal(n)
+			tool.set_color(tone.darkened(0.12*(row%2)))
+			tool.add_vertex(curve+n*size)
+			if row>0:
+				var a := (row-1)*SIDES+j
+				var b := (row-1)*SIDES+(j+1)%SIDES
+				for k in [a,a+SIDES,b,b,a+SIDES,b+SIDES]:
+					tool.add_index(k)
+	var part := MeshInstance3D.new()
+	part.mesh = tool.commit()
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.roughness = 0.33
+	part.material_override = mat
+	part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return part
+
 func _make_bait() -> void:
 	_bead.radial_segments = 12
 	_bead.rings = 6
-	bait = Node3D.new()
+	bait = _worm()
 	observer.add_child(bait)
 	spoon = Node3D.new()
 	observer.add_child(spoon)
 	_piece(spoon,Vector3.ZERO,Vector3(0.079,0.025,0.009),Color("#dce4d9"),true)
 	_piece(spoon,Vector3(-0.036,0,0),Vector3(0.026,0.019,0.011),Color("#e05a24"))
-	for i in range(9):
-		var t := i/8.0
-		_piece(bait,Vector3(sin(5.5*t)*0.009,0.02-0.046*t,0),Vector3(0.009,0.013,0.008),Color("#a5553e").lightened(0.045*(i%2)))
 	leader = MeshInstance3D.new()
 	var line := CylinderMesh.new()
 	line.top_radius = 0.0008
@@ -136,6 +175,7 @@ func leave() -> void:
 	if not active:
 		return
 	active = false
+	_clear_shadow()
 	swim.stop()
 	observer.hide()
 	schools.watch(null,Vector2.INF)
@@ -196,8 +236,9 @@ func track(dt: float, rig, point: Vector3, fighting: bool) -> void:
 	if swim.active and not point.is_finite():
 		target = swim.advance(dt,camera,scene.terrain)
 		schools.watch(null,Vector2(camera.position.x,camera.position.z))
-		_illuminate(dt)
+		_illuminate(dt,null)
 		return
+	var subject: MeshInstance3D
 	var fishing := point.is_finite()
 	_snap = _snap or fishing!=_rig_visible
 	_rig_visible = fishing
@@ -211,12 +252,20 @@ func track(dt: float, rig, point: Vector3, fighting: bool) -> void:
 		if not fighting:
 			point.y = minf(-0.012,point.y)
 		bait.position = point
+		if bait.visible:
+			bait.rotation = Vector3(0.19*sin(schools.clock*2.6),0.53*sin(schools.clock*1.7),0.13*sin(schools.clock*3.1))
 		spoon.position = point
 		spoon.rotation = Vector3(0.52*sin(schools.clock*6.0),0.11,0.19*sin(schools.clock*4.3))
 		if leader.visible:
 			leader.position = point.lerp(rig.marker.global_position,0.5)
 			leader.scale.y = maxf(0.005,point.distance_to(rig.marker.global_position))
+			# Keep the filament continuous when it drops below a pixel.
+			var thickness := clampf(_span*1.02,1.0,2.05)
+			leader.scale.x = thickness
+			leader.scale.z = thickness
 		var close: bool = is_instance_valid(rig.fish_mesh) and rig.fish_mesh.visible
+		if close:
+			subject = rig.fish_mesh
 		if not fighting and close:
 			var mouth: Vector3 = rig.fish_mesh.global_position
 			var length_m: float = rig.fish_mesh.length_m
@@ -237,6 +286,8 @@ func track(dt: float, rig, point: Vector3, fighting: bool) -> void:
 			point += rig.fish_mesh.global_basis.x*body*0.41
 			span = clampf(body*3.0,0.92,3.95)
 	elif group!=null:
+		if not schools.members.is_empty() and schools.members[0].visible and schools.members[0].get_meta("group",null)==group:
+			subject = schools.members[0]
 		schools.watch(group,group.p)
 		var length_m := 0.28
 		if schools.shoal_meshes.has(group.id):
@@ -244,8 +295,8 @@ func track(dt: float, rig, point: Vector3, fighting: bool) -> void:
 		var heading: Vector2 = group.heading
 		var p: Vector2 = group.p+group.v*schools.remainder-heading*length_m*0.39
 		point = Vector3(p.x,-group.depth,p.y)
-		approach = Vector2(-heading.y,heading.x)+heading*0.29
-		span = clampf(length_m*3.15,0.76,2.85)
+		approach = Vector2(-heading.y,heading.x)+heading*0.21
+		span = clampf(length_m*2.85,0.61,2.85)
 	else:
 		leave()
 		return
@@ -272,14 +323,58 @@ func track(dt: float, rig, point: Vector3, fighting: bool) -> void:
 	var height := clampf(target.y+0.106*span,-column+0.16,-0.104)
 	camera.position = Vector3(eye.x,height,eye.y)
 	camera.look_at(target,Vector3.UP)
-	_illuminate(dt)
+	_illuminate(dt,subject)
 
-func _illuminate(dt: float) -> void:
+func _clear_shadow() -> void:
+	if _lit:
+		_lit.set_shader_parameter("sun_flecks",Vector3.ZERO)
+		_lit = null
+		_last_light = Vector3.ZERO
+		_last_bed = Vector2.INF
+		scene.shore_material.set_shader_parameter("fish_shadow",Vector4.ZERO)
+
+# One contact ellipse, projected on the real bottom, including the
+# watched fish's pitch. No shadow pass or extra decal geometry underwater.
+func _shade(subject: MeshInstance3D,beam: Vector3) -> void:
+	if not is_instance_valid(subject) or not subject.visible or scene.render_budget.tier>=2:
+		_clear_shadow()
+		return
+	var mat := subject.material_override as ShaderMaterial
+	if not mat:
+		_clear_shadow()
+		return
+	if _lit!=mat:
+		_clear_shadow()
+		_lit = mat
+		_lit.set_shader_parameter("caustic_tex",scene.shore_material.get_shader_parameter("caustic_tex"))
+	if _last_light!=beam:
+		_lit.set_shader_parameter("sun_flecks",beam)
+		_last_light = beam
+	var body: float = mat.get_shader_parameter("length_m")
+	var tangent := subject.global_basis.x
+	var centre := subject.global_position+tangent*(body*0.43)
+	var at := Vector2(centre.x,centre.z)
+	if at.distance_squared_to(_last_bed)>0.0009:
+		_bottom = scene.terrain.depth(at)
+		_last_bed = at
+	var axis := Vector2(tangent.x,tangent.z)
+	scene.shore_material.set_shader_parameter("fish_shadow",Vector4(at.x,at.y,_bottom+centre.y,body*axis.length()))
+	scene.shore_material.set_shader_parameter("fish_axis",axis.normalized())
+
+func _illuminate(dt: float,subject: MeshInstance3D) -> void:
 	var env := camera.environment
 	var daylight: float = 1.0-0.74*scene.weather.night
-	env.background_color = Color("#286663")*daylight
+	# Green-gold shallows grade into cooler, darker, bluer water.
+	var depth := smoothstep(0.18,4.5,-camera.position.y)
+	var silt: float = scene.weather._rain
+	var tint := Color("#407c6a").lerp(Color("#123e48"),depth)
+	env.background_color = tint.lerp(Color("#445a4c"),silt*0.56)*daylight
 	env.fog_light_color = env.background_color
-	env.fog_density = 0.217+0.12*scene.weather._rain
-	env.ambient_light_energy = 0.66*daylight
-	bed.refresh(target,scene.render_budget.tier)
+	env.fog_density = 0.18+0.048*depth+0.16*silt
+	env.ambient_light_energy = (0.72-0.18*depth)*daylight
+	var sun: Vector3 = scene.river_sun.basis.z
+	var flux: float = scene.shore_material.get_shader_parameter("sun_flux")
+	var beam := Vector3(sun.x*0.78,sun.z*0.78,flux if scene.render_budget.tier<2 else 0.0)
+	_shade(subject,beam)
+	bed.refresh(target,scene.render_budget.tier,beam)
 	_silt(dt)

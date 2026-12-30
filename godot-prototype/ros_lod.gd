@@ -98,15 +98,18 @@ func setup(scene) -> void:
 	# The outer meanders stay visible from both ends of the walk. Their
 	# trunks need no fine bevels, and two crossed cards retain the skyline.
 	var flora := preload("res://ros_flora.gd")
-	var wood: MultiMeshInstance3D = scene.world.get_node("OuterTreeTrunks")
-	var trunk: CylinderMesh = wood.multimesh.mesh.duplicate()
+	var trunk: CylinderMesh = scene.world.get_node("TreeTrunks").multimesh.mesh.duplicate()
 	trunk.radial_segments = 4
-	wood.multimesh.mesh = trunk
-	var crowns: MultiMeshInstance3D = scene.world.get_node("OuterTreeAndShrubCrowns")
-	crowns.multimesh.mesh = flora._clump(5,0.16)
-	var tips: MultiMeshInstance3D = scene.world.get_node("OuterBranchFoliage")
-	tips.multimesh.mesh = flora._sprays(true)
-	tips.layers = FINE_LAYER
+	var crown_mesh := flora._clump(5,0.16)
+	var tuft_mesh := flora._sprays(true)
+	for prefix: String in ["Outer","Upper"]:
+		var wood: MultiMeshInstance3D = scene.world.get_node(prefix+"TreeTrunks")
+		wood.multimesh.mesh = trunk
+		var crowns: MultiMeshInstance3D = scene.world.get_node(prefix+"TreeAndShrubCrowns")
+		crowns.multimesh.mesh = crown_mesh
+		var tips: MultiMeshInstance3D = scene.world.get_node(prefix+"BranchFoliage")
+		tips.multimesh.mesh = tuft_mesh
+		tips.layers = FINE_LAYER
 	var leaves: MultiMeshInstance3D = scene.world.get_node("BranchFoliage")
 	# Reflect the permanent tree silhouettes. Additional off-axis leaf
 	# sprays stream on the main camera layer only.

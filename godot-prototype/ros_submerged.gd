@@ -2,8 +2,40 @@ extends Node3D
 # Detail for the submerged Ros camera. Fixed-size instanced batches. Static
 # decorations are anchored to individual bed triangles, so a moving diver
 # sees the same stones and rooted leaves from both directions.
+# The same drifting folds of light cross foliage, stone and fish.
+# Reuse the bed's R8 caustic atlas. On low quality both reads drop out.
+const FOLDS := """
+uniform sampler2D caustic_tex : hint_default_black,filter_linear_mipmap,repeat_enable;
+uniform vec3 sun_flecks = vec3(0.0);
+varying vec3 water_position;
+float dapple(vec3 point) {
+	if (sun_flecks.z<=0.008) { return 1.0; }
+	vec2 p = point.xz - point.y*sun_flecks.xy;
+	float a = texture(caustic_tex,p*0.34+vec2(-0.045,0.014)*TIME).r;
+	float b = texture(caustic_tex,vec2(p.x+p.y,p.y-p.x)*0.224-vec2(0.012,0.026)*TIME).r;
+	return 1.0+sun_flecks.z*(1.0-smoothstep(0.2,5.0,-point.y)*0.66)*(0.83*a*b+0.10*(a+b)-0.08);
+}
+"""
+const COBBLES := """shader_type spatial;
+render_mode cull_disabled, world_vertex_coords;
+""" + FOLDS + """
+uniform sampler2D stone : source_color,filter_linear_mipmap,repeat_enable;
+void vertex(){
+	water_position = VERTEX;
+}
+void fragment(){
+	vec2 uv = water_position.xz + vec2(0.53,0.69)*water_position.y;
+	vec3 rock = texture(stone,uv*1.7).rgb;
+	float algae = smoothstep(0.27,0.91,rock.g+0.21*dot(NORMAL,VIEW_MATRIX[1].xyz));
+	vec3 patina = mix(vec3(1.0,1.0,0.94),vec3(0.58,0.78,0.46),algae);
+	ALBEDO = COLOR.rgb*(0.48+0.98*rock)*patina*dapple(water_position);
+	ROUGHNESS = 0.72;
+	SPECULAR = 0.20;
+}
+"""
 const WEEDS := """shader_type spatial;
 render_mode world_vertex_coords, cull_disabled;
+""" + FOLDS + """
 uniform vec3 watch_point;
 void vertex(){
 	vec2 current = 2.0*INSTANCE_CUSTOM.rg-1.0;
@@ -20,12 +52,18 @@ void vertex(){
 		float strength=(1.0-smoothstep(0.12,0.46,away))*(1.0-smoothstep(0.78,1.0,t));
 		VERTEX.y=mix(VERTEX.y,MODEL_MATRIX[3].y+(VERTEX.y-MODEL_MATRIX[3].y)*0.14,strength);
 	}
+	water_position = VERTEX;
 }
 void fragment(){
 	float rim = abs(UV.x*2.0-1.0);
 	float vein = 1.0-smoothstep(0.03,0.19,rim);
-	ALBEDO = COLOR.rgb*(0.75+0.18*rim+0.32*vein);
-	ROUGHNESS = 0.53;
+	float ridge = 0.5+0.5*cos(23.0*rim+UV.y*2.1);
+	float fine = 1.0-smoothstep(0.055,0.22,fwidth(rim));
+	float blade = 0.81+0.22*rim+(0.34*vein+0.12*(ridge-0.5))*fine;
+	float curl = (UV.x-0.5)*2.0;
+	NORMAL = normalize(NORMAL+vec3(curl*0.32,0.09*UV.y,0.0));
+	ALBEDO = COLOR.rgb*blade*dapple(water_position);
+	ROUGHNESS = 0.57;
 	SPECULAR = 0.21;
 }
 """
@@ -71,14 +109,15 @@ void vertex(){
 	VERTEX = end+across*(width*VERTEX.x + 0.09*sin(phase+t));
 	float d = distance(CAMERA_POSITION_WORLD,origin+end);
 	strength = smoothstep(0.6,1.8,d)*(1.0-smoothstep(6.8,12.0,d));
-	strength *= 0.026+0.053*INSTANCE_CUSTOM.w;
+	strength *= 0.043+0.076*INSTANCE_CUSTOM.w;
 }
 void fragment(){
 	float width = abs(2.0*UV.x-1.0);
 	float glow = 1.0-smoothstep(0.0,1.0,width);
-	float shimmer = 0.72 + 0.12*sin(phase+26.0*UV.x) + 0.12*cos(phase*0.75-43.0*UV.x);
-	ALBEDO=beam_color;
-	ALPHA=strength*shimmer*glow*(1.0-smoothstep(0.02,1.0,UV.y));
+	float ripple = sin(phase+26.0*UV.x);
+	float shimmer = 0.74 + 0.19*ripple + 0.13*cos(phase*0.75-43.0*UV.x+ripple);
+	ALBEDO=beam_color*vec3(0.82,1.0,0.90);
+	ALPHA=strength*shimmer*glow*(1.0-smoothstep(0.06,1.0,UV.y));
 }
 """
 class Batch:
@@ -110,6 +149,8 @@ var _fries: Batch
 var _bubbles: Batch
 var _trunks: Batch
 var _rays: Batch
+var _rock_material: ShaderMaterial
+var _last_light := Vector3.ZERO
 var _weed_material: ShaderMaterial
 var _shaft_material: ShaderMaterial
 
@@ -211,16 +252,37 @@ func setup(scene) -> void:
 	var mesh: ArrayMesh = scene.banks_mesh.mesh
 	var cols: int = mesh.get_meta("wet_columns")
 	_rows = scene.terrain.WATER_STEPS
-	var all: PackedVector3Array = mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
-	_bed = all.slice(0,cols*(_rows+1))
+	# The terrain stores wet vertices first, but the index buffer starts
+	# with the far dry slope. Share the original wet triangles verbatim,
+	# including the shoreline vertex normals and silt coordinates. Keep
+	# dry faces out of the depth prepass and the colour pass on a dive.
+	var bank := mesh.surface_get_arrays(0)
+	var data := []
+	data.resize(Mesh.ARRAY_MAX)
+	var wet_count := cols*(_rows+1)
+	for attribute in [Mesh.ARRAY_VERTEX,Mesh.ARRAY_NORMAL,Mesh.ARRAY_COLOR,Mesh.ARRAY_TEX_UV]:
+		data[attribute] = bank[attribute].slice(0,wet_count)
+	var first: int = scene.terrain.DRY_ROWS.size()*(cols-1)*6
+	data[Mesh.ARRAY_INDEX] = bank[Mesh.ARRAY_INDEX].slice(first,first+_rows*(cols-1)*6)
+	_bed = data[Mesh.ARRAY_VERTEX]
+	var wet_mesh := ArrayMesh.new()
+	wet_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,data)
+	wet_mesh.surface_set_material(0,scene.shore_material)
+	var bottom := MeshInstance3D.new()
+	bottom.name = "RosWetBed"
+	bottom.mesh = wet_mesh
+	bottom.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(bottom)
 	for i in range(cols):
 		_xs.append(_bed[i].x)
-	var pebbles := StandardMaterial3D.new()
-	pebbles.vertex_color_use_as_albedo = true
-	pebbles.cull_mode = BaseMaterial3D.CULL_DISABLED
-	pebbles.roughness = 0.78
-	var pearl: StandardMaterial3D = pebbles.duplicate()
+	var pearl := StandardMaterial3D.new()
+	pearl.vertex_color_use_as_albedo = true
+	pearl.cull_mode = BaseMaterial3D.CULL_DISABLED
 	pearl.roughness = 0.34
+	_rock_material = _shader(COBBLES)
+	_rock_material.set_shader_parameter("stone",load("res://materials/stone.jpg"))
+	var folds: Texture2D = scene.shore_material.get_shader_parameter("caustic_tex")
+	_rock_material.set_shader_parameter("caustic_tex",folds)
 	var wood := _shader(Nursery.WOOD)
 	wood.set_shader_parameter("bark",load("res://materials/bark.jpg"))
 	_trunks = _batch("SunkenTimber",Nursery.snag(),wood,36,false)
@@ -228,8 +290,9 @@ func setup(scene) -> void:
 	var particle := QuadMesh.new()
 	_bubbles = _batch("RiverBubbles",particle,_shader(Nursery.GAS),160,true)
 	_weed_material = _shader(WEEDS)
+	_weed_material.set_shader_parameter("caustic_tex",folds)
 	_plants = _batch("WaterGrass",_ribbons(),_weed_material,530,true)
-	_rocks = _batch("RiverCobbles",_valve(false),pebbles,540,false)
+	_rocks = _batch("RiverCobbles",_valve(false),_rock_material,540,false)
 	_shells = _batch("MusselBeds",_valve(true),pearl,260,false)
 	_motes = _batch("CurrentMotes",particle,_shader(DUST),490,true)
 	_shaft_material = _shader(LIGHT)
@@ -329,7 +392,7 @@ func _scatter(centre: Vector2,tier: int) -> void:
 	for batch in groups:
 		batch.mm.visible_instance_count = batch.count
 
-func refresh(p: Vector3,tier: int) -> void:
+func refresh(p: Vector3,tier: int,beam: Vector3=Vector3.ZERO) -> void:
 	if _scene==null or not p.is_finite():
 		hide()
 		return
@@ -337,6 +400,10 @@ func refresh(p: Vector3,tier: int) -> void:
 	if not is_instance_valid(scene):
 		hide()
 		return
+	if _last_light!=beam:
+		_last_light = beam
+		_weed_material.set_shader_parameter("sun_flecks",beam)
+		_rock_material.set_shader_parameter("sun_flecks",beam)
 	_weed_material.set_shader_parameter("watch_point",p)
 	scene.banks.weed_material.set_shader_parameter("watch_point",p)
 	var focus := Vector2(p.x,p.z)

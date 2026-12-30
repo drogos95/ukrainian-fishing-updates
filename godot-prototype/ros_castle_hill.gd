@@ -3,14 +3,14 @@ extends RefCounted
 # photographs. The promenade and rotunda follow the game's location_0
 # illustration. Distances and heights are compressed for the playable reach.
 # Keep two four-unit roots for existing "church" / "bell" architecture packs.
-const IVORY := Color("#eee9db")
-const LIME := Color("#faf5e8")
-const RECESS := Color("#bab7a9")
-const SHADOW := Color("#817c6f")
+const IVORY := Color("#c6c0af")
+const LIME := Color("#ded7ca")
+const RECESS := Color("#988f80")
+const SHADOW := Color("#635d55")
 const WINDOW := Color("#303636")
-const STONE := Color("#aa9880")
+const STONE := Color("#988671")
 const PORTAL := Color("#503a2d")
-const BRICK := Color("#ac674a")
+const BRICK := Color("#9c573b")
 const COPPER := Color("#3b5047")
 const METAL := Color("#3c4849")
 const BRASS := Color("#b99457")
@@ -367,6 +367,55 @@ func _root(scene,label: String,base: Vector3,unit: float) -> Node3D:
 	scene.world.add_child(root)
 	return root
 
+# Two small opaque finishes. World-space coordinates keep the grass
+# fixed to the hill and limewash streaks vertical on curved walls.
+const SLOPE := """shader_type spatial;
+render_mode cull_disabled, world_vertex_coords;
+uniform sampler2D meadow : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D grain : filter_linear_mipmap, repeat_enable;
+varying vec3 slope_pos;
+void vertex(){
+	slope_pos = VERTEX;
+}
+void fragment(){
+	vec2 p = slope_pos.xz + vec2(0.16,0.62)*slope_pos.y;
+	vec2 meadow_light = texture(grain,p*vec2(0.048,0.056)).rg;
+	vec3 grass = texture(meadow,p*0.195+meadow_light.r*0.052).rgb;
+	vec3 pigment = mix(COLOR.rgb,grass,0.48);
+	ALBEDO = pigment * vec3(0.72,0.84,0.76) * (0.62+0.49*meadow_light.r+0.21*meadow_light.g);
+	SPECULAR = 0.08;
+	ROUGHNESS = 0.97;
+}
+"""
+const MASONRY := """shader_type spatial;
+render_mode cull_disabled;
+uniform sampler2D grain : filter_linear_mipmap, repeat_enable;
+varying vec3 masonry_pos;
+varying float base_ao;
+void vertex(){
+	masonry_pos = (MODEL_MATRIX * vec4(VERTEX,1.0)).xyz;
+	base_ao = mix(0.70,1.0,smoothstep(0.05,0.85,VERTEX.y)) * (1.0+min(0.0,NORMAL.y)*0.24);
+}
+void fragment(){
+	vec2 uv = vec2(masonry_pos.x+0.79*masonry_pos.z,masonry_pos.y);
+	vec2 patina = texture(grain,uv*vec2(0.31,0.084)).rg;
+	float trim = smoothstep(0.50,0.91,COLOR.r);
+	float copper = (1.0-smoothstep(0.018,0.074,abs(COLOR.b-COLOR.g)))*smoothstep(0.0,0.05,COLOR.g-COLOR.r);
+	ALBEDO = COLOR.rgb*(0.84+0.19*patina.r+0.06*patina.g)*base_ao*(1.0-0.15*trim);
+	ROUGHNESS = mix(0.89,0.41,copper);
+	METALLIC = 0.38*copper;
+	SPECULAR = 0.15+0.28*copper;
+}
+"""
+func _finish(scene, slope: bool) -> ShaderMaterial:
+	var mat := ShaderMaterial.new()
+	mat.shader = Shader.new()
+	mat.shader.code = SLOPE if slope else MASONRY
+	mat.set_shader_parameter("grain",scene.reaches.grain())
+	if slope:
+		mat.set_shader_parameter("meadow",load("res://materials/grass.jpg"))
+	return mat
+
 func build(scene) -> void:
 	var far_z := 0.0
 	for point: Vector3 in scene.water_points:
@@ -376,9 +425,10 @@ func build(scene) -> void:
 	var george: Vector3 = scene.landmark_point(Vector2(0.61,0.18),z)
 	var unit: float = (scene.landmark_point(Vector2(0.29,0.075),z).y-church.y)/4.0
 	layer = scene.MIRROR_LAYER
-	finish = scene.material_for(Color.WHITE,true)
+	finish = _finish(scene,true)
 	_hill((church+george)*0.5)
 	scene.landmark_hill = _batch(scene.world,"ChurchHill")
+	finish = _finish(scene,false)
 	_promenade(scene)
 	_batch(scene.world,"RiversideRotunda")
 	scene.church_landmark = _root(scene,"RosChurch",church,unit)

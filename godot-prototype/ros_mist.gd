@@ -7,6 +7,9 @@ render_mode unshaded, cull_disabled, blend_mix, depth_draw_never, fog_disabled;
 uniform sampler2D grain : filter_linear_mipmap, repeat_enable;
 uniform float density = 0.0;
 uniform vec3 tint : source_color;
+uniform vec3 sun;
+uniform vec3 scatter : source_color;
+varying vec3 lit_tint;
 varying float amount;
 varying vec2 wisp;
 void vertex(){
@@ -19,9 +22,15 @@ void vertex(){
 	float height = (0.5+VERTEX.y)*(0.52+1.13*INSTANCE_CUSTOM.z);
 	float roll = sin(phase+TIME*0.26);
 	VERTEX = span + vec3(0.81*roll,height*(0.93+0.085*roll),-0.38*roll);
-	float range_m = length(CAMERA_POSITION_WORLD-centre);
+	vec3 sight = centre-CAMERA_POSITION_WORLD;
+	float range_m = length(sight);
+	// Evaluate the forward scattering lobe once per vertex. The mirror
+	// camera has its own sightline, but sees the same drifting patches.
+	float cosine = max(0.0,dot(sight/max(0.1,range_m),sun));
+	float phase_lobe = cosine*cosine;
+	lit_tint = mix(tint,scatter,phase_lobe*phase_lobe*0.68);
 	amount = density*smoothstep(4.0,11.0,range_m)*(1.0-smoothstep(34.0,72.0,range_m));
-	amount *= 0.14+0.16*INSTANCE_CUSTOM.w;
+	amount *= (0.11+0.19*INSTANCE_CUSTOM.w)*(0.82+0.36*phase_lobe);
 	wisp = (centre.xz+VERTEX.xz)*vec2(0.060,0.083)+vec2(-TIME*0.0067,height*0.18);
 }
 void fragment(){
@@ -30,7 +39,7 @@ void fragment(){
 	float haze = smoothstep(0.22,0.71,n+0.18*(1.0-v));
 	float edges = smoothstep(0.0,0.10,v)*(1.0-smoothstep(0.06,0.94,v+0.38*(0.5-n)));
 	float mask = 1.0-smoothstep(0.06,0.49,abs(UV.x-0.5));
-	ALBEDO = tint;
+	ALBEDO = lit_tint;
 	ALPHA = amount*haze*edges*mask;
 }
 """
@@ -78,7 +87,10 @@ func set_density(scene, density: float, economy: bool) -> void:
 	if node.multimesh.visible_instance_count!=count:
 		node.multimesh.visible_instance_count = count
 	var fog: Color = scene.river_environment.fog_light_color
-	material.set_shader_parameter("tint",fog.lerp(Color("#fff4db"),0.28))
+	var light: DirectionalLight3D = scene.river_sun
+	material.set_shader_parameter("tint",fog.lerp(scene.river_environment.ambient_light_color,0.17))
+	material.set_shader_parameter("sun",light.basis.z.normalized())
+	material.set_shader_parameter("scatter",light.light_color.lerp(Color.WHITE,0.28)*minf(1.0,light.light_energy*1.5))
 	material.set_shader_parameter("density",density*(1.30 if economy else 1.0))
 	node.show()
 
