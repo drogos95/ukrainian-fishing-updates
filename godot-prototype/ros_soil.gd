@@ -53,8 +53,11 @@ void fragment() {
 		vec2 g = p*0.27+0.044*(grain-0.5);
 		vec2 l = vec2(p.x+p.y,p.y-p.x)*0.31;
 		vec3 grains = texture(sand,s).rgb;
-		vec3 tex = grains*mix4.x+texture(mud,m).rgb*mix4.y
-			+ texture(grass,g).rgb*mix4.z*vec3(0.87,1.09,0.84)+texture(loam,l).rgb*mix4.w;
+		vec3 tex = grains*mix4.x+texture(mud,m).rgb*mix4.y;
+		// The two dry layers have exactly zero weight on the riverbed.
+		if (grass_zone>0.0) {
+			tex += texture(grass,g).rgb*mix4.z*vec3(0.87,1.09,0.84)+texture(loam,l).rgb*mix4.w;
+		}
 		// Packed soil gives way to scattered litter at the path edges.
 		// Reuse the existing sand sample, including at the fishing spots.
 		vec3 path = grains*vec3(0.98,0.79,0.59);
@@ -65,10 +68,13 @@ void fragment() {
 		tex *= 1.0-edge*(0.24+0.14*grain.g);
 		ALBEDO = mix(ALBEDO,tex*(0.90+0.23*broad)+base*0.10,detail_fade*0.94);
 		if (relief) {
-			vec2 dn = (texture(sand_n,s).xy-0.5)*mix4.x+(texture(grass_n,g).xy-0.5)*mix4.z;
+			vec2 dn = (texture(sand_n,s).xy-0.5)*mix4.x;
 			vec2 mn = texture(mud_n,m).xy-0.5;
-			vec2 ln = texture(loam_n,l).xy-0.5;
-			dn += vec2(mn.x-mn.y,mn.x+mn.y)*0.707*mix4.y+vec2(ln.x+ln.y,ln.y-ln.x)*0.707*mix4.w;
+			dn += vec2(mn.x-mn.y,mn.x+mn.y)*0.707*mix4.y;
+			if (grass_zone>0.0) {
+				vec2 ln = texture(loam_n,l).xy-0.5;
+				dn += (texture(grass_n,g).xy-0.5)*mix4.z+vec2(ln.x+ln.y,ln.y-ln.x)*0.707*mix4.w;
+			}
 			NORMAL=normalize(NORMAL+mat3(VIEW_MATRIX)*vec3(dn.x,0.0,-dn.y)*(1.32*detail_fade));
 		}
 	}

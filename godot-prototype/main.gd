@@ -130,7 +130,9 @@ class SwipeWaterPicker extends PanelContainer:
 	var motion: Tween
 	var hinted: bool = false
 	var photo_paths: PackedStringArray = []
-	var photo_cache: Dictionary = {}
+	var previews := preload("res://location_photos.gd").new()
+	var photo_cache: Dictionary = previews.textures
+	var wait_for_photo := false
 	var card_info: Array[Dictionary] = []
 
 	func _ready() -> void:
@@ -141,11 +143,27 @@ class SwipeWaterPicker extends PanelContainer:
 		add_theme_stylebox_override("panel", StyleBoxEmpty.new())
 		visibility_changed.connect(show_hint)
 		resized.connect(queue_redraw)
+		set_process(false)
+
+	func prepare_photos() -> void:
+		wait_for_photo = false
+		previews.focus(photo_paths if is_visible_in_tree() else PackedStringArray(),selected)
+		set_process(previews.busy())
+
+	func _process(_dt: float) -> void:
+		if previews.poll():
+			queue_redraw()
+		set_process(previews.busy())
+		if wait_for_photo and is_visible_in_tree() and not photo_paths.is_empty():
+			var path := photo_paths[selected]
+			if photo_cache.has(path) or previews.failed(path):
+				wait_for_photo = false
+				if photo_cache.has(path):
+					card_activated.emit()
 
 	func show_hint() -> void:
+		prepare_photos()
 		if not is_visible_in_tree():
-			# A closed selector must not hold full-size neighbouring waters.
-			photo_cache.clear()
 			return
 		if not photo_paths.is_empty():
 			queue_redraw()
@@ -201,8 +219,8 @@ class SwipeWaterPicker extends PanelContainer:
 		drag_offset = 0.0
 		names = titles
 		photo_paths = paths
-		photo_cache.clear()
 		selected = clampi(index, 0, maxi(0, names.size() - 1))
+		prepare_photos()
 		custom_minimum_size.y = maxf(480.0, custom_minimum_size.y)
 		queue_redraw()
 
@@ -254,7 +272,6 @@ class SwipeWaterPicker extends PanelContainer:
 		var width: float = size.x * card_fraction()
 		var step: float = width + 8.0
 		var font: Font = get_theme_default_font()
-		var retained: Dictionary = {}
 		var picture_height: float = photo_height_for_card(size.y)
 		var content_y: float = 9.0 + picture_height
 		for offset in [-2, -1, 0, 1, 2]:
@@ -266,12 +283,13 @@ class SwipeWaterPicker extends PanelContainer:
 				continue
 			var rect := Rect2(x, 3.0, width, size.y - 29.0)
 			draw_style_box(FreshUI.surface(Color("#1b2020"), Color("#87976a"), 14), rect)
-			var texture: Texture2D = photo_cache.get(index) as Texture2D
-			if texture == null and index < photo_paths.size():
-				texture = load(photo_paths[index]) as Texture2D
+			var path := photo_paths[index]
+			var texture: Texture2D = photo_cache.get(path)
 			var target := photo_inner_rect(x, width, size.y)
-			if texture != null:
-				retained[index] = texture
+			if texture==null:
+				var hint := "Фото недоступне" if previews.failed(path) else "Завантаження…"
+				draw_centered_text(font,hint,target,15,Color("#aab2ab"))
+			else:
 				var source_size: Vector2 = texture.get_size()
 				var factor: float = maxf(target.size.x / source_size.x, target.size.y / source_size.y)
 				var crop: Vector2 = target.size / factor
@@ -312,7 +330,6 @@ class SwipeWaterPicker extends PanelContainer:
 			var action := photo_action_rect(x, width)
 			draw_style_box(FreshUI.surface(Color("#2b572c") if enabled else Color("#303432"), Color("#8da75e") if enabled else Color("#454d42"), 9), action)
 			draw_centered_text(font, str(info.get("action", "")), action.grow(-4.0), 17, Color("#f2f3ed") if enabled else Color("#959b93"))
-		photo_cache = retained
 		var spacing: float = minf(15.0, size.x / float(names.size() + 1))
 		for i in range(names.size()):
 			var center := Vector2(size.x * 0.5 + (float(i) - float(names.size() - 1) * 0.5) * spacing, size.y - 12.0)
@@ -328,6 +345,8 @@ class SwipeWaterPicker extends PanelContainer:
 		if next == selected:
 			return
 		selected = next
+		if not photo_paths.is_empty():
+			prepare_photos()
 		queue_redraw()
 		item_selected.emit(selected)
 
@@ -6667,11 +6686,34 @@ func archive_legacy_import():
 	save_native_progress()
 	import_status.text = "Підтримуваний прогрес перенесено. Решта даних збережена в архіві."
 
+func release_ros_details() -> void:
+	if not river_scene_ready or cast_state!=CastState.IDLE:
+		return
+	leave_dive()
+	shared_rig_active = false
+	ros_bait_point = Vector3.INF
+	if ros_dive!=null:
+		ros_dive.observer.free()
+		ros_dive = null
+	if is_instance_valid(ros_shoals):
+		ros_shoals.free()
+		ros_shoals = null
+	if is_instance_valid(world_fishing_rig):
+		world_fishing_rig.free()
+		world_fishing_rig = null
+	river_scene.park_location()
+
 func show_location_preview(id: int, texture: Texture2D = null):
 	if texture == null:
 		texture = catalog.location_texture(id)
 	if texture != null:
 		photo = texture
+		if id!=0 and river_scene_ready and not river_scene.parked:
+			release_ros_details()
+		if is_instance_valid(home_hero) and lab_home_background==null:
+			home_hero.texture = photo
+		if is_instance_valid(profile_banner):
+			profile_banner.texture = photo
 		for backdrop in menu_backdrops:
 			if is_instance_valid(backdrop):
 				backdrop.texture = photo
@@ -8175,7 +8217,7 @@ func refresh_location_unlocks() -> void:
 		location_picker.set_item_disabled(id, not allowed)
 	location_picker.select(active_location_id)
 
-func select_fishing_location(id: int) -> void:
+func select_fishing_location(id: int, ready_photo: Texture2D = null) -> void:
 	if cast_state != CastState.IDLE or not location_allowed(id, lab_xp, active_location_id, level_location_pass):
 		location_picker.select(active_location_id)
 		return
@@ -8187,7 +8229,7 @@ func select_fishing_location(id: int) -> void:
 		cast_button.text = "Недостатньо грошей на поїздку"
 		return
 	# Retain the checked texture across charging and switching the background.
-	var destination: Texture2D = catalog.location_texture(id)
+	var destination: Texture2D = ready_photo if ready_photo!=null else catalog.location_texture(id)
 	if destination == null:
 		location_picker.select(active_location_id)
 		return
@@ -8281,17 +8323,19 @@ func track_catch_milestones(trash: bool, weight: float) -> void:
 # Presentation preferences remain independent of 2D/3D scene geometry.
 # Keep legacy audio, haptic and hint preferences until their runtime adapters
 # are connected. No inactive control is presented as a working feature.
+const FRAME_RATES := [30,45,60,90,120,144,165,240,0]
+
 func default_game_settings() -> Dictionary:
 	var result: Dictionary = settings_data["defaults"].duplicate(true)
 	var rate: int = int(result.get("frameRate", 60))
-	result["frameRate"] = rate if rate in [0, 30, 60, 90, 120, 144, 165, 240] else 60
+	result["frameRate"] = rate if rate in FRAME_RATES else 60
 	result["showFPS"] = false
 	return result
 
 func valid_game_settings(value: Variant) -> bool:
 	if not value is Dictionary:
 		return false
-	if not value.get("frameRate") is int or not int(value["frameRate"]) in [0, 30, 60, 90, 120, 144, 165, 240] or not value.get("showFPS") is bool:
+	if not value.get("frameRate") is int or not int(value["frameRate"]) in FRAME_RATES or not value.get("showFPS") is bool:
 		return false
 	for key in ["controlHints", "vibrate", "online"]:
 		if not value.get(key) is bool:
@@ -8304,7 +8348,7 @@ func valid_game_settings(value: Variant) -> bool:
 func import_game_settings(old: Dictionary) -> Dictionary:
 	var result: Dictionary = default_game_settings()
 	var rate: Variant = old.get("frameRate", result["frameRate"])
-	if LegacySave.number(rate) and float(rate) == floorf(float(rate)) and int(rate) in [0, 30, 60, 90, 120, 144, 165, 240]:
+	if LegacySave.number(rate) and float(rate) == floorf(float(rate)) and int(rate) in FRAME_RATES:
 		result["frameRate"] = int(rate)
 	for key in ["controlHints", "vibrate", "online"]:
 		if old.get(key) is bool:
@@ -8379,9 +8423,9 @@ func setup_game_settings(row: HBoxContainer) -> void:
 	graphics_body.add_child(graphics_title)
 	graphics_body.add_child(FreshUI.label("Частота кадрів", 13, Color("#bfc4c1")))
 	var rates := GridContainer.new()
-	rates.columns = 4
+	rates.columns = 3
 	graphics_body.add_child(rates)
-	for rate in [30, 60, 90, 120, 144, 165, 240, 0]:
+	for rate in FRAME_RATES:
 		var option := FreshUI.button("Без ліміту" if rate == 0 else str(rate), false, 42)
 		option.toggle_mode = true
 		option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -9520,7 +9564,13 @@ func confirm_home_water_card() -> void:
 	if cost < 0 or lab_money_cents < cost:
 		refresh_home_water_card()
 		return
-	select_fishing_location(id)
+	var path := str(catalog.scenes[id].image)
+	var ready_photo: Texture2D = home_water_carousel.photo_cache.get(path)
+	if id!=active_location_id and ready_photo==null:
+		if not home_water_carousel.previews.failed(path):
+			home_water_carousel.wait_for_photo = true
+		return
+	select_fishing_location(id,ready_photo)
 	if active_location_id == id:
 		home_water_dialog.hide()
 		home_open = false
@@ -9810,6 +9860,9 @@ func refresh_river_mode_controls() -> void:
 		hud_fold.visible = visible_now and not compact and cast_state==CastState.IDLE
 		if hud_strip.visible!=compact:
 			hud_strip.visible = compact
+			# Avoid a stale bait row for one HUD refresh after a camera switch.
+			if is_instance_valid(hud_dig):
+				hud_dig.visible = not compact and (not visible_now or cast_state==CastState.IDLE)
 			hud_actions.get_parent().visible = not compact
 			changed = true
 		if changed:

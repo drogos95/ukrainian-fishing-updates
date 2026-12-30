@@ -36,6 +36,7 @@ var bait: Node3D
 var spoon: Node3D
 var leader: MeshInstance3D
 var puffs: Array[MeshInstance3D] = []
+var _bead := SphereMesh.new()
 var next_puff := 0.0
 var _yaw := 0.0
 var _span := 0.91
@@ -68,12 +69,14 @@ func setup(river, shoals) -> void:
 	observer.add_child(bed)
 	bed.setup(scene)
 	_make_bait()
+	var silt_shader := Shader.new()
+	silt_shader.code = SILT
+	var silt_quad := QuadMesh.new()
 	for i in range(5):
 		var puff := MeshInstance3D.new()
-		puff.mesh = QuadMesh.new()
+		puff.mesh = silt_quad
 		var mat := ShaderMaterial.new()
-		mat.shader = Shader.new()
-		mat.shader.code = SILT
+		mat.shader = silt_shader
 		mat.set_shader_parameter("grain",scene.reaches.grain())
 		puff.material_override = mat
 		puff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -83,12 +86,7 @@ func setup(river, shoals) -> void:
 
 func _piece(parent: Node3D, pos: Vector3, size: Vector3, tint: Color, metal := false) -> MeshInstance3D:
 	var part := MeshInstance3D.new()
-	var shape := SphereMesh.new()
-	shape.radial_segments = 12
-	shape.rings = 6
-	shape.height = 1.0
-	shape.radius = 0.5
-	part.mesh = shape
+	part.mesh = _bead
 	part.scale = size
 	part.position = pos
 	var material := StandardMaterial3D.new()
@@ -101,6 +99,8 @@ func _piece(parent: Node3D, pos: Vector3, size: Vector3, tint: Color, metal := f
 	return part
 
 func _make_bait() -> void:
+	_bead.radial_segments = 12
+	_bead.rings = 6
 	bait = Node3D.new()
 	observer.add_child(bait)
 	spoon = Node3D.new()
@@ -127,8 +127,7 @@ func _make_bait() -> void:
 func enter() -> void:
 	active = true
 	_snap = true
-	scene.submerged = true
-	scene.reflection.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	scene.set_submerged(true)
 	observer.show()
 	camera.make_current()
 	choose(0)
@@ -141,7 +140,7 @@ func leave() -> void:
 	observer.hide()
 	schools.watch(null,Vector2.INF)
 	group = null
-	scene.submerged = false
+	scene.set_submerged(false)
 	var original: Camera3D = scene.follow_camera if scene.third_person else scene.camera
 	original.make_current()
 	scene.mirror_stale = true

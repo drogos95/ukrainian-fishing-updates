@@ -41,10 +41,14 @@ vec2 surface_slope(vec2 p, vec2 d) {
 	float drift = TIME * flow_speed;
 	vec2 broad = texture(slopes_tex, q * vec2(0.16,0.077)
 		- fract(vec2(drift * 0.16, TIME * 0.006))).rg * 2.0 - 1.0;
+#ifdef ROS_REFRACTION
 	vec2 fine = texture(slopes_tex, vec2(0.78*q.x+0.63*q.y,0.78*q.y-0.63*q.x) * vec2(0.49,0.28)
 		- fract(vec2(drift * 0.28, -drift * 0.12))).rg * 2.0 - 1.0;
 	vec2 wave = broad * vec2(0.64,0.31) + vec2(0.78*fine.x-0.36*fine.y,0.63*fine.x+0.45*fine.y)*0.52;
 	wave.x += 0.024 * cos(q.x*4.1 - drift*4.1 + sin(q.y*1.3 + TIME*0.38));
+#else
+	vec2 wave = broad*vec2(0.79,0.39);
+#endif
 	return (d*wave.x + across*wave.y) * (0.34 + wind*gust*1.29 + rain*0.22);
 }
 
@@ -108,7 +112,11 @@ void fragment() {
 	slope += curl*0.061;
 	slope *= 0.89+0.13*gust;
 	vec2 froth = texture(slopes_tex,channel*vec2(0.32,1.18)-vec2(fract(TIME*flow_speed*0.092),0.0)).rg;
+#ifdef ROS_REFRACTION
 	float eddy = texture(slopes_tex,channel*vec2(0.101,0.50)-vec2(fract(TIME*flow_speed*0.035),0.0)).r;
+#else
+	float eddy = froth.g;
+#endif
 	float foam = smoothstep(0.585,0.704,froth.r*0.61+froth.g*0.39+0.22*(eddy-0.5));
 	foam *= smoothstep(0.025,0.21,edge)*(1.0-smoothstep(0.12,1.25,depth_m)+0.12*core);
 	foam += smoothstep(0.06,0.20,dot(curl,curl))*smoothstep(0.49,0.68,froth.g)*0.34;
@@ -122,7 +130,7 @@ void fragment() {
 	if (rain > 0.001) {
 		float detail = 1.0 - smoothstep(0.02,0.105,max(length(dx),length(dy)));
 		vec3 drops = raindrop(p*1.78);
-		if (rain > 0.5) {
+		if (rain > 0.5 && detail>0.0) {
 			drops += raindrop(vec2(p.x+p.y,p.y-p.x)*1.53+3.8) * (rain*2.0-1.0);
 		}
 		slope += drops.xy*detail;
@@ -186,7 +194,9 @@ void fragment() {
 	vec3 sun = sun_dir * inversesqrt(max(dot(sun_dir,sun_dir),0.0001));
 	float separation = dot(ray-sun,ray-sun);
 	float flash = 1.25*exp2(-890.0*separation)+0.17*exp2(-46.0*separation);
+#ifdef ROS_REFRACTION
 	flash += 0.52*pow(max(dot(normalize(eye+sun+vec3(0.0,0.0001,0.0)),n),0.0),360.0);
+#endif
 	flash *= smoothstep(-0.03,0.12,sun.y) * daylight * (1.0-0.96*rain);
 	radiance += vec3(1.0,0.92,0.73)*flash + sky_tint.rgb*light*min(glint,0.42);
 	ALPHA = min(1.0,opacity + flash + 0.28*glint);
@@ -210,14 +220,7 @@ void fragment() {
 		ALPHA = 1.0;
 	}
 #endif
-	if (CAMERA_POSITION_WORLD.y < -0.01) {
-		float sky_window = smoothstep(0.52,0.86,-eye.y+slope.y*0.7);
-		float crest = smoothstep(0.31,0.68,-eye.y+dot(slope,vec2(1.9,1.1)));
-		float light_band = 0.056*(froth.r-0.5)+0.028*sin(3.5*channel.x+19.0*channel.y-2.3*TIME);
-		vec3 underside = vec3(0.12,0.32,0.31)+vec3(0.19,0.31,0.24)*(crest+light_band);
-		ALBEDO = mix(underside,sky_tint.rgb,sky_window)*light + glint*0.35;
-		ALPHA = 0.94;
-	}
+
 }
 """
 
@@ -276,3 +279,41 @@ static func set_detail(material: ShaderMaterial, full: bool) -> void:
 	material.shader = variant
 	for key in saved:
 		material.set_shader_parameter(key,saved[key])
+
+# From below the surface there is no need for a screen colour copy,
+# reflected-scene lookup, specular highlight or bank-foam evaluation.
+const UNDERSIDE := """shader_type spatial;
+render_mode unshaded, blend_mix, cull_disabled, depth_draw_never;
+uniform sampler2D slopes_tex : filter_linear_mipmap, repeat_enable;
+uniform float flow_speed=0.65;
+uniform float daylight=1.0;
+uniform float wind=0.35;
+uniform float rain=0.0;
+uniform vec4 sky_tint : source_color;
+varying vec2 channel;
+void vertex() {
+	channel = vec2((MODEL_MATRIX*vec4(VERTEX,1.0)).x,UV.y);
+}
+void fragment() {
+	float t = TIME*flow_speed;
+	vec2 a = texture(slopes_tex,channel*vec2(0.16,0.077)-fract(vec2(t*0.16,TIME*0.006))).rg-0.5;
+	vec2 b = texture(slopes_tex,channel*vec2(0.32,1.18)-vec2(fract(t*0.092),0.0)).rg-0.5;
+	vec2 slope = (a*vec2(1.26,0.64)+b*0.35)*(0.34+wind*1.29+rain*0.22);
+	float rise = -(mat3(INV_VIEW_MATRIX)*VIEW).y;
+	float sky_window = smoothstep(0.52,0.86,rise+slope.y*0.7);
+	float crest = smoothstep(0.31,0.68,rise+dot(slope,vec2(1.9,1.1)));
+	float band = 0.056*b.r+0.028*sin(3.5*channel.x+19.0*channel.y-2.3*TIME);
+	vec3 underside = vec3(0.12,0.32,0.31)+vec3(0.19,0.31,0.24)*(crest+band);
+	ALBEDO = mix(underside,sky_tint.rgb,sky_window)*mix(vec3(0.10,0.17,0.26),vec3(1.0),daylight);
+	ALPHA = 0.94;
+}
+"""
+
+static func underside(surface: ShaderMaterial, cached: ShaderMaterial) -> ShaderMaterial:
+	if cached==null:
+		cached = ShaderMaterial.new()
+		cached.shader = Shader.new()
+		cached.shader.code = UNDERSIDE
+	for key in ["slopes_tex","flow_speed","daylight","wind","rain","sky_tint"]:
+		cached.set_shader_parameter(key,surface.get_shader_parameter(key))
+	return cached

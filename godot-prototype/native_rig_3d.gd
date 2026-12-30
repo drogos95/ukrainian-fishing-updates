@@ -152,10 +152,21 @@ void fragment() {
 static func v3(raw: Array) -> Vector3:
 	return Vector3(float(raw[0]),float(raw[1]),float(raw[2]))
 
+# Share the GLB and its immutable resources across the menu and world
+# instances. Keep only the active rod/reel pair.
+var _models := {}
 func model_instance(entry: Dictionary) -> Node3D:
-	var packed: PackedScene = load(MODEL_ROOT + str(entry["file"])) as PackedScene
-	if packed == null:
-		return null
+	var path := MODEL_ROOT + str(entry["file"])
+	var packed: PackedScene = _models.get(path)
+	if packed==null:
+		packed = load(path) as PackedScene
+		if packed==null:
+			return null
+	else:
+		_models.erase(path)
+	_models[path] = packed
+	if _models.size()>2:
+		_models.erase(_models.keys()[0])
 	var node: Node = packed.instantiate()
 	if not node is Node3D:
 		node.free()
@@ -186,6 +197,7 @@ func verify_models() -> bool:
 		if not ok:
 			return false
 		count += 1
+	_models.clear()
 	return count == 22
 
 func equip(mode: String, r: int, e: int) -> bool:

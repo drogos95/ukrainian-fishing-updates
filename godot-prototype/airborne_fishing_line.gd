@@ -281,11 +281,14 @@ func step_routed(path: PackedVector3Array, b: Vector3, wind: Vector3, dt: float,
 	contact_by_node.fill(-1)
 	var axes := PackedVector3Array()
 	axes.resize(count)
+	var radii := PackedFloat64Array()
+	radii.resize(path.size())
 	for i in range(path.size()):
 		var index: int = guide_indices[i]
 		contact_by_node[index] = i
 		pin_positions[index] = crossings[i]
-		if guide_radius(i)>0.0:
+		radii[i] = guide_radius(i)
+		if radii[i]>0.0:
 			axes[index] = guide_normals[i].normalized()
 		else:
 			pinned[index] = 1
@@ -295,6 +298,7 @@ func step_routed(path: PackedVector3Array, b: Vector3, wind: Vector3, dt: float,
 	# velocity, including nodes between guides. A contact constrains a
 	# spatial position, not a permanently attached piece of monofilament.
 	var span: int = 0
+	var cursor := 0
 	for i in range(count):
 		if pinned[i]!=0:
 			full_route[i] = pin_positions[i]
@@ -306,8 +310,13 @@ func step_routed(path: PackedVector3Array, b: Vector3, wind: Vector3, dt: float,
 		var left: int = guide_indices[span]
 		var right: int = guide_indices[span+1] if span+1<guide_indices.size() else count-1
 		var coordinate: float = clampf(full_material_m[i],old_labels[left],old_labels[right])
-		var position: Vector3 = sample_coordinate(old_positions,old_labels,coordinate)
-		var speed: Vector3 = sample_coordinate(old_velocities,old_labels,coordinate)
+		# The material coordinates increase monotonically. One traversal
+		# supplies both interpolants, including when the spool pays out.
+		while cursor+1<count-1 and old_labels[cursor+1]<=coordinate:
+			cursor += 1
+		var weight := clampf((coordinate-old_labels[cursor])/maxf(0.00000001,old_labels[cursor+1]-old_labels[cursor]),0.0,1.0)
+		var position := old_positions[cursor].lerp(old_positions[cursor+1],weight)
+		var speed := old_velocities[cursor].lerp(old_velocities[cursor+1],weight)
 		# ALE motion of the sampling mesh follows the current guide anchors.
 		# Actual transverse dynamics are still integrated at every node.
 		var fraction: float = float(i-left)/float(right-left)
@@ -339,22 +348,33 @@ func step_routed(path: PackedVector3Array, b: Vector3, wind: Vector3, dt: float,
 		apply_prestress(preload_n,stretch,inverse_masses,dt)
 	var multipliers := PackedFloat64Array()
 	multipliers.resize(count-1)
-	# All edges from the spool to the terminal tackle are solved together.
+	# Compliance and guide geometry stay fixed during all 32 sweeps.
+	var compliance := PackedFloat64Array()
+	compliance.resize(count-1)
+	var relaxed := PackedFloat64Array()
+	relaxed.resize(count-1)
+	var divisor := modulus_pa*area*dt*dt
+	for j in range(count-1):
+		relaxed[j] = stretch*edge_rest_m[j]
+		compliance[j] = relaxed[j]/divisor
 	for iteration in range(ITERATIONS):
+		var backwards := iteration%2==1
 		for j in range(count-1):
-			var i: int = j if iteration%2==0 else count-2-j
+			var i: int = count-2-j if backwards else j
 			var difference: Vector3 = full_route[i+1]-full_route[i]
 			var length: float = difference.length()
-			if length<0.0000001:
+			# A slack, unloaded segment cannot produce a compressive
+			# force. Re-evaluate next sweep, as its neighbours may pull it.
+			if length<0.0000001 or (length<=relaxed[i] and multipliers[i]==0.0):
 				continue
-			var alpha: float = stretch*edge_rest_m[i]/(modulus_pa*area*dt*dt)
+			var alpha := compliance[i]
 			var direction: Vector3 = difference/length
-			var g0: Vector3 = projected_direction(direction,axes[i])
-			var g1: Vector3 = projected_direction(direction,axes[i+1])
+			var g0 := direction if contact_by_node[i]<0 else projected_direction(direction,axes[i])
+			var g1 := direction if contact_by_node[i+1]<0 else projected_direction(direction,axes[i+1])
 			var w0: float = inverse_masses[i]
 			var w1: float = inverse_masses[i+1]
 			var effective: float = w0*direction.dot(g0)+w1*direction.dot(g1)
-			var change: float = (-(length-stretch*edge_rest_m[i])-alpha*multipliers[i])/(effective+alpha)
+			var change: float = (-(length-relaxed[i])-alpha*multipliers[i])/(effective+alpha)
 			var next_lambda: float = minf(0.0,multipliers[i]+change)
 			change = next_lambda-multipliers[i]
 			multipliers[i] = next_lambda
@@ -363,9 +383,11 @@ func step_routed(path: PackedVector3Array, b: Vector3, wind: Vector3, dt: float,
 		# No rotating target or visual displacement. The adjacent cable
 		# forces move the crossing; the ring only constrains its aperture.
 		for g in range(1,path.size()):
-			if guide_radius(g)>0.0:
+			if radii[g]>0.0:
 				var index: int = guide_indices[g]
-				full_route[index] = project_guide(full_route[index],path[g],g)
+				var axis := axes[index]
+				var offset := full_route[index]-path[g]
+				full_route[index] = path[g]+(offset-axis*offset.dot(axis)).limit_length(radii[g])
 	for i in range(count):
 		if pinned[i]==0:
 			full_velocities[i] = (full_route[i]-previous[i])/dt

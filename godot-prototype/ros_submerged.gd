@@ -225,14 +225,15 @@ func setup(scene) -> void:
 	wood.set_shader_parameter("bark",load("res://materials/bark.jpg"))
 	_trunks = _batch("SunkenTimber",Nursery.snag(),wood,36,false)
 	_fries = _batch("Minnows",Nursery.minnow(),_shader(Nursery.FRY),144,true)
-	_bubbles = _batch("RiverBubbles",QuadMesh.new(),_shader(Nursery.GAS),160,true)
+	var particle := QuadMesh.new()
+	_bubbles = _batch("RiverBubbles",particle,_shader(Nursery.GAS),160,true)
 	_weed_material = _shader(WEEDS)
 	_plants = _batch("WaterGrass",_ribbons(),_weed_material,530,true)
 	_rocks = _batch("RiverCobbles",_valve(false),pebbles,540,false)
 	_shells = _batch("MusselBeds",_valve(true),pearl,260,false)
-	_motes = _batch("CurrentMotes",QuadMesh.new(),_shader(DUST),490,true)
+	_motes = _batch("CurrentMotes",particle,_shader(DUST),490,true)
 	_shaft_material = _shader(LIGHT)
-	_rays = _batch("SurfaceRays",QuadMesh.new(),_shaft_material,32,true)
+	_rays = _batch("SurfaceRays",particle,_shaft_material,32,true)
 	hide()
 
 static func _floor_basis(normal: Vector3,yaw: float,scale: Vector3) -> Basis:

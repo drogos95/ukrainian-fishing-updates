@@ -36,10 +36,19 @@ var third_person: bool = false
 var river_mesh: MeshInstance3D
 var banks_mesh: MeshInstance3D
 var active: bool = false
+var parked := false
 var water_material: ShaderMaterial
+var _underside: ShaderMaterial
 const RosWater = preload("res://ros_water.gd")
 const MIRROR_LAYER := 2
 const MIRROR_SHORE := 4
+# Small dry details are visible from the bank but absent from both the
+# secondary mirror viewport and the diving camera.
+const DRY_DETAIL := 64
+var _water_bounds: Array[AABB] = []
+var _mirror_occluded := false
+var _tested_pose := Transform3D.IDENTITY
+var _tested_fov := -1.0
 var reflection: SubViewport
 var mirror_camera: Camera3D
 var mirror_stale := true
@@ -474,6 +483,15 @@ func build_water() -> void:
 	water_ripples.fill(Vector4.ZERO)
 	mesh.surface_set_material(0,water_material)
 	river_mesh = MeshInstance3D.new()
+	# Tight boxes for curved sections. A single AABB spanning both
+	# meanders would include most of the dry, walkable bank.
+	_water_bounds.clear()
+	for start in range(0,cols-1,6):
+		var bounds := AABB(vertices[start],Vector3.ZERO)
+		for col in range(start,mini(cols,start+7)):
+			bounds = bounds.expand(vertices[col])
+			bounds = bounds.expand(vertices[col+terrain.WATER_STEPS*cols])
+		_water_bounds.append(bounds.grow(0.08))
 	river_mesh.name = "ExtendedRiverSurface"
 	river_mesh.mesh = mesh
 	world.add_child(river_mesh)
@@ -529,6 +547,22 @@ func build_reflection() -> void:
 	mirror_camera.current = true
 	water_material.set_shader_parameter("mirror_tex",reflection.get_texture())
 
+# Reject a section only if its entire footprint is outside one plane.
+# The camera is often stationary for minutes between casts.
+func sees_water(eye: Camera3D) -> bool:
+	var planes := eye.get_frustum()
+	for box in _water_bounds:
+		var inside := true
+		var centre := box.get_center()
+		var half := box.size*0.5
+		for plane: Plane in planes:
+			if plane.distance_to(centre)>plane.normal.abs().dot(half):
+				inside = false
+				break
+		if inside:
+			return true
+	return false
+
 func update_reflection(delta: float) -> void:
 	if submerged or not reflect_scenery or not active:
 		return
@@ -540,10 +574,20 @@ func update_reflection(delta: float) -> void:
 		# unseen scenery, so shorten the refresh interval temporarily.
 		var turn := last_mirror_pose.basis.z.dot(pose.basis.z)<0.998
 		var interval := mirror_interval*0.52 if turn else mirror_interval
-		if not third_person and last_mirror_pose.is_equal_approx(pose):
-			interval *= 2.0
+		if last_mirror_pose.is_equal_approx(pose):
+			interval *= 1.55 if third_person else 2.5
 		if mirror_age<interval:
 			return
+	if pose!=_tested_pose or eye.fov!=_tested_fov:
+		_tested_pose = pose
+		_tested_fov = eye.fov
+		_mirror_occluded = not sees_water(eye)
+	if _mirror_occluded:
+		reflection.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		if not mirror_stale:
+			water_material.set_shader_parameter("reflections_enabled",false)
+		mirror_stale = true
+		return
 	mirror_camera.fov = eye.fov
 	mirror_camera.keep_aspect = eye.keep_aspect
 	var flip := Basis.from_scale(Vector3(1,-1,1))
@@ -588,12 +632,13 @@ func plant_batch(label: String, mesh: Mesh, transforms: Array[Transform3D], tint
 	batch.transform_format = MultiMesh.TRANSFORM_3D
 	batch.use_colors = true
 	batch.mesh = mesh
-	batch.instance_count = transforms.size()
-	for i in range(transforms.size()):
+	batch.instance_count = lod.capture(label,transforms,tints)
+	for i in range(batch.instance_count):
 		batch.set_instance_transform(i, transforms[i])
 		batch.set_instance_color(i, tints[i])
 	var instance := MultiMeshInstance3D.new()
 	instance.name = label
+	instance.set_meta("recipe_count",transforms.size())
 	instance.layers = MIRROR_LAYER
 	instance.multimesh = batch
 	if label=="BankGrasses" or label=="ShoreReeds":
@@ -703,6 +748,8 @@ func set_quality(index: int) -> void:
 	apply_render_tier()
 
 func apply_render_tier() -> void:
+	if parked:
+		return
 	var tier := render_budget.tier
 	view.size = render_budget.render_size(source_aspect)
 	shore_material.set_shader_parameter("relief",tier<2)
@@ -720,56 +767,91 @@ func apply_render_tier() -> void:
 		water_material.set_shader_parameter("reflections_enabled",false)
 	elif active:
 		update_reflection(0.0)
-	river_sun.shadow_enabled = tier==0 and (quality_index==3 or adaptive_render_enabled)
-	river_sun.directional_shadow_max_distance = 30.0
-	river_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	# One orthographic map covers the immediate bank. The distant
+	# canopy uses the baked shade mask at every detail level.
+	river_sun.directional_shadow_max_distance = 21.0
+	river_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	_sync_shadows()
 	river_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	for batch in vegetation_batches:
-		var fraction := 1.0
-		if batch.name==&"BankGrasses" or batch.name==&"BranchFoliage":
-			fraction = [1.0,0.82,0.6,0.32][tier]
-		batch.multimesh.visible_instance_count = roundi(batch.multimesh.instance_count*fraction)
+
+func _sync_shadows() -> void:
+	var near_sun := not submerged and weather.night<0.83 and weather._rain<0.76
+	river_sun.shadow_enabled = near_sun and render_budget.tier==0 and (quality_index==3 or adaptive_render_enabled)
+
+func set_submerged(value: bool) -> void:
+	if submerged==value:
+		return
+	submerged = value
+	mirror_stale = true
+	_sync_shadows()
+	if value:
+		_underside = RosWater.underside(water_material,_underside)
+		river_mesh.material_override = _underside
+		reflection.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		weather.pause()
+	else:
+		river_mesh.material_override = null
+		# Daylight and wind may have changed while below the surface.
+		sync_surface()
+
+func sync_surface() -> void:
+	_sync_shadows()
+	atmosphere.sync(self)
+	var wind: float = water_material.get_shader_parameter("wind")
+	blades.set_shader_parameter("wind",wind)
+	var foliage := world.get_node("BranchFoliage").material_override as ShaderMaterial
+	if foliage:
+		foliage.set_shader_parameter("wind",wind)
+	mirror_stale = true
 
 func _process(delta: float) -> void:
 	if not active or not is_instance_valid(view):
 		return
 	var eye: Camera3D = follow_camera if third_person else camera
-	if weather.tick(delta,eye,render_budget.tier>=2):
-		atmosphere.sync(self)
-		var wind: float = water_material.get_shader_parameter("wind")
-		blades.set_shader_parameter("wind",wind)
-		var foliage: ShaderMaterial = world.get_node("BranchFoliage").material_override as ShaderMaterial
-		if foliage:
-			foliage.set_shader_parameter("wind",wind)
-		mirror_stale = true
-	reaches.tick(self,delta)
-	wildlife.tick(delta,eye,render_budget.tier)
-	update_reflection(delta)
+	# Time, weather, ripple lifetime and the physics continue underwater.
+	var changed := weather.tick(delta,eye,render_budget.tier>=2)
+	if not submerged:
+		lod.follow(eye.global_position)
+		if changed:
+			sync_surface()
+		reaches.tick(self,delta)
+		wildlife.tick(delta,eye,render_budget.tier)
+		update_reflection(delta)
+	elif changed:
+		_underside = RosWater.underside(water_material,_underside)
 	if water_ripples[0].w > 0.0:
 		advance_water_ripples(delta)
 	var thermal_change := performance.sample(delta)
 	if not adaptive_render_enabled:
 		return
-	var capped := Engine.max_fps > 0 and Engine.max_fps < 58
-	if thermal_change and (capped or render_budget.tier<performance.minimum_tier):
+	if thermal_change and render_budget.tier<performance.minimum_tier:
 		render_budget.tier = performance.minimum_tier
 		render_budget.reset_samples()
 		apply_render_tier()
-	# Respect explicit frame caps below the 60 FPS budget.
-	if capped:
-		render_budget.reset_samples()
-		return
 	var previous := render_budget.tier
-	if render_budget.sample(delta):
+	if render_budget.sample(delta,Engine.max_fps):
 		render_budget.tier = maxi(render_budget.tier,performance.minimum_tier)
 		if previous==render_budget.tier:
 			return
 		apply_render_tier()
 		print("ROS_ADAPTIVE_RENDER tier=",render_budget.tier," size=",view.size," fps=",snappedf(render_budget.last_fps,0.1))
 
+# Transition between actual fishing locations. Menus and short pauses
+# use update_view(false) alone, so opening a bag cannot thrash the cache.
+func park_location() -> void:
+	update_view(false)
+	lod.suspend()
+	_underside = null
+	view.size = Vector2i(2,2)
+	reflection.size = Vector2i(2,2)
+	parked = true
+
 func update_view(visible_now: bool) -> bool:
 	if active == visible_now:
 		return false
+	if visible_now and parked:
+		parked = false
+		apply_render_tier()
 	active = visible_now
 	performance.reset_window()
 	render_budget.reset_samples()
@@ -779,6 +861,7 @@ func update_view(visible_now: bool) -> bool:
 	set_process(active)
 	mirror_stale = true
 	if active:
+		lod.follow((follow_camera if third_person else camera).global_position)
 		update_reflection(0.0)
 	else:
 		weather.pause()
@@ -849,7 +932,7 @@ func verify_geometry() -> bool:
 	for batch in vegetation_batches:
 		if batch.multimesh == null or not batch.multimesh.use_colors:
 			return false
-		plant_count += batch.multimesh.instance_count
+		plant_count += int(batch.get_meta("recipe_count",batch.multimesh.instance_count))
 	print("ROS_FLORA batches=",vegetation_batches.size()," instances=",plant_count)
 	if plant_count < 1200 or plant_count > 12000:
 		return false

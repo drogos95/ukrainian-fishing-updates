@@ -91,7 +91,7 @@ func _build(shader: Shader, insect: bool) -> MultiMeshInstance3D:
 		batch.set_instance_custom_data(i,Color(fposmod(i*2.4,TAU),0.89+0.22*fposmod(i*0.69,1.0),0,0))
 	var group := MultiMeshInstance3D.new()
 	group.name = "RosDragonflies" if insect else "RosSwallows"
-	group.layers = 1 if insect else 2
+	group.layers = 64 if insect else 2
 	group.multimesh = batch
 	group.material_override = mat
 	group.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

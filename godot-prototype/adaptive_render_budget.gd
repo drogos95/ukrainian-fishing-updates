@@ -10,12 +10,15 @@ var elapsed: float = 0.0
 var frames: int = 0
 var good_windows: int = 0
 var last_fps: float = 0.0
+var target := 60.0
+var late := 0
 
 func reset_samples() -> void:
 	elapsed = 0.0
 	frames = 0
 	good_windows = 0
 	last_fps = 0.0
+	late = 0
 
 func render_size(aspect: float) -> Vector2i:
 	var h: int = HEIGHTS[tier]
@@ -23,22 +26,32 @@ func render_size(aspect: float) -> Vector2i:
 
 # Use actual rendered-frame deltas, not the fixed physics timestep.
 # Discard pauses/stalls rather than interpreting app resume as sustained load.
-func sample(delta: float) -> bool:
+func sample(delta: float, frame_cap := 60) -> bool:
+	# An intentional 30 or 45 Hz limit is a healthy frame rate. Higher
+	# caps retain the previous 60 Hz visual target for battery life.
+	var goal := float(frame_cap) if frame_cap>0 and frame_cap<60 else 60.0
+	if target!=goal:
+		reset_samples()
+		target = goal
 	if not is_finite(delta) or delta <= 0.0 or delta > 0.25:
 		reset_samples()
 		return false
 	elapsed += delta
 	frames += 1
+	if delta>1.52/target:
+		late += 1
 	if elapsed < WINDOW_SECONDS:
 		return false
 	last_fps = float(frames) / elapsed
+	var stalling := late*10>=frames
+	late = 0
 	elapsed = 0.0
 	frames = 0
 	var previous: int = tier
-	if last_fps < LOWER_FPS:
+	if stalling or last_fps < LOWER_FPS*target/60.0:
 		tier = mini(tier + 1, HEIGHTS.size() - 1)
 		good_windows = 0
-	elif last_fps >= RECOVER_FPS:
+	elif last_fps >= RECOVER_FPS*target/60.0:
 		good_windows += 1
 		if good_windows >= RECOVERY_WINDOWS:
 			tier = maxi(tier - 1, 0)

@@ -80,7 +80,7 @@ func setup(scene) -> void:
 	wood.top_radius = 0.35
 	wood.bottom_radius = 0.5
 	var bark: Material = scene.world.get_node("TreeTrunks").material_override
-	_publish(scene.world,"RosExposedRoots",dry,wood,bark,scene.MIRROR_LAYER)
+	_publish(scene.world,"RosExposedRoots",dry,wood,bark,scene.lod.FINE_LAYER)
 	_publish(scene.world,"RosDriftwood",submerged,wood,bark,WATER_LAYER)
 	var wax: StandardMaterial3D = scene.material_for(Color.WHITE,true)
 	wax.roughness = 0.47
@@ -94,15 +94,15 @@ func setup(scene) -> void:
 	var flowers := Group.new()
 	_meadow(scene.terrain,flowers)
 	# Use the same gust at the same world position as neighbouring grass.
-	_publish(scene.world,"RosWildflowers",flowers,_daisy(),scene.blades,scene.MIRROR_LAYER,true)
+	_publish(scene.world,"RosWildflowers",flowers,_daisy(),scene.blades,scene.lod.FINE_LAYER,false,scene.lod)
 	set_tier(scene.render_budget.tier)
 
-func _publish(world: Node3D, label: String, group: Group, mesh: Mesh, material: Material, layer: int, thin := false) -> void:
+func _publish(world: Node3D, label: String, group: Group, mesh: Mesh, material: Material, layer: int, thin := false, stream = null) -> void:
 	var batch := MultiMesh.new()
 	batch.transform_format = MultiMesh.TRANSFORM_3D
 	batch.use_colors = true
 	batch.mesh = mesh
-	batch.instance_count = group.poses.size()
+	batch.instance_count = group.poses.size() if stream==null else stream.capture(label,group.poses,group.tints)
 	for i in range(batch.instance_count):
 		batch.set_instance_transform(i,group.poses[i])
 		batch.set_instance_color(i,group.tints[i])

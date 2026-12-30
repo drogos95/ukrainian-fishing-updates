@@ -87,7 +87,7 @@ func setup(scene) -> void:
 	var leaf := SphereMesh.new()
 	leaf.radial_segments = 5
 	leaf.rings = 1
-	_leaves = _batch(scene,"RosLeafDrift",leaf,160,1)
+	_leaves = _batch(scene,"RosLeafDrift",leaf,160,scene.DRY_DETAIL)
 	_shown.resize(_leaves.instance_count)
 	_shown.fill(1)
 	for i in range(_leaves.instance_count):

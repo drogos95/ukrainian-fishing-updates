@@ -112,4 +112,6 @@ func run() -> void:
 	river.return_to_landing()
 	assert(absf(river.camera.position.x)<0.001)
 	print("ROS_BANK_CASTS_PASS 10")
+	game.suspend_android_rendering()
+	await process_frame
 	quit()

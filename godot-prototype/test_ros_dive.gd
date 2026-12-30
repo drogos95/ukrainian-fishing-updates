@@ -87,6 +87,8 @@ func run() -> void:
 	assert(game.ros_dive.active and game.ros_dive.bait.visible and game.ros_dive.leader.visible)
 	assert(game.ros_dive.target.distance_to(game.ros_bait_point)<0.075)
 	assert(game.fishing_bottom.visible and game.dive_button.visible)
+	# This fixture tests hook set. test_ros_encounter covers a refusal.
+	rig.visitor.declines = false
 	game.bite_time_left = 0.01
 	for i in range(10):
 		game._process(DT)

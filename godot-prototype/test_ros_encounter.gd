@@ -159,4 +159,6 @@ func run() -> void:
 		assert(visit.fish.is_empty() and schools.reserved==null and not actor.visible)
 		game._process(DT)
 	print("ROS_ENCOUNTER_PASS")
+	game.suspend_android_rendering()
+	await process_frame
 	quit()

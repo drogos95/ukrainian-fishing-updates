@@ -1,17 +1,22 @@
 extends RefCounted
 # Ros, in metres. Keep a common seed for the terrain, walking and previews.
-# The instance arrays are temporary. Only the six MultiMeshes stay in the scene.
+# Only the central silhouettes are permanently resident. Finer layers are
+# partitioned by ros_lod using their parent tree, not each twig's centre.
 const SEED: int = 172047
 
 class Batch:
 	var poses: Array[Transform3D] = []
 	var tints: Array[Color] = []
 	var anchors := 0
+	var stand := Vector2.INF
+	var owners := PackedVector2Array()
 
 	func add(position: Vector3, size: Vector3, tint: Color, yaw: float) -> void:
 		var axes := Basis(Vector3.UP,yaw)*Basis.from_scale(size)
 		poses.append(Transform3D(axes,position))
 		tints.append(tint)
+		if stand.is_finite():
+			owners.append(stand)
 
 	# Keep one leafy silhouette per shrub or tree under all quality
 	# presets. Only the outer boughs are eligible for random thinning.
@@ -21,6 +26,10 @@ class Batch:
 		anchors += 1
 
 	func _exchange(i: int, j: int) -> void:
+		if not owners.is_empty():
+			var parent := owners[i]
+			owners[i] = owners[j]
+			owners[j] = parent
 		var pose: Transform3D = poses[i]
 		var tint: Color = tints[i]
 		poses[i] = poses[j]
@@ -35,6 +44,13 @@ class Batch:
 		var axes := Basis(x*diameter,span,x.cross(y)*diameter)
 		poses.append(Transform3D(axes,(a+b)*0.5))
 		tints.append(tint)
+		if stand.is_finite():
+			owners.append(stand)
+
+	func stem(a: Vector3, b: Vector3, diameter: float, tint: Color) -> void:
+		branch(a,b,diameter,tint)
+		_exchange(poses.size()-1,anchors)
+		anchors += 1
 
 	func publish(scene, label: String, mesh: Mesh) -> void:
 		# A shortened MultiMesh must thin the whole bank evenly instead of
@@ -44,6 +60,7 @@ class Batch:
 			order.seed = 8531
 			for i in range(poses.size()-1,anchors,-1):
 				_exchange(i,order.randi_range(anchors,i))
+		scene.lod.prefix(label,anchors,owners)
 		scene.plant_batch(label,mesh,poses,tints)
 
 static func build(scene) -> void:
@@ -288,12 +305,12 @@ static func _leaves() -> ImageTexture:
 
 # Three offset, crossing sprays and a tilted cap. Every card has its own
 # gradient of outward normals, keeping the bough round in directional light.
-static func _sprays() -> ArrayMesh:
+static func _sprays(coarse := false) -> ArrayMesh:
 	var mesh := SurfaceTool.new()
 	mesh.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var index := 0
-	for i in range(4):
-		var a := i*PI/3
+	for i in range(2 if coarse else 4):
+		var a := i*PI/(2.0 if coarse else 3.0)
 		var x := Vector3(cos(a),0.0,sin(a))
 		var y := (Vector3.UP+x*0.13).normalized() if i!=3 else Vector3(0,0.33,0.91)
 		var origin := x.cross(y)*(0.035 if i!=3 else -0.09)
@@ -305,7 +322,7 @@ static func _sprays() -> ArrayMesh:
 			mesh.add_vertex(origin+p)
 		# Bow the two upright cards outwards for relief when seen
 		# obliquely. The two other faces stay inexpensive at distance.
-		if i==0 or i==2:
+		if not coarse and (i==0 or i==2):
 			mesh.set_normal((x.cross(y)+Vector3.UP*0.68).normalized())
 			mesh.set_color(Color(0.84,0.84,0.84))
 			mesh.set_uv(Vector2(0.5,0.5))
@@ -359,8 +376,10 @@ static func _willow(scene, wood: Batch, crowns: Batch, leaves: Batch) -> void:
 		var fork := root+Vector3(-0.23,0.26*h,0.15)
 		var trunk := fork+Vector3(0.07,0.33*h,0.14)
 		var bark := Color("#473623")
-		wood.branch(root-Vector3.UP*0.11,fork,0.052*h,bark)
-		wood.branch(fork,trunk,0.034*h,bark)
+		wood.stand = Vector2(root.x,root.z)
+		leaves.stand = wood.stand
+		wood.stem(root-Vector3.UP*0.11,fork,0.052*h,bark)
+		wood.stem(fork,trunk,0.034*h,bark)
 		crowns.add(trunk,Vector3(0.46,0.32,0.42)*h,Color("#4d632c"),0.8)
 		for i in range(10):
 			var a := i*2.4+place.x
@@ -406,8 +425,10 @@ static func _willow(scene, wood: Batch, crowns: Batch, leaves: Batch) -> void:
 		var bark := Color("#463c32")
 		var fork := root+Vector3(0.15,h*0.37,-0.12)
 		var top := fork+Vector3(rng.randf_range(-0.45,0.45),h*0.35,0.2)
-		wood.branch(root-Vector3.UP*0.09,fork,h*0.036,bark)
-		wood.branch(fork,top,h*0.021,bark)
+		wood.stand = Vector2(root.x,root.z)
+		leaves.stand = wood.stand
+		wood.stem(root-Vector3.UP*0.09,fork,h*0.036,bark)
+		wood.stem(fork,top,h*0.021,bark)
 		var shade := Color("#304731").lerp(Color("#657f36"),rng.randf())
 		crowns.add(top,Vector3(0.47,0.32,0.49)*h,shade.darkened(0.15),place.x)
 		leaves.crown(top,Vector3(0.57,0.48,0.54)*h,shade,place.x)
@@ -461,8 +482,10 @@ static func _grove(scene, rng: RandomNumberGenerator, far_bank: bool, wood: Batc
 				offset *= 0.26
 			var fork := root+Vector3.UP*h*(0.19 if poplar else 0.31)+offset*0.16
 			var top := root+Vector3.UP*h*(0.69 if poplar else 0.75)+offset
-			wood.branch(root-Vector3.UP*0.12,fork,diameter,bark)
-			wood.branch(fork-Vector3.UP*0.04,top,diameter*0.59,bark)
+			wood.stand = Vector2(root.x,root.z)
+			leaves.stand = wood.stand
+			wood.stem(root-Vector3.UP*0.12,fork,diameter,bark)
+			wood.stem(fork-Vector3.UP*0.04,top,diameter*0.59,bark)
 			var width := rng.randf_range(0.34,0.63)*h
 			if poplar:
 				width *= 0.38
@@ -522,6 +545,7 @@ static func _grove(scene, rng: RandomNumberGenerator, far_bank: bool, wood: Batc
 		var centre := root+Vector3.UP*h*0.41
 		var thicket := Vector3(1.52,1.08,1.29)*h
 		crowns.add(centre,thicket*0.55,hue.darkened(0.21),yaw)
+		leaves.stand = Vector2(root.x,root.z)
 		leaves.crown(centre,thicket*1.16,hue,yaw+0.35)
 		var drift := Vector3(cos(yaw)*0.53,0.63,sin(yaw)*0.53)
 		leaves.add(root+drift*h,Vector3(1.18,0.98,1.08)*h,hue.lightened(0.064),yaw)

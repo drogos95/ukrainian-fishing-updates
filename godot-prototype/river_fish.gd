@@ -21,7 +21,10 @@ uniform float steering;
 void vertex() {
 	// A rigid skull, a travelling bend and a flexible peduncle. Each
 	// section turns with the local tangent instead of shearing sideways.
-	float x = clamp(VERTEX.x / length_m,0.0,1.0);
+	// The shared mesh has unit length. Scale around the anatomical mouth
+	// in the shader so a rig can set an orthonormal basis every tick.
+	float x = clamp(VERTEX.x,0.0,1.0);
+	VERTEX *= length_m;
 	float kind = UV2.x;
 	// The upper lip remains at the line's knot. The mandible rotates
 	// around the jaw joint. Vertex alpha stores flexion weights, including
@@ -184,6 +187,12 @@ const PROFILES := {
 	47:[0.101,0.054,0.407,0.009,0.791,0.113,0.076,0.095,0.21,0.209,37,0.425,"46584a","adba9d","68765d","8f855a"], # topmouth gudgeon
 	49:[0.094,0.071,0.279,0.012,0.814,0.099,0.0,0.092,0.54,0.265,53,0.411,"534e39","aa9d72","79704f","91805c"] # monkey goby
 }
+# The school and the hooked actor share immutable geometry and shader
+# code. Materials are per actor, so a bite cannot move another fish's jaw.
+# Only the actors hold strong references. Leaving the river releases them.
+static var _shapes: Dictionary[int,WeakRef] = {}
+static var _program: WeakRef
+var _used: Dictionary[int,ArrayMesh] = {}
 var length_m: float
 var skin_material: ShaderMaterial
 var _vertices := PackedVector3Array()
@@ -208,7 +217,7 @@ var _median: Color
 var _fin_color: Color
 
 func _point(p: Vector3, tint: Color, uv: Vector2 = Vector2.ZERO, kind: float = 4.0, amount: float = 0.0, jaw: float = 0.0) -> int:
-	_vertices.append(p*length_m)
+	_vertices.append(p)
 	_colors.append(Color(tint,jaw))
 	_normals.append(Vector3.ZERO)
 	_uv.append(uv)
@@ -530,6 +539,38 @@ func build(species_id: int, mass_kg: float) -> void:
 	_median = Color(_profile[14])
 	_fin_color = Color(_profile[15])
 	length_m = clampf(pow(maxf(0.002,mass_kg),1.0/3.0)*float(_profile[11]),0.055,2.3)
+	if not _used.has(_id):
+		var shared: ArrayMesh = _shapes[_id].get_ref() if _shapes.has(_id) else null
+		if not shared:
+			shared = _model()
+			_shapes[_id] = weakref(shared)
+		_used[_id] = shared
+	var body: ArrayMesh = _used[_id]
+	if skin_material==null:
+		skin_material = ShaderMaterial.new()
+		var program: Shader = _program.get_ref() if _program else null
+		if not program:
+			program = Shader.new()
+			program.code = SKIN
+			_program = weakref(program)
+		skin_material.shader = program
+		material_override = skin_material
+	skin_material.set_shader_parameter("species",_id)
+	skin_material.set_shader_parameter("length_m",length_m)
+	skin_material.set_shader_parameter("gill_end",_gill)
+	skin_material.set_shader_parameter("jaw_hinge",_hinge)
+	_strike = 0.0
+	set_turn(0.0)
+	skin_material.set_shader_parameter("aspect",_h)
+	skin_material.set_shader_parameter("scale_rows",float(_profile[10]))
+	mesh = body
+	var bounds := body.get_aabb()
+	custom_aabb = AABB(bounds.position*length_m,bounds.size*length_m)
+	extra_cull_margin = length_m*0.37
+	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	pose(0.0,0.0)
+
+func _model() -> ArrayMesh:
 	_body()
 	_head()
 	_fins()
@@ -551,23 +592,7 @@ func build(species_id: int, mass_kg: float) -> void:
 	_uv.clear()
 	_part.clear()
 	_indices.clear()
-	if skin_material==null:
-		skin_material = ShaderMaterial.new()
-		skin_material.shader = Shader.new()
-		skin_material.shader.code = SKIN
-	skin_material.set_shader_parameter("species",_id)
-	skin_material.set_shader_parameter("length_m",length_m)
-	skin_material.set_shader_parameter("gill_end",_gill)
-	skin_material.set_shader_parameter("jaw_hinge",_hinge)
-	_strike = 0.0
-	set_turn(0.0)
-	skin_material.set_shader_parameter("aspect",_h)
-	skin_material.set_shader_parameter("scale_rows",float(_profile[10]))
-	body.surface_set_material(0,skin_material)
-	mesh = body
-	extra_cull_margin = length_m*0.37
-	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	pose(0.0,0.0)
+	return body
 
 func pose(elapsed_s: float, effort: float) -> void:
 	if skin_material==null:
