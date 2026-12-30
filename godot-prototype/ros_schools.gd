@@ -1,0 +1,203 @@
+extends Node3D
+# A shoal holds a reference to the original population record. Positions
+# and velocities in metres are transient. Only population stock is saved.
+const Body = preload("res://river_fish.gd")
+const STEP := 0.10
+const DRAW_LIMIT := 3
+class Shoal:
+	var id: int
+	var q: Dictionary
+	var home: Vector2
+	var p: Vector2
+	var v: Vector2
+	var target: Vector2
+	var preferred: float
+	var phase: float
+	var depth: float
+	var retarget: float
+	var scatter := 0.0
+	var seeking := false
+var terrain
+var groups: Array[Shoal] = []
+var records: Array
+var rng := RandomNumberGenerator.new()
+var clock := 0.0
+var remainder := 0.0
+var shoal_meshes := {}
+var members: Array[MeshInstance3D] = []
+var catalogue := {}
+var edible := {}
+var groundbait := {}
+var interest := 0.0
+
+func setup(bed, population: Array, entries: Array) -> void:
+	terrain = bed
+	records = population
+	rng.seed = 83167
+	groups.clear()
+	for entry in entries:
+		catalogue[int(entry.id)] = entry
+	for q in records:
+		var id: int = int(q.id)
+		if not catalogue.has(id) or catalogue[id].get("permit")=="trash":
+			continue
+		for sector in [-1,0,1]:
+			var g := Shoal.new()
+			g.q = q
+			g.id = id
+			g.phase = float(q.angle)+float(sector)*2.1
+			g.preferred = float(catalogue[id].depth)
+			var x := float(sector)*34.0+(float(q.x)-0.5)*34.0
+			var inset := clampf(g.preferred*2.4+float(q.y)*3.0,2.5,15.0)
+			if id%4==2:
+				inset = 2.1+float(q.y)*1.7
+			g.home = Vector2(x,terrain.near_z(x)-inset)
+			g.p = g.home
+			g.v = Vector2.from_angle(g.phase)*0.25
+			g.depth = minf(g.preferred,terrain.depth(g.p)*0.62)
+			groups.append(g)
+	if members.is_empty():
+		for i in range(DRAW_LIMIT*3):
+			var body := MeshInstance3D.new()
+			body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			body.hide()
+			add_child(body)
+			members.append(body)
+
+func offer(pool: Array, feed_ids: Array) -> void:
+	edible.clear()
+	groundbait.clear()
+	for e in pool:
+		edible[int(e.id)] = true
+	for id in feed_ids:
+		groundbait[int(id)] = true
+
+func _forage(g: Shoal) -> void:
+	# Compare patches at the channel edge and over deeper feeding areas.
+	var best := -INF
+	g.target = g.home
+	for i in range(5):
+		var p := g.home+Vector2(rng.randf_range(-8,8),rng.randf_range(-3,3))
+		var column: float = terrain.depth(p)
+		if column<0.35:
+			continue
+		var score: float = rng.randf()+0.3*sin(0.85*p.x+clock*0.11)-0.27*absf(column-g.preferred)
+		if score>best:
+			best = score
+			g.target = p
+	g.retarget = rng.randf_range(5,13)
+
+func step(dt: float, eye: Vector3, hook: Vector3, economy: bool) -> void:
+	if dt<=0.0 or dt>0.25:
+		return
+	remainder += dt
+	var bait := Vector2(hook.x,hook.z)
+	while remainder >= STEP:
+		remainder -= STEP
+		clock += STEP
+		interest = 0.0
+		for g in groups:
+			g.retarget -= STEP
+			g.scatter = maxf(0,g.scatter-STEP)
+			if g.retarget<=0.0 or g.target.distance_squared_to(g.p)<0.16:
+				_forage(g)
+			var fed: bool = groundbait.has(g.id)
+			var can_bite: bool = edible.has(g.id)
+			var radius := 10.0 if fed else 6.5
+			var range_sq := g.p.distance_squared_to(bait) if hook.is_finite() else INF
+			g.seeking = (can_bite or fed) and range_sq<radius*radius and g.scatter<=0.0
+			var dest := bait if g.seeking else g.target
+			var direction := (dest-g.p).limit_length(1.0)
+			var speed := 0.91 if g.seeking else 0.32
+			if g.scatter>0.0:
+				speed = 1.38
+			var desired := direction*speed+Vector2(0.044,0.036*sin(g.phase+clock*1.5))
+			g.v = g.v.move_toward(desired,0.13)
+			var next := g.p+g.v*STEP
+			var column: float = terrain.depth(next)
+			if column<0.28 or absf(next.x)>65.0:
+				g.target = g.home
+				g.v = (g.home-g.p).normalized()*0.3
+				g.retarget = 2.0
+				continue
+			g.p = next
+			var preferred := -hook.y if g.seeking else g.preferred+0.12*sin(clock+g.phase)
+			g.depth = clampf(move_toward(g.depth,preferred,0.048),0.13,column-0.11)
+			if g.seeking and can_bite:
+				interest = maxf(interest,float(g.q.stock)*exp(-range_sq/12.0-absf(hook.y+g.depth)))
+		_draw_nearby(Vector2(eye.x,eye.z),economy)
+	# Shader phase stays continuous between the 10 Hz steering samples.
+	for id in shoal_meshes:
+		shoal_meshes[id].pose(clock+remainder,0.26)
+	for i in range(0,members.size(),3):
+		var g: Shoal = members[i].get_meta("group",null) if members[i].visible else null
+		if g==null:
+			continue
+		var p := g.p+g.v*remainder
+		var heading := g.v.normalized()
+		var side := Vector2(-heading.y,heading.x)
+		for j in range(3):
+			var fish := members[i+j]
+			var offset: Vector2 = p-heading*(0.37 if j else 0.0)+side*([0.0,-0.27,0.31][j]+0.05*sin(clock*2+g.phase+j))
+			var d: float = terrain.depth(offset)
+			fish.visible = d>0.24 and (j==0 or float(g.q.stock)>0.24*j)
+			fish.rotation.y = atan2(heading.y,-heading.x)
+			fish.position = Vector3(offset.x,-minf(g.depth,d-0.1),offset.y)
+
+func _draw_nearby(eye: Vector2, economy: bool) -> void:
+	var near: Array[Shoal] = []
+	for g in groups:
+		var dist := eye.distance_squared_to(g.p)
+		if dist>144.0 or g.depth>1.8:
+			continue
+		var k := 0
+		while k<near.size() and eye.distance_squared_to(near[k].p)<dist:
+			k += 1
+		near.insert(k,g)
+		if near.size()>(1 if economy else DRAW_LIMIT):
+			near.pop_back()
+	for i in range(DRAW_LIMIT):
+		if i>=near.size():
+			for j in range(3):
+				members[3*i+j].hide()
+			continue
+		var g := near[i]
+		if not shoal_meshes.has(g.id):
+			var prototype := Body.new()
+			prototype.build(g.id,clampf(float(catalogue[g.id].avg)*0.6,0.09,0.85))
+			prototype.hide()
+			add_child(prototype)
+			shoal_meshes[g.id] = prototype
+		for j in range(3):
+			var fish := members[3*i+j]
+			fish.mesh = shoal_meshes[g.id].mesh
+			fish.scale = Vector3.ONE*(1.0-0.08*j)
+			fish.set_meta("group",g)
+			fish.show()
+
+func influence(g: Shoal, hook: Vector3) -> float:
+	var r2 := g.p.distance_squared_to(Vector2(hook.x,hook.z))
+	return float(g.q.stock)*exp(-r2/18.0-absf(hook.y+g.depth)*0.75)
+
+func factor(id: int, hook: Vector3) -> float:
+	var value := 0.16
+	for g in groups:
+		if g.id==id:
+			value += 1.6*influence(g,hook)
+	return minf(3.5,value)
+
+func scatter(id: int, at: Vector3) -> Dictionary:
+	var best := 0.0
+	var record := {}
+	for g in groups:
+		if g.id==id:
+			var score := influence(g,at)
+			if score>best:
+				record = g.q
+				best = score
+		var diff := g.p-Vector2(at.x,at.z)
+		if diff.length_squared()<12.25:
+			g.target = g.p+diff.normalized()*4.0
+			g.retarget = 2.8
+			g.scatter = 2.5
+	return record

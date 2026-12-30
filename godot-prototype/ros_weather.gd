@@ -1,0 +1,207 @@
+extends RefCounted
+# Presentation only. The signed pack may update the Day atmosphere after
+# scene construction, so capture it when the first override is requested.
+const LABELS := ["День","Світанок","Захід сонця","Ніч","Дощ","Туман","Авто"]
+const AUTO := 6
+const CYCLE := [0,4,2,3,1,5]
+const STAGE_S := 40.0
+const DROP_COUNT := 320
+const PROFILES := [
+	{},
+	{"top":Color("#728fb3"),"horizon":Color("#ffd3a4"),"ambient":Color("#bec4dc"),"fill":0.62,
+	"sun":Color("#ffd598"),"power":0.89,"angles":Vector2(-9.0,167.0),"fog":Color("#ecd0b3"),
+	"density":0.009,"sky_tint":Color("#dfb99e"),"wind":0.12,"rain":0.0,"daylight":0.79},
+	{"top":Color("#4c5685"),"horizon":Color("#ffa36e"),"ambient":Color("#b3a3c4"),"fill":0.56,
+	"sun":Color("#ffac61"),"power":1.05,"angles":Vector2(-6.5,-169.0),"fog":Color("#d3988b"),
+	"density":0.006,"sky_tint":Color("#f69468"),"wind":0.21,"rain":0.0,"daylight":0.67},
+	{"top":Color("#080e23"),"horizon":Color("#34466a"),"ambient":Color("#95aed4"),"fill":0.32,
+	"sun":Color("#c1dcff"),"power":0.19,"angles":Vector2(-27.0,153.0),"fog":Color("#263854"),
+	"density":0.005,"sky_tint":Color("#577baa"),"wind":0.08,"rain":0.0,"daylight":0.10},
+	{"top":Color("#475867"),"horizon":Color("#adbcc2"),"ambient":Color("#bdd0d9"),"fill":0.66,
+	"sun":Color("#cedbe2"),"power":0.16,"angles":Vector2(-36.0,-58.0),"fog":Color("#9aafb8"),
+	"density":0.019,"sky_tint":Color("#8ea4ad"),"wind":0.91,"rain":1.0,"daylight":0.68},
+	{"top":Color("#aabbbd"),"horizon":Color("#d1d9d4"),"ambient":Color("#d6dfda"),"fill":0.78,
+	"sun":Color("#fff2d1"),"power":0.20,"angles":Vector2(-17.0,145.0),"fog":Color("#cad3d1"),
+	"density":0.052,"sky_tint":Color("#bccacb"),"wind":0.04,"rain":0.0,"daylight":0.86}
+]
+
+# A single instanced draw. The world-aligned box follows the eye while
+# each streak keeps its own absolute path as the camera moves or turns.
+const RAIN_SHADER := """shader_type spatial;
+render_mode unshaded, cull_disabled, blend_mix, depth_draw_never;
+uniform float intensity = 1.0;
+varying float strength;
+void vertex() {
+	vec3 box = vec3(8.5,7.5,8.5);
+	vec3 origin = MODEL_MATRIX[3].xyz;
+	vec3 speed = vec3(1.6,-mix(7.8,10.3,INSTANCE_CUSTOM.w),0.35);
+	vec3 local = (fract(INSTANCE_CUSTOM.xyz + (speed*TIME-origin)/box) - 0.5)*box;
+	vec3 delta = local + origin - CAMERA_POSITION_WORLD;
+	float d2 = dot(delta,delta);
+	strength = smoothstep(0.32,2.5,d2) * (1.0-smoothstep(31.0,61.0,d2));
+	strength *= smoothstep(0.0,0.15,origin.y+local.y) * intensity;
+	VERTEX = local + INV_VIEW_MATRIX[0].xyz * VERTEX.x * 0.009
+		+ speed * VERTEX.y * 0.019;
+}
+void fragment() {
+	ALBEDO = vec3(0.80,0.88,0.95);
+	ALPHA = strength * 0.34 * (1.0-abs(UV.y*2.0-1.0));
+}
+"""
+var _scene: WeakRef
+var _drops: MultiMeshInstance3D
+var _base: Dictionary = {}
+var _day_transform: Transform3D
+var _day_density: float
+var _day_fog: bool
+var _day_sky_fog: float
+var _mode: int = 0
+var _rain: float = 0.0
+var _age: float = 0.0
+var _elapsed: float = 0.0
+var _dirty: bool = false
+var _last_dir := Vector3.ZERO
+
+func setup(scene) -> void:
+	if _scene != null:
+		select(0)
+		if is_instance_valid(_drops):
+			_drops.free()
+		_drops = null
+		_mode = 0
+		_rain = 0.0
+		_base.clear()
+	_scene = weakref(scene)
+	_last_dir = Vector3.ZERO
+	_sync_sun(scene)
+	_dirty = false
+
+func _sync_sun(scene) -> void:
+	var direction: Vector3 = scene.river_sun.basis.z.normalized()
+	if not direction.is_equal_approx(_last_dir):
+		_last_dir = direction
+		scene.water_material.set_shader_parameter("sun_dir",direction)
+
+func _capture(scene) -> void:
+	var env: Environment = scene.river_environment
+	var sun: DirectionalLight3D = scene.river_sun
+	var sky: ProceduralSkyMaterial = env.sky.sky_material
+	_day_transform = sun.transform
+	_day_density = env.fog_density
+	_day_fog = env.fog_enabled
+	_day_sky_fog = env.fog_sky_affect
+	_base = {"top":sky.sky_top_color,"horizon":sky.sky_horizon_color,
+		"ground":sky.ground_horizon_color,"ambient":env.ambient_light_color,"fill":env.ambient_light_energy,
+		"sun":sun.light_color,"power":sun.light_energy,"angles":Vector2(sun.rotation_degrees.x,sun.rotation_degrees.y),
+		"fog":env.fog_light_color,"density":_day_density if _day_fog else 0.0}
+	for key in ["sky_tint","wind","rain","daylight"]:
+		_base[key] = scene.water_material.get_shader_parameter(key)
+
+func _apply(scene, a: int, b: int, weight: float) -> void:
+	var start: Dictionary = _base if a == 0 else PROFILES[a]
+	var finish: Dictionary = _base if b == 0 else PROFILES[b]
+	var env: Environment = scene.river_environment
+	var sun: DirectionalLight3D = scene.river_sun
+	var sky: ProceduralSkyMaterial = env.sky.sky_material
+	sky.sky_top_color = start.top.lerp(finish.top,weight)
+	sky.sky_horizon_color = start.horizon.lerp(finish.horizon,weight)
+	sky.ground_horizon_color = start.get("ground",start.horizon).lerp(finish.get("ground",finish.horizon),weight)
+	env.ambient_light_color = start.ambient.lerp(finish.ambient,weight)
+	env.ambient_light_energy = lerpf(start.fill,finish.fill,weight)
+	env.fog_light_color = start.fog.lerp(finish.fog,weight)
+	env.fog_density = lerpf(start.density,finish.density,weight)
+	env.fog_enabled = env.fog_density > 0.00001
+	env.fog_sky_affect = lerpf(0.12,0.95,smoothstep(0.008,0.043,env.fog_density))
+	sun.light_color = start.sun.lerp(finish.sun,weight)
+	sun.light_energy = lerpf(start.power,finish.power,weight)
+	sun.rotation = Vector3(deg_to_rad(lerpf(start.angles.x,finish.angles.x,weight)),
+		lerp_angle(deg_to_rad(start.angles.y),deg_to_rad(finish.angles.y),weight),0.0)
+	if _mode == 0:
+		sun.transform = _day_transform
+		env.fog_density = _day_density
+		env.fog_enabled = _day_fog
+		env.fog_sky_affect = _day_sky_fog
+	_sync_sun(scene)
+	_rain = lerpf(start.rain,finish.rain,weight)
+	for key in ["sky_tint","wind","rain","daylight"]:
+		scene.water_material.set_shader_parameter(key,lerp(start[key],finish[key],weight))
+	if _rain < 0.01:
+		pause()
+	_dirty = true
+
+func select(index: int) -> void:
+	if index < 0 or index >= LABELS.size() or index == _mode or _scene == null:
+		return
+	var scene = _scene.get_ref()
+	if not is_instance_valid(scene):
+		return
+	if _mode == 0:
+		_capture(scene)
+	if index == AUTO:
+		_age = CYCLE.find(_mode) * STAGE_S
+		_elapsed = 0.0
+	_mode = index
+	if index != AUTO:
+		_apply(scene,index,index,0.0)
+		if index == 0:
+			_base.clear()
+
+func _build_rain(world: Node3D) -> void:
+	var mat := ShaderMaterial.new()
+	mat.shader = Shader.new()
+	mat.shader.code = RAIN_SHADER
+	mat.render_priority = 1
+	var quad := QuadMesh.new()
+	quad.material = mat
+	var batch := MultiMesh.new()
+	batch.transform_format = MultiMesh.TRANSFORM_3D
+	batch.use_custom_data = true
+	batch.mesh = quad
+	batch.instance_count = DROP_COUNT
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 247
+	for i in range(DROP_COUNT):
+		batch.set_instance_transform(i,Transform3D.IDENTITY)
+		batch.set_instance_custom_data(i,Color(rng.randf(),rng.randf(),rng.randf(),rng.randf()))
+	_drops = MultiMeshInstance3D.new()
+	_drops.name = "RosRain"
+	_drops.layers = 1
+	_drops.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_drops.multimesh = batch
+	_drops.custom_aabb = AABB(Vector3(-4.5,-4.0,-4.5),Vector3(9,8,9))
+	world.add_child(_drops)
+
+func tick(delta: float, eye: Camera3D, economy: bool) -> bool:
+	if _scene == null or not is_finite(delta) or delta < 0.0:
+		return false
+	var scene = _scene.get_ref()
+	if not is_instance_valid(scene) or not is_instance_valid(eye):
+		return false
+	if _mode == AUTO:
+		_age = fposmod(_age+delta,STAGE_S*CYCLE.size())
+		_elapsed += delta
+		var interval: float = 0.5 if economy else 0.25
+		if _elapsed >= interval:
+			_elapsed = fposmod(_elapsed,interval)
+			var stage: int = floori(_age/STAGE_S)
+			var blend: float = smoothstep(0.0,1.0,fposmod(_age,STAGE_S)/STAGE_S)
+			_apply(scene,CYCLE[stage],CYCLE[(stage+1)%CYCLE.size()],blend)
+	elif _mode == 0:
+		_sync_sun(scene)
+	if _rain >= 0.01:
+		if not is_instance_valid(_drops):
+			_build_rain(scene.world)
+		var count: int = roundi((144.0 if economy else float(DROP_COUNT))*sqrt(_rain))
+		if _drops.multimesh.visible_instance_count != count:
+			_drops.multimesh.visible_instance_count = count
+		if not _drops.visible or _dirty:
+			_drops.multimesh.mesh.material.set_shader_parameter("intensity",_rain)
+			_drops.show()
+		_drops.global_position = eye.global_position - eye.global_basis.z * 3.65
+	var changed: bool = _dirty
+	_dirty = false
+	return changed
+
+func pause() -> void:
+	if is_instance_valid(_drops):
+		_drops.hide()

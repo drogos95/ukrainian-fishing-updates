@@ -1017,6 +1017,10 @@ var hooked_weight: float = 0.0
 # Pin the simulation to this cast. Hiding the viewport must not switch a
 # hooked fish to the percentage-based photo mode or roll a new catch.
 var world_cast: bool = false
+const RosSchools = preload("res://ros_schools.gd")
+var ros_shoals: RosSchools
+var bite_record := {}
+var ros_bait_point := Vector3.INF
 var cast_limit_kg: float = 0.0
 var drag_percent: int = 60
 var drag_row: HBoxContainer
@@ -1035,11 +1039,19 @@ var water_level: Label
 var water_mode: Label
 var hud_menu_button: Button
 var hud_actions: VBoxContainer
+var hud_compact := true
+var hud_strip: HBoxContainer
+var hud_fold: Button
+var strip_walk: Button
+var strip_camera: Button
 var load_bar_fill: StyleBoxFlat
 var hud_river_toggle: Button
 var chart_button: Button
 var chart_page: MenuPage
 var chart_body: VBoxContainer
+var weather_choices: Array[Button] = []
+var ros_quality_buttons: Array[Button] = []
+const ROS_VIDEO_PATH := "user://ros_video.cfg"
 var ros_chart := preload("res://ros_chart.gd").new()
 var settings_river_toggle: CheckButton
 var hud_depth_row: HBoxContainer
@@ -1095,6 +1107,7 @@ var tension_bar: ProgressBar
 var reel_button: Button
 var cast_state := CastState.IDLE
 var cast_uv := Vector2.ZERO
+var cast_endpoint := Vector3.INF
 var active_location_id: int = 0
 const LOCATION_LEVELS: Array[int] = [1,5,12,20,35,2,4,6,7,10,15,15,20,25,23,28,32,40,45,50]
 var level_location_pass: Array[int] = [0]
@@ -1284,6 +1297,14 @@ func _ready():
 				confirm_lab_visual_ready.call_deferred()
 			else:
 				reject_lab_visual("visual application failed")
+	if river_scene_ready:
+		var video := ConfigFile.new()
+		var quality := 0
+		if video.load(ROS_VIDEO_PATH)==OK:
+			var saved_quality: Variant = video.get_value("ros","quality",0)
+			if saved_quality is int and saved_quality>=0 and saved_quality<RiverScene.PRESETS.size():
+				quality = saved_quality
+		select_ros_quality(quality,false)
 	initialize_lab_content_ui()
 	if OS.has_feature("android"):
 		lab_updater.check.call_deferred()
@@ -1630,6 +1651,15 @@ func capture_home_preview(path: String) -> void:
 			get_tree().quit(1)
 			return
 		chart_page.hide()
+		_process(1.0/30.0)
+		for preset in [2,3,4,5]:
+			river_scene.weather.select(preset)
+			for frame in range(4):
+				await RenderingServer.frame_post_draw
+			var photo_3d := river_scene.texture().get_image()
+			if photo_3d.save_png(path.get_base_dir().path_join("ros-weather-%d.png"%preset))!=OK:
+				get_tree().quit(1)
+				return
 	get_tree().quit()
 
 # Diagnostic data is local, bounded and independent of the save system.
@@ -1921,9 +1951,15 @@ func _process(delta: float):
 		var world_mode: String = "spin" if spin_mode else "feeder" if feeder_mode else "float"
 		var world_rod: int = spin_rod_index if spin_mode else feeder_rod_index if feeder_mode else int(tackle_selection["rod"])
 		var active_cast: bool = cast_state in [CastState.IN_WATER,CastState.BITE,CastState.HOOKED]
-		var world_point: Vector3 = river_scene.uv_to_water(cast_uv) if active_cast else Vector3.ZERO
+		var world_point: Vector3 = (cast_endpoint if cast_endpoint.is_finite() else river_scene.uv_to_water(cast_uv)) if active_cast else Vector3.ZERO
+		if not is_instance_valid(ros_shoals):
+			ros_shoals = RosSchools.new()
+			river_scene.world.add_child(ros_shoals)
+		if not is_same(ros_shoals.records,fish_population.get(0,{}).get("schools")):
+			ros_shoals.setup(river_scene.terrain,population_schools(0),fish_pool(0))
 		if active_cast and not world_fishing_rig.cast_started:
-			world_fishing_rig.leader_m = selected_depth
+			ros_shoals.offer(active_catch_pool(),catalog.data.feeds[feed_index].ids if feeder_mode else [])
+			world_fishing_rig.leader_m = minf(selected_depth,river_scene.depth_at_world(world_point))
 			world_fishing_rig.select_line(int(tackle_selection["line"]),cast_limit_kg)
 			world_fishing_rig.set_drag_fraction(float(drag_percent)/100.0)
 		world_fishing_rig.bite_active = cast_state == CastState.BITE
@@ -1932,6 +1968,11 @@ func _process(delta: float):
 		shared_rig_active = world_fishing_rig.sync(world_mode,world_rod,int(tackle_selection["reel"]),active_cast,world_point,delta,reeling and (cast_state == CastState.HOOKED or (spin_mode and cast_state == CastState.IN_WATER)),walk_mode,river_scene.ground_height_at)
 		if active_cast and shared_rig_active:
 			world_cast = true
+		ros_bait_point = Vector3.INF
+		if world_cast and cast_state in [CastState.IN_WATER,CastState.BITE] and not world_fishing_rig.winding_up and not world_fishing_rig.airborne:
+			ros_bait_point = world_fishing_rig.marker.global_position
+			ros_bait_point.y = -active_fishing_depth()
+		ros_shoals.step(delta,river_scene.camera.global_position,ros_bait_point,river_scene.render_budget.tier>=2)
 	elif is_instance_valid(world_fishing_rig):
 		world_fishing_rig.hide()
 	if previous_shared != shared_rig_active:
@@ -2080,6 +2121,9 @@ func set_cast_state(next_state: CastState) -> void:
 	cast_state = next_state
 	if next_state == CastState.IDLE or next_state == CastState.AIMING:
 		world_cast = false
+		cast_endpoint = Vector3.INF
+		bite_record = {}
+		ros_bait_point = Vector3.INF
 		cast_limit_kg = 0.0
 	if next_state != CastState.HOOKED:
 		load_bar_fill.bg_color = Color("#238365")
@@ -2134,6 +2178,8 @@ func set_cast_state(next_state: CastState) -> void:
 				cast_button.text = "На цю наживку тут не клює"
 				return
 			hooked_fish = choose_catch(pool, active_fishing_depth())
+			if world_cast and ros_bait_point.is_finite():
+				bite_record = ros_shoals.scatter(int(hooked_fish.id),ros_bait_point)
 			hooked_weight = sample_weight(hooked_fish, randf())
 			bite_time_left = BITE_WINDOW
 			cast_button.text = "Клює! Підсікти"
@@ -2202,6 +2248,11 @@ func update_spin_display() -> void:
 		tension_bar.value = (1.0 - spin_distance) * 100.0
 	reel_button.text = "Проводка (утримуй)"
 
+func bite_rate() -> float:
+	if world_cast and ros_bait_point.is_finite():
+		return lerpf(0.79,1.48,ros_shoals.interest)
+	return 1.0
+
 func advance_spin(delta: float) -> void:
 	if not reeling:
 		if world_cast and fight_ui_elapsed >= FIGHT_UI_INTERVAL:
@@ -2213,7 +2264,7 @@ func advance_spin(delta: float) -> void:
 			spin_distance = 0.0
 	else:
 		spin_distance = retrieve_step(spin_distance, true, delta)
-	bite_time_left = maxf(0.0, bite_time_left - delta)
+	bite_time_left = maxf(0.0, bite_time_left - delta*bite_rate())
 	if spin_distance <= 0.0:
 		set_cast_state(CastState.IDLE)
 		cast_button.text = "Приманку витягнуто / Закинути знову"
@@ -2514,7 +2565,10 @@ func choose_catch(pool: Array[Dictionary], depth: float) -> Dictionary:
 	var total: float = 0.0
 	var weights: Array[float] = []
 	for entry in pool:
-		var weight: float = rarity_weight(entry) * depth_weight(entry, depth) * active_feed_effect(entry) * school_factor(entry, by_species.get(int(entry["id"]), []), cast_uv, aspect)
+		var proximity: float = school_factor(entry, by_species.get(int(entry["id"]), []), cast_uv, aspect)
+		if world_cast and ros_bait_point.is_finite() and entry.get("permit")!="trash":
+			proximity = ros_shoals.factor(int(entry.id),ros_bait_point)
+		var weight: float = rarity_weight(entry) * depth_weight(entry, depth) * active_feed_effect(entry) * proximity
 		weights.append(weight)
 		total += weight
 	var roll: float = randf() * total
@@ -2571,7 +2625,7 @@ func advance_bite(delta: float) -> void:
 		return
 	if feeder_mode and cast_state == CastState.IN_WATER:
 		feed_age += maxf(delta, 0.0)
-	bite_time_left = maxf(0.0, bite_time_left - delta)
+	bite_time_left = maxf(0.0, bite_time_left - delta*(bite_rate() if cast_state==CastState.IN_WATER else 1.0))
 	if bite_time_left <= 0.0:
 		if cast_state == CastState.IN_WATER:
 			set_cast_state(CastState.BITE)
@@ -2667,7 +2721,10 @@ func advance_fight(delta: float) -> void:
 		var old_grams: int = int(previous.get("max_grams", 0))
 		var earned_xp: int = mini(catch_xp(hooked_fish, grams, old_grams), maxi(0, lab_xp_threshold(LAB_MAX_LEVEL) - lab_xp))
 		var new_record: bool = record_catch(catch_records, hooked_fish, grams)
-		deplete_school(hooked_fish, cast_uv)
+		if world_cast and not bite_record.is_empty() and int(bite_record.id)==int(hooked_fish.id):
+			bite_record.stock = maxf(0.12,float(bite_record.stock)-0.30)
+		else:
+			deplete_school(hooked_fish, cast_uv)
 		var old_level: int = lab_level(lab_xp)
 		lab_xp += earned_xp
 		var leveled_up: bool = lab_level(lab_xp) > old_level
@@ -2901,8 +2958,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	var photo_rect: Rect2 = get_photo_rect(size)
 	var uv: Vector2 = (point - photo_rect.position) / photo_rect.size
+	var endpoint := Vector3.INF
 	if river_scene_ready and river_3d_enabled and active_location_id==0:
-		uv = river_scene.screen_water_uv(uv)
+		endpoint = river_scene.screen_water_point(uv)
+		uv = river_scene.gameplay_uv(endpoint)
 	if not uv.is_finite() or water_outline.size() < 3 or not Geometry2D.is_point_in_polygon(uv, water_outline):
 		cast_button.text = "Потрібно закинути у воду" if cast_state == CastState.IDLE else "Потрібно закинути у воду / Скасувати"
 		get_viewport().set_input_as_handled()
@@ -2940,6 +2999,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	refresh_feeder_inventory()
 	refresh_bait_picker()
 	cast_uv = uv
+	cast_endpoint = endpoint
 	stat_add(player_stats, "casts")
 	stat_add(player_stats, "casts_" + current_method_key())
 	unlock_ready_achievements()
@@ -3101,6 +3161,31 @@ func setup_legacy_import():
 	fishing_choices = MenuCards.new()
 	column.add_child(fishing_choices)
 	fishing_choices.item_selected.connect(select_fishing_consumable)
+	hud_strip = HBoxContainer.new()
+	hud_strip.hide()
+	hud.add_child(hud_strip)
+	for title in ["Карта","Ходити","За спину","Панель"]:
+		var tool := Button.new()
+		tool.text = title
+		tool.custom_minimum_size.y = 44
+		tool.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tool.add_theme_font_size_override("font_size",14)
+		tool.add_theme_stylebox_override("normal",mobile_style(Color("#16322ac9"),Color("#9bb7a678"),10))
+		hud_strip.add_child(tool)
+		match title:
+			"Карта":
+				tool.pressed.connect(func(): chart_button.pressed.emit())
+			"Ходити":
+				strip_walk = tool
+				tool.pressed.connect(func(): set_walk_mode(not walk_mode))
+			"За спину":
+				strip_camera = tool
+				tool.pressed.connect(toggle_angler_view)
+			"Панель":
+				tool.pressed.connect(func():
+					hud_compact = false
+					refresh_original_fishing_hud()
+				)
 	var top_row := HBoxContainer.new()
 	hud.add_child(top_row)
 	var info_card := PanelContainer.new()
@@ -3121,6 +3206,15 @@ func setup_legacy_import():
 	water_level = Label.new()
 	water_level.add_theme_font_size_override("font_size",12)
 	info_column.add_child(water_level)
+	hud_fold = Button.new()
+	hud_fold.text = "Згорнути"
+	hud_fold.custom_minimum_size.y = 44
+	hud_fold.hide()
+	hud_fold.pressed.connect(func():
+		hud_compact = true
+		refresh_original_fishing_hud()
+	)
+	info_column.add_child(hud_fold)
 	var quick := VBoxContainer.new()
 	hud_actions = quick
 	quick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -3171,6 +3265,35 @@ func setup_legacy_import():
 	ros_chart.custom_minimum_size = Vector2(230,253)
 	stack.add_child(ros_chart)
 	stack.add_child(FreshUI.label("Жовта мітка показує твоє місце й напрямок погляду. Глибини змодельовані для гри.",13,Color("#ccd7cb")))
+	var weather_panel := FreshUI.panel()
+	chart_body.add_child(weather_panel)
+	var weather_content := VBoxContainer.new()
+	weather_panel.add_child(weather_content)
+	weather_content.add_child(FreshUI.label("Час доби й погода",16,Color("#f4dfb1")))
+	var grid := GridContainer.new()
+	grid.columns = 3
+	weather_content.add_child(grid)
+	var modes := ButtonGroup.new()
+	for i in range(RiverScene.RosWeather.LABELS.size()):
+		var preset := FreshUI.button(RiverScene.RosWeather.LABELS[i],false,44)
+		preset.toggle_mode = true
+		preset.button_group = modes
+		preset.button_pressed = i==0
+		preset.add_theme_font_size_override("font_size",13)
+		preset.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		preset.pressed.connect(func(): river_scene.weather.select(i))
+		weather_choices.append(preset)
+		grid.add_child(preset)
+	weather_content.add_child(FreshUI.label("В «Авто» погода змінюється плавно. Повний цикл триває 4 хвилини.",13,Color("#ccd7cb")))
+	add_quality_switch(chart_body)
+	var reset_spot := FreshUI.button("Повернутися до стартового місця",false,44)
+	chart_body.add_child(reset_spot)
+	reset_spot.pressed.connect(func():
+		if cast_state==CastState.IDLE:
+			river_scene.return_to_landing()
+			chart_page.hide()
+			queue_redraw()
+	)
 	chart_button.pressed.connect(func():
 		if not river_mode_available() or not river_3d_enabled or cast_state != CastState.IDLE:
 			return
@@ -3196,7 +3319,8 @@ func setup_legacy_import():
 	travel_row.add_child(hud_camera_toggle)
 	setup_catch_dialog()
 	hud_menu_button = Button.new()
-	hud_menu_button.text = "☰"
+	hud_menu_button.text = "Меню"
+	hud_menu_button.add_theme_font_size_override("font_size",13)
 	hud_menu_button.custom_minimum_size = Vector2(42,44)
 	equipment_row.add_child(hud_menu_button)
 	hud_menu_button.pressed.connect(func():
@@ -7970,6 +8094,25 @@ func apply_game_settings() -> void:
 		var toggle: CheckButton = settings_preferences[key]
 		toggle.set_pressed_no_signal(bool(game_settings[key]))
 
+func add_quality_switch(column: VBoxContainer) -> void:
+	var button := FreshUI.button("Графіка Росі · Авто",false,44)
+	column.add_child(button)
+	ros_quality_buttons.append(button)
+	button.pressed.connect(func():
+		if river_scene_ready:
+			select_ros_quality((river_scene.quality_index+1)%RiverScene.PRESETS.size(),true)
+	)
+
+func select_ros_quality(index: int, persist: bool) -> void:
+	river_scene.set_quality(index)
+	for button in ros_quality_buttons:
+		button.text = "Графіка Росі · "+RiverScene.PRESETS[river_scene.quality_index]
+	if persist:
+		var video := ConfigFile.new()
+		video.set_value("ros","quality",river_scene.quality_index)
+		if video.save(ROS_VIDEO_PATH)!=OK:
+			push_warning("Не вдалося зберегти якість графіки Росі.")
+
 func setup_game_settings(row: HBoxContainer) -> void:
 	settings_button = Button.new()
 	settings_button.text = "⚙"
@@ -8016,6 +8159,7 @@ func setup_game_settings(row: HBoxContainer) -> void:
 	settings_river_toggle.custom_minimum_size.y = 44
 	graphics_body.add_child(settings_river_toggle)
 	settings_river_toggle.toggled.connect(set_river_mode)
+	add_quality_switch(graphics_body)
 	if OS.has_feature("android"):
 		var diagnostic := FreshUI.button("Копіювати звіт про виліт", false, 44)
 		graphics_body.add_child(diagnostic)
@@ -9202,7 +9346,7 @@ func draw_original_rig(size: Vector2) -> Vector2:
 	return tip
 
 # Original r247 screen arrangement: two translucent upper cards and a narrow
-# bottom row. Weather and manual feed zones remain to be ported.
+# bottom row. The 3D river adds a foldable action strip.
 func build_fishing_hud_theme() -> Theme:
 	var result: Theme = mobile_ui_theme.duplicate()
 	var serif := SystemFont.new()
@@ -9333,6 +9477,15 @@ func refresh_river_mode_controls() -> void:
 		hud_camera_toggle.text = "Від очей" if visible_now and river_scene.third_person else "За спину"
 		hud_walk_toggle.disabled = cast_state!=CastState.IDLE
 		hud_walk_toggle.text = "Стати тут" if walk_mode else "Ходити"
+		strip_walk.text = hud_walk_toggle.text
+		strip_camera.text = hud_camera_toggle.text
+		strip_camera.visible = native_rig_ready
+		var compact: bool = visible_now and hud_compact and cast_state==CastState.IDLE
+		hud_fold.visible = visible_now and not compact and cast_state==CastState.IDLE
+		if hud_strip.visible!=compact:
+			hud_strip.visible = compact
+			hud_actions.get_parent().visible = not compact
+			changed = true
 		if changed:
 			refresh_hud_height.call_deferred()
 	if is_instance_valid(settings_river_toggle):
@@ -9365,7 +9518,7 @@ func refresh_original_fishing_hud() -> void:
 		refresh_hud_height.call_deferred()
 	set_hud_label(water_title,title+"   ·   "+method if casting_3d else title)
 	set_hud_label(water_mode,method)
-	set_hud_label(water_balance, "%.0f ₴" % (float(lab_money_cents)/100.0))
+	set_hud_label(water_balance, "%.0f грн" % (float(lab_money_cents)/100.0))
 	set_hud_label(water_level, "Рівень %d" % lab_level(lab_xp))
 	var idle: bool = cast_state == CastState.IDLE
 	hud_menu_button.disabled = not idle
@@ -9385,7 +9538,7 @@ func refresh_original_fishing_hud() -> void:
 			hud_bait.set_item_text(i,caption)
 		if selected_bait == name and hud_bait.selected != i:
 			hud_bait.select(i)
-	hud_dig.visible = not casting_3d
+	hud_dig.visible = not casting_3d and not hud_strip.visible
 	hud_dig.disabled = not idle
 	var dig_caption: String = "Накопати хробаків · %d/50" % int(bait_stock.get(WORM_BAIT, 0))
 	if hud_dig.text != dig_caption:

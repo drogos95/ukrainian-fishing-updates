@@ -21,6 +21,19 @@ class Batch:
 		tints.append(tint)
 
 	func publish(scene, label: String, mesh: Mesh) -> void:
+		# A shortened MultiMesh must thin the whole bank evenly instead of
+		# dropping the last stretch of the river or a complete shore.
+		if label=="BankGrasses" or label=="BranchFoliage":
+			var order := RandomNumberGenerator.new()
+			order.seed = 8531
+			for i in range(poses.size()-1,0,-1):
+				var j := order.randi_range(0,i)
+				var pose: Transform3D = poses[i]
+				var tint: Color = tints[i]
+				poses[i] = poses[j]
+				tints[i] = tints[j]
+				poses[j] = pose
+				tints[j] = tint
 		scene.plant_batch(label,mesh,poses,tints)
 
 static func build(scene) -> void:
@@ -38,6 +51,8 @@ static func build(scene) -> void:
 		_grove(scene,rng,far_bank,wood,crowns,leaves)
 		rng.seed = SEED + (101 if far_bank else 1)
 		_shore(scene,rng,far_bank,grass,reeds,stones)
+	_landing(scene,grass,reeds,stones)
+	_willow(scene,wood,crowns,leaves)
 	var branch := CylinderMesh.new()
 	branch.radial_segments = 6
 	branch.rings = 0
@@ -58,6 +73,44 @@ static func build(scene) -> void:
 static func _ground(scene, x: float, inland: float, far_bank: bool) -> Vector3:
 	var z: float = scene.terrain.far_z(x)-inland if far_bank else scene.terrain.near_z(x)+inland
 	return Vector3(x,scene.terrain.height_at(Vector2(x,z)),z)
+
+# The reference spot has a tuft on the left and a low lip of stones.
+# Keep the centre open for casts and for following the angler from behind.
+static func _landing(scene, grass: Batch, reeds: Batch, stones: Batch) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = SEED+300
+	for i in range(7):
+		var root := _ground(scene,rng.randf_range(-1.34,-0.98),rng.randf_range(0.18,0.48),false)
+		scene.vegetation_roots.append(root)
+		var h := rng.randf_range(0.77,1.48)
+		reeds.add(root,Vector3(0.47,h,0.47),Color("#8c9c54").darkened(rng.randf()*0.22),rng.randf()*TAU)
+	for i in range(27):
+		var x := rng.randf_range(-1.28,1.06)
+		var root := _ground(scene,x,rng.randf_range(0.56,0.86),false)
+		scene.vegetation_roots.append(root)
+		var h := rng.randf_range(0.11,0.32)+0.16*absf(x)
+		grass.add(root,Vector3(0.23,h,0.23),Color("#a3b757").darkened(rng.randf()*0.24),rng.randf()*TAU)
+	stones.add(_ground(scene,-0.72,0.26,false),Vector3(0.59,0.45,0.45),Color("#867866"),0.36)
+	stones.add(_ground(scene,-0.40,0.34,false),Vector3(0.42,0.24,0.30),Color("#a0917c"),1.14)
+
+# A low willow in the gap between the hill landmarks. The hanging tufts
+# narrow towards the water and leave sight lines around the trunk.
+static func _willow(scene, wood: Batch, crowns: Batch, leaves: Batch) -> void:
+	var root := _ground(scene,-0.54,1.17,true)
+	scene.vegetation_roots.append(root)
+	var fork := root+Vector3(-0.17,1.1,0.09)
+	var bark := Color("#544431")
+	wood.branch(root-Vector3.UP*0.08,fork,0.26,bark)
+	crowns.add(fork+Vector3(0.08,1.07,0.0),Vector3(2.35,1.84,2.45),Color("#647e39"),0.8)
+	for i in range(9):
+		var a := i*TAU/9.0
+		var direction := Vector3(cos(a),0.0,sin(a))
+		var tip := fork+direction*(1.01+0.18*sin(5.0*a))+Vector3.UP*(0.93+0.29*cos(3.0*a))
+		wood.branch(fork,tip,0.105,bark)
+		var tint := Color("#5c742f").lerp(Color("#9aa946"),0.5+0.5*sin(a*4.0))
+		leaves.add(tip,Vector3(1.07,1.55,1.18),tint,a)
+		var hanging := tip+direction*0.32-Vector3.UP*0.64
+		leaves.add(hanging,Vector3(0.54,1.81+0.44*cos(3.0*a),0.70),tint,a)
 
 static func _grove(scene, rng: RandomNumberGenerator, far_bank: bool, wood: Batch, crowns: Batch, leaves: Batch) -> void:
 	# Break up the skyline behind the nearer willows with taller trees.

@@ -16,6 +16,7 @@ var support_target_world: Vector3 = Vector3.ZERO
 var crank_center_offset := Vector3.ZERO
 var crank_radius_m: float = 0.0
 var grip_basis_world: Basis = Basis.IDENTITY
+var hand_model: MeshInstance3D
 var joint_rest: Dictionary = {}
 var joint_pose: Dictionary = {}
 const THIGH_M: float = 0.451441026
@@ -299,8 +300,22 @@ func update_pose() -> void:
 			if label.ends_with("_upper_arm") or label.ends_with("_forearm") or label.ends_with("_hand"):
 				continue
 			write_joint(label,joint_rest[label],Basis.IDENTITY)
-	pose_arm("right",solve_grip(grip_target_world+grip_shift),grip_basis_world)
-	pose_arm("left",support_target_world,grip_basis_world)
+	# Project the actual driven knob orbit into the rod frame. Its radius
+	# rises as the hand leaves the hub and takes hold. The knob spins
+	# freely about Z, so the wrist rocks without a full turn each cycle.
+	var grip: Vector3 = solve_grip(grip_target_world+grip_shift)
+	var orbit: Vector3 = grip_basis_world.inverse()*(support_target_world-grip-crank_center_offset)
+	var turn := Vector2(orbit.x,orbit.y)/maxf(crank_radius_m,0.001) if crank_radius_m>0.0 else Vector2.ZERO
+	turn = turn.limit_length(1.0)
+	var effort: float = clampf(grip_shift.length()/MAX_GRIP_SHIFT_M,0.0,1.0)
+	var bend: float = 0.26*turn.y-0.12*turn.x
+	pose_arm("right",grip,grip_basis_world*Basis(Vector3.RIGHT,0.07*effort))
+	pose_arm("left",support_target_world,grip_basis_world*Basis(Vector3.BACK,bend))
+	if is_instance_valid(hand_model) and hand_model.visible:
+		# Keep the sum at or below one for the normalised shape mixer.
+		var engaged: float = smoothstep(0.12,0.96,turn.length())
+		hand_model.set_blend_shape_value(0,1.0-engaged)
+		hand_model.set_blend_shape_value(1,0.40*(1.0-effort)*engaged)
 
 func reset_reaction() -> void:
 	grip_shift = Vector3.ZERO

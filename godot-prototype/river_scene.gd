@@ -1,13 +1,17 @@
 extends Node
-# Native river foundation with animated water shading. Source UV is authoritative for gameplay.
+# Native 3D river. The original photo coordinates stay available for legacy data.
 # This is a constructed scene inspired by the original photograph, not a survey.
 const FOV: float = 58.0
 const EYE_HEIGHT: float = 3.4
 const AdaptiveRenderBudget = preload("res://adaptive_render_budget.gd")
 var render_budget: AdaptiveRenderBudget = AdaptiveRenderBudget.new()
 var adaptive_render_enabled: bool = false
+const PRESETS := ["Авто","Економна","Збалансована","Висока"]
+var quality_index := 0
 const RosTerrain = preload("res://ros_terrain.gd")
 var terrain := RosTerrain.new()
+const RosWeather = preload("res://ros_weather.gd")
+var weather := RosWeather.new()
 var trunk_obstacles := PackedVector3Array()
 var outline: PackedVector2Array = PackedVector2Array()
 var water_points: PackedVector3Array = PackedVector3Array()
@@ -47,6 +51,23 @@ var river_sun: DirectionalLight3D
 var vegetation_batches: Array[MultiMeshInstance3D] = []
 var crown_batch: MultiMesh
 var base_crown: Mesh
+var blades: ShaderMaterial
+const GRASS_SHADER := """shader_type spatial;
+render_mode world_vertex_coords;
+uniform float wind = 0.35;
+void vertex() {
+	vec3 base = MODEL_MATRIX[3].xyz;
+	float height = clamp(VERTEX.y-base.y,0.0,1.35);
+	float phase = dot(base.xz,vec2(0.68,0.39));
+	float gust = sin(phase-TIME*2.3) + sin(phase*1.42-TIME*3.82)*0.4;
+	VERTEX.xz += vec2(0.114,-0.068)*height*height*wind*(0.62+gust);
+}
+void fragment() {
+	ALBEDO = COLOR.rgb;
+	ROUGHNESS = 0.96;
+	SPECULAR = 0.18;
+}
+"""
 var vegetation_roots: PackedVector3Array = []
 var church_landmark: Node3D
 var bell_landmark: Node3D
@@ -57,11 +78,11 @@ var landmark_overrides: Array[Node3D] = []
 # First playable bank sector. Do not change the legacy UV projection.
 const WALK_EYE_M: float = 1.65
 const WALK_SPEED_MPS: float = 1.6
-const WALK_RADIUS_M: float = 12.0
+const BANK_LIMIT_M: float = 48.0
+const INLAND_LIMIT_M: float = 12.5
 const WALK_CLEARANCE_M: float = 0.32
 var walk_yaw: float = 0.0
 var walk_pitch: float = 0.0
-var walk_water_polygon := PackedVector2Array()
 var walking_started: bool = false
 
 func initialize(poly: PackedVector2Array,source_size: Vector2) -> bool:
@@ -84,15 +105,9 @@ func initialize(poly: PackedVector2Array,source_size: Vector2) -> bool:
 			return false
 		water_points.append(p)
 	terrain.configure(water_points)
-	for x in range(-85,86):
-		walk_water_polygon.append(Vector2(x,terrain.near_z(x)))
-	for x in range(85,-86,-1):
-		walk_water_polygon.append(Vector2(x,terrain.far_z(x)))
 	view = SubViewport.new()
 	view.own_world_3d = true
 	view.size = render_budget.render_size(source_aspect)
-	# Keep desktop/headless reference captures deterministic. Android LAB only.
-	adaptive_render_enabled = OS.has_feature("android") and DisplayServer.get_name() != "headless"
 	set_process(false)
 	view.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	view.msaa_3d = Viewport.MSAA_DISABLED
@@ -113,6 +128,8 @@ func initialize(poly: PackedVector2Array,source_size: Vector2) -> bool:
 	build_landmarks()
 	build_vegetation()
 	build_reflection()
+	weather.setup(self)
+	set_quality(0)
 	return river_mesh != null and banks_mesh != null
 
 # Ray-plane intersection matches the perspective camera. Existing normalized
@@ -147,16 +164,24 @@ func ground_height_at(xz: Vector2) -> float:
 	return terrain.height_at(xz,relief)
 
 func walk_position_allowed(xz: Vector2) -> bool:
-	if not xz.is_finite() or xz.length()>WALK_RADIUS_M or walk_water_polygon.size()<3:
+	if not xz.is_finite() or absf(xz.x)>BANK_LIMIT_M:
 		return false
-	if Geometry2D.is_point_in_polygon(xz,walk_water_polygon):
+	var inland: float = xz.y-terrain.near_z(xz.x)
+	if inland<WALK_CLEARANCE_M or inland>INLAND_LIMIT_M:
 		return false
-	for i in range(walk_water_polygon.size()):
-		var a: Vector2 = walk_water_polygon[i]
-		var b: Vector2 = walk_water_polygon[(i+1)%walk_water_polygon.size()]
-		if xz.distance_to(Geometry2D.get_closest_point_to_segment(xz,a,b))<WALK_CLEARANCE_M:
-			return false
+	if inland>4.5:
+		for tree in trunk_obstacles:
+			if xz.distance_squared_to(Vector2(tree.x,tree.z))<pow(tree.y+0.24,2):
+				return false
 	return true
+
+func return_to_landing() -> void:
+	walk_yaw = 0.0
+	walk_pitch = -pitch
+	walking_started = true
+	camera.transform = Transform3D(camera_basis,Vector3.UP*(ground_height_at(Vector2.ZERO)+WALK_EYE_M))
+	update_follow_camera()
+	mirror_stale = true
 
 func set_third_person(enabled: bool) -> bool:
 	if enabled==third_person:
@@ -173,10 +198,12 @@ func set_third_person(enabled: bool) -> bool:
 			follow_camera.far = camera.far
 			world.add_child(follow_camera)
 		third_person = true
+		shore_material.set_shader_parameter("cast_contact",true)
 		update_follow_camera()
 		follow_camera.make_current()
 	else:
 		third_person = false
+		shore_material.set_shader_parameter("cast_contact",false)
 		camera.make_current()
 	return true
 
@@ -184,10 +211,19 @@ func update_follow_camera() -> void:
 	if not third_person:
 		return
 	# Orbit about the player, with open water on the right of the portrait view.
+	shore_material.set_shader_parameter("angler_pose",Vector4(camera.position.x,camera.position.z,cos(walk_yaw),-sin(walk_yaw)))
 	var tilt: float = clampf(walk_pitch*0.6,-0.56,-0.085)
 	var basis := Basis(Vector3.UP,walk_yaw+0.14)*Basis(Vector3.RIGHT,tilt)
 	var pivot: Vector3 = camera.position+Vector3.DOWN*0.34+basis.x*0.48
-	follow_camera.transform = Transform3D(basis,pivot+basis.z*4.55)
+	var back := 4.55
+	var origin := Vector2(pivot.x,pivot.z)
+	var offset := Vector2(basis.z.x,basis.z.z)
+	for tree in trunk_obstacles:
+		var trunk := Vector2(tree.x,tree.z)
+		var t := clampf((trunk-origin).dot(offset)/offset.length_squared(),0.0,back)
+		if (origin+t*offset).distance_squared_to(trunk)<pow(tree.y+0.18,2):
+			back = maxf(0.76,t-tree.y-0.28)
+	follow_camera.transform = Transform3D(basis,pivot+basis.z*back)
 
 func begin_walk() -> bool:
 	if not is_instance_valid(camera):
@@ -236,25 +272,44 @@ func move_walk(direction: Vector2, delta: float) -> bool:
 	update_follow_camera()
 	return pos.distance_squared_to(origin)>0.00000001
 
-# Convert the current camera's screen ray to the original gameplay water
-# coordinates. The legacy water outline and save coordinates stay fixed.
-func screen_water_uv(screen_uv: Vector2) -> Vector2:
+# Preserve a world endpoint independent of the old photograph. The UV
+# companion is only for legacy inventory and the 2D fallback.
+func screen_water_point(screen_uv: Vector2) -> Vector3:
 	if not is_instance_valid(camera) or not screen_uv.is_finite():
-		return Vector2(INF,INF)
-	var pixel: Vector2 = screen_uv*Vector2(view.size)
-	var active_camera: Camera3D = follow_camera if third_person else camera
-	var origin: Vector3 = active_camera.project_ray_origin(pixel)
-	var ray: Vector3 = active_camera.project_ray_normal(pixel)
+		return Vector3.INF
+	var pixel := screen_uv*Vector2(view.size)
+	var eye: Camera3D = follow_camera if third_person else camera
+	var origin: Vector3 = eye.project_ray_origin(pixel)
+	var ray: Vector3 = eye.project_ray_normal(pixel)
 	if ray.y>=-0.00001:
-		return Vector2(INF,INF)
-	var distance: float = -origin.y/ray.y
-	if distance<=0.0:
-		return Vector2(INF,INF)
-	var point: Vector3 = origin+ray*distance
-	var uv: Vector2 = world_to_uv(point)
-	if not uv.is_finite() or not is_original_water_world(point):
-		return Vector2(INF,INF)
-	return uv
+		return Vector3.INF
+	var point := origin+ray*(-origin.y/ray.y)
+	point.y = 0.0
+	if not is_river_water(point) or depth_at_world(point)<0.055 or camera.position.distance_to(point)>42.0:
+		return Vector3.INF
+	return point
+
+func gameplay_uv(point: Vector3) -> Vector2:
+	if not point.is_finite():
+		return Vector2.INF
+	if is_original_water_world(point):
+		return world_to_uv(point)
+	# Stay strictly within the original water polygon even on a bend.
+	var across := inverse_lerp(terrain.far_z(point.x),terrain.near_z(point.x),point.z)
+	var x := clampf(0.5+point.x/116.0,0.04,0.96)
+	var edges: Array[float] = []
+	for i in range(outline.size()):
+		var a := outline[i]
+		var b := outline[(i+1)%outline.size()]
+		if (a.x<=x and b.x>x) or (b.x<=x and a.x>x):
+			edges.append(lerpf(a.y,b.y,(x-a.x)/(b.x-a.x)))
+	if edges.size()<2:
+		return Vector2.INF
+	edges.sort()
+	return Vector2(x,lerpf(edges[0],edges[1],clampf(across,0.01,0.99)))
+
+func screen_water_uv(screen_uv: Vector2) -> Vector2:
+	return gameplay_uv(screen_water_point(screen_uv))
 
 func verify_walk() -> bool:
 	var original: Transform3D = camera.transform
@@ -287,7 +342,20 @@ func verify_walk() -> bool:
 			set_third_person(false)
 			ok = ok and view.get_camera_3d()==camera
 		ok = ok and not walk_position_allowed(Vector2(target.x,target.z))
-		ok = ok and not walk_position_allowed(Vector2(WALK_RADIUS_M+1.0,0.0))
+		ok = ok and not walk_position_allowed(Vector2(BANK_LIMIT_M+1.0,0.0))
+		for x in range(-48,49):
+			var z := terrain.near_z(x)
+			ok = ok and walk_position_allowed(Vector2(x,z+2.5)) and not walk_position_allowed(Vector2(x,z+0.1))
+			if x%16==0:
+				camera.position = Vector3(x,ground_height_at(Vector2(x,z+2.5))+WALK_EYE_M,z+2.5)
+				var spot := Vector3(x,0,z-6.0)
+				camera.look_at(spot,Vector3.UP)
+				var hit := screen_water_point(Vector2(0.5,0.5))
+				ok = ok and hit.distance_to(spot)<0.01 and Geometry2D.is_point_in_polygon(gameplay_uv(hit),outline)
+		for tree in trunk_obstacles:
+			ok = ok and not walk_position_allowed(Vector2(tree.x,tree.z))
+		if ok:
+			print("ROS_REACH_PASS 96 m")
 	camera.transform = original
 	walking_started = old_started
 	walk_yaw = old_yaw
@@ -421,6 +489,8 @@ render_mode cull_disabled;
 uniform vec4 terrain_tint : source_color = vec4(1.0);
 uniform bool use_vertex_color = false;
 uniform bool use_shore_detail = false;
+uniform vec4 angler_pose = vec4(0.0);
+uniform bool cast_contact = false;
 uniform sampler2D shore_detail : source_color, filter_linear, repeat_enable;
 varying vec3 terrain_world;
 void vertex() {
@@ -446,6 +516,16 @@ void fragment() {
 	if (use_shore_detail) {
 		vec3 detail = texture(shore_detail, p * 0.65).rgb;
 		ALBEDO *= mix(vec3(1.0), 0.65 + detail * 0.7, detail_fade * 0.8);
+	}
+	// Soft boot contacts follow the same curved ground even without a
+	// shadow map. The horizontal axis turns with the angler.
+	if (cast_contact) {
+		vec2 delta = p-angler_pose.xy;
+		vec2 along = angler_pose.zw;
+		vec2 local = vec2(dot(delta,along),dot(delta,vec2(-along.y,along.x)));
+		vec2 sole = vec2(abs(local.x)-0.14,local.y+0.068)*vec2(9.2,5.6);
+		vec2 soft = local*vec2(1.9,2.5);
+		ALBEDO *= 1.0 - 0.52*exp2(-dot(sole,sole)) - 0.25*exp2(-dot(soft,soft));
 	}
 	ROUGHNESS = 0.94;
 	SPECULAR = 0.12;
@@ -495,7 +575,15 @@ func plant_batch(label: String, mesh: Mesh, transforms: Array[Transform3D], tint
 	instance.name = label
 	instance.layers = MIRROR_LAYER
 	instance.multimesh = batch
-	instance.material_override = mat
+	if label=="BankGrasses" or label=="ShoreReeds":
+		if not blades:
+			blades = ShaderMaterial.new()
+			blades.shader = Shader.new()
+			blades.shader.code = GRASS_SHADER
+			blades.set_shader_parameter("wind",0.35)
+		instance.material_override = blades
+	else:
+		instance.material_override = mat
 	world.add_child(instance)
 	vegetation_batches.append(instance)
 	if label == "TreeAndShrubCrowns":
@@ -570,7 +658,7 @@ func build_landmarks() -> void:
 	var target_height: float = landmark_point(Vector2(0.29, 0.035), z).y - church_base.y
 	var unit: float = target_height / 4.0
 	var white: StandardMaterial3D = material_for(Color("#e7e3d4"))
-	var trim: StandardMaterial3D = material_for(Color("#b8b4a3"))
+	var trim: StandardMaterial3D = material_for(Color("#ad9c78"))
 	var dark: StandardMaterial3D = material_for(Color("#333a35"))
 	var gold: StandardMaterial3D = material_for(Color("#c6a449"))
 	gold.metallic = 0.32
@@ -592,6 +680,17 @@ func build_landmarks() -> void:
 	landmark_part(church_landmark, BoxMesh.new(), Vector3(0, 1.0, 0), Vector3(2.9, 2.0, 2.0), white)
 	landmark_part(church_landmark, BoxMesh.new(), Vector3(0, 2.04, 0), Vector3(3.08, 0.13, 2.18), trim)
 	landmark_part(church_landmark, BoxMesh.new(), Vector3(0, 0.43, 1.02), Vector3(0.38, 0.82, 0.05), dark)
+	# Shallow projecting masonry and cornices break up sunlit blank walls.
+	var stone := material_for(Color("#97856a"))
+	var shadow := material_for(Color("#5b594d"))
+	landmark_part(church_landmark,BoxMesh.new(),Vector3(0,0.05,0),Vector3(3.03,0.24,2.11),stone)
+	landmark_part(church_landmark,BoxMesh.new(),Vector3(0,1.924,0),Vector3(3.02,0.072,2.1),shadow)
+	landmark_part(church_landmark,BoxMesh.new(),Vector3(0,1.04,1.04),Vector3(0.77,0.10,0.34),trim)
+	for x in [-1.35,-0.53,0.53,1.35]:
+		landmark_part(church_landmark,BoxMesh.new(),Vector3(x,1.00,1.04),Vector3(0.105,1.82,0.10),trim)
+	for x in [-0.289,0.289]:
+		landmark_part(church_landmark,BoxMesh.new(),Vector3(x,0.52,1.09),Vector3(0.078,0.98,0.13),stone)
+	landmark_part(church_landmark,BoxMesh.new(),Vector3(0,1.46,1.02),Vector3(0.21,0.43,0.06),dark)
 	for x in [-0.95, 0.95]:
 		landmark_part(church_landmark, BoxMesh.new(), Vector3(x, 1.22, 1.02), Vector3(0.17, 0.67, 0.06), dark)
 	landmark_dome(church_landmark, 0.0, 2.1, 0.0, 0.70, gold, white)
@@ -606,6 +705,9 @@ func build_landmarks() -> void:
 	landmark_part(bell_landmark, BoxMesh.new(), Vector3(0, 2.4, 0), Vector3(1.03, 0.13, 1.03), trim)
 	landmark_part(bell_landmark, BoxMesh.new(), Vector3(0, 2.78, 0), Vector3(0.67, 0.68, 0.67), white)
 	landmark_part(bell_landmark, BoxMesh.new(), Vector3(0, 2.77, 0.35), Vector3(0.23, 0.42, 0.05), dark)
+	landmark_part(bell_landmark,BoxMesh.new(),Vector3(0,1.66,0.43),Vector3(0.185,0.54,0.08),dark)
+	landmark_part(bell_landmark,BoxMesh.new(),Vector3(0,0.69,0),Vector3(0.94,0.14,0.94),trim)
+	landmark_part(bell_landmark,BoxMesh.new(),Vector3(0,2.30,0),Vector3(0.96,0.07,0.96),shadow)
 	landmark_dome(bell_landmark, 0.0, 3.12, 0.0, 0.32, gold, white)
 	landmark_tips = PackedVector3Array([church_base + Vector3.UP * unit * 3.95, bell_base + Vector3.UP * unit * 3.95])
 
@@ -665,9 +767,47 @@ func apply_landmark_recipe(recipe: Dictionary) -> bool:
 func build_vegetation() -> void:
 	preload("res://ros_flora.gd").build(self)
 
+# Quality is presentation only. Keep physics, cast reach and the number
+# of simulated shoals identical, including when auto changes tier mid-cast.
+func set_quality(index: int) -> void:
+	if index<0 or index>=PRESETS.size():
+		return
+	quality_index = index
+	adaptive_render_enabled = index==0 and OS.has_feature("android") and DisplayServer.get_name()!="headless"
+	render_budget.reset_samples()
+	render_budget.tier = [0,3,1,0][index]
+	apply_render_tier()
+
+func apply_render_tier() -> void:
+	var tier := render_budget.tier
+	view.size = render_budget.render_size(source_aspect)
+	var mirror_height: int = [320,256,176,128][tier]
+	reflection.size = Vector2i(roundi(mirror_height*source_aspect),mirror_height)
+	mirror_interval = [0.12,0.18,0.25,0.5][tier]
+	reflect_scenery = tier<3
+	mirror_stale = true
+	if not reflect_scenery:
+		reflection.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		water_material.set_shader_parameter("reflections_enabled",false)
+	elif active:
+		update_reflection(0.0)
+	river_sun.shadow_enabled = quality_index==3
+	river_sun.directional_shadow_max_distance = 30.0
+	river_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	river_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for batch in vegetation_batches:
+		var fraction := 1.0
+		if batch.name==&"BankGrasses" or batch.name==&"BranchFoliage":
+			fraction = [1.0,0.82,0.6,0.32][tier]
+		batch.multimesh.visible_instance_count = roundi(batch.multimesh.instance_count*fraction)
+
 func _process(delta: float) -> void:
 	if not active or not is_instance_valid(view):
 		return
+	var eye: Camera3D = follow_camera if third_person else camera
+	if weather.tick(delta,eye,render_budget.tier>=2):
+		blades.set_shader_parameter("wind",water_material.get_shader_parameter("wind"))
+		mirror_stale = true
 	update_reflection(delta)
 	if water_ripples[0].w > 0.0:
 		advance_water_ripples(delta)
@@ -678,7 +818,7 @@ func _process(delta: float) -> void:
 		render_budget.reset_samples()
 		return
 	if render_budget.sample(delta):
-		view.size = render_budget.render_size(source_aspect)
+		apply_render_tier()
 		print("ROS_ADAPTIVE_RENDER tier=",render_budget.tier," size=",view.size," fps=",snappedf(render_budget.last_fps,0.1))
 
 func update_view(visible_now: bool) -> bool:
@@ -694,6 +834,7 @@ func update_view(visible_now: bool) -> bool:
 	if active:
 		update_reflection(0.0)
 	else:
+		weather.pause()
 		reflection.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	# Animate only the visible experimental river, never while in menus.
 	view.render_target_update_mode = SubViewport.UPDATE_ALWAYS if active else SubViewport.UPDATE_DISABLED
