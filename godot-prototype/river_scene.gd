@@ -6,14 +6,13 @@ const EYE_HEIGHT: float = 3.4
 const AdaptiveRenderBudget = preload("res://adaptive_render_budget.gd")
 var render_budget: AdaptiveRenderBudget = AdaptiveRenderBudget.new()
 var adaptive_render_enabled: bool = false
-const SIDE_EXTENSION_UV: float = 2.5
+const RosTerrain = preload("res://ros_terrain.gd")
+var terrain := RosTerrain.new()
+var trunk_obstacles := PackedVector3Array()
 var outline: PackedVector2Array = PackedVector2Array()
 var water_points: PackedVector3Array = PackedVector3Array()
 var water_triangles: PackedInt32Array = PackedInt32Array()
 # Separate render footprint from the legacy cast mask until free-camera physics is ready.
-var landscape_outline: PackedVector2Array = PackedVector2Array()
-var landscape_water: PackedVector3Array = PackedVector3Array()
-var landscape_triangles: PackedInt32Array = PackedInt32Array()
 var source_aspect: float = 0.5625
 var horizon: float = 0.17
 var pitch: float = 0.0
@@ -28,6 +27,15 @@ var river_mesh: MeshInstance3D
 var banks_mesh: MeshInstance3D
 var active: bool = false
 var water_material: ShaderMaterial
+const RosWater = preload("res://ros_water.gd")
+const MIRROR_LAYER := 2
+var reflection: SubViewport
+var mirror_camera: Camera3D
+var mirror_stale := true
+var mirror_interval := 0.125
+var mirror_age := 0.0
+var reflect_scenery := true
+var last_mirror_pose := Transform3D.IDENTITY
 # Impacts are ordered newest first. Each carries world X/Z, normalised
 # age and strength. The shader needs neither a clock epoch nor a history texture.
 const RIPPLE_COUNT: int = 4
@@ -36,8 +44,6 @@ var water_ripples := PackedVector4Array()
 var shore_material: ShaderMaterial
 var river_environment: Environment
 var river_sun: DirectionalLight3D
-var shore_ring: PackedVector3Array
-var outer_bank_ring: PackedVector3Array
 var vegetation_batches: Array[MultiMeshInstance3D] = []
 var crown_batch: MultiMesh
 var base_crown: Mesh
@@ -77,16 +83,11 @@ func initialize(poly: PackedVector2Array,source_size: Vector2) -> bool:
 		if not p.is_finite():
 			return false
 		water_points.append(p)
-	landscape_outline = expand_river_outline(outline)
-	landscape_triangles = Geometry2D.triangulate_polygon(landscape_outline)
-	if landscape_triangles.is_empty():
-		return false
-	for uv in landscape_outline:
-		var p: Vector3 = uv_to_water(uv)
-		if not p.is_finite():
-			return false
-		landscape_water.append(p)
-		walk_water_polygon.append(Vector2(p.x,p.z))
+	terrain.configure(water_points)
+	for x in range(-85,86):
+		walk_water_polygon.append(Vector2(x,terrain.near_z(x)))
+	for x in range(85,-86,-1):
+		walk_water_polygon.append(Vector2(x,terrain.far_z(x)))
 	view = SubViewport.new()
 	view.own_world_3d = true
 	view.size = render_budget.render_size(source_aspect)
@@ -111,35 +112,8 @@ func initialize(poly: PackedVector2Array,source_size: Vector2) -> bool:
 	build_water()
 	build_landmarks()
 	build_vegetation()
+	build_reflection()
 	return river_mesh != null and banks_mesh != null
-
-# Extend the visible channel from the two side cross-sections. Never change
-# the original fishing polygon; extended water can carry an existing line.
-static func expand_river_outline(source: PackedVector2Array) -> PackedVector2Array:
-	var result: PackedVector2Array = source.duplicate()
-	for side in [-1, 1]:
-		var edge_x: float = 1.0 if side > 0 else 0.0
-		# A shallow overlap keeps the union connected even with rounded photo masks.
-		var cut_x: float = edge_x - float(side) * 0.025
-		var crossings: Array[float] = []
-		for i in range(source.size()):
-			var a: Vector2 = source[i]
-			var b: Vector2 = source[(i + 1) % source.size()]
-			if (a.x <= cut_x and b.x > cut_x) or (b.x <= cut_x and a.x > cut_x):
-				crossings.append(lerpf(a.y, b.y, (cut_x - a.x) / (b.x - a.x)))
-		crossings.sort()
-		# Each pair is a separate water interval; do not fill dry gaps.
-		for i in range(0, crossings.size() - 1, 2):
-			var top: float = crossings[i] + 0.0001
-			var bottom: float = crossings[i+1] - 0.0001
-			if bottom <= top:
-				continue
-			var outer_x: float = edge_x + float(side) * SIDE_EXTENSION_UV
-			var wing := PackedVector2Array([Vector2(cut_x, top), Vector2(outer_x, top), Vector2(outer_x, bottom), Vector2(cut_x, bottom)])
-			var merged: Array[PackedVector2Array] = Geometry2D.merge_polygons(result, wing)
-			if merged.size() == 1 and not Geometry2D.triangulate_polygon(merged[0]).is_empty():
-				result = merged[0]
-	return result
 
 # Ray-plane intersection matches the perspective camera. Existing normalized
 # casts, fish schools and saves therefore keep their exact positions.
@@ -155,39 +129,22 @@ func is_original_water_world(p: Vector3) -> bool:
 	var uv: Vector2 = world_to_uv(flat)
 	return uv.is_finite() and Geometry2D.is_point_in_polygon(uv,outline)
 
-# Retrieval and fish runs may cross the sides of the old photograph.
-# New casts still use is_original_water_world and the original schools.
+# Coordinates are in the same metre space as the rod, camera and bed.
 func is_river_water(p: Vector3) -> bool:
-	return p.is_finite() and Geometry2D.is_point_in_polygon(Vector2(p.x,p.z),walk_water_polygon)
+	return p.is_finite() and absf(p.x) <= terrain.HALF_WIDTH_M and p.z <= terrain.near_z(p.x) and p.z >= terrain.far_z(p.x)
+
+func depth_at_world(p: Vector3) -> float:
+	return terrain.depth(Vector2(p.x,p.z)) if p.is_finite() and absf(p.x) <= terrain.HALF_WIDTH_M else 0.0
 
 func world_to_uv(p: Vector3) -> Vector2:
 	var local: Vector3 = camera_basis.inverse()*(p-Vector3(0,EYE_HEIGHT,0))
 	var scale: float = -local.z*tan(deg_to_rad(FOV*0.5))
 	return Vector2(0.5+local.x/(2.0*scale*source_aspect),0.5-local.y/(2.0*scale))
 
-# Read the actual rendered terrain triangles, including content-pack relief.
-# The large ground plane is the fallback outside the constructed banks.
+# Use the same height function as the mesh. No triangle readbacks per foot.
 func ground_height_at(xz: Vector2) -> float:
-	var height: float = -0.12
-	if not is_instance_valid(banks_mesh) or banks_mesh.mesh==null:
-		return height
-	var vertices: PackedVector3Array = banks_mesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
-	for i in range(0,vertices.size(),3):
-		var p: Vector3 = vertices[i]
-		var q: Vector3 = vertices[i+1]
-		var r: Vector3 = vertices[i+2]
-		var a := Vector2(p.x,p.z)
-		var u := Vector2(q.x-p.x,q.z-p.z)
-		var v := Vector2(r.x-p.x,r.z-p.z)
-		var d: Vector2 = xz-a
-		var determinant: float = u.cross(v)
-		if absf(determinant)<0.0000001:
-			continue
-		var s: float = d.cross(v)/determinant
-		var t: float = u.cross(d)/determinant
-		if s>=-0.00001 and t>=-0.00001 and s+t<=1.00001:
-			height = maxf(height,p.y+s*(q.y-p.y)+t*(r.y-p.y))
-	return height
+	var relief: float = float(banks_mesh.mesh.get_meta("bank_relief",1.0))
+	return terrain.height_at(xz,relief)
 
 func walk_position_allowed(xz: Vector2) -> bool:
 	if not xz.is_finite() or xz.length()>WALK_RADIUS_M or walk_water_polygon.size()<3:
@@ -390,100 +347,72 @@ func advance_water_ripples(delta: float) -> void:
 		wave.z += delta / RIPPLE_LIFETIME_S
 		water_ripples[i] = wave if wave.z < 1.0 else Vector4.ZERO
 	water_material.set_shader_parameter("impacts", water_ripples)
-	if water_ripples[0].w <= 0.0:
-		set_process(active and adaptive_render_enabled)
 
 func build_water() -> void:
-	var vertices := PackedVector3Array()
+	# Reuse the exact wet rows of the bed, including the two waterlines.
+	var bed: PackedVector3Array = banks_mesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var cols: int = banks_mesh.mesh.get_meta("wet_columns")
+	var vertices := bed.slice(0,cols*(terrain.WATER_STEPS+1))
+	var uv := PackedVector2Array()
 	var normals := PackedVector3Array()
-	for id in landscape_triangles:
-		vertices.append(landscape_water[id])
+	var indices := PackedInt32Array()
+	for i in range(vertices.size()):
+		uv.append(Vector2(-vertices[i].y,0.0))
+		vertices[i].y = 0.0
 		normals.append(Vector3.UP)
+		if i%cols < cols-1 and i+cols < vertices.size():
+			indices.append_array(PackedInt32Array([i,i+1,i+cols,i+cols,i+1,i+cols+1]))
 	var arrays: Array = []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = vertices
 	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_TEX_UV] = uv
+	arrays[Mesh.ARRAY_INDEX] = indices
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
-	# Surface appearance only: keep both render and cast planes exactly at y=0.
-	# No screen/depth sampling, reflection buffers or extra geometry on mobile.
-	var shader := Shader.new()
-	shader.code = """shader_type spatial;
-render_mode cull_disabled;
-uniform vec2 flow_direction = vec2(0.8, -0.6);
-uniform float flow_speed = 0.65;
-uniform vec4 deep_color : source_color = vec4(0.19, 0.34, 0.36, 1.0);
-uniform vec4 sky_tint : source_color = vec4(0.56, 0.68, 0.72, 1.0);
-uniform vec4 impacts[%d];
-varying vec2 water_xz;
-void vertex() {
-	water_xz = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
-}
-void fragment() {
-	vec2 p = water_xz;
-	vec2 d = normalize(flow_direction);
-	vec2 cross_flow = vec2(-d.y, d.x);
-	float a = dot(p, d) * 3.6 - TIME * flow_speed * 3.6;
-	float b = dot(p, normalize(d + cross_flow * 0.72)) * 6.4 - TIME * flow_speed * 2.5;
-	float c = dot(p, cross_flow) * 9.0 + TIME * 0.7;
-	vec2 slope = d * cos(a) * 0.075
-		+ normalize(d + cross_flow * 0.72) * cos(b) * 0.045
-		+ cross_flow * cos(c) * 0.018;
-	// Each disturbance sends out a leading crest with smaller trailing waves.
-	// Reject distant fragments before the square root and oscillation.
-	float glint = 0.0;
-	vec2 dx = dFdx(p);
-	vec2 dy = dFdy(p);
-	for (int i = 0; i < impacts.length(); i++) {
-		vec4 wave = impacts[i];
-		if (wave.w <= 0.0) { break; }
-		vec2 offset = p - wave.xy;
-		float r2 = dot(offset, offset);
-		float front = 0.07 + 1.28 * wave.z;
-		float edge = front + 0.18;
-		if (r2 < edge * edge) {
-			float r = sqrt(max(r2, 0.0001));
-			float x = r - front;
-			vec2 radial = offset / r;
-			// Fade under-sampled crests at grazing angles.
-			float footprint = max(abs(dot(radial, dx)), abs(dot(radial, dy)));
-			float envelope = smoothstep(-0.52, -0.03, x) * (1.0 - smoothstep(0.0, 0.18, x));
-			float amplitude = wave.w * envelope * (1.0 - smoothstep(0.0, 1.0, wave.z));
-			float gradient = sin(x * 24.0) * amplitude * (1.0 - smoothstep(0.08, 0.24, footprint));
-			slope += radial * (0.23 * gradient);
-			glint += max(gradient, 0.0);
-		}
-	}
-	vec3 world_n = normalize(vec3(-slope.x, 1.0, -slope.y));
-	NORMAL = normalize((VIEW_MATRIX * vec4(world_n, 0.0)).xyz);
-	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
-	float ripple = 0.5 + 0.5 * sin(a + sin(b) * 0.6);
-	ALBEDO = mix(deep_color.rgb * (0.92 + 0.16 * ripple), sky_tint.rgb, fresnel * 0.72);
-	ALBEDO = mix(ALBEDO, sky_tint.rgb, 0.12 * min(glint, 1.0));
-	ROUGHNESS = 0.30 + 0.09 * ripple;
-	METALLIC = 0.05;
-	SPECULAR = 0.5;
-}
-""" % RIPPLE_COUNT
-	water_material = ShaderMaterial.new()
-	water_material.shader = shader
+	water_material = RosWater.create(RIPPLE_COUNT)
 	water_ripples.resize(RIPPLE_COUNT)
 	water_ripples.fill(Vector4.ZERO)
-	water_material.set_shader_parameter("impacts", water_ripples)
-	# Explicit material value is available even in headless tests where shader defaults are not reflected.
-	water_material.set_shader_parameter("flow_speed", 0.65)
-	water_material.set_shader_parameter("deep_color",Color(0.19,0.34,0.36,1.0))
-	water_material.set_shader_parameter("sky_tint",Color(0.56,0.68,0.72,1.0))
 	mesh.surface_set_material(0,water_material)
 	river_mesh = MeshInstance3D.new()
 	river_mesh.name = "ExtendedRiverSurface"
 	river_mesh.mesh = mesh
 	world.add_child(river_mesh)
 
-# Lightweight, deterministic terrain detail; the water contour remains immutable.
-static func bank_height_offset(point: Vector3, across: float) -> float:
-	var envelope: float = sin(clampf(across, 0.0, 1.0) * PI)
-	return envelope * (0.10 + 0.055 * sin(point.x * 0.53 + point.z * 0.29) + 0.035 * cos(point.z * 0.71 - point.x * 0.38))
+func build_reflection() -> void:
+	# Only dry scenery has layer 2. In particular, never sample this target
+	# from the water material during its own reflection pass.
+	reflection = SubViewport.new()
+	reflection.name = "RosReflection"
+	reflection.size = Vector2i(roundi(320.0*source_aspect),320)
+	reflection.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	reflection.world_3d = view.find_world_3d()
+	add_child(reflection)
+	mirror_camera = Camera3D.new()
+	mirror_camera.cull_mask = MIRROR_LAYER
+	mirror_camera.far = 220.0
+	reflection.add_child(mirror_camera)
+	mirror_camera.current = true
+	water_material.set_shader_parameter("mirror_tex",reflection.get_texture())
+
+func update_reflection(delta: float) -> void:
+	if not reflect_scenery or not active:
+		return
+	mirror_age += delta
+	var eye: Camera3D = follow_camera if third_person else camera
+	var pose: Transform3D = eye.global_transform
+	if not mirror_stale and (mirror_age < mirror_interval or last_mirror_pose.is_equal_approx(pose)):
+		return
+	mirror_camera.fov = eye.fov
+	mirror_camera.keep_aspect = eye.keep_aspect
+	var flip := Basis.from_scale(Vector3(1,-1,1))
+	var reflected := flip*pose.basis*Basis.from_scale(Vector3(-1,1,1))
+	mirror_camera.global_transform = Transform3D(reflected,flip*pose.origin)
+	last_mirror_pose = pose
+	mirror_age = 0.0
+	mirror_stale = false
+	reflection.render_target_update_mode = SubViewport.UPDATE_ONCE
+	water_material.set_shader_parameter("reflections_enabled",true)
 
 func terrain_material(base: Color, use_vertex_color: bool) -> ShaderMaterial:
 	var shader := Shader.new()
@@ -535,87 +464,20 @@ func build_terrain() -> void:
 	ground_mesh.size = Vector2(1400,1400)
 	ground_mesh.material = terrain_material(Color("#53633b"), false)
 	ground.mesh = ground_mesh
-	ground.position = Vector3(0,-0.12,-350)
+	ground.position = Vector3(0,-6.2,-350)
 	world.add_child(ground)
-	# Keep the original shoreline and outer footprint, add intermediate grassy relief.
-	var center := Vector2.ZERO
-	for uv in outline:
-		center += uv
-	center /= float(outline.size())
-	var rings: Array[PackedVector3Array] = []
-	rings.append(landscape_water)
-	for band in range(2):
-		var ring := PackedVector3Array()
-		for i in range(landscape_outline.size()):
-			var uv: Vector2 = landscape_outline[i]
-			var outward: Vector2 = (uv-center).normalized()
-			var radius: float = 0.018 if band == 0 else 0.19
-			var outer_uv: Vector2 = uv+outward*radius
-			outer_uv.y = maxf(horizon+0.024,outer_uv.y)
-			var p: Vector3 = uv_to_water(outer_uv)
-			p.y = 0.06 if band == 0 else 0.36+0.12*sin(float(i)*2.17)
-			ring.append(p)
-		rings.append(ring)
-	var shore: PackedVector3Array = rings[1]
-	var outer_bank: PackedVector3Array = rings[2]
-	shore_ring = shore.duplicate()
-	outer_bank_ring = outer_bank.duplicate()
 	shore_material = terrain_material(Color.WHITE,true)
 	banks_mesh = MeshInstance3D.new()
 	banks_mesh.name = "ShoreTerrain"
 	banks_mesh.mesh = create_bank_mesh(1.0)
 	world.add_child(banks_mesh)
 
-# Rebuild only the intermediate relief. Keep the shoreline, outer ring,
-# vegetation roots and original water/cast geometry unchanged.
 func create_bank_mesh(relief: float) -> ArrayMesh:
-	if not is_finite(relief) or relief < 0.0 or relief > 2.0 or shore_material == null or shore_ring.size() != landscape_outline.size() or outer_bank_ring.size() != landscape_outline.size() or landscape_water.size() != landscape_outline.size() or landscape_outline.size() < 3:
-		return null
-	# Reuse only the current mesh for the same relief. No growing mesh cache.
 	var current: ArrayMesh = banks_mesh.mesh as ArrayMesh if is_instance_valid(banks_mesh) else null
 	if current != null and current.get_meta("bank_relief",-1.0) == relief and current.surface_get_material(0) == shore_material:
 		return current
-	var vertices := PackedVector3Array()
-	var colors := PackedColorArray()
-	var normals := PackedVector3Array()
-	var middle := PackedVector3Array()
-	for i in range(landscape_outline.size()):
-		var p: Vector3 = shore_ring[i].lerp(outer_bank_ring[i], 0.5)
-		p.y += bank_height_offset(p, 0.5) * relief
-		middle.append(p)
-	var rings: Array[PackedVector3Array] = [landscape_water,shore_ring,middle,outer_bank_ring]
-	for band in range(3):
-		var inner: PackedVector3Array = rings[band]
-		var outer: PackedVector3Array = rings[band+1]
-		for i in range(landscape_outline.size()):
-			var j: int = (i+1)%landscape_outline.size()
-			var inner_color: Color = Color("#96876b") if band == 0 else Color("#617540")
-			var outer_color: Color = Color("#81795d") if band == 0 else Color("#435b32")
-			var tri: Array[Vector3] = [inner[i],inner[j],outer[j],inner[i],outer[j],outer[i]]
-			var tints: Array[Color] = [inner_color,inner_color,outer_color,inner_color,outer_color,outer_color]
-			for face in range(2):
-				var k: int = face * 3
-				var normal: Vector3 = (tri[k+1]-tri[k]).cross(tri[k+2]-tri[k]).normalized()
-				if normal.y < 0.0:
-					normal = -normal
-				if normal.length_squared() < 0.001:
-					normal = Vector3.UP
-				for v in range(3):
-					vertices.append(tri[k+v])
-					normals.append(normal)
-					colors.append(tints[k+v])
-	var arrays: Array = []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = vertices
-	arrays[Mesh.ARRAY_NORMAL] = normals
-	arrays[Mesh.ARRAY_COLOR] = colors
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
-	mesh.surface_set_material(0,shore_material)
-	mesh.set_meta("bank_relief",relief)
-	return mesh
+	return terrain.mesh(shore_material,relief)
 
-# A small number of instanced meshes, not one node per plant.
 func plant_batch(label: String, mesh: Mesh, transforms: Array[Transform3D], tints: Array[Color]) -> void:
 	if transforms.is_empty():
 		return
@@ -631,6 +493,7 @@ func plant_batch(label: String, mesh: Mesh, transforms: Array[Transform3D], tint
 		batch.set_instance_color(i, tints[i])
 	var instance := MultiMeshInstance3D.new()
 	instance.name = label
+	instance.layers = MIRROR_LAYER
 	instance.multimesh = batch
 	instance.material_override = mat
 	world.add_child(instance)
@@ -643,9 +506,7 @@ func plant_transform(center: Vector3, dimensions: Vector3, yaw: float = 0.0) -> 
 	return Transform3D(Basis(Vector3.UP, yaw).scaled(dimensions), center)
 
 func is_dry_root(p: Vector3) -> bool:
-	var flat := Vector3(p.x, 0.0, p.z)
-	var uv: Vector2 = world_to_uv(flat)
-	return uv.is_finite() and not Geometry2D.is_point_in_polygon(uv, landscape_outline)
+	return p.is_finite() and not is_river_water(p)
 
 # Architectural silhouettes inspired by the original Ros photograph.
 # Screen composition is converted to real world coordinates at a fixed dry depth.
@@ -657,6 +518,7 @@ func landmark_point(uv: Vector2, z: float) -> Vector3:
 func landmark_part(parent: Node3D, mesh: Mesh, center: Vector3, dimensions: Vector3, mat: Material) -> MeshInstance3D:
 	var part := MeshInstance3D.new()
 	part.mesh = mesh
+	part.layers = MIRROR_LAYER
 	part.material_override = mat
 	part.position = center
 	part.scale = dimensions
@@ -801,103 +663,12 @@ func apply_landmark_recipe(recipe: Dictionary) -> bool:
 	return true
 
 func build_vegetation() -> void:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 172047
-	var trunks: Array[Transform3D] = []
-	var trunk_colors: Array[Color] = []
-	var crowns: Array[Transform3D] = []
-	var crown_colors: Array[Color] = []
-	var reeds: Array[Transform3D] = []
-	var reed_colors: Array[Color] = []
-	var far_z: float = 0.0
-	for p in water_points:
-		far_z = minf(far_z, p.z)
-	# Forest behind the far bank. Keep the original cast surface unobstructed.
-	for row in range(2):
-		var z: float = far_z - 3.0 - float(row) * 5.0
-		var half_width: float = maxf(10.0, absf(z) * source_aspect * 0.75)
-		for i in range(-9, 27):
-			var x: float = lerpf(-half_width, half_width, float(i) / 17.0) + rng.randf_range(-0.7, 0.7)
-			var root := Vector3(x, -0.12, z - rng.randf_range(0.0, 1.7))
-			if not is_dry_root(root):
-				continue
-			vegetation_roots.append(root)
-			var h: float = rng.randf_range(3.8, 7.6)
-			# Keep openings in the canopy where the two landmarks rise above it.
-			var projected_x: float = world_to_uv(root + Vector3.UP * h * 0.7).x
-			if absf(projected_x - 0.29) < 0.15 or absf(projected_x - 0.61) < 0.08:
-				var canopy_limit: float = landmark_point(Vector2(0.5, 0.14), root.z).y - root.y
-				h = minf(h, maxf(2.0, canopy_limit * 0.96))
-			var w: float = rng.randf_range(1.15, 1.9)
-			trunks.append(plant_transform(root + Vector3.UP * h * 0.37, Vector3(h * 0.055, h * 0.74, h * 0.055)))
-			trunk_colors.append(Color("#5d4832").lerp(Color("#85684a"), rng.randf()))
-			for lobe in range(3):
-				var angle: float = float(lobe) * TAU / 3.0 + rng.randf_range(-0.3, 0.3)
-				var center: Vector3 = root + Vector3(cos(angle) * w * 0.38, h * (0.68 + 0.08 * float(lobe)), sin(angle) * w * 0.38)
-				crowns.append(plant_transform(center, Vector3(w * 1.5, h * 0.53, w * 1.5)))
-				crown_colors.append(Color("#304b24").lerp(Color("#82914b"), rng.randf()))
-	# Plants are attached to the existing bank strips; skip points inside water.
-	for i in range(shore_ring.size()):
-		var j: int = (i + 1) % shore_ring.size()
-		var edge_length: float = shore_ring[i].distance_to(shore_ring[j])
-		var count: int = clampi(ceili(edge_length * 1.4), 1, 12)
-		for k in range(count):
-			var t: float = (float(k) + 0.5) / float(count)
-			var edge: Vector3 = shore_ring[i].lerp(shore_ring[j], t)
-			var outer: Vector3 = outer_bank_ring[i].lerp(outer_bank_ring[j], t)
-			var root: Vector3 = edge.lerp(outer, 0.14)
-			if root.z > -4.0 or not is_dry_root(root):
-				continue
-			if reeds.size() < 240:
-				vegetation_roots.append(root)
-				# Four varied stems per clump, using the existing single instanced batch.
-				# Short green grass fills the base; taller reeds fan away from it.
-				for blade in range(4):
-					var height: float = rng.randf_range(0.22, 0.48) if blade == 0 else rng.randf_range(0.55, 1.25)
-					var shift := Vector3(rng.randf_range(-0.12, 0.12), 0.0, rng.randf_range(-0.12, 0.12))
-					var stem_root: Vector3 = root + shift
-					if not is_dry_root(stem_root):
-						stem_root = root
-					var yaw: float = rng.randf_range(0.0, TAU)
-					var lean: float = 0.10 + 0.09 * float(blade)
-					var orientation: Basis = Basis(Vector3.UP,yaw) * Basis(Vector3.FORWARD,lean)
-					var width: float = 0.075 if blade == 0 else 0.045
-					var shape: Basis = orientation * Basis.from_scale(Vector3(width,height,width*0.55))
-					reeds.append(Transform3D(shape,stem_root + orientation.y * height * 0.5))
-					var tint: float = rng.randf()
-					reed_colors.append(Color("#3d632d").lerp(Color("#829747"),tint) if blade == 0 else Color("#597535").lerp(Color("#adab61"),tint))
-			if k % 3 == 0 and crowns.size() < 150:
-				var shrub: Vector3 = edge.lerp(outer, 0.65)
-				if not is_dry_root(shrub):
-					continue
-				vegetation_roots.append(shrub)
-				var radius: float = rng.randf_range(0.55, 1.15)
-				crowns.append(plant_transform(shrub + Vector3.UP * radius * 0.42, Vector3(radius * 1.6, radius, radius * 1.4)))
-				crown_colors.append(Color("#3e582b").lerp(Color("#778b42"), rng.randf()))
-	var trunk_mesh := CylinderMesh.new()
-	trunk_mesh.top_radius = 0.32
-	trunk_mesh.bottom_radius = 0.5
-	trunk_mesh.height = 1.0
-	trunk_mesh.radial_segments = 6
-	trunk_mesh.rings = 0
-	var crown_mesh := SphereMesh.new()
-	crown_mesh.radius = 0.5
-	crown_mesh.height = 1.0
-	crown_mesh.radial_segments = 10
-	crown_mesh.rings = 5
-	var reed_mesh := CylinderMesh.new()
-	reed_mesh.top_radius = 0.05
-	reed_mesh.bottom_radius = 0.5
-	reed_mesh.height = 1.0
-	reed_mesh.radial_segments = 4
-	reed_mesh.rings = 0
-	plant_batch("TreeTrunks", trunk_mesh, trunks, trunk_colors)
-	plant_batch("TreeAndShrubCrowns", crown_mesh, crowns, crown_colors)
-	plant_batch("ShoreReeds", reed_mesh, reeds, reed_colors)
+	preload("res://ros_flora.gd").build(self)
 
 func _process(delta: float) -> void:
 	if not active or not is_instance_valid(view):
 		return
+	update_reflection(delta)
 	if water_ripples[0].w > 0.0:
 		advance_water_ripples(delta)
 	if not adaptive_render_enabled:
@@ -918,7 +689,12 @@ func update_view(visible_now: bool) -> bool:
 	if not active and water_ripples[0].w > 0.0:
 		water_ripples.fill(Vector4.ZERO)
 		water_material.set_shader_parameter("impacts", water_ripples)
-	set_process(active and adaptive_render_enabled)
+	set_process(active)
+	mirror_stale = true
+	if active:
+		update_reflection(0.0)
+	else:
+		reflection.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	# Animate only the visible experimental river, never while in menus.
 	view.render_target_update_mode = SubViewport.UPDATE_ALWAYS if active else SubViewport.UPDATE_DISABLED
 	return true
@@ -955,27 +731,22 @@ func verify_geometry() -> bool:
 		var camera_uv: Vector2 = camera.unproject_position(water_points[i])/Vector2(view.size)
 		if camera_uv.distance_to(outline[i]) > 0.003:
 			return false
-	# Verify the same extension on a controlled shoreline and the real mesh.
-	var test_channel := PackedVector2Array([Vector2(0.0,0.35), Vector2(1.0,0.35), Vector2(1.0,0.8), Vector2(0.0,0.8)])
-	var expanded: PackedVector2Array = expand_river_outline(test_channel)
-	for probe: Vector2 in [Vector2(-1.0,0.5), Vector2(0.5,0.5), Vector2(2.0,0.5)]:
-		if not Geometry2D.is_point_in_polygon(probe, expanded):
-			return false
-	if Geometry2D.is_point_in_polygon(Vector2(-1.0,0.2), expanded) or test_channel.size() != 4:
-		return false
-	if landscape_water.size() != landscape_outline.size() or landscape_triangles.is_empty() or shore_ring.size() != landscape_outline.size():
-		return false
-	for p in landscape_water:
-		if not p.is_finite() or not is_zero_approx(p.y):
+	for p in water_points:
+		if not is_river_water(p):
 			return false
 	if river_mesh.mesh.get_surface_count() != 1 or banks_mesh.mesh.get_surface_count() != 1:
 		return false
-	# Relief must never move the original shore or the outer edge.
-	var sample: Vector3 = Vector3(2.5, 0.0, -8.0)
-	if not is_zero_approx(bank_height_offset(sample, 0.0)) or not is_zero_approx(bank_height_offset(sample, 1.0)):
+	var bed: PackedVector3Array = banks_mesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var wet_count: int = int(banks_mesh.mesh.get_meta("wet_columns"))*(terrain.WATER_STEPS+1)
+	var deepest: float = 0.0
+	for i in range(0,wet_count,7):
+		var d: float = depth_at_world(bed[i])
+		if absf(d+bed[i].y)>0.001 or d>terrain.MAX_DEPTH_M:
+			return false
+		deepest = maxf(deepest,d)
+	if deepest < 4.9 or depth_at_world(Vector3.ZERO) > 0.0:
 		return false
-	if bank_height_offset(sample, 0.5) <= 0.0 or bank_height_offset(sample, 0.5) > 0.2:
-		return false
+	print("ROS_RIVERBED_PASS wet=",wet_count," max=",deepest)
 	var bank_mat := banks_mesh.mesh.surface_get_material(0) as ShaderMaterial
 	if bank_mat == null or bank_mat.shader == null:
 		return false
@@ -984,14 +755,15 @@ func verify_geometry() -> bool:
 	var configured_speed: Variant = water_material.get_shader_parameter("flow_speed")
 	if not configured_speed is float or not is_equal_approx(configured_speed, 0.65):
 		return false
-	if vegetation_batches.size() < 2 or vegetation_batches.size() > 3 or vegetation_roots.is_empty():
+	if vegetation_batches.size() != 6 or vegetation_roots.is_empty() or trunk_obstacles.is_empty():
 		return false
 	var plant_count: int = 0
 	for batch in vegetation_batches:
 		if batch.multimesh == null or not batch.multimesh.use_colors:
 			return false
 		plant_count += batch.multimesh.instance_count
-	if plant_count < 12 or plant_count > 528:
+	print("ROS_FLORA batches=",vegetation_batches.size()," instances=",plant_count)
+	if plant_count < 1200 or plant_count > 12000:
 		return false
 	for root in vegetation_roots:
 		if not root.is_finite() or not is_dry_root(root):
@@ -1008,6 +780,12 @@ func verify_geometry() -> bool:
 	var was_active: bool = active
 	update_view(true)
 	var running: bool = view.render_target_update_mode == SubViewport.UPDATE_ALWAYS
+	var test_point := water_points[0]
+	var direct: Vector2 = camera.unproject_position(test_point)/Vector2(view.size)
+	var mirrored: Vector2 = mirror_camera.unproject_position(test_point)/Vector2(reflection.size)
+	if absf(direct.x+mirrored.x-1.0)>0.004 or absf(direct.y-mirrored.y)>0.004 or river_mesh.layers & mirror_camera.cull_mask:
+		return false
+	print("ROS_MIRROR_PROJECTION_PASS")
 	var original_nodes: int = world.get_child_count()
 	var impact: Vector3 = water_points[0]
 	for i in range(RIPPLE_COUNT + 1):
@@ -1020,7 +798,7 @@ func verify_geometry() -> bool:
 	waves_ok = waves_ok and water_ripples[0] == Vector4.ZERO
 	add_water_ripple(impact, 0.5)
 	update_view(false)
-	var stopped: bool = view.render_target_update_mode == SubViewport.UPDATE_DISABLED
+	var stopped: bool = view.render_target_update_mode == SubViewport.UPDATE_DISABLED and reflection.render_target_update_mode == SubViewport.UPDATE_DISABLED
 	waves_ok = waves_ok and water_ripples[0] == Vector4.ZERO
 	update_view(was_active)
 	return running and stopped and waves_ok

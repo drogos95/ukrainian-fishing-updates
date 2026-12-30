@@ -1037,6 +1037,10 @@ var hud_menu_button: Button
 var hud_actions: VBoxContainer
 var load_bar_fill: StyleBoxFlat
 var hud_river_toggle: Button
+var chart_button: Button
+var chart_page: MenuPage
+var chart_body: VBoxContainer
+var ros_chart := preload("res://ros_chart.gd").new()
 var settings_river_toggle: CheckButton
 var hud_depth_row: HBoxContainer
 var hud_depth_value: Label
@@ -1616,6 +1620,16 @@ func capture_home_preview(path: String) -> void:
 			get_tree().quit(1)
 			return
 		print("FIGHT_VISUAL_CAPTURE_PASS")
+		set_cast_state(CastState.IDLE)
+		chart_button.pressed.emit()
+		await get_tree().create_timer(0.1).timeout
+		await RenderingServer.frame_post_draw
+		assert(chart_page.visible and ros_chart.size.x>200)
+		var chart_shot := get_viewport().get_texture().get_image()
+		if chart_shot.save_png(path.get_base_dir().path_join("ros-map.png"))!=OK:
+			get_tree().quit(1)
+			return
+		chart_page.hide()
 	get_tree().quit()
 
 # Diagnostic data is local, bounded and independent of the save system.
@@ -1900,6 +1914,7 @@ func _process(delta: float):
 			river_scene.world.add_child(world_fishing_rig)
 			world_fishing_rig.setup(native_rig,river_scene.camera)
 			world_fishing_rig.surface_allowed = river_scene.is_river_water
+			world_fishing_rig.bed_depth_at = river_scene.depth_at_world
 			world_fishing_rig.water_ripple = river_scene.add_water_ripple
 			# Modest reference flow aligned with the Ros water shader.
 			world_fishing_rig.surface_current_mps = Vector3(0.096,0.0,-0.072)
@@ -2272,6 +2287,12 @@ static func feeder_compatible(rod: Array, basket: Array) -> bool:
 	return float(basket[1]) >= float(rod[1]) and float(basket[1]) <= float(rod[2])
 
 func active_fishing_depth() -> float:
+	if world_cast and is_instance_valid(world_fishing_rig):
+		var target: Vector3 = world_fishing_rig.marker.global_position
+		var bed: float = world_fishing_rig.water_column(target)
+		if feeder_mode:
+			return bed
+		return minf(bed,maxf(0.0,-target.y) if spin_mode else selected_depth)
 	if feeder_mode:
 		return depth_limit(active_location_id)
 	if spin_mode:
@@ -3127,7 +3148,36 @@ func setup_legacy_import():
 	hud_river_toggle.text = "2D / 3D"
 	hud_river_toggle.custom_minimum_size.y = 44
 	hud_river_toggle.pressed.connect(func(): set_river_mode(not river_3d_enabled))
-	quick.add_child(hud_river_toggle)
+	var map_row := HBoxContainer.new()
+	quick.add_child(map_row)
+	hud_river_toggle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hud_river_toggle.add_theme_font_size_override("font_size",14)
+	map_row.add_child(hud_river_toggle)
+	chart_button = Button.new()
+	chart_button.text = "Карта"
+	chart_button.add_theme_font_size_override("font_size",14)
+	chart_button.custom_minimum_size = Vector2(79,44)
+	map_row.add_child(chart_button)
+	chart_page = MenuPage.new()
+	chart_page.title = "Рось · Біла Церква"
+	add_child(chart_page)
+	chart_body = VBoxContainer.new()
+	chart_page.add_child(chart_body)
+	var sheet := FreshUI.panel()
+	chart_body.add_child(sheet)
+	var stack := VBoxContainer.new()
+	sheet.add_child(stack)
+	stack.add_child(FreshUI.label("Карта глибин",17,Color("#f4dfb1")))
+	ros_chart.custom_minimum_size = Vector2(230,253)
+	stack.add_child(ros_chart)
+	stack.add_child(FreshUI.label("Жовта мітка показує твоє місце й напрямок погляду. Глибини змодельовані для гри.",13,Color("#ccd7cb")))
+	chart_button.pressed.connect(func():
+		if not river_mode_available() or not river_3d_enabled or cast_state != CastState.IDLE:
+			return
+		set_walk_mode(false)
+		ros_chart.locate(river_scene)
+		chart_page.popup_centered()
+	)
 	hud_walk_toggle = Button.new()
 	hud_walk_toggle.text = "Ходити"
 	hud_walk_toggle.custom_minimum_size = Vector2(92,44)
@@ -4565,7 +4615,7 @@ func can_keep_current_catch(entry: Dictionary) -> bool:
 func permit_clock_paused() -> bool:
 	if not is_instance_valid(shop_dialog):
 		return true
-	return (is_instance_valid(catch_dialog) and catch_dialog.visible) or shop_dialog.visible or tackle_dialog.visible or resale_dialog.visible or keepnet_dialog.visible or encyclopedia_dialog.visible or stats_dialog.visible or (is_instance_valid(profile_avatar_dialog) and profile_avatar_dialog.visible) or (is_instance_valid(profile_name_dialog) and profile_name_dialog.visible) or achievement_dialog.visible or (is_instance_valid(medal_dialog) and medal_dialog.visible) or order_dialog.visible or order_confirm.visible or artifact_shop.visible or artifact_journal.visible or research_dialog.visible or sonar_dialog.visible or settings_dialog.visible or fishing_setup_dialog.visible or home_save_dialog.visible or home_water_dialog.visible or (is_instance_valid(home_journal_dialog) and home_journal_dialog.visible) or import_picker.visible or import_confirm.visible or (is_instance_valid(lab_update_dialog) and lab_update_dialog.visible)
+	return (is_instance_valid(chart_page) and chart_page.visible) or (is_instance_valid(catch_dialog) and catch_dialog.visible) or shop_dialog.visible or tackle_dialog.visible or resale_dialog.visible or keepnet_dialog.visible or encyclopedia_dialog.visible or stats_dialog.visible or (is_instance_valid(profile_avatar_dialog) and profile_avatar_dialog.visible) or (is_instance_valid(profile_name_dialog) and profile_name_dialog.visible) or achievement_dialog.visible or (is_instance_valid(medal_dialog) and medal_dialog.visible) or order_dialog.visible or order_confirm.visible or artifact_shop.visible or artifact_journal.visible or research_dialog.visible or sonar_dialog.visible or settings_dialog.visible or fishing_setup_dialog.visible or home_save_dialog.visible or home_water_dialog.visible or (is_instance_valid(home_journal_dialog) and home_journal_dialog.visible) or import_picker.visible or import_confirm.visible or (is_instance_valid(lab_update_dialog) and lab_update_dialog.visible)
 
 func permit_status(index: int) -> String:
 	var name: String = PERMIT_NAMES[index]
@@ -9276,6 +9326,8 @@ func refresh_river_mode_controls() -> void:
 		var visible_now: bool = river_mode_available() and river_3d_enabled
 		var changed: bool = hud_walk_toggle.visible!=visible_now
 		hud_walk_toggle.visible = visible_now
+		chart_button.visible = visible_now
+		chart_button.disabled = cast_state!=CastState.IDLE
 		hud_camera_toggle.visible = visible_now and native_rig_ready
 		hud_camera_toggle.disabled = cast_state!=CastState.IDLE
 		hud_camera_toggle.text = "Від очей" if visible_now and river_scene.third_person else "За спину"

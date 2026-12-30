@@ -340,7 +340,7 @@ func _run_tests() -> void:
 	for i in range(old_vertices.size()):
 		assert(is_equal_approx(old_vertices[i].x,updated_vertices[i].x) and is_equal_approx(old_vertices[i].z,updated_vertices[i].z))
 		if not is_equal_approx(old_vertices[i].y,updated_vertices[i].y):
-			assert(i >= river.landscape_outline.size()*6 and updated_vertices[i].y > old_vertices[i].y)
+			assert(i >= int(base_bank.get_meta("wet_columns"))*(river.terrain.WATER_STEPS+1) and old_vertices[i].y > 0.0 and updated_vertices[i].y > old_vertices[i].y)
 			changed += 1
 	assert(changed > 0)
 	var bad_relief_rev: int = relief_rev+1

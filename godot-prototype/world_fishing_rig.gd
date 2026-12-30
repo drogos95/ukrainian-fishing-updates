@@ -82,6 +82,7 @@ var tackle_half_height_m: float = 0.025
 var tackle_mode: String = "feeder"
 # Flat provisional bed, supplied by the location depth limit (not bathymetry).
 var bottom_depth_m: float = 5.5
+var bed_depth_at: Callable
 const BED_FRICTION: float = 0.35
 var surface_current_mps: Vector3 = Vector3.ZERO
 var surface_velocity_mps: Vector3 = Vector3.ZERO
@@ -565,6 +566,11 @@ func within_net_reach() -> bool:
 		return true
 	return surface_allowed.is_valid() and not bool(surface_allowed.call(p+to_tip.normalized()*NET_REACH_M))
 
+func water_column(point: Vector3) -> float:
+	if bed_depth_at.is_valid():
+		return clampf(float(bed_depth_at.call(point)),0.0,bottom_depth_m)
+	return bottom_depth_m
+
 func step_surface(winding: bool) -> void:
 	if hooked != null:
 		if hooked.landed or load_model.broken:
@@ -614,7 +620,7 @@ func step_surface(winding: bool) -> void:
 	assembly.global_position = fisher.solve_grip(fisher.grip_target_world+fisher.grip_shift)
 	var force: Vector3 = air_line.end_force_n if not load_model.broken else Vector3.ZERO
 	if hooked != null:
-		surface_velocity_mps = hooked.step_velocity(marker.global_position,tip_world(),surface_velocity_mps,surface_current_mps,force,surface_mass_kg,tackle_volume_m3,surface_drag_area_m2,bottom_depth_m,Physics.STEP)
+		surface_velocity_mps = hooked.step_velocity(marker.global_position,tip_world(),surface_velocity_mps,surface_current_mps,force,surface_mass_kg,tackle_volume_m3,surface_drag_area_m2,water_column(marker.global_position),Physics.STEP)
 	else:
 		if bite_active:
 			# A short, intermittent tug sinks a float or moves submerged gear.
@@ -623,18 +629,6 @@ func step_surface(winding: bool) -> void:
 			force += (Vector3.DOWN*0.42+assembly.global_basis.z*0.14)*tug
 		surface_velocity_mps = tackle_velocity_step(surface_velocity_mps,force,surface_current_mps,cast_wind_mps,marker.global_position.y,surface_mass_kg,tackle_volume_m3,surface_drag_area_m2,tackle_half_height_m,Physics.STEP)
 	var candidate: Vector3 = marker.global_position+surface_velocity_mps*Physics.STEP
-	var floor_y: float = -maxf(0.2,bottom_depth_m)+tackle_half_height_m
-	if hooked != null and candidate.y > 0.0:
-		candidate.y = 0.0
-		surface_velocity_mps.y = minf(0.0,surface_velocity_mps.y)
-	if candidate.y < floor_y:
-		candidate.y = floor_y
-		surface_velocity_mps.y = maxf(0.0,surface_velocity_mps.y)
-		var normal_accel: float = maxf(0.0,Physics.G*(1.0-1000.0*tackle_volume_m3/surface_mass_kg)-force.y/surface_mass_kg)
-		var lateral := Vector3(surface_velocity_mps.x,0,surface_velocity_mps.z)
-		lateral = lateral.move_toward(Vector3.ZERO,BED_FRICTION*normal_accel*Physics.STEP)
-		surface_velocity_mps.x = lateral.x
-		surface_velocity_mps.z = lateral.z
 	if surface_allowed.is_valid() and not bool(surface_allowed.call(candidate)):
 		# Allow sliding along a sloping bank, retaining the depth component.
 		var old: Vector3 = marker.global_position
@@ -649,6 +643,18 @@ func step_surface(winding: bool) -> void:
 			candidate.z = old.z
 			surface_velocity_mps.x = 0.0
 			surface_velocity_mps.z = 0.0
+	var floor_y: float = minf(0.0,tackle_half_height_m-water_column(candidate))
+	if hooked != null and candidate.y > 0.0:
+		candidate.y = 0.0
+		surface_velocity_mps.y = minf(0.0,surface_velocity_mps.y)
+	if candidate.y < floor_y:
+		candidate.y = floor_y
+		surface_velocity_mps.y = maxf(0.0,surface_velocity_mps.y)
+		var normal_accel: float = maxf(0.0,Physics.G*(1.0-1000.0*tackle_volume_m3/surface_mass_kg)-force.y/surface_mass_kg)
+		var lateral := Vector3(surface_velocity_mps.x,0,surface_velocity_mps.z)
+		lateral = lateral.move_toward(Vector3.ZERO,BED_FRICTION*normal_accel*Physics.STEP)
+		surface_velocity_mps.x = lateral.x
+		surface_velocity_mps.z = lateral.z
 	marker.global_position = candidate
 	# An open feed for sinking tackle would bypass the clutch on a hooked fish.
 	if hooked == null and not load_model.broken and not winding and tackle_mode != "float":
