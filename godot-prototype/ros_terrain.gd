@@ -1,7 +1,9 @@
 extends RefCounted
 # Constructed Ros cross-sections in world metres. +X runs downstream.
 # The waterline, sounding queries and render mesh use the same functions.
-const HALF_WIDTH_M: float = 85.0
+# Geometry continues around two bends beyond each walking boundary.
+const HALF_WIDTH_M: float = 252.0
+const NEAR_GRID_M := 84
 const MAX_DEPTH_M: float = 5.5
 const WATER_STEPS: int = 36
 # Dense around the strand and footpaths. Spacing grows towards the skyline.
@@ -31,13 +33,34 @@ func configure(points: PackedVector3Array) -> void:
 			_far_adjust += minf(0.0,p.z-0.14-far_z(p.x))
 
 func _bend(x: float) -> float:
-	return (2.58*sin(x*0.092)+1.19*sin(x*0.162-0.91))*smoothstep(1.0,18.0,absf(x))
+	var radius := absf(x)
+	var local := (2.58*sin(x*0.092)+1.19*sin(x*0.162-0.91))*smoothstep(1.0,18.0,radius)
+	# The thalweg disappears behind a wooded promontory, then doubles
+	# back out of sight. The far clip plane never defines a waterline.
+	var reach := radius*(1.0 if x>0 else 0.91)
+	return local-41.0*smoothstep(68.0,150.0,reach)+59.0*smoothstep(152.0,224.0,reach)
 
 func near_z(x: float) -> float:
 	return _near_adjust-3.82+_bend(x)+0.68*sin(x*0.302+0.41)+0.24*cos(x*0.8-0.31)+0.093*sin(x*1.79+0.08)
 
 func far_z(x: float) -> float:
 	return _far_adjust-28.43+_bend(x)+0.92*sin(x*0.27+0.14)-0.48*cos(x*0.51+0.92)+0.15*sin(x*1.01)
+
+# Constant fractional cross-channel position defines a streamline. The
+# derivative gives the actual drift of floats, foam, leaves and schools.
+func streamline(x: float, fraction: float) -> float:
+	return lerpf(far_z(x),near_z(x),fraction)
+
+func current(p: Vector2) -> Vector2:
+	var far := far_z(p.x)
+	var width := near_z(p.x)-far
+	var fraction := (p.y-far)/width
+	if fraction<=0.0 or fraction>=1.0 or absf(p.x)>HALF_WIDTH_M:
+		return Vector2.ZERO
+	var slope := (streamline(p.x+0.6,fraction)-streamline(p.x-0.6,fraction))/1.2
+	var core := 4.0*fraction*(1.0-fraction)
+	var speed := (0.058+0.205*core)*clampf(25.0/width,0.80,1.22)
+	return Vector2(1.0,slope).normalized()*speed
 
 func depth(p: Vector2) -> float:
 	return _bed(p.x,near_z(p.x)-p.y,p.y-far_z(p.x))
@@ -115,13 +138,17 @@ func _tint(x: float, z: float, d: float, height: float, path: float) -> Color:
 func mesh(material: ShaderMaterial, relief: float) -> ArrayMesh:
 	if material == null or not is_finite(relief) or relief < 0.0 or relief > 2.0:
 		return null
-	# The playable reach uses 0.5 m spacing. Outside it, double the stride.
+	# Decimate distant geometry, preserving the same shared edge vertices.
 	var columns := PackedFloat32Array()
-	for i in range(-int(HALF_WIDTH_M),-48):
+	for i in range(-int(HALF_WIDTH_M),-NEAR_GRID_M,4):
+		columns.append(float(i))
+	for i in range(-NEAR_GRID_M,-48):
 		columns.append(float(i))
 	for i in range(-96,97):
 		columns.append(0.5*i)
-	for i in range(49,int(HALF_WIDTH_M)+1):
+	for i in range(49,NEAR_GRID_M+1):
+		columns.append(float(i))
+	for i in range(NEAR_GRID_M+4,int(HALF_WIDTH_M)+1,4):
 		columns.append(float(i))
 	var cols: int = columns.size()
 	var dry: int = DRY_ROWS.size()

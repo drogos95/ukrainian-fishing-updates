@@ -3,7 +3,7 @@ extends RefCounted
 # in metres. Both cameras and all gameplay keep the same y=0 plane.
 const WATER_SHADER := """shader_type spatial;
 render_mode unshaded, blend_mix, cull_disabled, depth_draw_never;
-uniform vec2 flow_direction = vec2(0.8, -0.6);
+uniform vec2 flow_direction = vec2(1.0, 0.0);
 uniform float flow_speed = 0.65;
 uniform float wind : hint_range(0.0, 1.0) = 0.35;
 uniform float rain : hint_range(0.0, 1.0) = 0.0;
@@ -56,7 +56,18 @@ vec3 raindrop(vec2 cell) {
 void fragment() {
 	vec2 p = water_xz;
 	vec2 d = flow_direction * inversesqrt(max(dot(flow_direction,flow_direction),0.0001));
-	vec2 slope = surface_slope(p,d);
+	// UV.y follows each bend. Using world Z here makes foam slide
+	// through the banks whenever the channel turns.
+	vec2 channel = vec2(p.x,UV.y);
+	vec2 slope = surface_slope(channel,d);
+	float edge = min(UV.y,25.0-UV.y);
+	float core = clamp(0.16*UV.y*(1.0-UV.y/25.0),0.0,1.0);
+	float depth_m = max(UV.x,0.0);
+	vec2 froth = texture(slopes_tex,channel*vec2(0.32,1.18)-vec2(fract(TIME*flow_speed*0.092),0.0)).rg;
+	float eddy = texture(slopes_tex,channel*vec2(0.101,0.50)-vec2(fract(TIME*flow_speed*0.035),0.0)).r;
+	float foam = smoothstep(0.585,0.704,froth.r*0.61+froth.g*0.39+0.22*(eddy-0.5));
+	foam *= smoothstep(0.025,0.21,edge)*(1.0-smoothstep(0.12,1.25,depth_m)+0.12*core);
+	slope *= 0.67+0.45*core;
 	vec2 dx = dFdx(p);
 	vec2 dy = dFdy(p);
 	float glint = 0.0;
@@ -87,6 +98,7 @@ void fragment() {
 			float gradient = sin(x*24.0)*amplitude*(1.0-smoothstep(0.08,0.24,footprint));
 			slope += radial*(0.23*gradient);
 			glint += max(gradient,0.0)*0.15;
+				foam += amplitude*smoothstep(0.39,0.61,froth.g)*0.95;
 		}
 	}
 	vec3 n = normalize(vec3(-slope.x,1.0,-slope.y));
@@ -111,20 +123,21 @@ void fragment() {
 	float cosine = clamp(dot(n,eye),0.0,1.0);
 	float grazing = 1.0-cosine;
 	float fresnel = 0.085 + 0.89*grazing*grazing*grazing;
-	float depth_m = max(UV.x,0.0);
 	float path = depth_m * inversesqrt(0.44 + 0.56*cosine*cosine);
-	float absorbed = 1.0 - exp2(-1.76*path);
+	float absorbed = 1.0 - exp2(-(1.10+0.72*rain)*path);
 	vec3 water = deep_color.rgb * mix(vec3(1.39,1.23,0.96),vec3(0.77,0.87,0.91),absorbed) * light;
 	float opacity = fresnel + (1.0-fresnel)*absorbed;
 	vec3 radiance = water*((1.0-fresnel)*absorbed) + reflection*fresnel;
 	// Narrow flashes ride the small waves, with a broader warm halo.
 	vec3 sun = sun_dir * inversesqrt(max(dot(sun_dir,sun_dir),0.0001));
 	float separation = dot(ray-sun,ray-sun);
-	float flash = exp2(-660.0*separation) + 0.13*exp2(-37.0*separation);
+	float flash = 1.23*exp2(-640.0*separation)+0.23*exp2(-52.0*separation);
 	flash *= smoothstep(-0.03,0.12,sun.y) * daylight * (1.0-0.96*rain);
 	radiance += vec3(1.0,0.92,0.73)*flash + sky_tint.rgb*light*min(glint,0.42);
 	ALPHA = min(1.0,opacity + flash + 0.28*glint);
-	ALBEDO = radiance / max(ALPHA,0.001);
+	float white = clamp(foam,0.0,0.74);
+	ALBEDO = mix(radiance/max(ALPHA,0.001),vec3(0.85,0.89,0.80)*light,white);
+	ALPHA = mix(ALPHA,1.0,white);
 }
 """
 
@@ -156,7 +169,7 @@ static func create(count: int) -> ShaderMaterial:
 	material.set_shader_parameter("slopes_tex",_wave_texture())
 	# Explicit defaults are also available to the headless PCK rollback checks.
 	material.set_shader_parameter("flow_speed",0.65)
-	material.set_shader_parameter("flow_direction",Vector2(0.8,-0.6))
+	material.set_shader_parameter("flow_direction",Vector2.RIGHT)
 	material.set_shader_parameter("deep_color",Color(0.19,0.34,0.36,1.0))
 	material.set_shader_parameter("sky_tint",Color(0.56,0.68,0.72,1.0))
 	material.set_shader_parameter("reflections_enabled",false)

@@ -6,12 +6,15 @@ const EYE_HEIGHT: float = 3.4
 const AdaptiveRenderBudget = preload("res://adaptive_render_budget.gd")
 var render_budget: AdaptiveRenderBudget = AdaptiveRenderBudget.new()
 var adaptive_render_enabled: bool = false
+var performance := preload("res://ros_performance.gd").new()
 const PRESETS := ["Авто","Економна","Збалансована","Висока"]
 var quality_index := 0
 const RosTerrain = preload("res://ros_terrain.gd")
 var terrain := RosTerrain.new()
 const RosWeather = preload("res://ros_weather.gd")
 var weather := RosWeather.new()
+var wildlife := preload("res://ros_wildlife.gd").new()
+var reaches := preload("res://ros_reaches.gd").new()
 var trunk_obstacles := PackedVector3Array()
 var outline: PackedVector2Array = PackedVector2Array()
 var water_points: PackedVector3Array = PackedVector3Array()
@@ -53,7 +56,7 @@ var crown_batch: MultiMesh
 var base_crown: Mesh
 var blades: ShaderMaterial
 const GRASS_SHADER := """shader_type spatial;
-render_mode world_vertex_coords;
+render_mode cull_disabled,world_vertex_coords;
 uniform float wind = 0.35;
 void vertex() {
 	vec3 base = MODEL_MATRIX[3].xyz;
@@ -129,6 +132,8 @@ func initialize(poly: PackedVector2Array,source_size: Vector2) -> bool:
 	build_vegetation()
 	build_reflection()
 	weather.setup(self)
+	reaches.setup(self)
+	wildlife.setup(self)
 	set_quality(0)
 	return river_mesh != null and banks_mesh != null
 
@@ -367,8 +372,9 @@ func build_lighting() -> void:
 	var env := Environment.new()
 	var sky := Sky.new()
 	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color("#829eb3")
-	sky_mat.sky_horizon_color = Color("#d9d9be")
+	sky_mat.sky_top_color = Color("#548ac0")
+	sky_mat.sky_curve = 0.23
+	sky_mat.sky_horizon_color = Color("#eee3cb")
 	sky_mat.ground_bottom_color = Color("#344b2c")
 	sky_mat.ground_horizon_color = Color("#b9bf9a")
 	sky.sky_material = sky_mat
@@ -377,6 +383,11 @@ func build_lighting() -> void:
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color("#dce6e4")
 	env.ambient_light_energy = 0.7
+	# Separate the winding reaches in the distance in the clear-day preset.
+	env.fog_enabled = true
+	env.fog_density = 0.0034
+	env.fog_light_color = Color("#bdcaca")
+	env.fog_sky_affect = 0.08
 	environment_node.environment = env
 	world.add_child(environment_node)
 	var sun := DirectionalLight3D.new()
@@ -425,7 +436,9 @@ func build_water() -> void:
 	var normals := PackedVector3Array()
 	var indices := PackedInt32Array()
 	for i in range(vertices.size()):
-		uv.append(Vector2(-vertices[i].y,0.0))
+		var u := float(floori(float(i)/cols))/terrain.WATER_STEPS
+		# Use fluvial coordinates: longitudinal station and cross-section.
+		uv.append(Vector2(-vertices[i].y,(u-0.043*sin(TAU*u))*25.0))
 		vertices[i].y = 0.0
 		normals.append(Vector3.UP)
 		if i%cols < cols-1 and i+cols < vertices.size():
@@ -458,7 +471,7 @@ func build_reflection() -> void:
 	add_child(reflection)
 	mirror_camera = Camera3D.new()
 	mirror_camera.cull_mask = MIRROR_LAYER
-	mirror_camera.far = 220.0
+	mirror_camera.far = 296.0
 	reflection.add_child(mirror_camera)
 	mirror_camera.current = true
 	water_material.set_shader_parameter("mirror_tex",reflection.get_texture())
@@ -469,7 +482,7 @@ func update_reflection(delta: float) -> void:
 	mirror_age += delta
 	var eye: Camera3D = follow_camera if third_person else camera
 	var pose: Transform3D = eye.global_transform
-	if not mirror_stale and (mirror_age < mirror_interval or last_mirror_pose.is_equal_approx(pose)):
+	if not mirror_stale and (mirror_age < mirror_interval or (last_mirror_pose.is_equal_approx(pose) and mirror_age < mirror_interval*2.5)):
 		return
 	mirror_camera.fov = eye.fov
 	mirror_camera.keep_aspect = eye.keep_aspect
@@ -492,27 +505,29 @@ uniform bool use_shore_detail = false;
 uniform vec4 angler_pose = vec4(0.0);
 uniform bool cast_contact = false;
 uniform sampler2D shore_detail : source_color, filter_linear, repeat_enable;
+uniform sampler2D grit : filter_linear_mipmap, repeat_enable;
 varying vec3 terrain_world;
 void vertex() {
 	terrain_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
-float hash2(vec2 p) {
-	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-}
-float terrain_noise(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	vec2 u = f * f * (3.0 - 2.0 * f);
-	return mix(mix(hash2(i), hash2(i + vec2(1.0, 0.0)), u.x),
-		mix(hash2(i + vec2(0.0, 1.0)), hash2(i + vec2(1.0, 1.0)), u.x), u.y);
-}
 void fragment() {
 	vec2 p = terrain_world.xz;
-	float broad = terrain_noise(p * 0.48);
-	float grain = terrain_noise(p * 7.0);
-	float detail_fade = 1.0 - smoothstep(12.0, 65.0, length(VERTEX));
+	float broad = texture(grit,p*0.061).r;
+	vec2 grain = texture(grit,p*0.71).rg;
+	vec2 flecks = texture(grit,vec2(p.x+p.y,p.x-p.y)*2.7).rg;
+	float detail_fade = 1.0 - smoothstep(10.0, 48.0, length(VERTEX));
 	vec3 base = use_vertex_color ? COLOR.rgb : terrain_tint.rgb;
-	ALBEDO = base * (0.76 + broad * 0.44 + (grain - 0.5) * 0.28 * detail_fade);
+	float wet = 1.0-smoothstep(-0.13,0.14,terrain_world.y);
+	float grass = smoothstep(0.0,0.105,base.g-base.r);
+	float stones = smoothstep(0.64,0.85,flecks.g) * (1.0-grass);
+	float patches = broad*0.38+grain.r*0.30+grain.g*0.32;
+	ALBEDO = base * (0.58+patches*0.82 + detail_fade*(flecks.r-0.5)*0.59);
+	ALBEDO = mix(ALBEDO,vec3(0.51,0.46,0.37),stones*0.58*detail_fade);
+	ALBEDO *= mix(vec3(1.0),vec3(0.74,0.82,0.83),wet);
+	if (wet>0.0 && detail_fade>0.0) {
+		float caustic = 1.0 - smoothstep(0.0,0.065,abs(texture(grit,p*0.43-TIME*0.042).r-grain.g));
+		ALBEDO *= 1.0+caustic*wet*detail_fade*0.23;
+	}
 	if (use_shore_detail) {
 		vec3 detail = texture(shore_detail, p * 0.65).rgb;
 		ALBEDO *= mix(vec3(1.0), 0.65 + detail * 0.7, detail_fade * 0.8);
@@ -527,12 +542,13 @@ void fragment() {
 		vec2 soft = local*vec2(1.9,2.5);
 		ALBEDO *= 1.0 - 0.52*exp2(-dot(sole,sole)) - 0.25*exp2(-dot(soft,soft));
 	}
-	ROUGHNESS = 0.94;
-	SPECULAR = 0.12;
+	ROUGHNESS = mix(0.94,0.51,wet);
+	SPECULAR = 0.12+0.18*wet;
 }
 """
 	var mat := ShaderMaterial.new()
 	mat.shader = shader
+	mat.set_shader_parameter("grit",reaches.grain())
 	mat.set_shader_parameter("terrain_tint", base)
 	mat.set_shader_parameter("use_vertex_color", use_vertex_color)
 	mat.set_shader_parameter("use_shore_detail", false)
@@ -775,7 +791,7 @@ func set_quality(index: int) -> void:
 	quality_index = index
 	adaptive_render_enabled = index==0 and OS.has_feature("android") and DisplayServer.get_name()!="headless"
 	render_budget.reset_samples()
-	render_budget.tier = [0,3,1,0][index]
+	render_budget.tier = performance.minimum_tier if adaptive_render_enabled else [0,3,1,0][index]
 	apply_render_tier()
 
 func apply_render_tier() -> void:
@@ -808,16 +824,28 @@ func _process(delta: float) -> void:
 	if weather.tick(delta,eye,render_budget.tier>=2):
 		blades.set_shader_parameter("wind",water_material.get_shader_parameter("wind"))
 		mirror_stale = true
+	reaches.tick(self,delta)
+	wildlife.tick(delta,eye,render_budget.tier)
 	update_reflection(delta)
 	if water_ripples[0].w > 0.0:
 		advance_water_ripples(delta)
+	var thermal_change := performance.sample(delta)
 	if not adaptive_render_enabled:
 		return
+	var capped := Engine.max_fps > 0 and Engine.max_fps < 58
+	if thermal_change and (capped or render_budget.tier<performance.minimum_tier):
+		render_budget.tier = performance.minimum_tier
+		render_budget.reset_samples()
+		apply_render_tier()
 	# Respect explicit frame caps below the 60 FPS budget.
-	if Engine.max_fps > 0 and Engine.max_fps < 58:
+	if capped:
 		render_budget.reset_samples()
 		return
+	var previous := render_budget.tier
 	if render_budget.sample(delta):
+		render_budget.tier = maxi(render_budget.tier,performance.minimum_tier)
+		if previous==render_budget.tier:
+			return
 		apply_render_tier()
 		print("ROS_ADAPTIVE_RENDER tier=",render_budget.tier," size=",view.size," fps=",snappedf(render_budget.last_fps,0.1))
 
@@ -825,6 +853,7 @@ func update_view(visible_now: bool) -> bool:
 	if active == visible_now:
 		return false
 	active = visible_now
+	performance.reset_window()
 	render_budget.reset_samples()
 	if not active and water_ripples[0].w > 0.0:
 		water_ripples.fill(Vector4.ZERO)

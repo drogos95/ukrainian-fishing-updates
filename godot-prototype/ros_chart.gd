@@ -55,6 +55,16 @@ func _draw() -> void:
 	var span := chart_size()
 	var font := ThemeDB.fallback_font
 	draw_texture_rect(map,Rect2(Vector2.ZERO,span),false)
+	# Flow arrows follow the same local current as the tackle.
+	for station: float in [-44.0,-22.0,0.0,22.0,44.0]:
+		var mid := Vector2(station,terrain.streamline(station,0.42))
+		var center: Vector2 = (mid-BOUNDS.position)/BOUNDS.size*span
+		var axis: Vector2 = (terrain.current(mid)/BOUNDS.size*span).normalized()
+		var end := center+axis*8.0
+		var color := Color("#d1f9f1cf")
+		draw_line(center-axis*8.0,end,color,1.55,true)
+		for sign_i in [-1,1]:
+			draw_line(end,end-axis.rotated(sign_i*0.57)*6.5,color,1.55,true)
 	var eye: Vector2 = (angler-BOUNDS.position)/BOUNDS.size*span
 	var gold := Color("#ffdc81")
 	draw_colored_polygon(PackedVector2Array([eye,eye+sight.rotated(-0.29)*32,eye+sight.rotated(0.29)*32]),Color("#fff7c980"))
@@ -67,7 +77,7 @@ func _draw() -> void:
 		draw_dashed_line(eye,at,Color.WHITE,1.2,4.0)
 		draw_circle(at,6,Color.WHITE,false,2.0,true)
 		var d: float = terrain.depth(probe)
-		note = ("Глибина %.1f м" % d if d>0 else "Берег")+"    ·    Відстань %.1f м" % probe.distance_to(angler)
+		note = ("%.1f м вглиб  ·  %.2f м/с" % [d,terrain.current(probe).length()] if d>0 else "Берег")+"  ·  до точки %.1f м" % probe.distance_to(angler)
 	var w: float = span.x/6.0
 	for i in range(6):
 		draw_rect(Rect2(w*i,span.y+6,w+0.4,23),PALETTE[i])

@@ -8,6 +8,8 @@ const Physics = preload("res://fishing_physics.gd")
 const LineCurve = preload("res://fishing_line_curve.gd")
 const AirLine = preload("res://airborne_fishing_line.gd")
 const FisherSkeleton = preload("res://fisher_skeleton.gd")
+const LandingNet = preload("res://ros_landing_net.gd")
+const Bobber = preload("res://ros_bobber.gd")
 const GRAVITY := Vector3(0.0, -Physics.G, 0.0)
 var provider: NativeRig
 var camera: Camera3D
@@ -26,6 +28,8 @@ var marker: Node3D
 var float_body: MeshInstance3D
 var float_tip: MeshInstance3D
 var lure: MeshInstance3D
+var bobber := Bobber.new()
+var landing_net: LandingNet
 var cast_started: bool = false
 var airborne: bool = false
 var launch: Vector3 = Vector3.ZERO
@@ -57,6 +61,7 @@ var cast_damping_ns_pm: float = 1.5
 const SPOOL_RADIUS_M: float = 0.025
 const REEL_RATIO: float = 5.0
 const HANDLE_RPS: float = 1.0
+var spool_radius_m := SPOOL_RADIUS_M
 var load_model: Physics = Physics.new()
 var rod_length_m: float = 2.0
 var bend_direction: Vector3 = Vector3.DOWN
@@ -80,7 +85,7 @@ var surface_drag_area_m2: float = 0.006
 var tackle_volume_m3: float = 0.000016
 var tackle_half_height_m: float = 0.025
 var tackle_mode: String = "feeder"
-# Flat provisional bed, supplied by the location depth limit (not bathymetry).
+# Use the Ros bed query when present, otherwise the location depth limit.
 var bottom_depth_m: float = 5.5
 var bed_depth_at: Callable
 const BED_FRICTION: float = 0.35
@@ -130,8 +135,12 @@ void vertex() {
 	float t = clamp((VERTEX.x-grip_x_m) / length_m, 0.0, 1.0);
 	float offset = tip_shift_m * t*t*(3.0-t)*0.5;
 	float slope = tip_shift_m * (3.0*t-1.5*t*t) / length_m;
-	VERTEX += bend_direction * offset;
-	NORMAL = normalize(NORMAL - vec3(slope * dot(NORMAL,bend_direction),0.0,0.0));
+	// Integrate 1 - slope²/2 along the blank so the bent centreline
+	// preserves arc length to second order. CPU guide anchors match.
+	float loss = tip_shift_m*tip_shift_m/length_m * t*t*t*(1.5-1.125*t+0.225*t*t);
+	VERTEX += bend_direction * offset - vec3(loss,0.0,0.0);
+	NORMAL.x = (NORMAL.x - slope*dot(NORMAL,bend_direction))/(1.0-0.5*slope*slope);
+	NORMAL = normalize(NORMAL);
 }
 void fragment() {
 	ALBEDO = original_color.rgb;
@@ -154,8 +163,11 @@ void fragment() {
 	add_child(line_instance)
 	marker = Node3D.new()
 	add_child(marker)
-	float_body = marker_part(Vector3(0,0.025,0),0.014,0.05,Color.WHITE)
-	float_tip = marker_part(Vector3(0,0.07,0),0.007,0.06,Color("#e63b30"))
+	float_body = MeshInstance3D.new()
+	float_tip = MeshInstance3D.new()
+	marker.add_child(float_body)
+	marker.add_child(float_tip)
+	select_float(0)
 	lure = marker_part(Vector3.ZERO,0.019,0.038,Color("#827d66"))
 	reset_cast()
 	hide()
@@ -217,6 +229,8 @@ func equip(mode: String, rod_index: int, reel_index: int) -> bool:
 	rod_materials.clear()
 	install_rod_materials(rod)
 	reel_motion = reels[reel_index]["motionRig"]
+	var dimensions: Dictionary = reels[reel_index].get("proportions",{})
+	spool_radius_m = clampf(float(dimensions.get("spoolDiameterMm",SPOOL_RADIUS_M*2000.0))*0.0005,0.015,0.06)
 	reel_parts.clear()
 	for name in ["handle","rotor","spool","shaft"]:
 		var part := reel.find_child(name,true,false) as Node3D
@@ -303,6 +317,10 @@ func update_fisher_pose() -> void:
 		fisher.support_target_world = reel.to_global(hub).lerp(handle_knob_world(),handle_grip_blend)
 	else:
 		fisher.support_target_world = assembly.to_global(Vector3(0.15,0.0,0.0))
+	if hooked != null and hooked.netting:
+		var phase := hooked.scoop_s/HookedCatch.SCOOP_S
+		var reach := fisher.to_global(Vector3(-0.22,1.03+0.20*smoothstep(0.57,1.0,phase),-0.46))
+		fisher.support_target_world = fisher.support_target_world.lerp(reach,smoothstep(0.0,0.25,phase))
 	fisher.update_pose()
 	assembly.global_position = fisher.wrist_world("right")
 
@@ -334,7 +352,8 @@ func install_rod_materials(node: Node) -> void:
 
 static func bent_point(p: Vector3, length_m: float, direction: Vector3, shift_m: float) -> Vector3:
 	var t: float = clampf(p.x / length_m,0.0,1.0)
-	return p + direction * (shift_m * t*t*(3.0-t)*0.5)
+	var loss := shift_m*shift_m/length_m*t*t*t*(1.5-1.125*t+0.225*t*t)
+	return p + direction * (shift_m * t*t*(3.0-t)*0.5) - Vector3.RIGHT*loss
 
 func guide_world(p: Vector3) -> Vector3:
 	return assembly.to_global(bent_point(p,rod_length_m,bend_direction,tip_shift_m))
@@ -356,9 +375,9 @@ func pose_reel_part(name: String, pivot: Vector3, rotation: Basis, offset: Vecto
 
 func animate_physical_reel() -> void:
 	# Stationary-spool spinning reel: rotor winds line; clutch payout rotates spool.
-	# The radius, ratio and handle speed are provisional generic parameters.
-	rotor_angle = fposmod(load_model.wound_m / SPOOL_RADIUS_M,TAU * REEL_RATIO)
-	payout_angle = fposmod(load_model.paid_out_m / SPOOL_RADIUS_M,TAU)
+	# Use the radius exported with the equipped reel. Gearing remains generic.
+	rotor_angle = fposmod(load_model.wound_m / spool_radius_m,TAU * REEL_RATIO)
+	payout_angle = fposmod(load_model.paid_out_m / spool_radius_m,TAU)
 	if reel_motion.is_empty():
 		return
 	var anchor: Vector3 = NativeRig.v3(reel_motion["anchor"])
@@ -411,7 +430,7 @@ func guide_route_world() -> PackedVector3Array:
 	for i in range(guides.size()):
 		var p: Vector3 = guides[i]
 		path.append(guide_world(p))
-		# The mesh shader translates each x-plane transversely; it does
+		# The mesh shader translates each x-plane as one piece; it does
 		# not rotate the ring. Use the same plane and actual liner radius.
 		radii.append(guide_inner_radii_m[i])
 		normals.append(assembly.global_basis.x.normalized())
@@ -459,8 +478,8 @@ func configure_tackle(mode: String) -> void:
 	surface_mass_kg = cast_mass_kg
 	if mode == "float":
 		tackle_volume_m3 = surface_mass_kg/500.0
-		tackle_half_height_m = 0.055
-		surface_drag_area_m2 = 0.0025
+		tackle_half_height_m = 0.055*bobber.scale_factor
+		surface_drag_area_m2 = bobber.drag_area
 	elif mode == "spin":
 		tackle_volume_m3 = surface_mass_kg/2500.0
 		tackle_half_height_m = 0.019
@@ -494,6 +513,10 @@ func select_line(index: int, strength_kg: float) -> void:
 	equipped_line = index
 	equipped_limit_kg = maxf(0.0,strength_kg)
 
+func select_float(index: int) -> void:
+	if not cast_started:
+		bobber.select(index,float_body,float_tip)
+
 func set_drag_fraction(fraction: float) -> void:
 	drag_fraction = clampf(fraction,0.2,1.0)
 	load_model.drag_n = load_model.line_break_n*drag_fraction
@@ -524,9 +547,18 @@ func update_fish_visual(delta: float) -> void:
 		return
 	if tackle_mode == "float" and not air_line.full_route.is_empty():
 		var at: float = maxf(-leader_m,air_line.material_origin_m)
-		var bobber: Vector3 = air_line.sample_coordinate(air_line.full_route,air_line.full_material_m,at)
-		float_body.global_position = bobber+Vector3.UP*0.025
-		float_tip.global_position = bobber+Vector3.UP*0.07
+		var centre := air_line.sample_coordinate(air_line.full_route,air_line.full_material_m,at)
+		var up_line := air_line.sample_coordinate(air_line.full_route,air_line.full_material_m,maxf(air_line.material_origin_m,at-0.055))
+		var tangent := (up_line-centre).normalized()
+		bobber.pose(float_body,float_tip,centre,Vector3.UP+tangent*0.85,camera.get_viewport().get_camera_3d())
+	if hooked.netting and not hooked.passive:
+		if not is_instance_valid(landing_net):
+			landing_net = LandingNet.new()
+			add_child(landing_net)
+			landing_net.initialize()
+		landing_net.place(fisher.wrist_world("left"),marker.global_position,fish_mesh.length_m,hooked.scoop_s/HookedCatch.SCOOP_S)
+	elif is_instance_valid(landing_net):
+		landing_net.hide()
 	if hooked.passive:
 		return
 	var heading: Vector3 = hooked.thrust_n+air_line.end_force_n*0.65
@@ -576,15 +608,16 @@ func step_surface(winding: bool) -> void:
 		if hooked.landed or load_model.broken:
 			return
 		step_strike()
+		if hooked.netting:
+			winding = false
 	# Reel changes the rest length of this same cable. Its constraint forces,
 	# not the old independent span spring, drive the tackle and the grip.
 	if not load_model.broken:
 		var old_length: float = air_line.deployed_m
-		var takeup: float = TAU*SPOOL_RADIUS_M*REEL_RATIO*HANDLE_RPS*Physics.STEP if winding else 0.0
+		var takeup := load_model.retrieve_rate(spool_radius_m,REEL_RATIO,HANDLE_RPS)*Physics.STEP if winding else 0.0
 		air_line.deployed_m = maxf(load_model.minimum_line_m,old_length-takeup)
 		load_model.wound_m += old_length-air_line.deployed_m
-		var excess: float = maxf(0.0,load_model.tension_n-load_model.drag_n)
-		var payout: float = minf(load_model.payout_limit_mps*Physics.STEP,excess*load_model.compliance_mpn())
+		var payout := load_model.clutch_payout_m(Physics.STEP)
 		air_line.deployed_m += payout
 		load_model.paid_out_m += payout
 		if hooked != null and payout > 0.00001:
@@ -626,8 +659,13 @@ func step_surface(winding: bool) -> void:
 			# A short, intermittent tug sinks a float or moves submerged gear.
 			bite_elapsed_s += Physics.STEP
 			var tug: float = 0.5+0.5*sin(14.0*bite_elapsed_s)
-			force += (Vector3.DOWN*0.42+assembly.global_basis.z*0.14)*tug
-		surface_velocity_mps = tackle_velocity_step(surface_velocity_mps,force,surface_current_mps,cast_wind_mps,marker.global_position.y,surface_mass_kg,tackle_volume_m3,surface_drag_area_m2,tackle_half_height_m,Physics.STEP)
+			var sensitivity := bobber.sensitivity if tackle_mode=="float" else 1.0
+			force += (Vector3.DOWN*0.42+assembly.global_basis.z*0.14)*tug*sensitivity
+		var relative_y := marker.global_position.y
+		if tackle_mode=="float":
+			bobber.step(marker.global_position,surface_velocity_mps,surface_current_mps,force,Physics.STEP)
+			relative_y -= bobber.heave_m
+		surface_velocity_mps = tackle_velocity_step(surface_velocity_mps,force,surface_current_mps,cast_wind_mps,relative_y,surface_mass_kg,tackle_volume_m3,surface_drag_area_m2,tackle_half_height_m,Physics.STEP)
 	var candidate: Vector3 = marker.global_position+surface_velocity_mps*Physics.STEP
 	if surface_allowed.is_valid() and not bool(surface_allowed.call(candidate)):
 		# Allow sliding along a sloping bank, retaining the depth component.
@@ -673,8 +711,15 @@ func step_surface(winding: bool) -> void:
 			air_line.start_force_n = Vector3.ZERO
 			air_line.end_force_n = Vector3.ZERO
 		elif hooked != null:
-			if winding and load_model.wound_m-hooked.wound_at_hook_m >= 0.12 and load_model.tension_n > 0.02 and within_net_reach():
-				hooked.landed = true
+			var ready := winding and load_model.wound_m-hooked.wound_at_hook_m >= 0.12 and load_model.tension_n > 0.02
+			if ready or hooked.netting:
+				if hooked.passive:
+					hooked.landed = within_net_reach()
+				else:
+					var before := hooked.scoop_s
+					hooked.step_net(ready,within_net_reach(),Physics.STEP)
+					if before<0.30 and hooked.scoop_s>=0.30 and water_ripple.is_valid():
+						water_ripple.call(candidate,0.8)
 			if water_ripple.is_valid() and not hooked.passive and candidate.y > -0.36 and hooked.elapsed_s >= next_ripple_s:
 				var energy: float = minf(1.0,0.3+surface_velocity_mps.length()*0.24+hooked.thrust_n.length()*0.035)
 				water_ripple.call(candidate,energy*(1.0+candidate.y/0.36))
@@ -698,6 +743,8 @@ func advance_load(delta: float, winding: bool) -> void:
 	animate_physical_reel()
 	update_fisher_pose()
 	refresh_line()
+	if tackle_mode=="float" and hooked==null:
+		bobber.pose(float_body,float_tip,marker.global_position,Vector3.UP+bobber.tilt,camera.get_viewport().get_camera_3d())
 	update_fish_visual(delta)
 
 static func elastic_energy_j(stiffness_npm: float, displacement_m: float) -> float:
@@ -850,8 +897,10 @@ func advance_flight(delta: float) -> void:
 func reset_cast() -> void:
 	if is_instance_valid(fish_mesh):
 		fish_mesh.hide()
-	float_body.position = Vector3.UP*0.025
-	float_tip.position = Vector3.UP*0.07
+	if is_instance_valid(landing_net):
+		landing_net.hide()
+	bobber.reset()
+	bobber.pose(float_body,float_tip,marker.global_position,Vector3.UP)
 	hooked = null
 	bite_active = false
 	bite_elapsed_s = 0.0

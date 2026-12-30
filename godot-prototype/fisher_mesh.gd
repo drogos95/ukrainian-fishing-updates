@@ -1,14 +1,14 @@
 extends RefCounted
 # Original river angler. Build a single indexed surface in the rig's rest
 # space once. The renderer skins it with the same joints that drive the rod.
-const SHELL := Color("#ca7225")
-const GOLD := Color("#f1ad47")
-const VEST := Color("#28494b")
-const DARK := Color("#172b31")
-const CLOTH := Color("#455859")
-const BOOT := Color("#302e27")
+const SHELL := Color("#b56738")
+const GOLD := Color("#d3a564")
+const VEST := Color("#304747")
+const DARK := Color("#1c3034")
+const CLOTH := Color("#435254")
+const BOOT := Color("#37362e")
 const LEATHER := Color("#654935")
-const SKIN := Color("#b97d56")
+const SKIN := Color("#c38c69")
 var joints: Dictionary
 var rig: Skeleton3D
 var vertices := PackedVector3Array()
@@ -27,24 +27,41 @@ func triangle(a: int,b: int,c: int) -> void:
 	normals[b] += normal
 	normals[c] += normal
 
-# Rows are height, X and Z radii, optional fore/aft shift and optional
-# weight of the neighbouring joint. Rounded rectangles use power < 1.
+# Height, X/Z radii, then optional fore/aft shift, adjacent bone weight,
+# oblique fold amplitude and shading. Rounded rectangles use power < 1.
+# Cloth is shaped and tinted once, without per-frame noise or extra passes.
 func loft(label: String, at: Vector3, tint: Color, rows: Array, sides: int = 12, power: float = 1.0, other: String = "") -> void:
 	var start: int = vertices.size()
 	var bone: int = rig.find_bone(label)
 	var second: int = rig.find_bone(other) if not other.is_empty() else bone
 	var center: Vector3 = Vector3(joints[label])+at
+	var axis_shift := Vector3.ZERO
+	if (label.ends_with("_thigh") and other.ends_with("_shin")) or (label.ends_with("_shin") and other.ends_with("_foot")):
+		# The rest hips, knees and ankles are slightly offset in X and Z.
+		axis_shift = Vector3(joints[other])-Vector3(joints[label])
+		axis_shift.y = 0.0
 	for row in rows:
 		var blend: float = row[4] if row.size()>4 else 0.0
 		var z: float = row[3] if row.size()>3 else 0.0
+		var crease: float = row[5] if row.size()>5 else 0.0
+		var tone: float = row[6] if row.size()>6 else 1.0
+		var bearing: float = -1.0 if label.begins_with("left") else 1.0
 		for k in range(sides):
 			var angle: float = TAU*float(k)/sides
 			var x: float = cos(angle)
 			var f: float = sin(angle)
 			var p := Vector3(row[1]*signf(x)*pow(absf(x),power),row[0],z+row[2]*signf(f)*pow(absf(f),power))
-			vertices.append(center+p)
+			var shade: float = tone
+			if crease!=0.0:
+				var corrugation: float = cos(3.0*angle+8.0*p.y*bearing)
+				var fold: float = 1.0+0.031*corrugation
+				p.x *= fold
+				p.z = z+(p.z-z)*fold
+				p.y += crease*(0.68*x*bearing+0.31*f+0.20*corrugation)
+				shade *= 0.95+0.05*corrugation
+			vertices.append(center+p+axis_shift*blend)
 			normals.append(Vector3.ZERO)
-			colors.append(tint.srgb_to_linear())
+			colors.append(Color(tint.r*shade,tint.g*shade,tint.b*shade))
 			bones.append_array(PackedInt32Array([bone,second,0,0]))
 			weights.append_array(PackedFloat32Array([1.0-blend,blend,0.0,0.0]))
 	for row in range(rows.size()-1):
@@ -55,9 +72,13 @@ func loft(label: String, at: Vector3, tint: Color, rows: Array, sides: int = 12,
 			triangle(a,b,a+sides)
 			triangle(b,b+sides,a+sides)
 	var top: int = vertices.size()-sides
+	# Spherical edge normals at the closed rings avoid one artificially
+	# bright vertex receiving every triangle normal in a cap fan.
+	for k in range(sides):
+		normals[start+k] = normals[start+k].normalized()+Vector3.DOWN*0.65
+		normals[top+k] = normals[top+k].normalized()+Vector3.UP*0.65
 	for k in range(1,sides-1):
-		triangle(start,start+k+1,start+k)
-		triangle(top,top+k,top+k+1)
+		indices.append_array(PackedInt32Array([start,start+k+1,start+k,top,top+k,top+k+1]))
 
 func pad(label: String,at: Vector3,half: Vector3,tint: Color,power: float = 0.46) -> void:
 	loft(label,at,tint,[[-half.y,half.x*0.72,half.z*0.74],[-half.y*0.72,half.x,half.z],[half.y*0.66,half.x,half.z],[half.y,half.x*0.78,half.z*0.8]],12,power)
@@ -69,13 +90,13 @@ var hand_shapes: Array[Array] = []
 const HAIR := Color("#493329")
 const SEAM := Color("#162b2d")
 const METAL := Color("#a5aba0")
-const LINING := Color("#9d481e")
+const LINING := Color("#875032")
 
 func sweep(label: String, path: Array, radius: float, axis: Vector3, tint: Color, opened: Array = [], count: int = 6) -> void:
 	var first: int = vertices.size()
 	var joint: int = rig.find_bone(label)
 	var base: Vector3 = joints[label]
-	var cloth: Color = tint.srgb_to_linear()
+	var cloth: Color = tint
 	for i in range(path.size()):
 		var left: int = maxi(0,i-1)
 		var right: int = mini(path.size()-1,i+1)
@@ -115,7 +136,7 @@ func sweep(label: String, path: Array, radius: float, axis: Vector3, tint: Color
 		triangle(last,last+k,last+k+1)
 
 func head_and_cap() -> void:
-	loft("neck",Vector3.ZERO,SKIN,[[-0.063,0.066,0.064],[0.08,0.066,0.064]])
+	loft("neck",Vector3.ZERO,SKIN,[[-0.075,0.108,0.078,0.009],[-0.033,0.078,0.067,0.008],[0.019,0.063,0.064,0.004],[0.04,0.064,0.066,0.003,0.3,0,0.87],[0.087,0.069,0.07,0,0.75,0,0.8]],16,1.0,"head")
 	loft("head",Vector3.ZERO,SKIN,[[-0.129,0.036,0.042,-0.057],[-0.106,0.063,0.071,-0.032],[-0.076,0.077,0.086,-0.021],[-0.038,0.088,0.104,-0.007],[0.004,0.09,0.103,-0.002],[0.05,0.089,0.108],[0.108,0.063,0.075]],20,0.88)
 	# Short beard and stubble follow the jaw. The nose projects clear of
 	# the bridge between the two dark polarised lenses.
@@ -132,10 +153,19 @@ func head_and_cap() -> void:
 		pad("head",Vector3(0.043*side,-0.012,-0.103),Vector3(0.032,0.019,0.009),Color("#284657"),0.74)
 		sweep("head",[Vector3(0.067*side,0.002,-0.098),Vector3(0.089*side,0.002,-0.064),Vector3(0.095*side,0.0,0.013)],0.004,Vector3.UP,DARK)
 		sweep("head",[Vector3(0.016*side,0.017,-0.107),Vector3(0.041*side,0.02,-0.101),Vector3(0.063*side,0.015,-0.083)],0.004,Vector3.UP,HAIR)
-	pad("head",Vector3(0,0,0.053),Vector3(0.087,0.075,0.06),HAIR,1.0)
-	loft("head",Vector3.ZERO,VEST,[[0.017,0.102,0.119],[0.062,0.101,0.119],[0.105,0.083,0.098],[0.132,0.044,0.05],[0.137,0.01,0.011]],18)
+	# A tapered nape follows the back of the head below the cap band.
+	loft("head",Vector3.ZERO,HAIR,[[-0.084,0.041,0.017,0.061],[-0.071,0.067,0.027,0.061],[-0.044,0.08,0.046,0.057],[-0.015,0.09,0.064,0.047],[0.028,0.094,0.075,0.039,0,0,0.82],[0.047,0.079,0.071,0.033]],18)
+	loft("head",Vector3.ZERO,VEST,[[0.017,0.102,0.119],[0.052,0.102,0.12],[0.082,0.096,0.113],[0.103,0.084,0.097],[0.116,0.071,0.082],[0.128,0.052,0.06],[0.135,0.029,0.034],[0.137,0.009,0.011]],22)
 	loft("head",Vector3.ZERO,DARK,[[0.017,0.104,0.122],[0.029,0.103,0.122]],18)
-	pad("head",Vector3(0,0.028,-0.114),Vector3(0.101,0.007,0.082),DARK,0.95)
+	# Curved stitched peak with rolled-down edges.
+	var peak := vertices.size()
+	loft("head",Vector3(0,0.034,-0.114),DARK,[[-0.005,0.094,0.076],[-0.003,0.101,0.082],[0.003,0.101,0.082],[0.005,0.094,0.076]],20,0.81)
+	for i in range(peak,vertices.size()):
+		var q: Vector3 = vertices[i]-Vector3(joints["head"])
+		vertices[i].y -= 2.15*q.x*q.x+maxf(0.0,-q.z-0.118)*0.08
+		normals[i].x += normals[i].y*4.3*q.x
+		if q.z < -0.118:
+			normals[i].z -= normals[i].y*0.08
 	pad("head",Vector3(0,0.042,0.118),Vector3(0.042,0.008,0.006),LEATHER)
 	pad("head",Vector3(0.018,0.042,0.125),Vector3(0.008,0.009,0.002),METAL)
 	pad("head",Vector3(0,0.137,0),Vector3(0.01,0.005,0.01),SEAM)
@@ -172,13 +202,86 @@ func limb_details(side: String) -> void:
 	loft(lower,Vector3.ZERO,LINING,[[-0.23,0.054,0.052],[-0.216,0.059,0.06],[-0.206,0.055,0.053]],10)
 	loft(lower,Vector3.ZERO,LEATHER,[[-0.28,0.046,0.044],[-0.269,0.049,0.049]],12)
 	loft(lower,Vector3.ZERO,GOLD,[[-0.203,0.058,0.059],[-0.197,0.059,0.061]],12)
-	pad(thigh,Vector3(0.085*s,-0.219,0),Vector3(0.034,0.079,0.076),VEST)
-	pad(thigh,Vector3(0.116*s,-0.161,0),Vector3(0.009,0.026,0.077),CLOTH)
-	pad(thigh,Vector3(0.126*s,-0.169,0),Vector3(0.004,0.009,0.01),DARK)
-	pad(thigh,Vector3(0,-0.402,-0.077),Vector3(0.069,0.076,0.024),DARK)
-	loft(side+"_shin",Vector3.ZERO,DARK,[[-0.174,0.093,0.097],[-0.162,0.093,0.098]],12)
-	pad(side+"_foot",Vector3(0,-0.002,-0.151),Vector3(0.069,0.043,0.06),Color("#393c35"))
-	pad(side+"_foot",Vector3(0,-0.026,-0.068),Vector3(0.072,0.008,0.146),LEATHER)
+	# Stitched shoulder panel, cargo pocket gusset, flap and retaining tab.
+	sweep(upper,[Vector3(0.014*s,0.039,0.046),Vector3(0.049*s,-0.009,0.071),Vector3(0.052*s,-0.086,0.062),Vector3(0.048*s,-0.135,0.066)],0.0028,Vector3.RIGHT,LINING)
+	pad(thigh,Vector3(0.084*s,-0.218,0.005),Vector3(0.029,0.073,0.071),VEST,0.58)
+	pad(thigh,Vector3(0.111*s,-0.166,0.005),Vector3(0.009,0.025,0.072),CLOTH)
+	pad(thigh,Vector3(0.115*s,-0.189,0.005),Vector3(0.005,0.033,0.014),DARK)
+	pad(thigh,Vector3(0.121*s,-0.174,0.005),Vector3(0.003,0.005,0.006),LEATHER)
+	pad(thigh,Vector3(0,-0.405,-0.07),Vector3(0.067,0.068,0.028),VEST,0.74)
+
+func sleeves(side: String) -> void:
+	var upper: String = side+"_upper_arm"
+	var lower: String = side+"_forearm"
+	# Continuous cloth from the gathered cuff to the shoulder. The soft
+	# weights at the elbow put the creases in the actual plane of flexion.
+	loft(upper,Vector3.ZERO,SHELL,[
+		[-0.597,0.045,0.046,0,1.0],
+		[-0.565,0.053,0.055,0,1.0,0.005,0.92],
+		[-0.539,0.055,0.057,0,1.0],
+		[-0.509,0.055,0.059,0,1.0,-0.004],
+		[-0.458,0.062,0.063,0,1.0,0.009,1.04],
+		[-0.423,0.068,0.066,0,1.0,0.012],
+		[-0.401,0.064,0.066,0,1.0,0.008,0.88],
+		[-0.378,0.073,0.074,0,0.96,0.006],
+		[-0.353,0.079,0.079,0,0.83,-0.008],
+		[-0.33,0.082,0.083,0,0.5,-0.006,0.92],
+		[-0.308,0.074,0.075,0,0.13,0.004],
+		[-0.282,0.066,0.071,0,0.01,0.008,0.88],
+		[-0.261,0.07,0.073,0,0,0.006,1.04],
+		[-0.238,0.066,0.069,0,0,-0.009,0.9],
+		[-0.203,0.071,0.074,0,0,-0.009],
+		[-0.167,0.073,0.076],
+		[-0.135,0.074,0.077],
+		[-0.094,0.078,0.081,0,0,-0.008],
+		[-0.057,0.082,0.086,0,0,0.008],
+		[-0.022,0.083,0.087],
+		[0.006,0.079,0.082],
+		[0.032,0.065,0.067],
+		[0.054,0.041,0.042],
+		[0.062,0.016,0.016]],14,1.0,lower)
+	loft(upper,Vector3.ZERO,GOLD,[[-0.156,0.077,0.081],[-0.144,0.078,0.081]],14)
+	loft(lower,Vector3.ZERO,DARK,[[-0.286,0.041,0.04],[-0.267,0.047,0.046],[-0.241,0.054,0.054]],12)
+	limb_details(side)
+
+func waders(side: String) -> void:
+	var thigh := side+"_thigh"
+	var shin := side+"_shin"
+	var foot := side+"_foot"
+	# Give the thigh and calf separate bulges, a hollow behind the knee,
+	# and hanging folds above the top of the boot.
+	loft(thigh,Vector3.ZERO,CLOTH,[
+		[-0.68,0.065,0.072,0,1.0],
+		[-0.617,0.079,0.085,0.008,1.0,0,0.76],
+		[-0.593,0.089,0.094,0.009,1.0,0.007],
+		[-0.567,0.08,0.087,0.009,1.0,0.011,0.88],
+		[-0.546,0.085,0.086,0.008,1.0,0.011],
+		[-0.52,0.076,0.08,0.004,1.0,-0.005],
+		[-0.498,0.07,0.076,-0.003,0.9,-0.007,0.86],
+		[-0.476,0.076,0.082,-0.007,0.73,-0.008],
+		[-0.45,0.079,0.087,-0.009,0.5,0.005],
+		[-0.425,0.077,0.085,-0.008,0.23,0.005],
+		[-0.394,0.074,0.081,-0.004,0.04,0.01,0.9],
+		[-0.372,0.081,0.088,-0.003,0,0.008],
+		[-0.345,0.079,0.089,-0.002,0,-0.01,0.91],
+		[-0.312,0.085,0.098,0,0,-0.014],
+		[-0.256,0.089,0.107,0,0,0.015],
+		[-0.172,0.097,0.115,0,0,0.017,1.05],
+		[-0.133,0.1,0.117,0,0,0.013],
+		[-0.102,0.098,0.113,0.002,0,-0.012,0.93],
+		[-0.068,0.103,0.123,0.008,0,-0.007],
+		[-0.022,0.102,0.121,0.008,0,0,0.83],
+		[0.044,0.078,0.09]],16,0.91,shin)
+	# Tapered rubber shaft, rolled welt, raised heel and scalloped tread.
+	loft(shin,Vector3.ZERO,BOOT,[[-0.444,0.058,0.072,0,0.9],[-0.404,0.064,0.073,0,0.53],[-0.368,0.059,0.069,0,0.12],[-0.337,0.061,0.073],[-0.274,0.072,0.082,0.003],[-0.203,0.085,0.095,0.004],[-0.17,0.088,0.097,0.005]],14,1.0,foot)
+	loft(shin,Vector3.ZERO,LEATHER,[[-0.209,0.088,0.097,0.004],[-0.195,0.089,0.099,0.004]],14)
+	loft(shin,Vector3.ZERO,DARK,[[-0.181,0.089,0.098,0.005],[-0.173,0.092,0.102,0.005],[-0.16,0.092,0.102,0.005],[-0.156,0.089,0.099,0.005]],14)
+	loft(foot,Vector3.ZERO,BOOT,[[-0.033,0.069,0.142,-0.069],[-0.012,0.07,0.142,-0.069],[0.014,0.068,0.137,-0.066],[0.03,0.064,0.113,-0.053],[0.044,0.063,0.087,-0.027],[0.072,0.062,0.071,-0.01]],16,0.7)
+	loft(foot,Vector3.ZERO,Color("#333630"),[[-0.03,0.067,0.055,-0.16],[-0.006,0.068,0.063,-0.151],[0.012,0.064,0.058,-0.147],[0.024,0.055,0.044,-0.139]],14,0.7)
+	loft(foot,Vector3.ZERO,LEATHER,[[-0.036,0.072,0.147,-0.069],[-0.026,0.072,0.147,-0.069]],16,0.63)
+	loft(foot,Vector3.ZERO,DARK,[[-0.05,0.069,0.144,-0.069],[-0.045,0.073,0.148,-0.069],[-0.034,0.073,0.148,-0.069]],16,0.63)
+	for z in [-0.174,-0.134,-0.094,-0.054,0.004,0.044]:
+		loft(foot,Vector3(0,0,z),BOOT,[[-0.055,0.06,0.013],[-0.049,0.064,0.016]],8,0.42)
 
 # Each digit follows three articulated segments, with a rounded terminal
 # ring. The right grip runs down the rod (+X), the left across the knob
@@ -258,41 +361,60 @@ func finger_shape(data: Array) -> Array:
 	return result
 
 func outfit() -> void:
-	loft("pelvis",Vector3.ZERO,CLOTH,[[-0.09,0.143,0.098],[-0.02,0.193,0.13],[0.085,0.18,0.124]])
-	loft("pelvis",Vector3.ZERO,SHELL,[[-0.01,0.195,0.137],[0.05,0.193,0.136],[0.14,0.18,0.12,0,0.36],[0.28,0.192,0.134,0,0.8],[0.46,0.211,0.127,0,1.0],[0.512,0.084,0.073,0,1.0]],16,0.88,"chest")
-	loft("pelvis",Vector3.ZERO,DARK,[[0.03,0.201,0.144],[0.078,0.197,0.14,0,0.112]],16,0.88,"chest")
-	loft("chest",Vector3.ZERO,VEST,[[-0.35,0.192,0.143],[-0.29,0.198,0.15],[-0.16,0.215,0.161],[-0.04,0.225,0.15],[0.023,0.182,0.122],[0.049,0.094,0.099]],16,0.88)
-	loft("chest",Vector3.ZERO,SHELL,[[0.0,0.117,0.129,0.035],[0.03,0.161,0.142,0.046],[0.086,0.134,0.112,0.03],[0.093,0.09,0.095,0.03]])
-	# Canvas day pack, gusset, flap, webbing and embroidered flag.
-	pad("chest",Vector3(0,-0.145,0.157),Vector3(0.162,0.186,0.089),DARK)
-	pad("chest",Vector3(0,-0.136,0.191),Vector3(0.15,0.166,0.085),Color("#596543"))
-	pad("chest",Vector3(0,-0.213,0.268),Vector3(0.107,0.068,0.028),Color("#788057"))
-	pad("chest",Vector3(0,-0.057,0.26),Vector3(0.151,0.07,0.03),Color("#878e60"))
+	loft("pelvis",Vector3.ZERO,CLOTH,[[-0.088,0.124,0.083,0.013],[-0.047,0.175,0.114,0.012],[-0.015,0.19,0.131,0.007],[0.067,0.175,0.121]],18,0.88)
+	# The belt and the shell under it share pelvis weighting. A soft hem
+	# follows the waist as weight shifts between the two legs.
+	loft("pelvis",Vector3.ZERO,SHELL,[
+		[-0.017,0.19,0.137,0.004,0,0.003,0.76],
+		[-0.008,0.202,0.145,0.004,0,0.003],
+		[0.018,0.201,0.146,0.003,0,-0.004,0.97],
+		[0.034,0.184,0.133,0,0,0,0.78],
+		[0.059,0.182,0.131],
+		[0.082,0.194,0.142,0,0,0.006],
+		[0.096,0.187,0.134,0,0.08,0.005,0.85],
+		[0.121,0.19,0.135,0,0.24,-0.007],
+		[0.162,0.17,0.11,0,0.41],
+		[0.29,0.18,0.116,0,0.77],
+		[0.442,0.207,0.124,0,1.0],
+		[0.512,0.084,0.073,0,1.0]],20,0.88,"chest")
+	loft("pelvis",Vector3.ZERO,DARK,[[0.029,0.203,0.146],[0.034,0.204,0.147],[0.064,0.202,0.145],[0.068,0.197,0.144]],20,0.88)
+	pad("pelvis",Vector3(0,0.048,-0.148),Vector3(0.031,0.021,0.005),METAL)
+	pad("pelvis",Vector3(0,0.048,-0.154),Vector3(0.024,0.014,0.003),DARK)
+	loft("chest",Vector3.ZERO,VEST,[
+		[-0.348,0.197,0.148,0,0.78,0,0.76],
+		[-0.332,0.203,0.152,0,0.72],
+		[-0.308,0.197,0.149,0,0.59,0.008,0.94],
+		[-0.254,0.2,0.156,0,0.4,-0.006],
+		[-0.191,0.211,0.159,0,0.17],
+		[-0.137,0.22,0.163,0,0.06],
+		[-0.084,0.225,0.159],
+		[-0.021,0.216,0.146],
+		[0.013,0.197,0.134],
+		[0.038,0.153,0.112],
+		[0.053,0.09,0.09]],20,0.89,"pelvis")
+	loft("chest",Vector3.ZERO,SHELL,[[0.0,0.117,0.129,0.035],[0.024,0.155,0.137,0.042],[0.049,0.164,0.134,0.043,0,0.007],[0.062,0.149,0.127,0.036,0,0.004,0.9],[0.079,0.137,0.118,0.03],[0.093,0.09,0.095,0.03]],18)
+	# Rounded canvas day pack with a reinforced base and exterior pocket.
+	loft("chest",Vector3(0,0,0.157),DARK,[[-0.333,0.113,0.074],[-0.322,0.142,0.083],[-0.295,0.157,0.089],[-0.208,0.16,0.091],[-0.108,0.155,0.091],[-0.032,0.147,0.086],[0.012,0.134,0.081],[0.034,0.104,0.067]],16,0.59)
+	loft("chest",Vector3(0,0,0.193),Color("#616e4b"),[[-0.307,0.116,0.059,0,0,0,0.71],[-0.291,0.138,0.076],[-0.226,0.149,0.085],[-0.164,0.145,0.089,0,0,0.004,0.96],[-0.094,0.14,0.087],[-0.038,0.134,0.08],[0.014,0.103,0.059]],16,0.55)
+	loft("chest",Vector3(0,0,0.269),Color("#758057"),[[-0.28,0.086,0.019],[-0.27,0.102,0.027],[-0.25,0.107,0.03],[-0.189,0.103,0.029],[-0.164,0.091,0.023],[-0.154,0.07,0.015]],16,0.51)
+	loft("chest",Vector3(0,0,0.258),Color("#889065"),[[-0.13,0.104,0.027],[-0.119,0.131,0.032],[-0.092,0.147,0.033],[-0.05,0.148,0.032],[-0.021,0.139,0.032],[-0.001,0.12,0.027,-0.007],[0.015,0.091,0.021,-0.025]],16,0.53)
 	for sign_x in [-1,1]:
 		pad("chest",Vector3(0.114*sign_x,-0.144,0.277),Vector3(0.012,0.128,0.01),DARK)
 		pad("chest",Vector3(0.114*sign_x,-0.129,0.288),Vector3(0.017,0.02,0.006),Color("#979677"))
-		pad("chest",Vector3(0.128*sign_x,-0.075,0),Vector3(0.026,0.127,0.15),DARK)
+		# Padded webbing curves over each shoulder. A light edge stitch
+		# separates the straps from the vest when viewed from the bank.
+		loft("chest",Vector3(0.132*sign_x,0,0),DARK,[[-0.178,0.022,0.143],[-0.123,0.027,0.157],[-0.04,0.027,0.151],[0.002,0.029,0.137],[0.031,0.031,0.114],[0.053,0.029,0.074],[0.061,0.023,0.032]],12,0.59)
+		sweep("chest",[Vector3(0.151*sign_x,-0.079,0.144),Vector3(0.151*sign_x,0.016,0.116),Vector3(0.151*sign_x,0.049,0.073),Vector3(0.151*sign_x,0.061,0),Vector3(0.151*sign_x,0.049,-0.072),Vector3(0.151*sign_x,0.016,-0.116),Vector3(0.151*sign_x,-0.078,-0.144)],0.003,Vector3.RIGHT,CLOTH)
 		pad("chest",Vector3(0.092*sign_x,-0.243,-0.152),Vector3(0.077,0.071,0.036),CLOTH)
 		pad("chest",Vector3(0.092*sign_x,-0.2,-0.179),Vector3(0.077,0.021,0.014),VEST)
-	pad("chest",Vector3(0,-0.052,0.293),Vector3(0.045,0.015,0.003),Color("#247ed3"))
-	pad("chest",Vector3(0,-0.082,0.293),Vector3(0.045,0.015,0.003),Color("#ffd64b"))
+	pad("chest",Vector3(0,-0.067,0.291),Vector3(0.05,0.034,0.003),DARK)
+	pad("chest",Vector3(0,-0.052,0.296),Vector3(0.045,0.015,0.003),Color("#247ed3"))
+	pad("chest",Vector3(0,-0.082,0.296),Vector3(0.045,0.015,0.003),Color("#ffd64b"))
 	head_and_cap()
 	details()
 	for side in ["left","right"]:
-		var upper: String = side+"_upper_arm"
-		var lower: String = side+"_forearm"
-		loft(upper,Vector3.ZERO,SHELL,[[-0.373,0.038,0.04],[-0.32,0.066,0.067],[-0.132,0.076,0.079],[-0.032,0.081,0.083],[0.035,0.059,0.055],[0.049,0.022,0.024]])
-		loft(upper,Vector3.ZERO,GOLD,[[-0.16,0.078,0.08],[-0.137,0.078,0.082]])
-		loft(lower,Vector3.ZERO,SHELL,[[-0.267,0.046,0.047],[-0.213,0.056,0.055],[-0.082,0.064,0.068],[0.008,0.065,0.066],[0.044,0.042,0.041]])
-		loft(lower,Vector3.ZERO,DARK,[[-0.286,0.041,0.04],[-0.24,0.055,0.053]])
-		limb_details(side)
-		loft(side+"_thigh",Vector3.ZERO,CLOTH,[[-0.504,0.051,0.056],[-0.445,0.081,0.092],[-0.329,0.083,0.094],[-0.135,0.101,0.118],[-0.038,0.103,0.12],[0.057,0.078,0.09]])
-		var shin: String = side+"_shin"
-		loft(shin,Vector3.ZERO,CLOTH,[[-0.39,0.057,0.059],[-0.2,0.084,0.09],[-0.108,0.08,0.085],[0.038,0.076,0.078]])
-		loft(shin,Vector3.ZERO,BOOT,[[-0.442,0.065,0.075],[-0.35,0.064,0.074],[-0.178,0.09,0.095],[-0.167,0.085,0.092]])
-		loft(shin,Vector3.ZERO,LEATHER,[[-0.218,0.089,0.095],[-0.198,0.092,0.098]])
-		pad(side+"_foot",Vector3(0,0.008,-0.063),Vector3(0.068,0.052,0.141),BOOT)
-		pad(side+"_foot",Vector3(0,-0.042,-0.068),Vector3(0.071,0.014,0.148),DARK)
+		sleeves(side)
+		waders(side)
 
 const FisherRig = preload("res://fisher_skeleton.gd")
 
@@ -314,6 +436,8 @@ func build(skeleton: FisherRig, rest: Dictionary) -> MeshInstance3D:
 	arrays[Mesh.ARRAY_INDEX] = indices
 	var material := StandardMaterial3D.new()
 	material.vertex_color_use_as_albedo = true
+	material.vertex_color_is_srgb = true
+	material.metallic_specular = 0.25
 	material.roughness = 0.87
 	var mesh := ArrayMesh.new()
 	mesh.blend_shape_mode = Mesh.BLEND_SHAPE_MODE_NORMALIZED

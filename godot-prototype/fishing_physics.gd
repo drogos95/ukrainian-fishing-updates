@@ -23,6 +23,7 @@ var wound_m: float = 0.0
 # Sine of the angle between the line pull and the unloaded rod axis.
 var transverse_factor: float = 1.0
 var broken: bool = false
+var clutch_open := false
 var accumulator_s: float = 0.0
 var ticks: int = 0
 
@@ -105,3 +106,21 @@ func guide_offsets_m(fractions: PackedFloat32Array) -> PackedFloat32Array:
 
 func small_bend_valid() -> bool:
 	return absf(tip_deflection_m) <= 0.1 * rod_length_m
+
+# Sliding clutch in the routed 3D rig. Static breakaway is the user's
+# setting. Once moving, friction falls slightly until tension relaxes.
+func clutch_payout_m(dt: float) -> float:
+	if not clutch_open and tension_n>drag_n:
+		clutch_open = true
+	if broken or tension_n<drag_n*0.89 or tension_n<=0.0:
+		clutch_open = false
+	if not clutch_open:
+		return 0.0
+	var excess := maxf(0.0,tension_n-drag_n*0.94)
+	return minf(payout_limit_mps*dt,excess*compliance_mpn())
+
+# Loaded handle cadence falls as the reel approaches its drag limit.
+# Under light load the rate comes from the actual spool radius and gearing.
+func retrieve_rate(radius_m: float, ratio: float, unloaded_rps: float) -> float:
+	var effort := smoothstep(0.23,1.08,tension_n/maxf(0.01,drag_n))
+	return TAU*radius_m*ratio*unloaded_rps*(1.0-0.38*effort)

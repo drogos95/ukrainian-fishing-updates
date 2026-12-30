@@ -1,10 +1,17 @@
 extends RefCounted
-# Presentation only. The signed pack may update the Day atmosphere after
+# The signed pack may update the Day atmosphere after
 # scene construction, so capture it when the first override is requested.
 const LABELS := ["День","Світанок","Захід сонця","Ніч","Дощ","Туман","Авто"]
 const AUTO := 6
 const CYCLE := [0,4,2,3,1,5]
 const STAGE_S := 40.0
+# Gameplay water temperatures for the summer reach, not sensor readings.
+const WATER_C := [22.5,18.0,21.5,18.8,19.7,18.3]
+const NIGHT := [0.0,0.17,0.18,1.0,0.0,0.0]
+const TWILIGHT := [0.0,1.0,1.0,0.0,0.1,0.34]
+var temperature := 22.5
+var night := 0.0
+var twilight := 0.0
 const DROP_COUNT := 320
 const PROFILES := [
 	{},
@@ -71,6 +78,9 @@ func setup(scene) -> void:
 		_mode = 0
 		_rain = 0.0
 		_base.clear()
+	temperature = WATER_C[0]
+	night = 0.0
+	twilight = 0.0
 	_scene = weakref(scene)
 	_last_dir = Vector3.ZERO
 	_sync_sun(scene)
@@ -122,6 +132,9 @@ func _apply(scene, a: int, b: int, weight: float) -> void:
 		env.fog_enabled = _day_fog
 		env.fog_sky_affect = _day_sky_fog
 	_sync_sun(scene)
+	temperature = lerpf(WATER_C[a],WATER_C[b],weight)
+	night = lerpf(NIGHT[a],NIGHT[b],weight)
+	twilight = lerpf(TWILIGHT[a],TWILIGHT[b],weight)
 	_rain = lerpf(start.rain,finish.rain,weight)
 	for key in ["sky_tint","wind","rain","daylight"]:
 		scene.water_material.set_shader_parameter(key,lerp(start[key],finish[key],weight))

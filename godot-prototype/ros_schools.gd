@@ -17,6 +17,8 @@ class Shoal:
 	var retarget: float
 	var scatter := 0.0
 	var seeking := false
+	var alert := 0.0
+	var activity := 1.0
 var terrain
 var groups: Array[Shoal] = []
 var records: Array
@@ -29,12 +31,57 @@ var catalogue := {}
 var edible := {}
 var groundbait := {}
 var interest := 0.0
+var climate := 1.0
+var _temperature := 22.5
+var _night := 0.0
+var _twilight := 0.0
+var _rain := 0.0
+var _last_eye := Vector2.INF
+var _motion := 0.0
+var _ripple_cd := 0.0
+var ripple := Callable()
+
+func conditions(weather, moving: bool) -> void:
+	_temperature = weather.temperature
+	_night = weather.night
+	_twilight = weather.twilight
+	_rain = weather._rain
+	if moving:
+		_motion = 0.65
+
+# At twilight visual hunters venture out, while catfish and zander feed
+# in low light. Rain masks bank movement. No preset forbids any species.
+func activity_for(id: int) -> float:
+	var nocturnal := id in [8,9]
+	var cold := id in [2,7,8,29]
+	var warm := id in [0,3,4,9,10,11]
+	var ideal := 18.0 if cold else (24.0 if warm else 21.0)
+	var heat := 1.05 - 0.044*absf(_temperature-ideal)
+	var light := 1.0+_twilight*(0.38 if cold or nocturnal else 0.19)
+	light += _night*(0.68 if nocturnal else (-0.09 if id in [3,4,6] else -0.47))
+	return clampf(heat*light*(1.0+_rain*(0.16 if cold else 0.07)),0.36,1.75)
+
+func splash(at: Vector3) -> void:
+	# A cast alarms very close fish, not the entire feeding patch.
+	for g in groups:
+		var diff := g.p-Vector2(at.x,at.z)
+		if diff.length_squared()<3.24:
+			g.alert = maxf(g.alert,1.0-0.38*_rain)
+			g.target = g.p+diff.normalized()*2.5
+			g.retarget = 1.25
+			g.scatter = maxf(g.scatter,0.85)
+
 
 func setup(bed, population: Array, entries: Array) -> void:
 	terrain = bed
 	records = population
 	rng.seed = 83167
 	groups.clear()
+	edible.clear()
+	groundbait.clear()
+	_last_eye = Vector2.INF
+	_motion = 0.0
+	catalogue.clear()
 	for entry in entries:
 		catalogue[int(entry.id)] = entry
 	for q in records:
@@ -81,7 +128,8 @@ func _forage(g: Shoal) -> void:
 		var column: float = terrain.depth(p)
 		if column<0.35:
 			continue
-		var score: float = rng.randf()+0.3*sin(0.85*p.x+clock*0.11)-0.27*absf(column-g.preferred)
+		var desired := g.preferred*(1.0-0.28*_twilight)+0.75*maxf(0.0,1.0-g.activity)
+		var score: float = rng.randf()+0.3*sin(0.85*p.x+clock*0.11)-0.27*absf(column-desired)
 		if score>best:
 			best = score
 			g.target = p
@@ -92,26 +140,47 @@ func step(dt: float, eye: Vector3, hook: Vector3, economy: bool) -> void:
 		return
 	remainder += dt
 	var bait := Vector2(hook.x,hook.z)
+	var shore := Vector2(eye.x,eye.z)
+	if shore.distance_squared_to(_last_eye)>25.0:
+		_motion = 0.0
+	_last_eye = shore
 	while remainder >= STEP:
 		remainder -= STEP
 		clock += STEP
 		interest = 0.0
+		_ripple_cd -= STEP
+		_motion = maxf(0.0,_motion-STEP)
+		var effort := 0.0
+		var visitors := 0
 		for g in groups:
+			g.activity = activity_for(g.id)
+			var close := shore.distance_squared_to(g.p)
+			if _motion>0 and close<19.0:
+				g.alert = maxf(g.alert,(1.0-close/19.0)*(1.0-_rain*0.47))
+				if g.alert>0.33:
+					g.scatter = maxf(g.scatter,0.8)
+					g.target = g.p+(g.p-shore).normalized()*2.8
+					g.retarget = 1.0
+			else:
+				g.alert = maxf(0.0,g.alert-0.054)
 			g.retarget -= STEP
 			g.scatter = maxf(0,g.scatter-STEP)
 			if g.retarget<=0.0 or g.target.distance_squared_to(g.p)<0.16:
 				_forage(g)
 			var fed: bool = groundbait.has(g.id)
 			var can_bite: bool = edible.has(g.id)
-			var radius := 10.0 if fed else 6.5
+			var radius := (10.0 if fed else 6.5)*sqrt(g.activity)*(1.0-0.5*g.alert)
+			if can_bite:
+				effort += g.activity*(1.0-g.alert*0.68)
+				visitors += 1
 			var range_sq := g.p.distance_squared_to(bait) if hook.is_finite() else INF
 			g.seeking = (can_bite or fed) and range_sq<radius*radius and g.scatter<=0.0
 			var dest := bait if g.seeking else g.target
 			var direction := (dest-g.p).limit_length(1.0)
-			var speed := 0.91 if g.seeking else 0.32
+			var speed := (0.91 if g.seeking else 0.32)*sqrt(g.activity)
 			if g.scatter>0.0:
 				speed = 1.38
-			var desired := direction*speed+Vector2(0.044,0.036*sin(g.phase+clock*1.5))
+			var desired: Vector2 = direction*speed+terrain.current(g.p)*0.21+Vector2(0,0.036*sin(g.phase+clock*1.5))
 			g.v = g.v.move_toward(desired,0.13)
 			var next := g.p+g.v*STEP
 			var column: float = terrain.depth(next)
@@ -123,8 +192,12 @@ func step(dt: float, eye: Vector3, hook: Vector3, economy: bool) -> void:
 			g.p = next
 			var preferred := -hook.y if g.seeking else g.preferred+0.12*sin(clock+g.phase)
 			g.depth = clampf(move_toward(g.depth,preferred,0.048),0.13,column-0.11)
+			if g.depth<0.46 and close<125.0 and g.v.length_squared()>0.18 and _ripple_cd<=0.0 and ripple.is_valid():
+				ripple.call(Vector3(g.p.x,0,g.p.y),0.21 if g.scatter<=0 else 0.43)
+				_ripple_cd = 0.85 if economy else 0.46
 			if g.seeking and can_bite:
-				interest = maxf(interest,float(g.q.stock)*exp(-range_sq/12.0-absf(hook.y+g.depth)))
+				interest = maxf(interest,float(g.q.stock)*(1.0-g.alert)*exp(-range_sq/12.0-absf(hook.y+g.depth)))
+		climate = clampf(effort/visitors,0.46,1.46) if visitors>0 else 1.0
 		_draw_nearby(Vector2(eye.x,eye.z),economy)
 	# Shader phase stays continuous between the 10 Hz steering samples.
 	for id in shoal_meshes:
@@ -183,8 +256,8 @@ func factor(id: int, hook: Vector3) -> float:
 	var value := 0.16
 	for g in groups:
 		if g.id==id:
-			value += 1.6*influence(g,hook)
-	return minf(3.5,value)
+			value += 1.6*influence(g,hook)*(1.0-g.alert*0.81)
+	return minf(3.5,value*activity_for(id))
 
 func scatter(id: int, at: Vector3) -> Dictionary:
 	var best := 0.0

@@ -975,6 +975,7 @@ var lab_content_runtime: LabContentRuntime
 var lab_ambient_player: AudioStreamPlayer
 var lab_music_player: AudioStreamPlayer
 var lab_audio_resources: Dictionary = {}
+var river_audio := preload("res://ros_audio.gd").new()
 var lab_home_background: Texture2D
 var lab_home_atlas: Texture2D
 const LabContentDownloader = preload("res://lab_content_downloader.gd")
@@ -1050,6 +1051,8 @@ var chart_button: Button
 var chart_page: MenuPage
 var chart_body: VBoxContainer
 var weather_choices: Array[Button] = []
+var ros_temperature: Label
+var ros_metrics: Label
 var ros_quality_buttons: Array[Button] = []
 const ROS_VIDEO_PATH := "user://ros_video.cfg"
 var ros_chart := preload("res://ros_chart.gd").new()
@@ -1282,8 +1285,8 @@ func _ready():
 	restore_native_progress()
 	# Visual content cannot change inventory, world coordinates or save schema.
 	lab_content_runtime = LabContentRuntime.new()
-	# Android native WAV decoding crashed even with the Dummy output driver.
-	# Keep actual playback disabled until audio is redesigned and tested.
+	# Only bundled Vorbis loops for Android. Keep legacy WAV packs disabled.
+	add_child(river_audio)
 	if not OS.has_feature("android"):
 		lab_ambient_player = AudioStreamPlayer.new()
 		lab_music_player = AudioStreamPlayer.new()
@@ -1641,6 +1644,14 @@ func capture_home_preview(path: String) -> void:
 			get_tree().quit(1)
 			return
 		print("FIGHT_VISUAL_CAPTURE_PASS")
+		for i in range(420):
+			if cast_state!=CastState.HOOKED:
+				break
+			if world_fishing_rig.hooked.scoop_s>=0.85:
+				await RenderingServer.frame_post_draw
+				get_viewport().get_texture().get_image().save_png(path.get_base_dir().path_join("ros-net.png"))
+				break
+			_process(1.0/30.0)
 		set_cast_state(CastState.IDLE)
 		chart_button.pressed.emit()
 		await get_tree().create_timer(0.1).timeout
@@ -1660,6 +1671,22 @@ func capture_home_preview(path: String) -> void:
 			if photo_3d.save_png(path.get_base_dir().path_join("ros-weather-%d.png"%preset))!=OK:
 				get_tree().quit(1)
 				return
+		river_scene.set_third_person(false)
+		river_scene.weather.select(0)
+		for side in [-1,1]:
+			river_scene.return_to_landing()
+			var x := 47.95*float(side)
+			var z := river_scene.terrain.near_z(x)+1.0
+			river_scene.camera.position = Vector3(x,river_scene.ground_height_at(Vector2(x,z))+1.65,z)
+			river_scene.walk_yaw = -float(side)*1.105
+			river_scene.walk_pitch = -0.105
+			river_scene.look_walk(Vector2.ZERO)
+			river_scene.mirror_stale = true
+			_process(1.0/30.0)
+			for frame in range(4):
+				await RenderingServer.frame_post_draw
+			var bank := "upstream" if side<0 else "downstream"
+			river_scene.texture().get_image().save_png(path.get_base_dir().path_join("ros-"+bank+".png"))
 	get_tree().quit()
 
 # Diagnostic data is local, bounded and independent of the save system.
@@ -1860,6 +1887,8 @@ func ros_copy_diagnostics() -> void:
 		report += "\nLatest session:\n" + latest
 	else:
 		report += "\nLatest session: identical to previous (no new 3D trace)"
+	if river_scene_ready:
+		report += "\n"+river_scene.performance.summary()
 	report += "\nAudio driver: " + AudioServer.get_driver_name() + "\nAndroid process exit history:\n" + ros_android_exit_history()
 	report += "\nResource update journal:\n" + ros_log_tail(LabContentRuntime.Boot.HEALTH_LOG,5000)
 	var logs := DirAccess.open("user://logs")
@@ -1892,6 +1921,8 @@ func suspend_android_rendering() -> void:
 		world_fishing_rig.hide()
 	if native_rig_ready:
 		native_rig.update_view("",0,0,0.0,Vector2.ZERO,false)
+	if is_instance_valid(river_audio):
+		river_audio.silence()
 	if is_instance_valid(lab_ambient_player):
 		lab_ambient_player.stop()
 	if is_instance_valid(lab_music_player):
@@ -1931,6 +1962,10 @@ func _process(delta: float):
 		queue_redraw()
 	if ros_trace_sample:
 		ros_trace_mark("river viewport complete; audio begin")
+	if render_river and not lab_audio_resources.has("ambient"):
+		river_audio.mix_scene(delta,volume_percent(float(game_settings.ambientVolume)),river_scene.weather._rain)
+	else:
+		river_audio.silence()
 	if is_instance_valid(lab_ambient_player) and is_instance_valid(lab_music_player):
 		LabContentRuntime.sync_loop(lab_ambient_player,lab_audio_resources.get("ambient"),river_scene_ready and active_location_id == 0 and river_3d_enabled and rig_visible,float(game_settings.get("ambientVolume",0.0)))
 		LabContentRuntime.sync_loop(lab_music_player,lab_audio_resources.get("music"),home_open and not menu_open,float(game_settings.get("musicVolume",0.0)))
@@ -1946,14 +1981,18 @@ func _process(delta: float):
 			world_fishing_rig.surface_allowed = river_scene.is_river_water
 			world_fishing_rig.bed_depth_at = river_scene.depth_at_world
 			world_fishing_rig.water_ripple = river_scene.add_water_ripple
-			# Modest reference flow aligned with the Ros water shader.
-			world_fishing_rig.surface_current_mps = Vector3(0.096,0.0,-0.072)
+
 		var world_mode: String = "spin" if spin_mode else "feeder" if feeder_mode else "float"
 		var world_rod: int = spin_rod_index if spin_mode else feeder_rod_index if feeder_mode else int(tackle_selection["rod"])
 		var active_cast: bool = cast_state in [CastState.IN_WATER,CastState.BITE,CastState.HOOKED]
 		var world_point: Vector3 = (cast_endpoint if cast_endpoint.is_finite() else river_scene.uv_to_water(cast_uv)) if active_cast else Vector3.ZERO
+		if active_cast:
+			var current_point := world_fishing_rig.marker.global_position if world_fishing_rig.cast_started else world_point
+			var flow := river_scene.terrain.current(Vector2(current_point.x,current_point.z))
+			world_fishing_rig.surface_current_mps = Vector3(flow.x,0.0,flow.y)
 		if not is_instance_valid(ros_shoals):
 			ros_shoals = RosSchools.new()
+			ros_shoals.ripple = river_scene.add_water_ripple
 			river_scene.world.add_child(ros_shoals)
 		if not is_same(ros_shoals.records,fish_population.get(0,{}).get("schools")):
 			ros_shoals.setup(river_scene.terrain,population_schools(0),fish_pool(0))
@@ -1961,10 +2000,12 @@ func _process(delta: float):
 			ros_shoals.offer(active_catch_pool(),catalog.data.feeds[feed_index].ids if feeder_mode else [])
 			world_fishing_rig.leader_m = minf(selected_depth,river_scene.depth_at_world(world_point))
 			world_fishing_rig.select_line(int(tackle_selection["line"]),cast_limit_kg)
+			world_fishing_rig.select_float(int(tackle_selection["float"]))
 			world_fishing_rig.set_drag_fraction(float(drag_percent)/100.0)
 		world_fishing_rig.bite_active = cast_state == CastState.BITE
 		world_fishing_rig.show_angler(river_scene.third_person)
 		world_fishing_rig.bottom_depth_m = depth_limit(active_location_id)
+		var was_airborne := world_fishing_rig.airborne
 		shared_rig_active = world_fishing_rig.sync(world_mode,world_rod,int(tackle_selection["reel"]),active_cast,world_point,delta,reeling and (cast_state == CastState.HOOKED or (spin_mode and cast_state == CastState.IN_WATER)),walk_mode,river_scene.ground_height_at)
 		if active_cast and shared_rig_active:
 			world_cast = true
@@ -1972,6 +2013,9 @@ func _process(delta: float):
 		if world_cast and cast_state in [CastState.IN_WATER,CastState.BITE] and not world_fishing_rig.winding_up and not world_fishing_rig.airborne:
 			ros_bait_point = world_fishing_rig.marker.global_position
 			ros_bait_point.y = -active_fishing_depth()
+		if was_airborne and not world_fishing_rig.airborne and ros_bait_point.is_finite():
+			ros_shoals.splash(ros_bait_point)
+		ros_shoals.conditions(river_scene.weather,walk_mode and walk_direction.length_squared()>0.05)
 		ros_shoals.step(delta,river_scene.camera.global_position,ros_bait_point,river_scene.render_budget.tier>=2)
 	elif is_instance_valid(world_fishing_rig):
 		world_fishing_rig.hide()
@@ -2030,7 +2074,10 @@ func _process(delta: float):
 	frames += 1
 	if elapsed >= 1.0:
 		if fps_label.visible:
-			fps_label.text = "Godot LAB | %d FPS | %.1f ms" % [roundi(frames/elapsed), 1000.0*elapsed/frames]
+			fps_label.position.y = 60 if render_river else 8
+			fps_label.text = ("%d FPS · %.1f мс" % [roundi(frames/elapsed),1000.0*elapsed/frames])
+			if render_river:
+				fps_label.text += " · %dp" % river_scene.view.size.y
 		elapsed = 0
 		frames = 0
 func _draw():
@@ -2250,7 +2297,7 @@ func update_spin_display() -> void:
 
 func bite_rate() -> float:
 	if world_cast and ros_bait_point.is_finite():
-		return lerpf(0.79,1.48,ros_shoals.interest)
+		return clampf(lerpf(0.79,1.48,ros_shoals.interest)*ros_shoals.climate,0.44,1.95)
 	return 1.0
 
 func advance_spin(delta: float) -> void:
@@ -2809,10 +2856,17 @@ func update_fight_display() -> void:
 	if world_cast:
 		var current := world_fishing_rig.load_model
 		var hint: String = "Підмотуй"
-		if fight_tension >= 0.8:
+		var fish := world_fishing_rig.hooked
+		if fish.netting:
+			hint = "Заводь у підсак"
+		elif fight_tension >= 0.8:
 			hint = "Послаб фрикціон"
 		elif world_fishing_rig.hooked.running_drag:
 			hint = "Сходить волосінь"
+		elif fish.sprinting:
+			hint = "Ривок"
+		elif fish.stamina<0.28 and not fish.passive:
+			hint = "Риба втомилась"
 		elif reeling:
 			hint = "Підмотування"
 		fight_label.text = "%.1f м  ·  %.1f Н  ·  %s" % [world_fishing_rig.air_line.deployed_m,current.tension_n,hint]
@@ -3264,12 +3318,13 @@ func setup_legacy_import():
 	stack.add_child(FreshUI.label("Карта глибин",17,Color("#f4dfb1")))
 	ros_chart.custom_minimum_size = Vector2(230,253)
 	stack.add_child(ros_chart)
-	stack.add_child(FreshUI.label("Жовта мітка показує твоє місце й напрямок погляду. Глибини змодельовані для гри.",13,Color("#ccd7cb")))
+	stack.add_child(FreshUI.label("Жовта мітка показує твоє місце, стрілки — напрямок течії. Глибини змодельовані для гри.",13,Color("#ccd7cb")))
 	var weather_panel := FreshUI.panel()
 	chart_body.add_child(weather_panel)
 	var weather_content := VBoxContainer.new()
 	weather_panel.add_child(weather_content)
-	weather_content.add_child(FreshUI.label("Час доби й погода",16,Color("#f4dfb1")))
+	ros_temperature = FreshUI.label("",16,Color("#f4dfb1"))
+	weather_content.add_child(ros_temperature)
 	var grid := GridContainer.new()
 	grid.columns = 3
 	weather_content.add_child(grid)
@@ -3281,11 +3336,16 @@ func setup_legacy_import():
 		preset.button_pressed = i==0
 		preset.add_theme_font_size_override("font_size",13)
 		preset.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		preset.pressed.connect(func(): river_scene.weather.select(i))
+		preset.pressed.connect(func():
+			river_scene.weather.select(i)
+			refresh_ros_temperature()
+		)
 		weather_choices.append(preset)
 		grid.add_child(preset)
-	weather_content.add_child(FreshUI.label("В «Авто» погода змінюється плавно. Повний цикл триває 4 хвилини.",13,Color("#ccd7cb")))
+	weather_content.add_child(FreshUI.label("На клювання впливають температура води, світло й дощ. Цикл «Авто» триває 4 хвилини.",13,Color("#ccd7cb")))
 	add_quality_switch(chart_body)
+	ros_metrics = FreshUI.label("",12,Color("#ccd7cb"))
+	chart_body.add_child(ros_metrics)
 	var reset_spot := FreshUI.button("Повернутися до стартового місця",false,44)
 	chart_body.add_child(reset_spot)
 	reset_spot.pressed.connect(func():
@@ -3299,6 +3359,9 @@ func setup_legacy_import():
 			return
 		set_walk_mode(false)
 		ros_chart.locate(river_scene)
+		ros_metrics.visible = bool(game_settings["showFPS"])
+		ros_metrics.text = river_scene.performance.summary()
+		refresh_ros_temperature()
 		chart_page.popup_centered()
 	)
 	hud_walk_toggle = Button.new()
@@ -8078,6 +8141,11 @@ func import_game_settings(old: Dictionary) -> Dictionary:
 			result[key] = float(old[key])
 	return result
 
+# Legacy sliders stored 0..1. LAB uses integer percentages and an
+# explicit 1 means 1%, so leave integer settings unchanged.
+static func volume_percent(value: float) -> float:
+	return value*100.0 if value>0.0 and value<1.0 else clampf(value,0,100)
+
 func apply_game_settings() -> void:
 	Engine.max_fps = int(game_settings["frameRate"])
 	if is_instance_valid(fps_label):
@@ -8089,10 +8157,13 @@ func apply_game_settings() -> void:
 		fps_toggle.set_pressed_no_signal(bool(game_settings["showFPS"]))
 	for key in settings_volume:
 		var slider: HSlider = settings_volume[key]
-		slider.set_value_no_signal(float(game_settings[key]))
+		slider.set_value_no_signal(volume_percent(float(game_settings[key])))
 	for key in settings_preferences:
 		var toggle: CheckButton = settings_preferences[key]
 		toggle.set_pressed_no_signal(bool(game_settings[key]))
+
+func refresh_ros_temperature() -> void:
+	ros_temperature.text = "Час і погода   ·   Вода %.1f °C" % river_scene.weather.temperature
 
 func add_quality_switch(column: VBoxContainer) -> void:
 	var button := FreshUI.button("Графіка Росі · Авто",false,44)
@@ -8194,7 +8265,7 @@ func setup_game_settings(row: HBoxContainer) -> void:
 		sound_body.add_child(toggle)
 		settings_preferences[key] = toggle
 		toggle.toggled.connect(set_saved_preference.bind(key))
-	sound_body.add_child(FreshUI.label("Музика меню та звуки 3D-Росі доступні за наявності звукового пакета. Ефекти, вібрація та підказки ще переносяться.", 11, Color("#bfc4c1")))
+	sound_body.add_child(FreshUI.label("Звуки річки й дощу працюють у 3D на Росі. У меню та під час паузи вони стихають.", 11, Color("#bfc4c1")))
 	var saves := FreshUI.panel()
 	column.add_child(saves)
 	var save_body := VBoxContainer.new()
