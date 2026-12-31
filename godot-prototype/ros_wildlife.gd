@@ -14,7 +14,18 @@ void vertex() {
 	float sweep = sin(5.4*time)*0.07;
 	float flap = sin(time*30.0) * smoothstep(-0.28,0.28,sin(2.7*time));
 	if (insect) {
-		flap = sin(78.0*time)*(1.0-dusk);
+		bool butterfly = INSTANCE_CUSTOM.z>0.5;
+		flap = sin((butterfly ? 33.0 : 78.0)*time)*(1.0-dusk);
+		if (butterfly) {
+			// A short abdomen and broad paired wings. The lower pair
+			// overlaps the forewings. Fold up on the recovery stroke.
+			flap = 0.62+0.89*flap;
+			VERTEX.z *= mix(0.48,1.85,UV.y);
+			VERTEX.x *= 0.82;
+			float border = smoothstep(0.67,0.95,UV.x);
+			vec3 tone = mix(vec3(0.94,0.49,0.11),vec3(0.97,0.89,0.64),INSTANCE_CUSTOM.w);
+			COLOR.rgb = mix(vec3(0.16,0.11,0.08),tone,UV.y*(1.0-border));
+		}
 		sweep = 0.0;
 	}
 	// Inner wing lifts first, outer primaries flex slightly behind it.
@@ -26,6 +37,10 @@ void vertex() {
 		// Hover between darts. The wing beat runs at display rate, while
 		// flight stays within the conservative two-metre culling margin.
 		float a = time*1.32 + 0.93*sin(time*1.31);
+		if (INSTANCE_CUSTOM.z>0.5) {
+			a = time*0.92+0.54*sin(time*1.84);
+			VERTEX.y += 0.095*sin(time*5.2+phase)+0.13*cos(a*2.0);
+		}
 		float ca = cos(a);
 		float sa = sin(a);
 		VERTEX.xz = mat2(vec2(sa,ca),vec2(-ca,sa))*VERTEX.xz;
@@ -33,6 +48,10 @@ void vertex() {
 		COLOR.rgb = mix(COLOR.rgb,vec3(1.0,0.89,0.36),dusk);
 		COLOR.a = dusk*pow(0.5+0.5*sin(3.16*time),3.0);
 	} else {
+		// Forked tail fans in a turn and contracts during a power stroke.
+		float tail = smoothstep(0.074,0.139,VERTEX.z);
+		VERTEX.x *= 1.0+tail*(0.18+0.31*sin(time*2.14));
+		VERTEX.y += 0.012*tail*sin(time*4.9);
 		COLOR.a = 0.0;
 	}
 }
@@ -42,6 +61,7 @@ void fragment() {
 	EMISSION = COLOR.rgb*COLOR.a*2.1;
 }
 """
+var shore_life := preload("res://ros_shore_life.gd").new()
 var _scene: WeakRef
 var _birds: MultiMeshInstance3D
 var _bugs: MultiMeshInstance3D
@@ -74,8 +94,12 @@ func setup(scene) -> void:
 		var x := ((i*13)%INSECTS-16)*3.5+rng.randf_range(-0.55,0.55)
 		var z: float = scene.terrain.near_z(x)+rng.randf_range(-0.95,0.9)
 		var pos := Vector3(x,rng.randf_range(0.61,1.37),z)
+		if i%4==1:
+			pos.z += 1.62
+			pos.y = scene.ground_height_at(Vector2(x,pos.z))+0.72
 		_bugs.multimesh.set_instance_transform(i,Transform3D(Basis.IDENTITY,pos))
-	_bugs.extra_cull_margin = 2.0
+	_bugs.extra_cull_margin = 2.3
+	shore_life.setup(scene)
 	tick(0.0,scene.camera,0)
 
 func _build(shader: Shader, insect: bool) -> MultiMeshInstance3D:
@@ -88,7 +112,7 @@ func _build(shader: Shader, insect: bool) -> MultiMeshInstance3D:
 	batch.mesh = _flyer(insect)
 	batch.instance_count = INSECTS if insect else BIRDS
 	for i in range(batch.instance_count):
-		batch.set_instance_custom_data(i,Color(fposmod(i*2.4,TAU),0.89+0.22*fposmod(i*0.69,1.0),0,0))
+		batch.set_instance_custom_data(i,Color(fposmod(i*2.4,TAU),0.89+0.22*fposmod(i*0.69,1.0),1.0 if insect and i%4==1 else 0.0,float(i%3)*0.5))
 	var group := MultiMeshInstance3D.new()
 	group.name = "RosDragonflies" if insect else "RosSwallows"
 	group.layers = 64 if insect else 2
@@ -158,6 +182,7 @@ func tick(delta: float, eye: Camera3D, tier: int) -> void:
 	var scene = _scene.get_ref()
 	if not is_instance_valid(scene):
 		return
+	shore_life.tick(scene,delta,tier)
 	_elapsed += delta
 	# CPU trajectories at 30 or 15 Hz, wing motion between samples.
 	if _t>0.0 and _elapsed<1.0/(15.0 if tier>=2 else 30.0):

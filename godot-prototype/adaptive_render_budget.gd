@@ -5,6 +5,11 @@ const WINDOW_SECONDS: float = 2.0
 const LOWER_FPS: float = 52.0
 const RECOVER_FPS: float = 58.0
 const RECOVERY_WINDOWS: int = 4
+# The original four presets retain their pixel budgets. Ultra can
+# spend additional headroom only after selecting it explicitly.
+const DETAIL_HEIGHTS := [720,864,960]
+var ultra := false
+var boost := 0
 var tier: int = 0
 var elapsed: float = 0.0
 var frames: int = 0
@@ -12,6 +17,20 @@ var good_windows: int = 0
 var last_fps: float = 0.0
 var target := 60.0
 var late := 0
+
+func select(index: int, adaptive: bool, floor_tier: int) -> void:
+	ultra = index==4
+	tier = clampi(floor_tier,0,3) if adaptive else [0,3,1,0,0][index]
+	boost = 1 if ultra and tier==0 else 0
+	reset_samples()
+
+func apply_thermal(floor_tier: int) -> bool:
+	if floor_tier<=tier:
+		return false
+	boost = 0
+	tier = clampi(floor_tier,0,3)
+	reset_samples()
+	return true
 
 func reset_samples() -> void:
 	elapsed = 0.0
@@ -21,7 +40,7 @@ func reset_samples() -> void:
 	late = 0
 
 func render_size(aspect: float) -> Vector2i:
-	var h: int = HEIGHTS[tier]
+	var h: int = DETAIL_HEIGHTS[boost] if tier==0 and ultra else HEIGHTS[tier]
 	return Vector2i(maxi(1, roundi(float(h) * aspect)), h)
 
 # Use actual rendered-frame deltas, not the fixed physics timestep.
@@ -48,17 +67,25 @@ func sample(delta: float, frame_cap := 60) -> bool:
 	elapsed = 0.0
 	frames = 0
 	var previous: int = tier
+	var previous_boost := boost
 	if stalling or last_fps < LOWER_FPS*target/60.0:
-		tier = mini(tier + 1, HEIGHTS.size() - 1)
+		if boost>0:
+			# Shed supersampling before culling near foliage or shadows.
+			boost = 0 if stalling else boost-1
+		else:
+			tier = mini(tier + 1, HEIGHTS.size() - 1)
 		good_windows = 0
 	elif last_fps >= RECOVER_FPS*target/60.0:
 		good_windows += 1
 		if good_windows >= RECOVERY_WINDOWS:
-			tier = maxi(tier - 1, 0)
+			if tier>0:
+				tier -= 1
+			elif ultra:
+				boost = mini(boost+1,DETAIL_HEIGHTS.size()-1)
 			good_windows = 0
 	else:
 		good_windows = 0
-	return tier != previous
+	return tier != previous or boost != previous_boost
 
 static func verify_policy() -> bool:
 	var p = new()

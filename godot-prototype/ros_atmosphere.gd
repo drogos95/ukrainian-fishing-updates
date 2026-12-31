@@ -2,6 +2,7 @@ extends RefCounted
 # The actual ProceduralSkyMaterial stays available for the LAB weather
 # recipes. The distant shell takes its colours and reflects in the river.
 var material: ShaderMaterial
+var stonework: ShaderMaterial
 const SKY := """shader_type spatial;
 render_mode unshaded, cull_front, depth_draw_never, fog_disabled;
 uniform sampler2D cloud_map : filter_linear_mipmap,repeat_enable;
@@ -65,29 +66,39 @@ void fragment(){
 	vec2 folded=vec2(q.x+q.y,q.y-q.x)*1.85+vec2(0.13,TIME*0.00057);
 	float a=texture(cloud_map,q).r;
 	float b=texture(cloud_map,folded).r;
-	float depth=0.62*a+0.38*b+0.24*overcast+0.14*(bank-0.5);
+	// Two displaced slices follow the same wind. At low angles a ray
+	// traverses a longer part of the cloud before leaving its top.
+	float density = 0.64*a+0.36*b+0.22*overcast+0.15*(bank-0.5);
+	float summit = a;
 	if(!economy){
-		float detail=texture(cloud_map,q*8.5).r-0.5;
-		depth+=detail*0.20+(texture(cloud_map,folded*7.8).r-0.5)*0.086;
+		float detail=texture(cloud_map,q*7.2).r-0.5;
+		vec2 rise=v.xz*(0.037/(0.19+elevation));
+		summit=texture(cloud_map,q+rise+vec2(0.14,-0.034)*detail).r;
+		density += detail*0.18+0.15*(summit-a);
+		// Higher, wind-sheared strands remain visible through the gaps.
 		vec2 high=front_uv*vec2(0.94,6.8)+vec2(0.22,TIME*0.00053+detail*0.006);
 		float cirrus=smoothstep(0.43,0.74,texture(cloud_map,high).r);
-		sky=mix(sky,mix(horizon,light_colour,0.48),cirrus*bank*0.32*(1.0-night)*clear);
+		sky=mix(sky,mix(horizon,light_colour,0.48),cirrus*bank*0.36*(1.0-night)*clear);
 	}
-	float soft=smoothstep(0.47,0.68,depth);
-	float mass=smoothstep(0.55,0.69,depth);
-	float coverage=mix(soft,mass,0.64)*smoothstep(0.003,0.125,elevation);
-	// Approximate self-shadowing by sampling the thickest layer towards
-	// the sun. The silver edge is bright when viewed against the light.
-	float shade=texture(cloud_map,q+sun.xz*0.013).r;
-	float exposed=clamp(0.73+(a-shade)*1.9+0.42*(b-0.5)-mass*0.30,0.0,1.0);
+	float mass=smoothstep(0.54,0.71,density);
+	float optical=smoothstep(0.455,0.72,density);
+	float coverage=(1.0-exp2(-optical*(4.6-1.5*elevation)))*smoothstep(0.006,0.135,elevation);
+	// A sample along the light gives the sunward slope. Dense interiors
+	// absorb more light and shade the cooler, flatter lower boundary.
+	vec2 sun_step=sun.xz*(0.011+0.018*(1.0-max(sun.y,0.0)));
+	float shade=texture(cloud_map,q+sun_step).r;
+	float lee=clamp(0.51+1.65*(a-shade)+0.65*(summit-shade),0.0,1.0);
+	float underside=mass*(1.0-0.54*lee);
+	float exposed=clamp(0.30+0.92*lee-0.56*underside+0.27*(b-0.5),0.0,1.0);
 	float direct=clear*(1.0-night);
 	vec3 rim=mix(vec3(1.0),light_colour,0.26+0.58*sunset);
-	vec3 shadow=mix(haze_colour,zenith,0.33)*(0.87-overcast*0.14);
+	vec3 shadow=mix(haze_colour,zenith,0.42)*(0.88-overcast*0.16);
 	vec3 lit=mix(shadow,rim,exposed*direct);
-	lit*=1.0-(0.08+overcast*0.29)*bank*mass;
-	lit+=glow*(0.19+halo*0.56)*(1.0-mass)*direct;
-	lit=mix(lit,low,haze*0.52);
-	sky=mix(sky,lit,coverage*(0.99-0.49*disc*(1.0-mass)));
+	lit*=1.0-(0.16+overcast*0.24)*bank*underside;
+	// Warm, narrow, forward-scattered light at thin backlit margins.
+	lit+=glow*(0.09+halo*0.83)*(1.0-mass)*direct;
+	lit=mix(lit,low,haze*0.56);
+	sky=mix(sky,lit,coverage*(0.99-0.54*disc*(1.0-mass)));
 	ALBEDO=mix(sky,haze_colour,mist*0.95);
 }
 """
@@ -113,6 +124,20 @@ func setup(scene) -> void:
 func sync(scene) -> void:
 	var env: Environment = scene.river_environment
 	var sky: ProceduralSkyMaterial = env.sky.sky_material
+	# Dimming the direct shadow as the diffuse sky takes over makes the
+	# atlas cutoff at heavy rain / night inconspicuous. Keep a single
+	# orthographic shadow map and the configured platform filter.
+	var sun: DirectionalLight3D = scene.river_sun
+	var haze := env.fog_density if env.fog_enabled else 0.0
+	var direct: float = (1.0-smoothstep(0.05,0.76,scene.weather._rain))*(1.0-smoothstep(0.21,0.83,scene.weather.night))
+	direct *= 1.0-smoothstep(0.009,0.041,haze)
+	sun.shadow_opacity = direct*lerpf(0.70,0.90,smoothstep(0.02,0.61,sun.basis.z.y))
+	sun.shadow_blur = lerpf(2.35,1.45,direct*smoothstep(0.02,0.58,sun.basis.z.y))
+	# Haze scatters more warm light along the line of sight at sunrise.
+	env.fog_sun_scatter = (0.035+0.23*scene.weather.twilight)*direct
+	env.fog_light_energy = lerpf(0.64,1.0,float(scene.water_material.get_shader_parameter("daylight")))
+	if stonework:
+		stonework.set_shader_parameter("dusk",smoothstep(0.06,0.84,scene.weather.night)+0.096*scene.weather.twilight)
 	material.set_shader_parameter("zenith",sky.sky_top_color)
 	material.set_shader_parameter("horizon",sky.sky_horizon_color)
 	material.set_shader_parameter("light_colour",scene.river_sun.light_color)

@@ -41,7 +41,15 @@ void vertex(){
 	vec2 current = 2.0*INSTANCE_CUSTOM.rg-1.0;
 	float phase = TIME*1.73 - dot(VERTEX.xz,current)*4.2 + INSTANCE_CUSTOM.b*3.8;
 	float reach = max(0.0,VERTEX.y-MODEL_MATRIX[3].y);
-	VERTEX.xz += current*reach*UV.y*(0.8+0.29*sin(phase-UV.y*2.6));
+	// Water accelerates above the bed. A lateral flutter travels from
+	// the fixed root to the blade tip with the local eddy.
+	float tip = UV.y*UV.y;
+	vec2 crossflow = vec2(-current.y,current.x);
+	float wake = sin(phase-UV.y*2.6);
+	vec2 bend = current*(0.76+0.30*wake)+crossflow*(0.21*sin(phase*1.51-UV.y*4.3));
+	VERTEX.xz += reach*UV.y*bend;
+	VERTEX.y -= reach*tip*dot(bend,bend)*0.46;
+	NORMAL.xz += crossflow*tip*wake*0.37;
 	// Bend only the close foreground fronds between the lens and the
 	// observed fish. Preserve silhouettes behind and to either side.
 	if (CAMERA_POSITION_WORLD.y < -0.01) {
@@ -70,24 +78,29 @@ void fragment(){
 const DUST := """shader_type spatial;
 render_mode unshaded, blend_mix, cull_disabled, depth_draw_never;
 varying float glimmer;
+varying vec3 sediment;
 void vertex(){
 	vec3 origin = MODEL_MATRIX[3].xyz;
 	float t = TIME*(0.58 + 0.35*INSTANCE_CUSTOM.x) + 40.0*INSTANCE_CUSTOM.y;
 	float phase = fract(t*0.106);
 	vec2 flow = INSTANCE_CUSTOM.zw*2.0-1.0;
 	origin.xz += flow*(phase-0.5)*3.7 + vec2(0.16*cos(t),0.09*sin(t*0.85));
-	origin.y += 0.084*sin(1.4*t);
+	float flake=step(0.74,INSTANCE_CUSTOM.x);
+	origin.y += 0.084*sin(1.4*t)+(0.5-phase)*flake*0.18;
+	sediment=mix(vec3(0.85,0.92,0.75),vec3(0.58,0.48,0.29),flake);
+	sediment*=1.0-0.36*smoothstep(0.4,4.0,-origin.y);
 	float range_m = distance(CAMERA_POSITION_WORLD,origin);
 	glimmer = smoothstep(0.35,1.6,range_m)*(1.0-smoothstep(5.2,9.0,range_m));
 	glimmer *= smoothstep(0.0,0.17,phase)*(1.0-smoothstep(0.83,1.0,phase));
-	glimmer *= 0.13 + 0.25*INSTANCE_CUSTOM.x;
+	glimmer *= (0.13 + 0.25*INSTANCE_CUSTOM.x)*(0.79+0.21*sin(4.1*t));
 	float size = (0.006+0.015*INSTANCE_CUSTOM.y)*max(1.0,range_m*0.39);
+	VERTEX.x *= 1.0+flake*(0.36+0.57*cos(t));
 	VERTEX = origin-MODEL_MATRIX[3].xyz +
 		(INV_VIEW_MATRIX[0].xyz*VERTEX.x+INV_VIEW_MATRIX[1].xyz*VERTEX.y)*size;
 }
 void fragment(){
 	vec2 v = UV*2.0-1.0;
-	ALBEDO=vec3(0.80,0.86,0.66);
+	ALBEDO=sediment;
 	ALPHA=glimmer*(1.0-smoothstep(0.0,1.0,dot(v,v)));
 }
 """
@@ -109,7 +122,7 @@ void vertex(){
 	VERTEX = end+across*(width*VERTEX.x + 0.09*sin(phase+t));
 	float d = distance(CAMERA_POSITION_WORLD,origin+end);
 	strength = smoothstep(0.6,1.8,d)*(1.0-smoothstep(6.8,12.0,d));
-	strength *= 0.043+0.076*INSTANCE_CUSTOM.w;
+	strength *= (0.054+0.104*INSTANCE_CUSTOM.w)*(1.0-0.47*t);
 }
 void fragment(){
 	float width = abs(2.0*UV.x-1.0);
@@ -419,7 +432,7 @@ func refresh(p: Vector3,tier: int,beam: Vector3=Vector3.ZERO) -> void:
 		var horizontal := Vector2(sun.basis.z.x,sun.basis.z.z)*(-0.75)
 		var slope := horizontal/sqrt(1.0-horizontal.length_squared())
 		var c := sun.light_color
-		var power: float = clampf(sun.light_energy,0.0,1.3)*(1.0-scene.weather.night)
+		var power: float = clampf(sun.light_energy,0.0,1.3)*(1.0-scene.weather.night)*(1.0-0.73*scene.weather._rain)
 		_shaft_material.set_shader_parameter("shaft_slope",Vector3(slope.x,-1.0,slope.y))
 		_shaft_material.set_shader_parameter("beam_color",Vector3(c.r,c.g,c.b)*power)
 	show()

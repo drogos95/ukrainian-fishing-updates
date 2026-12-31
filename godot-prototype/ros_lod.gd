@@ -43,6 +43,12 @@ var _pending: Array[Sector] = []
 var _anchors := {}
 var _stand: PackedVector2Array
 var _eye := Vector2.ZERO
+var _inland: MultiMeshInstance3D
+var _walker: Camera3D
+var _blades: ShaderMaterial
+var _boot := Vector2.INF
+var _trail := Vector2.INF
+var _stamp := 0
 
 func prefix(label: StringName, count: int, stand: PackedVector2Array) -> void:
 	_anchors[label] = count
@@ -102,6 +108,8 @@ func setup(scene) -> void:
 	trunk.radial_segments = 4
 	var crown_mesh := flora._clump(5,0.16)
 	var tuft_mesh := flora._sprays(true)
+	_inland = scene.world.get_node("InlandCanopy")
+	_inland.multimesh.mesh = tuft_mesh
 	for prefix: String in ["Outer","Upper"]:
 		var wood: MultiMeshInstance3D = scene.world.get_node(prefix+"TreeTrunks")
 		wood.multimesh.mesh = trunk
@@ -119,6 +127,8 @@ func setup(scene) -> void:
 		piece.source = scene.world.get_node(NodePath(String(piece.kind)))
 		if piece.source.multimesh.instance_count==0:
 			piece.source.hide()
+	_walker = scene.camera
+	_blades = scene.blades
 	_eye = Vector2(scene.camera.position.x,scene.camera.position.z)
 	set_tier(scene.render_budget.tier)
 
@@ -126,6 +136,7 @@ func suspend() -> void:
 	# Retain CPU recipes for a return trip. Release the GPU buffers and
 	# the entire spare pool, including any partially prefetched neighbours.
 	_suspended = true
+	_boot = Vector2.INF
 	_last = Vector2.INF
 	_pending.clear()
 	for piece in _parts:
@@ -191,8 +202,35 @@ func _load(piece: Sector) -> void:
 	_density(piece)
 	chunk.show()
 
+# The main eye remains attached to the angler even in third-person view.
+# Upload only while walking and briefly afterwards. Never drag a flattened
+# path across the whole map on a camera reset or return from another spot.
+func _track_feet() -> void:
+	var point := Vector2(_walker.position.x,_walker.position.z)
+	if point==_boot and point==_trail:
+		return
+	var now := Time.get_ticks_msec()
+	var elapsed := now-_stamp
+	_stamp = now
+	if elapsed>500 or point.distance_squared_to(_boot)>1.0:
+		_trail = point
+	else:
+		_trail = _trail.lerp(_boot,1.0-exp(-0.0045*elapsed))
+		_trail = point+(_trail-point).limit_length(0.47)
+		if point==_boot and _trail.distance_squared_to(point)<0.0004:
+			_trail = point
+	_boot = point
+	_blades.set_shader_parameter("foot_track",Vector4(point.x,point.y,_trail.x,_trail.y))
+
 func follow(eye: Vector3) -> void:
 	_suspended = false
+	_track_feet()
+	# The long ridge AABB overlaps the rear corners of the orbit lens even
+	# with the entire canopy behind it. Reject that single batch early.
+	var lens := _walker.get_viewport().get_camera_3d()
+	var show_ridge := lens!=null and lens.basis.z.z<0.59
+	if _inland.visible!=show_ridge:
+		_inland.visible = show_ridge
 	_eye = Vector2(eye.x,eye.z)
 	var step := _last.distance_squared_to(_eye)
 	var instant := step>36.0

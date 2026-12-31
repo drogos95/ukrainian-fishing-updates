@@ -25,12 +25,36 @@ uniform float clarity = 0.78;
 #ifdef ROS_REFRACTION
 uniform sampler2D river_buffer : hint_screen_texture, repeat_disable, filter_linear;
 #endif
+// Centre in world XZ, radius, strength. These are the actual stones
+// at the waterline, kept independent from the four moving splash slots.
+uniform vec4 riffles[12];
+#ifdef ROS_REFRACTION
+varying flat vec4 boulder;
+#endif
 uniform vec4 impacts[%d];
 varying vec2 water_xz;
 
 void vertex() {
 	vec4 world = MODEL_MATRIX * vec4(VERTEX,1.0);
 	water_xz = world.xz;
+#ifdef ROS_REFRACTION
+	// Find the nearest obstacle only at vertices of the shallow strip.
+	// Flat interpolation prevents phantom rocks between two distant ones.
+	boulder = vec4(0.0);
+	vec2 reach = world.xz-CAMERA_POSITION_WORLD.xz;
+	if (min(UV.y,25.0-UV.y)<4.2 && dot(reach,reach)<784.0) {
+		float nearest = 10.24;
+		for (int i=0; i<12; ++i) {
+			vec4 site = riffles[i];
+			vec2 to_rock = world.xz-site.xy;
+			float r2 = dot(to_rock,to_rock);
+			if (site.w>0.0 && r2<nearest) {
+				nearest = r2;
+				boulder = site;
+			}
+		}
+	}
+#endif
 	// Register the last mirror exposure with the current camera, including
 	// frames where adaptive updates have skipped a reflection draw.
 	mirror_projection = PROJECTION_MATRIX * reflected_view * world;
@@ -132,6 +156,31 @@ void fragment() {
 	foam *= smoothstep(0.012,0.09,edge)*(1.0-smoothstep(0.05,0.65,depth_m)+0.11*core);
 	foam += smoothstep(0.06,0.20,dot(curl,curl))*smoothstep(0.51,0.72,froth.b)*0.28;
 	float lanes = smoothstep(0.25,0.69,eddy);
+#ifdef ROS_REFRACTION
+	vec2 viewer = p-CAMERA_POSITION_WORLD.xz;
+	float near_detail = 1.0-smoothstep(100.0,529.0,dot(viewer,viewer));
+	// Reuse the high-frequency foam sample for short crossing wavelets.
+	// Cap the amplitude so a calm surface still shows a readable float.
+	slope += (froth.rg-0.5)*(0.012+0.052*wind)*near_detail*(0.34+lanes);
+	if (boulder.w>0.0 && near_detail>0.0) {
+		vec2 offset = p-boulder.xy;
+		float radius = max(0.065,boulder.z);
+		float r = sqrt(max(dot(offset,offset),0.0001));
+		vec2 local = vec2(dot(offset,d),dot(offset,vec2(-d.y,d.x)));
+		float along = local.x/radius;
+		float shoulder = abs(local.y)/radius;
+		// A thin bow wave splits into two tapering shear lines. Break
+		// their edges with the moving field instead of painting a ring.
+		float bow = (1.0-smoothstep(0.02,0.48,abs(r/radius-1.02)))*(1.0-smoothstep(0.0,0.95,along));
+		float trailing = smoothstep(-0.16,0.64,along)*(1.0-smoothstep(1.1,5.8,along));
+		float shear = shoulder-0.96-0.19*along+(froth.b-0.5)*0.94;
+		float wake = trailing*(1.0-smoothstep(0.02,0.62,abs(shear)));
+		float contact = near_detail*boulder.w*smoothstep(0.01,0.13,edge);
+		float broken = smoothstep(0.27,0.75,froth.b*0.61+froth.r*0.39);
+		foam += contact*(bow*0.69+wake*0.57)*(0.09+broken);
+		slope += (offset/r)*(bow*0.11+wake*shear*0.32)*contact;
+	}
+#endif
 	slope += wave_train.yx*(0.006+wind*0.027);
 	slope *= (0.62+0.49*core)*(0.57+0.70*lanes)*smoothstep(0.0,0.24,edge);
 	vec2 dx = dFdx(p);
@@ -235,9 +284,13 @@ void fragment() {
 		float window = smoothstep(0.0,0.035,min(margin.x,margin.y));
 		vec3 incident = refract(-eye,n,0.7502);
 		vec3 flat_ray = refract(-eye,vec3(0.0,1.0,0.0),0.7502);
-		vec2 offset = (mat3(VIEW_MATRIX)*(incident-flat_ray)).xy;
+		// At a grazing angle the bottom is more distant. Limit lateral
+		// travel before the screen lookup to avoid dragging the bank.
+		vec3 water_ray = incident/max(0.60,-incident.y);
+		vec3 base_ray = flat_ray/max(0.60,-flat_ray.y);
+		vec2 offset = (mat3(VIEW_MATRIX)*(water_ray-base_ray)).xy;
 		offset *= vec2(PROJECTION_MATRIX[0][0],PROJECTION_MATRIX[1][1]);
-		offset *= 0.44*min(1.2,depth_m)*window/max(1.0,length(VERTEX));
+		offset *= 0.40*min(1.2,depth_m)*window*smoothstep(0.15,0.54,cosine)/max(1.0,length(VERTEX));
 		vec2 warped = clamp(SCREEN_UV+offset,vec2(0.002),vec2(0.998));
 		vec3 bottom = texture(river_buffer,warped).rgb;
 		ALBEDO = mix(bottom,ALBEDO,ALPHA);
@@ -285,6 +338,10 @@ static func create(count: int) -> ShaderMaterial:
 	waves.resize(capacity)
 	waves.fill(Vector4.ZERO)
 	material.set_shader_parameter("impacts",waves)
+	var stones := PackedVector4Array()
+	stones.resize(12)
+	stones.fill(Vector4.ZERO)
+	material.set_shader_parameter("riffles",stones)
 	material.set_shader_parameter("slopes_tex",_wave_texture())
 	# Explicit defaults are also available to the headless PCK rollback checks.
 	material.set_shader_parameter("flow_speed",0.65)
@@ -309,7 +366,7 @@ static func set_detail(material: ShaderMaterial, full: bool) -> void:
 		return
 	var saved := {}
 	for key in ["flow_speed","flow_direction","deep_color","sky_tint","reflections_enabled",
-			"glint_color","direct_sun","clarity","wind","rain","daylight","sun_dir","impacts","slopes_tex","mirror_tex","reflected_view"]:
+			"glint_color","direct_sun","clarity","wind","rain","daylight","sun_dir","impacts","riffles","slopes_tex","mirror_tex","reflected_view"]:
 		saved[key] = material.get_shader_parameter(key)
 	material.shader = variant
 	for key in saved:

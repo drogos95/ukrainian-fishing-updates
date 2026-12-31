@@ -77,7 +77,7 @@ func setup(scene) -> void:
 	_timber(scene.terrain,rng,dry,submerged)
 	_beds(scene.terrain,rng,pads,blooms,weeds)
 	var wood := CylinderMesh.new()
-	wood.radial_segments = 6
+	wood.radial_segments = 5
 	wood.rings = 0
 	wood.height = 1.0
 	wood.top_radius = 0.35
@@ -158,7 +158,10 @@ func _timber(terrain, rng: RandomNumberGenerator, dry: Group, wet: Group) -> voi
 					wood.segment(start,p,radius*(1.0-0.7*t),tint)
 					if k==3:
 						var tip := _ground(terrain,p.x+signf(dx)*0.36,0.19,far)
-						dry.segment(p,tip,radius*0.29,tint)
+						var knuckle := _ground(terrain,p.x+signf(dx)*0.14,0.33,far)
+						knuckle.y += radius*0.19
+						dry.segment(p,knuckle,radius*0.34,tint)
+						dry.segment(knuckle,tip,radius*0.20,tint.darkened(0.13))
 					start = p
 		# Fallen trunks aligned with the current, partially buried in silt.
 		var logs := [-51.9,-25.4,-10.7,1.4,19.3,32.6,55.4] if far else [-39.6,-25.2,-14.1,6.8,25.5,36.1,49.5]

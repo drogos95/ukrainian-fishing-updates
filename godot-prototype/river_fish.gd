@@ -48,12 +48,20 @@ void vertex() {
 		NORMAL.x -= vent*0.17*UV2.y;
 	} else if (kind < 0.5) {
 		float throat = max(0.0,1.0-abs(x-gill_end+0.042)*10.0);
-		VERTEX.y -= length_m*0.0035*throat*max(0.0,-UV.y)*vent;
+		VERTEX.y -= length_m*0.005*throat*max(0.0,-UV.y)*vent;
+		VERTEX.z *= 1.0+throat*0.042*vent;
+		// Extend the soft lip on uptake while keeping the hook at x=0.
+		if (species==0 || species==3 || species==6 || species==28) {
+			VERTEX.x *= 1.0-0.48*jaw_angle*(1.0-smoothstep(0.0,0.095,x));
+		}
 	}
 	float start = gill_end * 0.81;
 	float t = max(0.0,(x-start)/(1.0-start));
 	float k = species == 9 ? 6.1 : 4.5;
-	float wave = phase - t*k;
+	// Shoal members share a material. Their different lengths introduce a
+	// stable phase lag without creating separate materials or CPU timers.
+	float cycle = phase + (1.0-length(MODEL_MATRIX[0].xyz))*21.0;
+	float wave = cycle - t*k;
 	float speed = amplitude/(1.0-start);
 	float gradient = speed*t*(2.0*sin(wave)-t*k*cos(wave));
 	// An arcing turn is independent of tail beat. Shorten the projected
@@ -72,7 +80,19 @@ void vertex() {
 		// Leading edge remains attached. The membrane trails behind
 		// the rays as the paired fins scull and steer.
 		float strength = UV.y*UV.y;
-		float beat = sin(phase - 1.3*UV.y);
+		float beat = sin(cycle - 1.3*UV.y + sign(z)*0.63);
+		// Spread the outside pectoral on a turn, folding the inside fin.
+		float paddle = UV2.y*strength;
+		VERTEX.x -= length_m*paddle*(0.012+0.015*beat);
+		VERTEX.z += length_m*paddle*(steering*0.039-sign(z)*amplitude*0.24);
+		// Caudal membrane follows the tail root with a small lag. The
+		// dorsal spines fold as the fish accelerates through open water.
+		float free_edge = strength*(1.0-UV2.y);
+		float tail = smoothstep(0.77,0.89,x);
+		VERTEX.z += length_m*free_edge*tail*amplitude*0.24*sin(wave-0.91);
+		float fold = free_edge*(1.0-tail)*amplitude;
+		VERTEX.y -= length_m*sign(VERTEX.y)*fold*0.21;
+		VERTEX.x += length_m*fold*0.19;
 		VERTEX.y += length_m*strength*UV2.y*beat*0.027;
 		VERTEX.z += length_m*strength*(UV2.y*sign(z)*0.026+0.007)*beat;
 	}
@@ -166,6 +186,12 @@ void fragment() {
 		float opening = smoothstep(0.08,0.34,jaw_angle);
 		float corner = 1.0-smoothstep(0.32,0.89,x/jaw_hinge);
 		if (seam_y < opening*corner*0.038) { discard; }
+		if (x<0.14 && y>0.14) {
+			vec2 nare = vec2((x-(species==7 ? 0.085 : 0.052))*160.0,(y-0.41)*9.0);
+			float pocket = dot(nare,nare);
+			pigment *= 0.42+0.58*smoothstep(0.2,1.0,pocket);
+			pigment += 0.063*(1.0-smoothstep(0.02,0.94,abs(pocket-1.1)));
+		}
 		float mouth_mask = (1.0-smoothstep(0.014,0.078,seam_y))*(1.0-smoothstep(0.47,1.0,x/jaw_hinge));
 		pigment = mix(pigment,vec3(0.15,0.077,0.057),mouth_mask*0.95);
 	} else if (kind < 1.5) {
@@ -187,6 +213,8 @@ void fragment() {
 	} else if (kind < 2.5) {
 		// Rounded corneal catchlight with an antialiased edge.
 		vec2 hit = UV-vec2(-0.26,0.31);
+		// The corneal highlight moves with the view, not the painted iris.
+		hit += n.xy*0.25;
 		float radius = length(hit);
 		float blur = clamp(fwidth(radius)*0.56,0.06,0.34);
 		float spark = 1.0-smoothstep(0.22-blur,0.22+blur,radius);
@@ -195,6 +223,8 @@ void fragment() {
 		metallic = 0.0;
 		sheen = 0.065;
 	} else if (kind<3.5) {
+		float fringe = smoothstep(0.4,0.9,sin(UV.x*134.0));
+		pigment *= 1.0-0.20*fringe*vent*UV.y*(1.0-UV2.y);
 		pigment *= 1.0-(0.11+0.32*vent)*(1.0-UV2.y)*UV.y;
 		pigment += vec3(0.092,0.078,0.045)*UV2.y*UV.y;
 		rough = 0.35;
@@ -302,9 +332,17 @@ func _station(x: float) -> Vector3:
 	var arch: float = _profile[3]*sin(PI*x/_end)
 	if _id==7:
 		# Flat duckbill and distinct break behind the orbit.
-		body *= 0.49+0.51*smoothstep(0.123,0.272,x)
+		body *= 0.40+0.60*smoothstep(0.102,0.252,x)
 		body += 0.202*(1.0-smoothstep(0.036,0.13,x))
-		breadth += 0.36*(1.0-smoothstep(0.041,0.17,x))
+		breadth += 0.46*(1.0-smoothstep(0.037,0.165,x))
+		arch -= 0.0045*sin(PI*minf(1.0,x/0.166))
+	elif _id==2:
+		# Tall shoulder behind the bony skull and a narrow tail stalk.
+		body *= 1.0+0.086*sin(PI*smoothstep(0.161,0.538,x))
+		arch += 0.008*sin(PI*smoothstep(0.151,0.514,x))
+	elif _id==0:
+		arch += 0.012*sin(PI*smoothstep(0.142,0.62,x))
+		body *= 0.95+0.085*smoothstep(0.118,0.26,x)
 	elif _id==9:
 		breadth = (0.28+0.72*sin(PI*0.5*minf(x/0.105,1.0)))*(1.0-0.89*smoothstep(0.177,_end,x))
 		body = (0.23+0.77*smoothstep(-0.07,0.273,x))*(1.0-0.63*smoothstep(0.36,_end,x))
@@ -553,7 +591,24 @@ func _operculum(s: float) -> void:
 		rim.append(_surface(x-0.004,y,s*1.05))
 	_tube(rim,0.0022,_side.lightened(0.105),0.56,true)
 
+# A dark buccal floor beneath the lip slit. The upper palate stays
+# attached to the skull while the lower fan follows the mandible.
+func _palate() -> void:
+	for bottom in [false,true]:
+		var sign_y := -1.0 if bottom else 1.0
+		var weight := 1.0 if bottom else 0.0
+		var pivot := _point(_surface(_hinge*0.96,0.0,0.0),Color("#321e1c"))
+		for i in range(11):
+			var a := (float(i)/10.0-0.5)*PI
+			var x := _hinge*(0.86-0.75*cos(a))
+			var lip := _surface(x,0.029*sign_y,0.84*sin(a))
+			var color := Color("#8a5546") if bottom else Color("#583227")
+			var index := _point(lip,color,Vector2.ZERO,4.0,0.0,weight)
+			if i>0:
+				_triangle(pivot,index-1,index)
+
 func _head() -> void:
+	_palate()
 	for s: float in [-1,1]:
 		_eye(s)
 		_operculum(s)

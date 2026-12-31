@@ -940,6 +940,8 @@ func advance_flight(delta: float) -> void:
 			initialize_load()
 			if water_ripple.is_valid():
 				water_ripple.call(marker.global_position,clampf(0.5+cast_mass_kg*6.0,0.5,1.0))
+	if not winding_up:
+		fisher.follow_release(flight_elapsed,airborne)
 	refresh_line()
 
 func reset_cast() -> void:

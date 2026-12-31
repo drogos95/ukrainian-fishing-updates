@@ -59,9 +59,9 @@ func run() -> void:
 				river._process(0.25)
 			assert(is_zero_approx(fposmod(river.weather._age,40.0)-DT) or absf(fposmod(river.weather._age,40.0)-DT)<0.001)
 	assert(is_equal_approx(river.river_sun.light_energy,day_energy))
-	for k in range(4):
+	for k in range(5):
 		game.ros_quality_buttons[k%2].pressed.emit()
-		assert(river.quality_index==(k+1)%4 and river.view.size.y==[540,648,720,720][k])
+		assert(river.quality_index==(k+1)%5 and river.view.size.y==[540,648,720,864,720][k])
 		assert(river.reflect_scenery==(k!=0))
 		assert(game.ros_quality_buttons[0].text==game.ros_quality_buttons[1].text)
 	assert(before==game.native_snapshot())

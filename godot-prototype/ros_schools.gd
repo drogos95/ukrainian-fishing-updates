@@ -361,6 +361,12 @@ func step(dt: float, eye: Vector3, hook: Vector3, economy: bool) -> void:
 				fish.hide()
 				continue
 			var offset: Vector2 = p-heading*(0.37 if j else 0.0)+side*([0.0,-0.27,0.31][j]+0.05*sin(clock*2+g.phase+j))
+			# Keep the observed adult framed, with its two companions in
+			# staggered ranks behind it. Only local display offsets change.
+			if g==watched and j>0:
+				var size: float = shoal_meshes[g.id].length_m
+				var space := maxf(0.31,size*1.18)
+				offset = p-heading*space*(1.12 if j==1 else -0.63)-side*(space*(0.73+0.39*j)+0.04*sin(clock+g.phase))
 			var d: float = terrain.depth(offset)
 			fish.visible = d>0.24
 			fish.rotation.y = atan2(heading.y,-heading.x)

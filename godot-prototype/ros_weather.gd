@@ -64,6 +64,7 @@ var _drops: MultiMeshInstance3D
 var _mist := preload("res://ros_mist.gd").new()
 var _vapour := 0.0
 var _mist_economy := false
+var _mist_pending := true
 var _base: Dictionary = {}
 var _day_transform: Transform3D
 var _day_density: float
@@ -73,6 +74,7 @@ var _mode: int = 0
 var _rain: float = 0.0
 var _age: float = 0.0
 var _elapsed: float = 0.0
+var _sky_elapsed := 0.0
 var _dirty: bool = false
 var _last_dir := Vector3.ZERO
 
@@ -82,16 +84,19 @@ func setup(scene) -> void:
 		if is_instance_valid(_drops):
 			_drops.free()
 		_drops = null
+		_mist.pause()
 		if is_instance_valid(_mist.node):
 			_mist.node.free()
 		_vapour = 0.0
 		_mode = 0
 		_rain = 0.0
 		_base.clear()
+	_mist_pending = true
 	temperature = WATER_C[0]
 	night = 0.0
 	twilight = 0.0
 	_scene = weakref(scene)
+	_mist.prepare(scene)
 	_last_dir = Vector3.ZERO
 	_sync_sun(scene)
 	_dirty = false
@@ -117,7 +122,19 @@ func _capture(scene) -> void:
 	for key in ["sky_tint","wind","rain","daylight"]:
 		_base[key] = scene.water_material.get_shader_parameter(key)
 
-func _apply(scene, a: int, b: int, weight: float) -> void:
+# The directional light moves every displayed frame in Auto. Atmosphere
+# colours can update more slowly and the gameplay weather sampler retains
+# its own cadence, independent of the light and mirror refresh intervals.
+func _aim(scene, first: Vector2, last: Vector2, weight: float) -> void:
+	scene.river_sun.rotation = Vector3(deg_to_rad(lerpf(first.x,last.x,weight)),
+		lerp_angle(deg_to_rad(first.y),deg_to_rad(last.y),weight),0.0)
+	_sync_sun(scene)
+	if not scene.submerged:
+		scene.atmosphere.material.set_shader_parameter("sun",_last_dir)
+		scene.shore_material.set_shader_parameter("sun_beam",_last_dir)
+		_mist.aim(_last_dir)
+
+func _apply(scene, a: int, b: int, weight: float, sample_weather := true) -> void:
 	var start: Dictionary = _base if a == 0 else PROFILES[a]
 	var finish: Dictionary = _base if b == 0 else PROFILES[b]
 	var env: Environment = scene.river_environment
@@ -134,20 +151,22 @@ func _apply(scene, a: int, b: int, weight: float) -> void:
 	env.fog_sky_affect = lerpf(0.12,0.95,smoothstep(0.008,0.043,env.fog_density))
 	sun.light_color = start.sun.lerp(finish.sun,weight)
 	sun.light_energy = lerpf(start.power,finish.power,weight)
-	sun.rotation = Vector3(deg_to_rad(lerpf(start.angles.x,finish.angles.x,weight)),
-		lerp_angle(deg_to_rad(start.angles.y),deg_to_rad(finish.angles.y),weight),0.0)
 	if _mode == 0:
 		sun.transform = _day_transform
 		env.fog_density = _day_density
 		env.fog_enabled = _day_fog
 		env.fog_sky_affect = _day_sky_fog
-	_sync_sun(scene)
-	temperature = lerpf(WATER_C[a],WATER_C[b],weight)
-	night = lerpf(NIGHT[a],NIGHT[b],weight)
-	twilight = lerpf(TWILIGHT[a],TWILIGHT[b],weight)
-	_rain = lerpf(start.rain,finish.rain,weight)
+		_sync_sun(scene)
+	else:
+		_aim(scene,start.angles,finish.angles,weight)
+	if sample_weather:
+		temperature = lerpf(WATER_C[a],WATER_C[b],weight)
+		night = lerpf(NIGHT[a],NIGHT[b],weight)
+		twilight = lerpf(TWILIGHT[a],TWILIGHT[b],weight)
+		_rain = lerpf(start.rain,finish.rain,weight)
+		scene.water_material.set_shader_parameter("rain",_rain)
 	_vapour = lerpf(BANK_MIST[a],BANK_MIST[b],weight)
-	for key in ["sky_tint","wind","rain","daylight"]:
+	for key in ["sky_tint","wind","daylight"]:
 		scene.water_material.set_shader_parameter(key,lerp(start[key],finish[key],weight))
 	if _rain < 0.01 and is_instance_valid(_drops):
 		_drops.hide()
@@ -164,6 +183,7 @@ func select(index: int) -> void:
 	if index == AUTO:
 		_age = CYCLE.find(_mode) * STAGE_S
 		_elapsed = 0.0
+		_sky_elapsed = 0.0
 	_mode = index
 	if index != AUTO:
 		_apply(scene,index,index,0.0)
@@ -204,17 +224,29 @@ func tick(delta: float, eye: Camera3D, economy: bool) -> bool:
 	if _mode == AUTO:
 		_age = fposmod(_age+delta,STAGE_S*CYCLE.size())
 		_elapsed += delta
+		_sky_elapsed += delta
 		var interval: float = 0.5 if economy else 0.25
-		if _elapsed >= interval:
-			_elapsed = fposmod(_elapsed,interval)
-			var stage: int = floori(_age/STAGE_S)
-			var blend: float = smoothstep(0.0,1.0,fposmod(_age,STAGE_S)/STAGE_S)
-			_apply(scene,CYCLE[stage],CYCLE[(stage+1)%CYCLE.size()],blend)
+		var sky_interval := interval if scene.submerged else interval*0.5
+		var sample_weather := _elapsed >= interval
+		var stage := floori(_age/STAGE_S)
+		var a: int = CYCLE[stage]
+		var b: int = CYCLE[(stage+1)%CYCLE.size()]
+		var blend := smoothstep(0.0,1.0,fposmod(_age,STAGE_S)/STAGE_S)
+		if sample_weather or _sky_elapsed >= sky_interval:
+			if sample_weather:
+				_elapsed = fposmod(_elapsed,interval)
+			_sky_elapsed = fposmod(_sky_elapsed,sky_interval)
+			_apply(scene,a,b,blend,sample_weather)
+		elif not scene.submerged:
+			var first: Vector2 = _base.angles if a==0 else PROFILES[a].angles
+			var last: Vector2 = _base.angles if b==0 else PROFILES[b].angles
+			_aim(scene,first,last,blend)
 	elif _mode == 0:
 		_sync_sun(scene)
 	if scene.submerged:
 		pause()
-	elif _dirty or economy!=_mist_economy or (_vapour>=0.015 and (not is_instance_valid(_mist.node) or not _mist.node.visible)):
+	elif _dirty or _mist_pending or economy!=_mist_economy:
+		_mist_pending = false
 		_mist_economy = economy
 		_mist.set_density(scene,_vapour,economy)
 	if _rain >= 0.01 and not scene.submerged:
@@ -232,6 +264,8 @@ func tick(delta: float, eye: Camera3D, economy: bool) -> bool:
 	return changed
 
 func pause() -> void:
-	_mist.pause()
+	if not _mist_pending:
+		_mist.pause()
+		_mist_pending = true
 	if is_instance_valid(_drops):
 		_drops.hide()

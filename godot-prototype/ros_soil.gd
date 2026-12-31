@@ -37,7 +37,8 @@ void vertex() {
 void fragment() {
 	vec2 p = terrain_world.xz;
 	float broad = texture(grit,p*0.063).r;
-	vec2 grain = texture(grit,p*0.73).rg;
+	vec4 grit_sample = texture(grit,p*0.73);
+	vec2 grain = grit_sample.rg;
 	float detail_fade = 1.0 - smoothstep(23.0,63.0,length(VERTEX));
 	vec3 base = use_vertex_color ? COLOR.rgb : terrain_tint.rgb;
 	float elevation = terrain_world.y;
@@ -51,7 +52,11 @@ void fragment() {
 		float trail = smoothstep(0.12,0.76,UV.y+(grain.r-0.51)*0.51+(grain.g-0.5)*0.18);
 		float wall = scarp*smoothstep(0.0,0.19,UV.x);
 		float grass_zone = smoothstep(0.32,1.55,reach)*(1.0-wall);
-		float fine = smoothstep(0.47,0.87,grain.r*0.52+broad*0.62+wet*0.11+wall*0.17);
+		// Clay clings to damp hollows. Bright coarse grains remain on the
+		// raised crests, including the sloping exposed shoreline.
+		float hollow = smoothstep(0.12,0.68,1.0-grain.g+0.17*grain.r);
+		float clay = (0.39+0.61*hollow)*smoothstep(0.08,0.83,wet+0.91*wall+0.4*rain_wet);
+		float fine = smoothstep(0.48,0.87,grain.r*0.52+broad*0.62+clay*0.2);
 		float litter = max(trail, smoothstep(0.47,0.78,1.0-broad+0.29*(grain.g-0.5))*0.76);
 		vec4 mix4 = vec4((1.0-grass_zone)*vec2(1.0-fine,fine),grass_zone*vec2(1.0-litter,litter));
 		vec2 s = p*0.32+0.034*(grain-0.5);
@@ -62,7 +67,12 @@ void fragment() {
 		vec2 g = p*0.27+0.044*(grain-0.5);
 		vec2 l = vec2(p.x+p.y,p.y-p.x)*0.31;
 		vec3 grains = texture(sand,s).rgb;
-		vec3 tex = grains*mix4.x+texture(mud,m).rgb*mix4.y;
+		vec3 tex = grains*mix4.x;
+		if (grass_zone<1.0) {
+			vec3 earth = texture(mud,m).rgb;
+			earth *= mix(vec3(1.0),vec3(1.13,0.86,0.69),clay);
+			tex += earth*mix4.y;
+		}
 		// The two dry layers have exactly zero weight on the riverbed.
 		if (grass_zone>0.0) {
 			vec3 turf = texture(grass,g).rgb;
@@ -74,15 +84,26 @@ void fragment() {
 		// Reuse the existing sand sample, including at the fishing spots.
 		vec3 path = grains*vec3(0.84,0.76,0.64);
 		tex = mix(tex,path,trail*(0.48+0.33*grain.r));
-		float band = sin(terrain_world.y*38.0+3.5*grain.r+6.3*broad);
-		tex *= mix(vec3(1.0),vec3(0.77,0.62,0.46)*(0.97+0.13*band),wall);
+		if (wall>0.0) {
+			float band = sin(terrain_world.y*38.0+3.5*grain.r+6.3*broad);
+			tex *= mix(vec3(1.0),vec3(0.77,0.62,0.46)*(0.97+0.13*band),wall);
+		}
+		// Litter settles in pockets at the edges of the path. The mask
+		// rides the existing grit lookup and remains fixed in world space.
+		float cover = smoothstep(0.18,0.84,reach)*(1.0-0.82*trail)*(1.0-wall);
+		float drift = smoothstep(0.22,0.61,0.62*broad+0.36*grain.g);
+		vec3 dry_leaf = mix(vec3(0.20,0.13,0.045),vec3(0.67,0.46,0.15),grit_sample.a);
+		tex = mix(tex,dry_leaf,grit_sample.b*cover*drift*(1.0-0.46*wet));
 		float edge = 1.0-smoothstep(0.055,0.32,abs(UV.x+0.08*(grain.r-0.5)));
 		tex *= 1.0-edge*(0.24+0.14*grain.g);
 		ALBEDO = mix(ALBEDO,tex*(0.79+0.28*broad)+base*0.058,detail_fade*0.94);
 		if (relief) {
-			vec2 dn = (texture(sand_n,s).xy-0.5)*mix4.x;
-			vec2 mn = texture(mud_n,m).xy-0.5;
-			dn += vec2(mn.x-mn.y,mn.x+mn.y)*0.707*mix4.y;
+			vec2 dn = vec2(0.0);
+			if (grass_zone<1.0) {
+				dn = (texture(sand_n,s).xy-0.5)*mix4.x;
+				vec2 mn = texture(mud_n,m).xy-0.5;
+				dn += vec2(mn.x-mn.y,mn.x+mn.y)*0.707*mix4.y;
+			}
 			if (grass_zone>0.0) {
 				vec2 ln = texture(loam_n,l).xy-0.5;
 				dn += (texture(grass_n,g).xy-0.5)*mix4.z+vec2(ln.x+ln.y,ln.y-ln.x)*0.707*mix4.w;
@@ -180,14 +201,40 @@ static func caustic_field() -> ImageTexture:
 	image.generate_mipmaps()
 	return ImageTexture.create_from_image(image)
 
+# Add leaf coverage and a ribbed warm/cool pattern to the existing grain
+# before its mips are built. Two spare channels avoid a thirteenth sampler.
+static func add_litter(image: Image) -> void:
+	image.convert(Image.FORMAT_RGBA8)
+	var bytes := image.get_data()
+	var w := image.get_width()
+	var h := image.get_height()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 312089
+	for i in range(11):
+		var centre := Vector2(rng.randf()*w,rng.randf()*h)
+		var axis := Vector2.from_angle(rng.randf()*TAU)
+		var side := axis.orthogonal()
+		var radius := rng.randi_range(4,9)
+		var tint := rng.randf_range(0.16,0.68)
+		var aspect := rng.randf_range(0.21,0.49)
+		for y in range(-radius-2,radius+1):
+			var u := float(y)/radius
+			var width := floori(radius*aspect*maxf(0.0,1.0-pow(absf(u),1.45)))
+			for x in range(-width,width+1):
+				var p := Vector2i(centre+axis*y+side*(x+1.25*u*u))
+				var at := 4*(posmod(p.y,h)*w+posmod(p.x,w))
+				bytes[at+2] = 232 if absf(u)<1.0 else 141
+				var tone := tint+(0.28 if x==0 else 0.096 if x>0 else -0.11)
+				bytes[at+3] = roundi(255.0*tone)
+	image.set_data(w,h,false,Image.FORMAT_RGBA8,bytes)
+
 # Fixed contact shading beneath the tree canopy, including on devices
 # without a shadow map. One 50 KiB mask shared by all terrain sections.
-static func bake_shade(scene) -> void:
+static func bake_shade(scene, stands: Array[Transform3D]) -> void:
 	var image := Image.create(320,160,false,Image.FORMAT_L8)
 	image.fill(Color.WHITE)
-	var stands: MultiMesh = scene.world.get_node("TreeAndShrubCrowns").multimesh
-	for i in range(stands.instance_count):
-		var pose := stands.get_instance_transform(i)
+	# Use the generator poses directly, even on renderers with no readback.
+	for pose: Transform3D in stands:
 		var c := Vector2(pose.origin.x+80.0,pose.origin.z+55.0)*2.0
 		var radius := clampf(pose.basis.x.length()*2.3,2.1,10.0)
 		for y in range(maxi(0,floori(c.y-radius)),mini(160,ceili(c.y+radius))):

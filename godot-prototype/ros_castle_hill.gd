@@ -7,13 +7,15 @@ const IVORY := Color("#c6c0af")
 const LIME := Color("#ded7ca")
 const RECESS := Color("#988f80")
 const SHADOW := Color("#635d55")
-const WINDOW := Color("#303636")
-const STONE := Color("#988671")
+# On the opaque architecture mesh the unused vertex alpha identifies
+# glazing, ashlar, brick and roof metal. All parts share one finish.
+const WINDOW := Color(Color("#263239"),0.19)
+const STONE := Color(Color("#988671"),0.4)
 const PORTAL := Color("#503a2d")
-const BRICK := Color("#9c573b")
-const COPPER := Color("#3b5047")
-const METAL := Color("#3c4849")
-const BRASS := Color("#b99457")
+const BRICK := Color(Color("#9c573b"),0.51)
+const COPPER := Color(Color("#3b5047"),0.74)
+const METAL := Color(Color("#3c4849"),0.76)
+const BRASS := Color(Color("#b99457"),0.84)
 const UP := Vector3.UP
 const FRONT := Vector3.BACK
 const RIGHT := Vector3.RIGHT
@@ -95,7 +97,13 @@ func _turn(at: Vector3,low: float,high: float,r1: float,r2: float,tint: Color,n:
 	for i in range(n):
 		var left := _ray(i-0.5,n)
 		var right := _ray(i+0.5,n)
-		_face(a+left*r1,b+left*r2,b+right*r2,a+right*r1,tint,left+right)
+		var panel := tint
+		if tint.a>0.68 and tint.a<0.90:
+			# Standing seams follow the gores all the way up the dome.
+			panel = tint.darkened(0.039+0.056*absf(sin(i*2.31)))
+		elif tint==LIME and n==10 and i%2==0:
+			panel = tint.darkened(0.055)
+		_face(a+left*r1,b+left*r2,b+right*r2,a+right*r1,panel,left+right)
 		if caps:
 			_face(a,a+left*r1,a+right*r1,a,tint,-UP)
 			_face(b,b+left*r2,b+right*r2,b,tint,UP)
@@ -108,6 +116,16 @@ func _cap(at: Vector3,radius: float,height: float,tint: Color,n: int) -> void:
 		var b := a+0.28
 		_turn(at,height*sin(a),height*sin(b),radius*cos(a),radius*cos(b),tint.lightened(j*0.018),n,false)
 	_turn(at,height*0.978,height,radius*0.19,radius*0.17,tint,n)
+	# Thin folded strips on the outside of alternating roof panels.
+	for i in range(0,n,2):
+		var ray := _ray(i+0.5,n)
+		var wide := Vector3(ray.z,0.0,-ray.x)*radius*0.013
+		var prior := at+ray*radius*1.006
+		for j in range(1,6):
+			var a := float(j)*0.28
+			var next := at+UP*height*sin(a)+ray*radius*cos(a)*1.006
+			_face(prior-wide,prior+wide,next+wide,next-wide,tint.lightened(0.19),ray+UP)
+			prior = next
 
 func _cross(at: Vector3,h: float) -> void:
 	_box(at+UP*h*0.49,Vector3(0.027,h*1.02,0.027),BRASS)
@@ -117,19 +135,35 @@ func _cross(at: Vector3,h: float) -> void:
 # on the portico, tower, transept walls, and curved sanctuary.
 func _arch(at: Vector3,r: float,tint: Color,axes: Basis=ID) -> void:
 	var prior := axes.x*r
-	for i in range(1,11):
-		var a := PI*i/10.0
+	for i in range(1,9):
+		var a := PI*i/8.0
 		var next := (axes.x*cos(a)+axes.y*sin(a))*r
 		_face(at,at+prior,at+next,at,tint,axes.z)
 		_face(at+prior,at+prior*1.16,at+next*1.16,at+next,RECESS,axes.z)
 		prior = next
 
+# Sashes and reveals are flat on their supporting walls. Open-backed
+# strips leave room for extra glazing bars without hidden box faces.
+func _pane(at: Vector3,w: float,h: float,tint: Color,axes: Basis) -> void:
+	var dx := axes.x*w*0.5
+	var dy := axes.y*h*0.5
+	_face(at-dx-dy,at-dx+dy,at+dx+dy,at+dx-dy,tint,axes.z)
+
 func _window(at: Vector3,w: float,h: float,axes: Basis=ID) -> void:
 	var upper := at+axes.y*h
-	_box(at+axes.y*h*0.5,Vector3(w,h,0.018),WINDOW,axes)
-	_arch(upper+axes.z*0.009,w*0.5,WINDOW,axes)
+	var centre := at+axes.y*h*0.5
+	var glass := WINDOW
+	# Stable evening occupancy, constant across every triangle of one bay.
+	glass.a = 0.09+0.18*(0.5+0.5*sin(at.dot(Vector3(21.1,1.83,17.5))))
+	_pane(centre+axes.z*0.011,w,h,glass,axes)
+	_arch(upper+axes.z*0.011,w*0.5,glass,axes)
 	_box(at+axes.z*0.012,Vector3(w*1.29,0.039,0.055),STONE,axes)
-	_box(at+axes.y*(0.53*h)+axes.z*0.011,Vector3(w*0.084,h*1.07,0.016),SHADOW,axes)
+	for sign_x: float in [-1.0,1.0]:
+		var frame := centre+axes.x*sign_x*w*0.528
+		_pane(frame+axes.z*0.013,w*0.09,h,RECESS,axes)
+	_pane(centre+axes.z*0.017,w*0.068,h,RECESS,axes)
+	for fraction: float in [0.54,1.0]:
+		_pane(at+axes.y*(fraction*h)+axes.z*0.019,w,0.068*w,RECESS,axes)
 
 func _column(at: Vector3,height: float,r: float) -> void:
 	_box(at+UP*r*0.43,Vector3(2.8*r,0.86*r,2.8*r),STONE)
@@ -151,6 +185,15 @@ func _pediment(at: Vector3,w: float,h: float) -> void:
 		_rod(end,top,0.088,0.104,LIME)
 		_rod(end.lerp(at,0.15)+FRONT*0.015,top-UP*0.085+FRONT*0.015,0.025,0.034,STONE)
 	_box(at,Vector3(w*2.16,0.065,0.17),LIME)
+	var eye := at+UP*0.41*h+FRONT*0.021
+	var radius := h*0.23
+	for i in range(12):
+		var a := TAU*i/12
+		var b := TAU*(i+1)/12
+		var arch_left := Vector3(cos(a),sin(a),0)*radius
+		var arch_right := Vector3(cos(b),sin(b),0)*radius
+		_face(eye,eye+arch_left,eye+arch_right,eye,WINDOW,FRONT)
+		_face(eye+arch_left,eye+arch_left*1.3,eye+arch_right*1.3,eye+arch_right,LIME,FRONT)
 
 # The organ hall has a cruciform footprint, a round apse, four columns,
 # paired square belfries and one low green dome over an octagonal drum.
@@ -219,7 +262,7 @@ func _kostel(root: Node3D) -> void:
 			for i in range(12):
 				var a := TAU*i/12
 				var b := TAU*(i+1)/12
-				_face(clock,clock+Vector3(cos(a),sin(a),0)*0.11,clock+Vector3(cos(b),sin(b),0)*0.11,clock,WINDOW,FRONT)
+				_face(clock,clock+Vector3(cos(a),sin(a),0)*0.11,clock+Vector3(cos(b),sin(b),0)*0.11,clock,SHADOW,FRONT)
 			_rod(clock+FRONT*0.01,clock+Vector3(0.041,0.067,0.01),0.017,0.01,LIME)
 			_rod(clock+FRONT*0.01,clock+Vector3(-0.056,0,0.01),0.018,0.01,LIME)
 		_batch(root,"WestBelfry" if sign_x<0.0 else "EastBelfry")
@@ -324,8 +367,11 @@ func _promenade(scene) -> void:
 		_column(foot+UP*0.936,1.73,0.065)
 		_box(foot+UP*1.032,Vector3(0.20,0.20,0.20),LIME)
 	_turn(at,2.647,2.704,radius,radius,SHADOW,24)
-	_turn(at,2.704,2.85,radius,radius,IVORY,24)
-	_turn(at,2.85,2.912,1.195,1.221,LIME,24)
+	# Recessed frieze, lower bead and projecting white cornice.
+	_turn(at,2.704,2.738,radius*1.02,radius*1.02,LIME,24,false)
+	_turn(at,2.738,2.840,radius,radius,IVORY,24,false)
+	_turn(at,2.840,2.87,radius,1.195,RECESS,24,false)
+	_turn(at,2.87,2.912,1.195,1.221,LIME,24,false)
 	_cap(at+UP*2.943,1.136,0.59,METAL,24)
 	_turn(at,3.528,3.62,0.123,0.092,STONE,10)
 	_turn(at,3.62,3.754,0.064,0.016,BRASS,8)
@@ -392,19 +438,45 @@ render_mode cull_disabled;
 uniform sampler2D grain : filter_linear_mipmap, repeat_enable;
 varying vec3 masonry_pos;
 varying float base_ao;
+varying vec2 wall;
+uniform float dusk;
 void vertex(){
 	masonry_pos = (MODEL_MATRIX * vec4(VERTEX,1.0)).xyz;
-	base_ao = mix(0.70,1.0,smoothstep(0.05,0.85,VERTEX.y)) * (1.0+min(0.0,NORMAL.y)*0.24);
+	base_ao = mix(0.64,1.0,smoothstep(0.05,0.85,VERTEX.y)) * (1.0+min(0.0,NORMAL.y)*0.31);
+	// Preserve metric bond on both side walls and on curved apses.
+	wall = vec2(abs(NORMAL.x)>abs(NORMAL.z) ? masonry_pos.z : masonry_pos.x,masonry_pos.y);
 }
 void fragment(){
 	vec2 uv = vec2(masonry_pos.x+0.79*masonry_pos.z,masonry_pos.y);
 	vec2 patina = texture(grain,uv*vec2(0.31,0.084)).rg;
+	float kind = COLOR.a;
 	float trim = smoothstep(0.50,0.91,COLOR.r);
-	float copper = (1.0-smoothstep(0.018,0.074,abs(COLOR.b-COLOR.g)))*smoothstep(0.0,0.05,COLOR.g-COLOR.r);
-	ALBEDO = COLOR.rgb*(0.84+0.19*patina.r+0.06*patina.g)*base_ao*(1.0-0.15*trim);
-	ROUGHNESS = mix(0.89,0.41,copper);
-	METALLIC = 0.38*copper;
-	SPECULAR = 0.15+0.28*copper;
+	float copper = (kind>0.69 && kind<0.90) ? 1.0 : 0.0;
+	vec3 tint = COLOR.rgb*(0.81+0.22*patina.r+0.083*patina.g)*base_ao*(1.0-0.20*trim);
+	float ground = 1.0-smoothstep(0.0,0.45,masonry_pos.y+0.11*patina.r);
+	tint *= mix(vec3(1.0),vec3(0.47,0.56,0.42),ground);
+	if(kind>0.32 && kind<0.60){
+		// Staggered river stone and narrower brick courses. Filter the
+		// mortar, then drop it entirely at subpixel sizes in the mirror.
+		vec2 coord=wall*(kind<0.46 ? vec2(1.93,4.8) : vec2(3.84,9.3));
+		vec2 pixel=max(fwidth(coord),vec2(0.008));
+		coord.x+=0.5*mod(floor(coord.y),2.0);
+		vec2 edge=abs(fract(coord+0.5)-0.5);
+		vec2 seam=1.0-smoothstep(vec2(0.0),vec2(0.035,0.062)+pixel*0.55,edge);
+		tint*=1.0-0.34*max(seam.x,seam.y)*(1.0-smoothstep(0.28,0.91,max(pixel.x,pixel.y)));
+	}
+	ALBEDO=tint;
+	ROUGHNESS=mix(0.92,0.39,copper);
+	METALLIC=0.42*copper;
+	SPECULAR=0.14+0.27*copper;
+	if(kind<0.31){
+		float facing=clamp(abs(dot(NORMAL,VIEW)),0.0,1.0);
+		float warm=smoothstep(0.155,0.24,kind)*dusk;
+		ALBEDO=COLOR.rgb*vec3(0.64,0.79,0.96);
+		EMISSION=vec3(1.0,0.61,0.28)*warm+vec3(0.042,0.061,0.087)*(1.0-facing);
+		ROUGHNESS=0.26;
+		SPECULAR=0.38;
+	}
 }
 """
 func _finish(scene, slope: bool) -> ShaderMaterial:
@@ -429,6 +501,7 @@ func build(scene) -> void:
 	_hill((church+george)*0.5)
 	scene.landmark_hill = _batch(scene.world,"ChurchHill")
 	finish = _finish(scene,false)
+	scene.atmosphere.stonework = finish
 	_promenade(scene)
 	_batch(scene.world,"RiversideRotunda")
 	scene.church_landmark = _root(scene,"RosChurch",church,unit)

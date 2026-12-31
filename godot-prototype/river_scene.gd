@@ -7,7 +7,7 @@ const AdaptiveRenderBudget = preload("res://adaptive_render_budget.gd")
 var render_budget: AdaptiveRenderBudget = AdaptiveRenderBudget.new()
 var adaptive_render_enabled: bool = false
 var performance := preload("res://ros_performance.gd").new()
-const PRESETS := ["Авто","Економна","Збалансована","Висока"]
+const PRESETS := ["Авто","Економна","Збалансована","Висока","Ультра · Авто"]
 var quality_index := 0
 const RosTerrain = preload("res://ros_terrain.gd")
 var terrain := RosTerrain.new()
@@ -69,25 +69,7 @@ var vegetation_batches: Array[MultiMeshInstance3D] = []
 var crown_batch: MultiMesh
 var base_crown: Mesh
 var blades: ShaderMaterial
-const GRASS_SHADER := """shader_type spatial;
-render_mode cull_disabled,world_vertex_coords;
-uniform float wind = 0.35;
-void vertex() {
-	vec3 base = MODEL_MATRIX[3].xyz;
-	float height = clamp(VERTEX.y-base.y,0.0,1.35);
-	float phase = dot(base.xz,vec2(0.68,0.39));
-	float front = 1.0+0.22*sin(0.65*TIME)+0.27*sin(1.31*TIME-0.064*base.x+0.032*base.z);
-	float gust = sin(phase-TIME*2.3) + sin(phase*1.42-TIME*3.82)*0.4;
-	VERTEX.xz += vec2(0.114,-0.068)*height*height*wind*front*(0.62+gust);
-	COLOR.rgb *= mix(vec3(1.0),vec3(1.08,1.07,0.96),smoothstep(0.45,1.25,height));
-}
-void fragment() {
-	ALBEDO = COLOR.rgb;
-	BACKLIGHT = ALBEDO * 0.18;
-	ROUGHNESS = 0.96;
-	SPECULAR = 0.18;
-}
-"""
+const GRASS_SHADER := preload("res://ros_flora.gd").BLADES
 var vegetation_roots: PackedVector3Array = []
 var church_landmark: Node3D
 var bell_landmark: Node3D
@@ -198,7 +180,6 @@ func initialize(poly: PackedVector2Array,source_size: Vector2) -> bool:
 	build_water()
 	build_landmarks()
 	build_vegetation()
-	preload("res://ros_soil.gd").bake_shade(self)
 	build_reflection()
 	weather.setup(self)
 	atmosphere.setup(self)
@@ -491,6 +472,8 @@ func add_water_ripple(point: Vector3, strength: float) -> void:
 	for i in range(RIPPLE_COUNT - 1, 0, -1):
 		water_ripples[i] = water_ripples[i-1]
 	water_ripples[0] = Vector4(point.x, point.z, 0.0, minf(strength, 1.0))
+	if not submerged and render_budget.tier<2 and strength>=0.20:
+		wildlife.shore_life.splash(point,strength)
 	water_material.set_shader_parameter("impacts", water_ripples)
 	set_process(true)
 
@@ -795,9 +778,8 @@ func set_quality(index: int) -> void:
 	if index<0 or index>=PRESETS.size():
 		return
 	quality_index = index
-	adaptive_render_enabled = index==0 and OS.has_feature("android") and DisplayServer.get_name()!="headless"
-	render_budget.reset_samples()
-	render_budget.tier = performance.minimum_tier if adaptive_render_enabled else [0,3,1,0][index]
+	adaptive_render_enabled = index==4 or (index==0 and OS.has_feature("android") and DisplayServer.get_name()!="headless")
+	render_budget.select(index,adaptive_render_enabled,performance.minimum_tier)
 	apply_render_tier()
 
 func apply_render_tier() -> void:
@@ -812,9 +794,9 @@ func apply_render_tier() -> void:
 	atmosphere.material.set_shader_parameter("economy",tier>=2)
 	banks.set_tier(tier)
 	lod.set_tier(tier)
-	var mirror_height: int = [384,288,176,128][tier]
+	var mirror_height: int = [384,288,176,128][tier]+render_budget.boost*64
 	reflection.size = Vector2i(roundi(mirror_height*source_aspect),mirror_height)
-	mirror_interval = [0.12,0.18,0.25,0.5][tier]
+	mirror_interval = [0.12,0.18,0.25,0.5][tier]-0.012*render_budget.boost
 	reflect_scenery = tier<3
 	mirror_stale = true
 	if not reflect_scenery:
@@ -830,7 +812,7 @@ func apply_render_tier() -> void:
 	river_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 func _sync_shadows() -> void:
-	var near_sun := not submerged and weather.night<0.83 and weather._rain<0.76
+	var near_sun := not submerged and weather.night<0.83 and weather._rain<0.76 and (not river_environment.fog_enabled or river_environment.fog_density<0.041)
 	# At a grazing angle the bank can shelter the strand. At midday
 	# keep it as a receiver without redrawing the entire bed into the atlas.
 	var elevation := river_sun.basis.z.y
@@ -844,6 +826,8 @@ func _sync_shadows() -> void:
 	river_sun.shadow_enabled = near_sun and render_budget.tier==0 and (quality_index==3 or adaptive_render_enabled)
 
 func set_submerged(value: bool) -> void:
+	if value:
+		wildlife.shore_life.pause()
 	if submerged==value:
 		return
 	submerged = value
@@ -859,15 +843,17 @@ func set_submerged(value: bool) -> void:
 		# Daylight and wind may have changed while below the surface.
 		sync_surface()
 
-func sync_surface() -> void:
+func sync_surface(refresh_mirror := true) -> void:
 	_sync_shadows()
 	atmosphere.sync(self)
 	var wind: float = water_material.get_shader_parameter("wind")
 	blades.set_shader_parameter("wind",wind)
-	var foliage := world.get_node("BranchFoliage").material_override as ShaderMaterial
-	if foliage:
-		foliage.set_shader_parameter("wind",wind)
-	mirror_stale = true
+	for label in [&"BranchFoliage",&"TreeTrunks",&"TreeAndShrubCrowns"]:
+		var canopy := world.get_node(NodePath(label)).material_override as ShaderMaterial
+		if canopy:
+			canopy.set_shader_parameter("wind",wind)
+	if refresh_mirror:
+		mirror_stale = true
 
 func _process(delta: float) -> void:
 	if not active or not is_instance_valid(view):
@@ -878,7 +864,7 @@ func _process(delta: float) -> void:
 	if not submerged:
 		lod.follow(eye.global_position)
 		if changed:
-			sync_surface()
+			sync_surface(weather._mode!=RosWeather.AUTO)
 		reaches.tick(self,delta)
 		wildlife.tick(delta,eye,render_budget.tier)
 		update_reflection(delta)
@@ -890,14 +876,13 @@ func _process(delta: float) -> void:
 	var thermal_change := performance.sample(delta)
 	if not adaptive_render_enabled:
 		return
-	if thermal_change and render_budget.tier<performance.minimum_tier:
-		render_budget.tier = performance.minimum_tier
-		render_budget.reset_samples()
+	if thermal_change and render_budget.apply_thermal(performance.minimum_tier):
 		apply_render_tier()
 	var previous := render_budget.tier
+	var prior_boost := render_budget.boost
 	if render_budget.sample(delta,Engine.max_fps):
 		render_budget.tier = maxi(render_budget.tier,performance.minimum_tier)
-		if previous==render_budget.tier:
+		if previous==render_budget.tier and prior_boost==render_budget.boost:
 			return
 		apply_render_tier()
 		print("ROS_ADAPTIVE_RENDER tier=",render_budget.tier," size=",view.size," fps=",snappedf(render_budget.last_fps,0.1))
@@ -919,6 +904,8 @@ func update_view(visible_now: bool) -> bool:
 		parked = false
 		apply_render_tier()
 	active = visible_now
+	if not active:
+		wildlife.shore_life.pause()
 	queue_redraw()
 	performance.reset_window()
 	render_budget.reset_samples()

@@ -28,6 +28,7 @@ func grain() -> ImageTexture:
 		packed[2*i] = data[i]
 		packed[2*i+1] = cells[i]
 	var texture := Image.create_from_data(192,192,false,Image.FORMAT_RG8,packed)
+	preload("res://ros_soil.gd").add_litter(texture)
 	texture.generate_mipmaps()
 	_grit = ImageTexture.create_from_image(texture)
 	return _grit
@@ -56,6 +57,7 @@ func setup(scene) -> void:
 	# silhouettes cost much less than extending the full groves and grass.
 	for direction in [-1,1]:
 		_grove(scene,rng,direction)
+	_inland(scene)
 	var leaf := SphereMesh.new()
 	leaf.radial_segments = 5
 	leaf.rings = 1
@@ -66,6 +68,30 @@ func setup(scene) -> void:
 		_streams.append(Vector2(rng.randf_range(-75.0,75.0),rng.randf_range(0.61,0.973)))
 		_leaves.set_instance_color(i,Color("#71843c").lerp(Color("#cc913d"),rng.randf()))
 	tick(scene,0.10)
+
+# Mixed shrubs and treetops behind the walkable bank. A single batch
+# behind the player drops out of both normal fishing views, all reflection
+# passes and the dive. Share the four-face spray used on the outer bends.
+func _inland(scene) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 47056
+	var foliage: MultiMeshInstance3D = scene.world.get_node("BranchFoliage")
+	var brush := _batch(scene,"InlandCanopy",foliage.multimesh.mesh,144,scene.DRY_DETAIL)
+	var node: MultiMeshInstance3D = scene.world.get_node("InlandCanopy")
+	node.material_override = foliage.material_override
+	node.extra_cull_margin = 1.8
+	for i in range(brush.instance_count):
+		var row := i%3
+		var x := -66.0+floorf(i/3.0)*2.82+rng.randf_range(-1.17,1.17)
+		var d: float = [22.0,29.0,39.0][row]
+		var z: float = scene.terrain.near_z(x)+d+2.4*sin(x*0.27+row)+rng.randf_range(-2.0,2.0)
+		var h := rng.randf_range(1.18,3.65) if row==0 else rng.randf_range(3.7,9.7)
+		var w := rng.randf_range(3.3,5.8)+0.32*h
+		var p := Vector3(x,scene.terrain.height_at(Vector2(x,z))+h*0.32,z)
+		var tone := Color("#243d31").lerp(Color("#7f944a"),rng.randf())
+		var scale := Vector3(w,h,w*0.8)
+		brush.set_instance_transform(i,Transform3D(Basis(Vector3.UP,rng.randf()*TAU)*Basis.from_scale(scale),p))
+		brush.set_instance_color(i,tone.lerp(Color("#506c7b"),0.085*row))
 
 # Give the two meanders separate bounds. When looking across the
 # river neither grove has to render. No per-frame CPU visibility loop.

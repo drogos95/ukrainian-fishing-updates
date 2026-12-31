@@ -26,10 +26,16 @@ void vertex(){
 	float a=fract(TIME*(0.18+INSTANCE_CUSTOM.y*0.13)+INSTANCE_CUSTOM.x);
 	float travel=max(-p.y-0.012,0.0);
 	float spin=a*12.0+INSTANCE_CUSTOM.x*6.283;
+	// Bubbles grow slightly towards the surface. Larger ones flatten
+	// and wobble on the way up, small ones remain almost spherical.
+	float pulse=sin(spin*2.7);
+	float wobble=INSTANCE_CUSTOM.y*(0.115+0.06*pulse);
+	VERTEX.xy *= vec2(1.0+wobble,1.0-wobble);
 	vec2 flow=INSTANCE_CUSTOM.zw*2.0-1.0;
 	vec3 lift=vec3(flow.x*travel*a + 0.019*cos(spin),travel*a,flow.y*travel*a+0.022*sin(spin));
 	visible_amount=smoothstep(0.0,0.12,a)*(1.0-smoothstep(0.9,1.0,a));
-	float size=(0.006+0.017*INSTANCE_CUSTOM.y)*(0.7+0.3*a);
+	float size=(0.005+0.014*INSTANCE_CUSTOM.y)*(0.86+0.14*a);
+	visible_amount *= smoothstep(0.11,0.55,distance(CAMERA_POSITION_WORLD,p+lift));
 	VERTEX=lift+(INV_VIEW_MATRIX[0].xyz*VERTEX.x+INV_VIEW_MATRIX[1].xyz*VERTEX.y)*size;
 }
 void fragment(){
@@ -37,8 +43,9 @@ void fragment(){
 	float r=length(d);
 	float rim=smoothstep(0.57,0.90,r)*(1.0-smoothstep(0.89,1.0,r));
 	float glint=1.0-smoothstep(0.04,0.31,length(d+vec2(0.28,0.49)));
-	ALBEDO=vec3(0.56,0.79,0.73)+glint*0.41;
-	ALPHA=(0.06*(1.0-step(0.9,r))+0.44*rim+glint*0.91)*visible_amount;
+	float arc = (1.0-smoothstep(0.05,0.19,abs(r-0.65)))*smoothstep(0.12,0.61,d.y);
+	ALBEDO=mix(vec3(0.12,0.27,0.23),vec3(0.78,0.93,0.89),smoothstep(-0.1,0.65,-d.y))+glint*0.41+arc*0.63;
+	ALPHA=(0.06*(1.0-step(0.9,r))+0.54*rim+glint*0.91+arc*0.46)*visible_amount;
 }
 """
 const WOOD := """shader_type spatial;

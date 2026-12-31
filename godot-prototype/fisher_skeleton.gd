@@ -51,6 +51,8 @@ var previous_cast: float = 0.0
 var crank_phase := Vector2.ZERO
 var breath_cycle := 0.0
 var gaze_pitch := 0.0
+var line_release := 0.0
+var shoulder_load := 0.0
 
 func _advance_breath(delta: float, rate: float) -> void:
 	breath_cycle = fposmod(breath_cycle+clampf(delta,0.0,0.1)*rate,TAU)
@@ -60,6 +62,8 @@ func reset_action_pose() -> void:
 	action_angles = Vector3.ZERO
 	action_active = false
 	previous_cast = 0.0
+	line_release = 0.0
+	shoulder_load = 0.0
 	crank_phase = Vector2.ZERO
 
 func cast_body_pose(angle: float, maximum: float) -> void:
@@ -68,6 +72,8 @@ func cast_body_pose(angle: float, maximum: float) -> void:
 	# is zero both at the change of direction and at release. No time
 	# sampling here: the rod's fixed physics steps are the clock.
 	var forward: float = sin(phase*PI) if phase<previous_cast else 0.0
+	line_release = 1.0-smoothstep(0.025,0.40,phase) if phase<previous_cast else 0.0
+	shoulder_load = 0.0
 	previous_cast = phase
 	var turn: float = smoothstep(0.05,0.97,phase)
 	action_offset = Vector3(0.029*phase-0.025*forward,-0.043*phase-0.015*forward,0.042*phase-0.033*forward)
@@ -90,6 +96,9 @@ func load_body_pose(force_world_n: Vector3, winding: bool, dt: float) -> void:
 	var roll: float = clampf(force.x/295.0,-0.085,0.085)
 	var angles := Vector3(pitch+0.018*crank.y,twist-(0.06 if winding else 0.0)-0.033*crank.x,roll-0.027*crank.y)
 	var blend: float = 1.0-exp(-maxf(0.0,dt)*9.0)
+	# Shoulder muscles tighten against the loaded line. Drive only
+	# the visual arm planes, never the grip pivot or the line solver.
+	shoulder_load = lerpf(shoulder_load,effort,blend)
 	action_offset = action_offset.lerp(offset,blend)
 	action_angles = action_angles.lerp(angles,blend)
 	action_active = action_offset.length_squared()+action_angles.length_squared()>0.0000000001
@@ -383,7 +392,8 @@ func update_pose() -> void:
 		var neck: Vector3 = chest*(Vector3(joint_rest["neck"])-Vector3(joint_rest["chest"]))
 		var inhale := sin(breath_cycle)+0.15*sin(2.0*breath_cycle)
 		var glance := gaze_pitch+0.012*inhale-0.041*gait_blend
-		var head_turn := clampf(-action_angles.y*0.42,-0.12,0.12)
+		glance += 0.046*previous_cast+0.032*line_release-0.045*shoulder_load
+		var head_turn := clampf(-action_angles.y*0.42+0.029*crank_phase.x*shoulder_load,-0.12,0.12)
 		neck.y += 0.003*inhale
 		var neck_basis: Basis = Basis.IDENTITY.slerp(chest.basis,0.58)*Basis.from_euler(Vector3(glance*0.44,head_turn*0.47,0.0))
 		var head: Vector3 = neck+neck_basis*(Vector3(joint_rest["head"])-Vector3(joint_rest["neck"]))
@@ -407,14 +417,27 @@ func update_pose() -> void:
 	crank_phase = turn
 	var effort: float = clampf(grip_shift.length()/MAX_GRIP_SHIFT_M,0.0,1.0)
 	var bend: float = 0.28*turn.y-0.10*turn.x+0.035*turn.y*turn.x
-	pose_arm("right",grip,grip_basis_world*Basis(Vector3.RIGHT,0.07*effort))
+	pose_arm("right",grip,grip_basis_world*Basis(Vector3.RIGHT,0.07*effort+0.037*shoulder_load-0.035*line_release))
 	pose_arm("left",support_target_world,grip_basis_world*Basis(Vector3.BACK,bend))
-	if is_instance_valid(hand_model) and hand_model.visible:
-		# Keep the sum at or below one for the normalised shape mixer.
-		var engaged: float = smoothstep(0.12,0.96,turn.length())
-		hand_model.set_blend_shape_value(0,1.0-engaged)
-		var release := 0.38-0.075*turn.y-0.053*turn.x
-		hand_model.set_blend_shape_value(1,release*(1.0-effort)*engaged)
+	update_digits()
+
+func follow_release(seconds: float, in_flight: bool) -> void:
+	if line_release<=0.0:
+		return
+	line_release = 1.0-smoothstep(0.045,0.32,seconds) if in_flight else 0.0
+	update_digits()
+
+func update_digits() -> void:
+	if not is_instance_valid(hand_model) or not hand_model.visible:
+		return
+	# The normalised shape mixer must remain within a unit sum.
+	var load := clampf(grip_shift.length()/MAX_GRIP_SHIFT_M+0.22*shoulder_load,0.0,1.0)
+	var engaged := smoothstep(0.12,0.96,crank_phase.length())
+	var relax := 0.34-0.083*crank_phase.y-0.056*crank_phase.x
+	var grip := 1.0-line_release
+	hand_model.set_blend_shape_value(0,(1.0-engaged)*grip)
+	hand_model.set_blend_shape_value(1,relax*(1.0-load)*engaged*grip)
+	hand_model.set_blend_shape_value(2,line_release)
 
 func reset_reaction() -> void:
 	grip_shift = Vector3.ZERO

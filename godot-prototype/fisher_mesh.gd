@@ -38,7 +38,9 @@ void fragment() {
 	ALBEDO = pigment*(1.0+variation*grain);
 	float grazing = 1.0-clamp(dot(NORMAL,VIEW),0.0,1.0);
 	if (skin) {
-		ALBEDO += vec3(0.042,0.012,0.005)*grazing;
+		float pore = dot(cloth.gb-0.5,vec2(0.04,-0.028));
+		ALBEDO += vec3(0.062,0.017,0.006)*grazing + vec3(0.46,0.25,0.17)*pore;
+		NORMAL = normalize(NORMAL + vec3(0.044*(cloth.gb-0.5),0.0));
 	}
 	if (glass) {
 		vec3 refl = reflect(-VIEW,NORMAL);
@@ -51,7 +53,14 @@ void fragment() {
 		float bias = sin(UV.y*9.1+sin(UV.x*3.8)*1.7+broad.y*0.8);
 		float ripple = smoothstep(0.45,1.0,bias);
 		float drape = (1.0-COLOR.a)*(1.0-smoothstep(0.06,0.34,fwidth(UV.y)));
-		ALBEDO *= 1.0+0.19*broad.x-0.155*ripple*drape;
+		// Warped cross-grain and interrupted twin stitched seams remain
+		// attached to the cloth as the shoulders turn through a cast.
+		float pitch = UV.y*5.0+0.19*broad.y;
+		float thread = abs(fract(pitch)-0.5);
+		float seam = (1.0-smoothstep(0.01,0.064,abs(thread-0.085)))*(1.0-smoothstep(0.03,0.14,fwidth(pitch)));
+		float stitches = 0.5+0.5*sin(102.0*UV.x+0.35*grain);
+		ALBEDO *= 1.0+0.23*broad.x-0.21*ripple*drape+(0.19*stitches-0.046)*seam;
+		ALBEDO += vec3(0.026,0.022,0.016)*grazing*(0.55+0.45*cloth.r);
 		NORMAL = normalize(NORMAL+vec3(cloth.gb-0.5,0.0)*0.13+vec3(broad*0.092,0.0));
 	}
 	ROUGHNESS = clamp(UV2.x+grain*(textile ? 0.14 : 0.035),0.08,1.0);
@@ -234,13 +243,22 @@ func sweep(label: String, path: Array, radius: float, axis: Vector3, tint: Color
 			var dx: float = width*cos(a)
 			var dy: float = width*sin(a)
 			if not opened.is_empty():
+				# Flatten the dorsal nail and broaden each finger pad at
+				# the contact surface. Use the same section in both poses.
+				if i>=path.size()-2:
+					dy = minf(dy,0.69*width)
+					dx *= 1.06
+				elif i==2 or i==4:
+					dx *= 1.04
+					dy *= 0.94
+			if not opened.is_empty():
 				relaxed[vertices.size()] = base+opened[i]+u2*dx+v2*dy
 			vertices.append(base+path[i]+u*dx+v*dy)
 			textile_uv(vertices[-1],tint)
 			normals.append(Vector3.ZERO)
 			var tone := cloth
 			if not opened.is_empty() and i>=path.size()-2 and sin(a)>0.58:
-				tone = SKIN.lerp(Color("#f4d6bd"),0.45)
+				tone = SKIN.lerp(Color("#f0c5a6"),0.62 if i<path.size()-1 else 0.78)
 			colors.append(tone)
 			bones.append_array(PackedInt32Array([joint,0,0,0]))
 			weights.append_array(PackedFloat32Array([1.0,0.0,0.0,0.0]))
@@ -466,6 +484,8 @@ func finger_path(left: bool, finger: int, opening: float) -> Array:
 		points.append(root)
 	return points
 
+var line_digit: Array = []
+
 func hand(left: bool) -> void:
 	var label: String = "left_hand" if left else "right_hand"
 	# The raised thenar pad and knuckles remain part of the grip while
@@ -486,8 +506,11 @@ func hand(left: bool) -> void:
 	for i in range(4):
 		var width: float = 0.0094-i*0.00045
 		var rest := finger_path(left,i,0.0)
-		var open := finger_path(left,i,1.0 if left else (0.66 if i==0 else 0.31))
+		var open := finger_path(left,i,1.0 if left else (0.94 if i==0 else 0.23))
 		sweep(label,rest,width,axis,SKIN,open,10)
+		if not left and i==0:
+			# Closed palm with just the index finger releasing the line.
+			line_digit = [first,indices.size(),relaxed.duplicate()]
 	var thumb: Array
 	var released: Array
 	if left:
@@ -614,6 +637,17 @@ func build(skeleton: FisherRig, rest: Dictionary) -> MeshInstance3D:
 	mesh.add_blend_shape("ReleaseKnob")
 	mesh.add_blend_shape("RelaxGrip")
 	var shapes: Array[Array] = [finger_shape(hand_shapes[0]),finger_shape(hand_shapes[1])]
+	# Preserve the support hand at its open cast pose. Overlay only
+	# the release digit positions and normals on this same skinned surface.
+	var finger := finger_shape(line_digit)
+	var released: Array = shapes[0].duplicate(true)
+	for attr in [Mesh.ARRAY_VERTEX,Mesh.ARRAY_NORMAL]:
+		var channel: PackedVector3Array = released[attr]
+		for id in line_digit[2]:
+			channel[id] = finger[attr][id]
+		released[attr] = channel
+	mesh.add_blend_shape("ReleaseLine")
+	shapes.append(released)
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays,shapes)
 	mesh.surface_set_material(0,material)
 	var skin := Skin.new()

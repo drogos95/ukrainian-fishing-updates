@@ -16,7 +16,8 @@ void vertex(){
 }
 void fragment(){
 	vec2 d=UV-0.5;
-	float n=texture(grain,UV*0.32-vec2(age*0.045,age*0.125)).r;
+	vec2 roll=vec2(d.y,-d.x)*age;
+	float n=texture(grain,(UV+roll)*0.39-vec2(age*0.045,age*0.125)).r;
 	float mask=1.0-smoothstep(0.12,0.49,length(d)+(n-0.5)*0.31);
 	ALBEDO=vec3(0.54,0.48,0.29)*(0.66+n*0.58);
 	ALPHA=mask*0.46*(1.0-smoothstep(0.25,1.0,age));
@@ -38,6 +39,8 @@ var leader: MeshInstance3D
 var puffs: Array[MeshInstance3D] = []
 var _bead := SphereMesh.new()
 var next_puff := 0.0
+var _cloudiness := 0.0
+var _masked := false
 var _yaw := 0.0
 var _span := 0.91
 var _snap := true
@@ -175,6 +178,8 @@ func leave() -> void:
 	if not active:
 		return
 	active = false
+	_clear_corridor()
+	_cloudiness = 0.0
 	_clear_shadow()
 	swim.stop()
 	observer.hide()
@@ -204,36 +209,88 @@ func choose(index: int) -> void:
 	for puff in puffs:
 		puff.hide()
 
-func _silt(dt: float) -> void:
-	next_puff -= dt
+func _lift_silt(at: Vector2, column: float, strength: float) -> void:
 	for puff in puffs:
 		if puff.visible:
-			var age: float = puff.get_meta("age")+dt*0.76
-			puff.position += Vector3(0.08,0.081,0.012)*dt
-			puff.set_meta("age",age)
-			puff.material_override.set_shader_parameter("age",age)
-			puff.visible = age<1.0
+			continue
+		var flow: Vector2 = scene.terrain.current(at)
+		puff.position = Vector3(at.x,-column+0.027,at.y)
+		puff.set_meta("drift",Vector3(flow.x,0.063+0.041*strength,flow.y))
+		puff.set_meta("age",0.0)
+		puff.material_override.set_shader_parameter("age",0.0)
+		puff.show()
+		next_puff = 0.34
+		return
+
+func _silt(dt: float) -> void:
+	next_puff -= dt
+	var near_cloud := 0.0
+	for puff in puffs:
+		if not puff.visible:
+			continue
+		var age: float = puff.get_meta("age")+dt*0.67
+		var drift: Vector3 = puff.get_meta("drift")
+		puff.position += drift*dt
+		puff.set_meta("age",age)
+		puff.material_override.set_shader_parameter("age",age)
+		puff.visible = age<1.0 and puff.position.y< -0.02
+		var dist2 := puff.position.distance_squared_to(camera.position)
+		near_cloud = maxf(near_cloud,(1.0-smoothstep(0.04,1.12,dist2))*(1.0-age))
+	_cloudiness = lerpf(_cloudiness,near_cloud,1.0-exp(-3.2*dt))
 	if next_puff>0.0:
 		return
+	# Stir the bed only when actually swimming close to it. The sounder
+	# is the same ground sample that constrained the free camera.
+	if swim.active and swim.stick.length_squared()>0.13 and swim.sounder+camera.position.y<0.38:
+		var here := Vector2(camera.position.x,camera.position.z)
+		var at := here+swim.stick.rotated(-swim.yaw)*0.47
+		var column: float = scene.terrain.depth(at)
+		if column>0.31 and absf(column-swim.sounder)<0.34:
+			_lift_silt(at,column,1.0)
+			return
+	# A short cooldown also bounds the cost of an empty search through
+	# the shoals when no bottom feeders are nearby.
+	next_puff = 0.12
 	for g in schools.groups:
 		if not g.grazing or g.p.distance_squared_to(schools.focus)>12.0:
 			continue
 		var column: float = scene.terrain.depth(g.p)
-		if column-g.depth>0.16:
-			continue
-		for puff in puffs:
-			if not puff.visible:
-				puff.position = Vector3(g.p.x,-column+0.027,g.p.y)
-				puff.set_meta("age",0.0)
-				puff.material_override.set_shader_parameter("age",0.0)
-				puff.show()
-				next_puff = 0.32
-				return
+		if column-g.depth<=0.16:
+			_lift_silt(g.p,column,0.64)
+			return
+
+# Keep the lens-to-subject corridor clear of unrelated shoals. Layer
+# filtering affects only this camera. Visibility still drives simulation
+# updates and the bodies reappear immediately outside observation mode.
+func _clear_corridor() -> void:
+	if _masked:
+		for body in schools.members:
+			body.layers = 1
+		_masked = false
+
+func _frame_shoal() -> void:
+	var depth := camera.position.distance_to(target)
+	var view := camera.transform.affine_inverse()
+	for i in range(schools.members.size()):
+		var fish: MeshInstance3D = schools.members[i]
+		var layer := 1
+		if i>0 and fish.visible:
+			var span := fish.custom_aabb.size.x
+			var center: Vector3 = view*(fish.position+fish.basis.x*(span*0.43))
+			var distance_z := -center.z
+			var pad := 0.04 if fish.layers==0 else 0.0
+			if distance_z>0.0 and distance_z<depth+0.20+pad:
+				if absf(center.x)<0.22*distance_z+0.56*span+pad and absf(center.y)<0.093*distance_z+0.22*span+pad:
+					layer = 0
+		if fish.layers!=layer:
+			fish.layers = layer
+	_masked = true
 
 func track(dt: float, rig, point: Vector3, fighting: bool) -> void:
 	if not active:
 		return
 	if swim.active and not point.is_finite():
+		_clear_corridor()
 		target = swim.advance(dt,camera,scene.terrain)
 		schools.watch(null,Vector2(camera.position.x,camera.position.z))
 		_illuminate(dt,null)
@@ -323,6 +380,10 @@ func track(dt: float, rig, point: Vector3, fighting: bool) -> void:
 	var height := clampf(target.y+0.106*span,-column+0.16,-0.104)
 	camera.position = Vector3(eye.x,height,eye.y)
 	camera.look_at(target,Vector3.UP)
+	if not fishing and group!=null and subject!=null:
+		_frame_shoal()
+	else:
+		_clear_corridor()
 	_illuminate(dt,subject)
 
 func _clear_shadow() -> void:
@@ -366,7 +427,7 @@ func _illuminate(dt: float,subject: MeshInstance3D) -> void:
 	var daylight: float = 1.0-0.74*scene.weather.night
 	# Green-gold shallows grade into cooler, darker, bluer water.
 	var depth := smoothstep(0.18,4.5,-camera.position.y)
-	var silt: float = scene.weather._rain
+	var silt: float = minf(1.0,scene.weather._rain+0.86*_cloudiness)
 	var tint := Color("#407c6a").lerp(Color("#123e48"),depth)
 	env.background_color = tint.lerp(Color("#445a4c"),silt*0.56)*daylight
 	env.fog_light_color = env.background_color
