@@ -40,6 +40,23 @@ func run() -> void:
 		assert(budget.tier==1)
 		assert(budget.apply_thermal(3))
 		assert(budget.tier==3 and budget.render_size(0.5625).y==540)
+		budget.select(4,true,0,2400)
+		for i in range(36*goal):
+			budget.sample(1.0/goal,goal)
+		assert(budget.render_size(0.5625)==Vector2i(675,1200))
+		for i in range(goal*2):
+			budget.sample(1.21/goal,goal)
+		assert(budget.boost==3 and budget.retry_windows>0)
+		for i in range(goal*20):
+			budget.sample(1.0/goal,goal)
+		assert(budget.boost==3)
+		assert(budget.apply_thermal(1) and budget.boost==0)
+	for limit in [852,1080,1200]:
+		budget.select(4,true,0,limit)
+		for i in 2400:
+			budget.sample(1.0/60)
+		assert(budget.render_size(0.5625).y==maxi(960,limit))
+	print("ROS_ULTRA_CRISP_LIMITS_PASS")
 	budget.select(4,true,2)
 	assert(budget.tier==2 and budget.boost==0)
 	print("ULTRA_BOOST_FPS_THERMAL_PASS")

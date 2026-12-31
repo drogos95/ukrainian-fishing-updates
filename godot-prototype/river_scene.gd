@@ -92,24 +92,32 @@ var walking_started: bool = false
 # photos remain in the parent canvas with their original pixel values.
 const FINISH := """shader_type canvas_item;
 render_mode unshaded;
-uniform bool soften = false;
+uniform bool refine = false;
 void fragment() {
-	vec3 source = COLOR.rgb;
-	vec3 col = source;
 	const vec3 luma = vec3(0.2126,0.7152,0.0722);
-	if (soften) {
-		// Two bilinear samples along the local edge reduce staircase
-		// shimmer while retaining fine vertical line and reed contrast.
-		float level = dot(source,luma);
-		vec2 gradient = vec2(dFdx(level),dFdy(level));
-		float strength = dot(gradient,gradient);
-		if (strength>0.0020) {
-			vec2 tangent = vec2(-gradient.y,gradient.x)*inversesqrt(strength);
-			vec2 span = tangent*TEXTURE_PIXEL_SIZE*0.79;
-			vec3 smooth_pair = (textureLod(TEXTURE,UV+span,0.0).rgb+textureLod(TEXTURE,UV-span,0.0).rgb)*0.5;
-			float preserve = 1.0-smoothstep(0.14,0.42,abs(dot(smooth_pair-source,luma)));
-			col = mix(col,smooth_pair,0.52*preserve*smoothstep(0.002,0.035,strength));
-		}
+	// Tighten only the fraction within a texel when enlarging a frame.
+	// Symmetric about its centre, so it cannot displace the cast ray.
+	vec2 sub = fract(UV/TEXTURE_PIXEL_SIZE-0.5);
+	vec2 zoom = clamp(1.0-fwidth(UV)/TEXTURE_PIXEL_SIZE,vec2(0.0),vec2(1.0));
+	vec2 uv = UV+0.65*zoom*TEXTURE_PIXEL_SIZE*(sub*sub*(3.0-2.0*sub)-sub);
+	vec3 col = textureLod(TEXTURE,uv,0.0).rgb;
+	if (refine) {
+		// A cross in the existing presentation pass. Only restore luminance
+		// at medium contrast. Suppress halos on rods and against the sky.
+		vec2 dx = vec2(TEXTURE_PIXEL_SIZE.x,0.0);
+		vec2 dy = vec2(0.0,TEXTURE_PIXEL_SIZE.y);
+		float left = dot(textureLod(TEXTURE,uv-dx,0.0).rgb,luma);
+		float right = dot(textureLod(TEXTURE,uv+dx,0.0).rgb,luma);
+		float up = dot(textureLod(TEXTURE,uv-dy,0.0).rgb,luma);
+		float down = dot(textureLod(TEXTURE,uv+dy,0.0).rgb,luma);
+		float centre = dot(col,luma);
+		float hi = max(centre,max(max(left,right),max(up,down)));
+		float lo = min(centre,min(min(left,right),min(up,down)));
+		float range_y = hi-lo;
+		float gain = 0.67*smoothstep(0.008,0.045,range_y)*(1.0-smoothstep(0.23,0.53,range_y));
+		float detail = centre-0.25*(left+right+up+down);
+		float room = min(0.047,0.21*range_y);
+		col += clamp(detail*gain,max(-room,-0.45*centre),min(room,0.45*(1.0-centre)));
 	}
 	// A restrained display curve with cool shade and a warm shoulder.
 	// Fixed black and white points preserve fireflies and night fishing.
@@ -119,7 +127,7 @@ void fragment() {
 	vec2 centred = UV*2.0-1.0;
 	float corner = dot(centred*vec2(0.72,1.0),centred);
 	col *= 1.0-0.046*corner*corner;
-	COLOR.rgb = clamp(col,vec3(0.0),vec3(1.0));
+	COLOR = vec4(clamp(col,vec3(0.0),vec3(1.0)),1.0);
 }
 """
 var photo_rect: Callable
@@ -779,7 +787,7 @@ func set_quality(index: int) -> void:
 		return
 	quality_index = index
 	adaptive_render_enabled = index==4 or (index==0 and OS.has_feature("android") and DisplayServer.get_name()!="headless")
-	render_budget.select(index,adaptive_render_enabled,performance.minimum_tier)
+	render_budget.select(index,adaptive_render_enabled,performance.minimum_tier,DisplayServer.window_get_size().y)
 	apply_render_tier()
 
 func apply_render_tier() -> void:
@@ -788,15 +796,17 @@ func apply_render_tier() -> void:
 	var tier := render_budget.tier
 	view.size = render_budget.render_size(source_aspect)
 	if material is ShaderMaterial:
-		material.set_shader_parameter("soften",tier==0)
+		material.set_shader_parameter("refine",tier==0)
 	shore_material.set_shader_parameter("relief",tier<2)
 	RosWater.set_detail(water_material,tier<2)
 	atmosphere.material.set_shader_parameter("economy",tier>=2)
 	banks.set_tier(tier)
 	lod.set_tier(tier)
-	var mirror_height: int = [384,288,176,128][tier]+render_budget.boost*64
+	# Reserve the extra pixels for the primary view, not its reflection.
+	var mirror_boost := mini(render_budget.boost,2)
+	var mirror_height: int = [384,288,176,128][tier]+mirror_boost*64
 	reflection.size = Vector2i(roundi(mirror_height*source_aspect),mirror_height)
-	mirror_interval = [0.12,0.18,0.25,0.5][tier]-0.012*render_budget.boost
+	mirror_interval = [0.12,0.18,0.25,0.5][tier]-0.012*mirror_boost
 	reflect_scenery = tier<3
 	mirror_stale = true
 	if not reflect_scenery:

@@ -7,7 +7,10 @@ const RECOVER_FPS: float = 58.0
 const RECOVERY_WINDOWS: int = 4
 # The original four presets retain their pixel budgets. Ultra can
 # spend additional headroom only after selecting it explicitly.
-const DETAIL_HEIGHTS := [720,864,960]
+const DETAIL_HEIGHTS := [720,864,960,1080,1200]
+const EXTRA_WINDOWS := 6
+var boost_limit := 2
+var retry_windows := 0
 var ultra := false
 var boost := 0
 var tier: int = 0
@@ -18,7 +21,9 @@ var last_fps: float = 0.0
 var target := 60.0
 var late := 0
 
-func select(index: int, adaptive: bool, floor_tier: int) -> void:
+func select(index: int, adaptive: bool, floor_tier: int, display_height := 0) -> void:
+	boost_limit = 4 if display_height>=1200 else 3 if display_height>=1080 else 2
+	retry_windows = 0
 	ultra = index==4
 	tier = clampi(floor_tier,0,3) if adaptive else [0,3,1,0,0][index]
 	boost = 1 if ultra and tier==0 else 0
@@ -63,6 +68,8 @@ func sample(delta: float, frame_cap := 60) -> bool:
 		return false
 	last_fps = float(frames) / elapsed
 	var stalling := late*10>=frames
+	var clean := late==0
+	retry_windows = maxi(0,retry_windows-1)
 	late = 0
 	elapsed = 0.0
 	frames = 0
@@ -71,17 +78,25 @@ func sample(delta: float, frame_cap := 60) -> bool:
 	if stalling or last_fps < LOWER_FPS*target/60.0:
 		if boost>0:
 			# Shed supersampling before culling near foliage or shadows.
+			if boost>2:
+				retry_windows = 15
 			boost = 0 if stalling else boost-1
 		else:
 			tier = mini(tier + 1, HEIGHTS.size() - 1)
 		good_windows = 0
 	elif last_fps >= RECOVER_FPS*target/60.0:
+		# Top two steps need twelve seconds without a late frame. If a
+		# device cannot sustain one, delay retrying to avoid oscillation.
+		var extra := ultra and boost>=2
+		if extra and (not clean or retry_windows>0 or boost>=boost_limit):
+			good_windows = 0
+			return false
 		good_windows += 1
-		if good_windows >= RECOVERY_WINDOWS:
+		if good_windows >= (EXTRA_WINDOWS if extra else RECOVERY_WINDOWS):
 			if tier>0:
 				tier -= 1
 			elif ultra:
-				boost = mini(boost+1,DETAIL_HEIGHTS.size()-1)
+				boost = mini(boost+1,boost_limit)
 			good_windows = 0
 	else:
 		good_windows = 0

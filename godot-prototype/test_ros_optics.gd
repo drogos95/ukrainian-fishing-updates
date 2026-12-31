@@ -30,7 +30,11 @@ func run() -> void:
 	var folds: Texture2D = shore.get_shader_parameter("caustic_tex")
 	assert(folds.get_size()==Vector2(128,128))
 	assert(scene.photo_rect.call(root.get_visible_rect().size)==game.get_photo_rect(root.get_visible_rect().size))
-	assert(scene.show_behind_parent and scene.material.get_shader_parameter("soften"))
+	assert(scene.show_behind_parent and scene.material.get_shader_parameter("refine"))
+	var fronds: ShaderMaterial = scene.world.get_node("BranchFoliage").material_override
+	var inner: ShaderMaterial = scene.world.get_node("TreeAndShrubCrowns").material_override
+	var canopy: Texture2D = fronds.get_shader_parameter("leaves")
+	assert(canopy.get_size()==Vector2(768,384) and inner.get_shader_parameter("canopy")==canopy)
 	for label in ["TreeTrunks","TreeAndShrubCrowns","BranchFoliage"]:
 		var left: MultiMeshInstance3D = scene.world.get_node("Upper"+label)
 		var right: MultiMeshInstance3D = scene.world.get_node("Outer"+label)
@@ -46,7 +50,7 @@ func run() -> void:
 	for preset in [1,2,3,1,3]:
 		scene.set_quality(preset)
 		assert(scene.screen_water_point(Vector2(0.52,0.46)).distance_to(hit)<0.005)
-		assert(scene.material.get_shader_parameter("soften")==(preset==3))
+		assert(scene.material.get_shader_parameter("refine")==(preset==3))
 		assert(shore.get_shader_parameter("relief")==(preset!=1))
 		assert(is_equal_approx(surface.get_shader_parameter("clarity"),0.63))
 		assert(surface.get_shader_parameter("slopes_tex")==slopes)
