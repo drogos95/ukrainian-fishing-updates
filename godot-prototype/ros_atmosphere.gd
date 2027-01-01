@@ -131,10 +131,10 @@ func sync(scene) -> void:
 	var haze := env.fog_density if env.fog_enabled else 0.0
 	var direct: float = (1.0-smoothstep(0.05,0.76,scene.weather._rain))*(1.0-smoothstep(0.21,0.83,scene.weather.night))
 	direct *= 1.0-smoothstep(0.009,0.041,haze)
-	sun.shadow_opacity = direct*lerpf(0.52,0.72,smoothstep(0.02,0.61,sun.basis.z.y))
-	sun.shadow_blur = lerpf(2.35,1.45,direct*smoothstep(0.02,0.58,sun.basis.z.y))
+	sun.shadow_opacity = direct*lerpf(0.39,0.56,smoothstep(0.02,0.61,sun.basis.z.y))
+	sun.shadow_blur = lerpf(2.65,1.84,direct*smoothstep(0.02,0.58,sun.basis.z.y))
 	# Haze scatters more warm light along the line of sight at sunrise.
-	env.fog_sun_scatter = (0.035+0.14*scene.weather.twilight)*direct
+	env.fog_sun_scatter = (0.024+0.083*scene.weather.twilight)*direct
 	env.fog_light_energy = lerpf(0.64,1.0,float(scene.water_material.get_shader_parameter("daylight")))
 	var dusk: float = smoothstep(0.06,0.84,scene.weather.night)+0.096*scene.weather.twilight
 	if stonework:

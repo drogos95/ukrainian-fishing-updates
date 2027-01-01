@@ -86,6 +86,13 @@ func run() -> void:
 	game._process(DT)
 	assert(game.ros_dive.active and game.ros_dive.bait.visible and game.ros_dive.leader.visible)
 	assert(game.ros_dive.target.distance_to(game.ros_bait_point)<0.075)
+	var leader := game.ros_dive.leader
+	assert(leader.to_global(Vector3.DOWN*0.5).is_equal_approx(game.ros_dive.bait.global_position))
+	assert(leader.to_global(Vector3.UP*0.5).is_equal_approx(rig.marker.global_position))
+	var lens := game.ros_dive.camera
+	var far_end := maxf(-lens.to_local(game.ros_dive.bait.global_position).z,-lens.to_local(rig.marker.global_position).z)
+	var pixel_m := 2.0*far_end*tan(deg_to_rad(lens.fov*0.5))/river.view.size.y
+	assert(leader.global_basis.x.length()*cos(PI/6.0)>pixel_m,"Leader covers a pixel even at the far end")
 	assert(game.fishing_bottom.visible and game.dive_button.visible)
 	# This fixture tests hook set. test_ros_encounter covers a refusal.
 	rig.visitor.declines = false

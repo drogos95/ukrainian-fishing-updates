@@ -32,6 +32,16 @@ var world: Node3D
 var camera: Camera3D
 # The eye camera remains the walking/IK reference. Only one camera renders.
 var follow_camera: Camera3D
+
+# Two line segments per permanent stem, from the same control points as
+# the bark shader. Keep the boot-height circles for footpath collisions.
+class FollowStem:
+	var base: Vector3
+	var fork: Vector3
+	var tip: Vector3
+	var clearance: float
+
+var _follow_stems: Array[FollowStem] = []
 var third_person: bool = false
 var river_mesh: MeshInstance3D
 var banks_mesh: MeshInstance3D
@@ -93,18 +103,30 @@ var walking_started: bool = false
 # photos remain in the parent canvas with their original pixel values.
 const FINISH := """shader_type canvas_item;
 render_mode unshaded;
+uniform bool smooth_edges = false;
 void fragment() {
-	// Match the display UV exactly. Only colour and falloff vary here.
+	// Keep the primary sample centred on the display pixel.
 	vec3 col = texture(TEXTURE,UV).rgb;
 	const vec3 luma = vec3(0.2126,0.7152,0.0722);
 	// A restrained display curve with cool shade and a warm shoulder.
 	// Fixed black and white points preserve fireflies and night fishing.
 	float y = dot(col,luma);
+	// A short filter along a jagged edge. Keep the middle sample
+	// dominant so the float, grass tips and thin guides retain contrast.
+	// No second pass, history texture or screen copy on mobile.
+	vec2 slope = vec2(dFdx(y),dFdy(y));
+	float edge = dot(slope,slope);
+	if (smooth_edges && edge>0.0036) {
+		vec2 step_uv = TEXTURE_PIXEL_SIZE*vec2(slope.y,-slope.x)*inversesqrt(edge)*0.72;
+		vec3 around = 0.5*(textureLod(TEXTURE,UV-step_uv,0.0).rgb+textureLod(TEXTURE,UV+step_uv,0.0).rgb);
+		col = mix(col,around,0.38*smoothstep(0.0036,0.046,edge));
+		y = dot(col,luma);
+	}
 	vec3 tint = mix(vec3(-0.017,0.002,0.016),vec3(0.011,0.005,-0.006),y);
-	col += col*(1.0-col)*((y-0.45)*0.43+tint);
+	col += col*(1.0-col)*((y-0.46)*0.19+tint);
 	vec2 centred = UV*2.0-1.0;
 	float corner = dot(centred*vec2(0.72,1.0),centred);
-	col *= 1.0-0.046*corner*corner;
+	col *= 1.0-0.029*corner*corner;
 	COLOR = vec4(clamp(col,vec3(0.0),vec3(1.0)),1.0);
 }
 """
@@ -256,23 +278,63 @@ func set_third_person(enabled: bool) -> bool:
 		camera.make_current()
 	return true
 
+func _record_stem(pose: Transform3D, bend: Color) -> void:
+	var axis := pose.basis.y
+	var foot := pose.origin-axis*0.5
+	# Only keep the trees the orbit can reach from the playable bank.
+	if absf(foot.x)>BANK_LIMIT_M+8.0:
+		return
+	var inland := foot.z-terrain.near_z(foot.x)
+	if inland<0.0 or inland>INLAND_LIMIT_M+10.0:
+		return
+	var stem := FollowStem.new()
+	stem.base = foot
+	stem.fork = foot+axis*0.4+Vector3(bend.r-0.5,bend.g-0.5,bend.b-0.5)*axis.length()
+	stem.tip = foot+axis
+	stem.clearance = pose.basis.x.length()*0.5+0.26
+	_follow_stems.append(stem)
+
+# Sweep the whole boom, including the shoulder offset. A wider approach
+# cone reduces travel before contact and restores it continuously on exit,
+# even when the closest point moves behind the player. No frame history
+# or extra processing is needed while the player stands still.
+static func _boom_limit(start: Vector3, end: Vector3, a: Vector3, b: Vector3, radius: float) -> float:
+	var pair := Geometry3D.get_closest_points_between_segments(start,end,a,b)
+	var along := start.distance_to(pair[0])
+	var gap := pair[0].distance_to(pair[1])
+	return maxf(0.0,along-radius)+maxf(0.0,gap-radius)*2.25
+
 func update_follow_camera() -> void:
 	if not third_person:
 		return
 	# Orbit about the player, with open water on the right of the portrait view.
 	shore_material.set_shader_parameter("angler_pose",Vector4(camera.position.x,camera.position.z,cos(walk_yaw),-sin(walk_yaw)))
 	var tilt: float = clampf(walk_pitch*0.6,-0.56,-0.085)
-	var basis := Basis(Vector3.UP,walk_yaw+0.14)*Basis(Vector3.RIGHT,tilt)
-	var pivot: Vector3 = camera.position+Vector3.DOWN*0.34+basis.x*0.48
-	var back := 4.55
-	var origin := Vector2(pivot.x,pivot.z)
-	var offset := Vector2(basis.z.x,basis.z.z)
-	for tree in trunk_obstacles:
-		var trunk := Vector2(tree.x,tree.z)
-		var t := clampf((trunk-origin).dot(offset)/offset.length_squared(),0.0,back)
-		if (origin+t*offset).distance_squared_to(trunk)<pow(tree.y+0.18,2):
-			back = maxf(0.76,t-tree.y-0.28)
-	follow_camera.transform = Transform3D(basis,pivot+basis.z*back)
+	var yaw := Basis(Vector3.UP,walk_yaw+0.14)
+	var basis := yaw*Basis(Vector3.RIGHT,tilt)
+	var rest := camera.position+Vector3.DOWN*0.34+basis.x*0.48+basis.z*4.55
+	# Retract up over the head instead of cutting through the backpack.
+	# A leaning bole can extend beyond its footpath circle at head height.
+	var start := camera.position+Vector3.UP*0.69
+	for stem in _follow_stems:
+		var away := Vector3(start.x-stem.base.x,0.0,start.z-stem.base.z)
+		if away.length_squared()>2.25:
+			continue
+		var a := stem.base if start.y<stem.fork.y else stem.fork
+		var b := stem.fork if start.y<stem.fork.y else stem.tip
+		var wood := a.lerp(b,clampf(inverse_lerp(a.y,b.y,start.y),0.0,1.0))
+		var outward := away.normalized()
+		start += outward*maxf(0.0,stem.clearance-(start-wood).dot(outward))
+	var length := start.distance_to(rest)
+	var travel := length
+	for stem in _follow_stems:
+		if start.distance_squared_to(stem.base)>64.0:
+			continue
+		travel = minf(travel,_boom_limit(start,rest,stem.base,stem.fork,stem.clearance))
+		travel = minf(travel,_boom_limit(start,rest,stem.fork,stem.tip,stem.clearance))
+	var lift := 1.0-smoothstep(0.0,2.5,travel)
+	var eye := start.lerp(rest,travel/length)
+	follow_camera.transform = Transform3D(yaw*Basis(Vector3.RIGHT,lerpf(tilt,-0.76,lift)),eye)
 
 func begin_walk() -> bool:
 	if not is_instance_valid(camera):
@@ -664,6 +726,8 @@ func plant_batch(label: String, mesh: Mesh, transforms: Array[Transform3D], tint
 		batch.set_instance_color(i, tints[i])
 		if batch.use_custom_data:
 			batch.set_instance_custom_data(i,bends[i])
+			if label=="TreeTrunks":
+				_record_stem(transforms[i],bends[i])
 	var instance := MultiMeshInstance3D.new()
 	instance.name = label
 	instance.set_meta("recipe_count",transforms.size())
@@ -779,6 +843,8 @@ func apply_render_tier() -> void:
 		return
 	var tier := render_budget.tier
 	view.size = render_budget.render_size(source_aspect)
+	if material is ShaderMaterial:
+		material.set_shader_parameter("smooth_edges",tier<2)
 	shore_material.set_shader_parameter("relief",tier<2)
 	RosWater.set_detail(water_material,tier<2)
 	atmosphere.material.set_shader_parameter("economy",tier>=2)

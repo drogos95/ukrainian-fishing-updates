@@ -973,6 +973,8 @@ var shared_rig_active: bool = false
 var hud_walk_toggle: Button
 var hud_camera_toggle: Button
 var walk_mode: bool = false
+var walk_hint_left := 0.0
+var walk_hint_seen := false
 var walk_move_touch: int = -1
 var walk_look_touch: int = -1
 var walk_drag_origin := Vector2.ZERO
@@ -1265,7 +1267,11 @@ func _ready():
 	river_scene.bind_display(get_photo_rect)
 	var ros_photo: Dictionary = catalog.scenes[0]
 	river_scene_ready = river_scene.initialize(read_water_outline(ros_photo),Vector2(float(ros_photo["width"]),float(ros_photo["height"])))
+	# HUD construction precedes scene initialization. An empty save does
+	# not restore a mode or emit a control change on its first visit.
+	refresh_river_mode_controls()
 	if run_model_tests:
+		assert(hud_river_toggle.visible and not settings_river_toggle.disabled, "First Ros visit exposes the mode before any interaction")
 		assert(river_scene_ready and river_scene.verify_geometry(), "Ros geometry and original cast-coordinate projection")
 		print("ROS_NATIVE_GEOMETRY_PASS")
 		assert(river_scene.verify_walk(),"Bank walking, eye height, water boundary and moved-camera casting")
@@ -2045,6 +2051,12 @@ func _process(delta: float):
 	if walk_mode and (not render_river or cast_state!=CastState.IDLE):
 		set_walk_mode(false)
 	if walk_mode and render_river:
+		if walk_hint_left > 0.0:
+			if walk_direction.length_squared() > 0.01 or walk_look_touch != -1:
+				walk_hint_left = minf(walk_hint_left,0.34)
+			walk_hint_left = maxf(0.0,walk_hint_left-delta)
+			if walk_hint_left < 0.4:
+				queue_redraw()
 		if river_scene.move_walk(walk_direction,delta):
 			queue_redraw()
 	ros_trace_tick(render_river)
@@ -2175,7 +2187,6 @@ func _process(delta: float):
 	frames += 1
 	if elapsed >= 1.0:
 		if fps_label.visible:
-			fps_label.position.y = 60 if render_river else 8
 			fps_label.text = ("%d FPS · %.1f мс" % [roundi(frames/elapsed),1000.0*elapsed/frames])
 			if render_river:
 				fps_label.text += " · %dp" % river_scene.view.size.y
@@ -2193,12 +2204,14 @@ func _draw():
 		draw_circle(stick.origin,stick.STICK,Color("#0d292779"),true,-1,true)
 		draw_circle(stick.origin+stick.stick*stick.STICK,17.0,Color("#cfecd1be"),true,-1,true)
 	if walk_mode and rig_visible_last and river_scene.active:
-		var font: Font = ThemeDB.fallback_font
-		var hint: String = "Ліворуч — рух   |   Праворуч — огляд"
-		var width: float = font.get_string_size(hint,HORIZONTAL_ALIGNMENT_LEFT,-1,14).x
-		var center := Vector2(size.x*0.5,size.y*0.58)
-		draw_rect(Rect2(center-Vector2(width*0.5+10,20),Vector2(width+20,28)),Color(0.0,0.0,0.0,0.48))
-		draw_string(font,center-Vector2(width*0.5,0),hint,HORIZONTAL_ALIGNMENT_LEFT,-1,14,Color.WHITE)
+		if walk_hint_left>0.0 and game_settings.get("controlHints",true):
+			var fade := smoothstep(0.0,0.34,walk_hint_left)
+			var font: Font = ThemeDB.fallback_font
+			var hint := "Ліворуч — рух   |   Праворуч — огляд"
+			var width := font.get_string_size(hint,HORIZONTAL_ALIGNMENT_LEFT,-1,13).x
+			var center := Vector2(size.x*0.5,fishing_bottom.get_global_rect().position.y-21.0)
+			draw_rect(Rect2(center-Vector2(width*0.5+10,19),Vector2(width+20,27)),Color(0.025,0.09,0.075,0.56*fade))
+			draw_string(font,center-Vector2(width*0.5,0),hint,HORIZONTAL_ALIGNMENT_LEFT,-1,13,Color(1,1,1,fade))
 		if walk_move_touch!=-1:
 			draw_circle(walk_drag_origin,WALK_STICK_RADIUS,Color(0.1,0.15,0.1,0.45),true,-1,true)
 			draw_circle(walk_drag_origin+Vector2(walk_direction.x,-walk_direction.y)*WALK_STICK_RADIUS,18.0,Color(0.9,0.95,0.9,0.65),true,-1,true)
@@ -3096,6 +3109,11 @@ func set_walk_mode(enabled: bool) -> void:
 	var wanted: bool = enabled and river_mode_available() and river_3d_enabled and cast_state==CastState.IDLE and not home_open and not permit_clock_paused()
 	if wanted and not river_scene.begin_walk():
 		wanted = false
+	if wanted and not walk_mode and not walk_hint_seen and game_settings.get("controlHints",true):
+		walk_hint_left = 3.2
+		walk_hint_seen = true
+	elif not wanted:
+		walk_hint_left = 0.0
 	walk_mode = wanted
 	clear_walk_input()
 	refresh_river_mode_controls()
@@ -3380,6 +3398,10 @@ func setup_legacy_import():
 	dive_species.offset_right = -12
 	dive_species.offset_top = 12
 	dive_species.offset_bottom = 56
+	for strip: Control in [controls_panel,dive_species]:
+		strip.resized.connect(position_fps_label)
+		strip.visibility_changed.connect(position_fps_label)
+	position_fps_label()
 	for index in range(3):
 		_dive_tool(dive_species,RosDive.NAMES[index],choose_dive_species.bind(index))
 	_dive_tool(dive_species,"На берег",toggle_dive)
@@ -3579,7 +3601,7 @@ func setup_legacy_import():
 	hud_menu_button = Button.new()
 	hud_menu_button.text = "Меню"
 	hud_menu_button.add_theme_font_size_override("font_size",13)
-	hud_menu_button.custom_minimum_size = Vector2(42,44)
+	hud_menu_button.custom_minimum_size = Vector2(64,44)
 	equipment_row.add_child(hud_menu_button)
 	hud_menu_button.pressed.connect(func():
 		if cast_state == CastState.IDLE:
@@ -3689,7 +3711,7 @@ func setup_legacy_import():
 	compact_mobile_controls(bottom)
 	# These controls have fixed, short captions. Preserve their glyphs and
 	# intrinsic width instead of clipping to the generic tile dimensions.
-	for fixed: Button in [hud_walk_toggle,hud_camera_toggle,hud_depth_minus,hud_depth_plus]:
+	for fixed: Button in [hud_walk_toggle,hud_camera_toggle,hud_depth_minus,hud_depth_plus,hud_menu_button]:
 		fixed.clip_text = false
 		fixed.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	hud_depth_value.autowrap_mode = TextServer.AUTOWRAP_OFF
@@ -8370,6 +8392,8 @@ func apply_game_settings() -> void:
 	Engine.max_fps = int(game_settings["frameRate"])
 	if is_instance_valid(fps_label):
 		fps_label.visible = bool(game_settings["showFPS"])
+		if is_instance_valid(dive_species):
+			position_fps_label()
 	for rate in fresh_fps_buttons:
 		var button: Button = fresh_fps_buttons[rate]
 		button.set_pressed_no_signal(int(rate) == int(game_settings["frameRate"]))
@@ -8985,6 +9009,18 @@ func open_page_navigation(page: MenuPage, index: int) -> void:
 		3:
 			stats_dialog.dialog_text = player_stats_text()
 			stats_dialog.popup_centered()
+
+# Container layout can finish after the process tick. Track the resulting
+# rectangle, including changes caused by folding or wrapping a long title.
+func position_fps_label() -> void:
+	if not is_instance_valid(fps_label) or not fps_label.visible:
+		return
+	if controls_panel.visible:
+		fps_label.position.y = controls_panel.get_global_rect().end.y+5.0
+	elif dive_species.visible:
+		fps_label.position.y = dive_species.get_global_rect().end.y+5.0
+	else:
+		fps_label.position.y = 8.0
 
 func refresh_hud_height() -> void:
 	if is_instance_valid(controls_panel):
@@ -9818,7 +9854,7 @@ func refresh_dive_controls(rendering: bool) -> void:
 	if dive_species.visible:
 		var swimmer := ros_dive.swim
 		dive_controls.visible = swimmer.active
-		dive_hint.visible = swimmer.active
+		dive_hint.visible = swimmer.active and game_settings.get("controlHints",true)
 		dive_free.visible = not swimmer.active
 		if swimmer.active:
 			set_hud_label(dive_readout,"Глибина %.1f м\nДо дна %.1f м" % [-ros_dive.camera.position.y,maxf(0.0,swimmer.sounder+ros_dive.camera.position.y)])

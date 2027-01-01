@@ -45,7 +45,7 @@ void fragment() {
 	float tide = elevation + 0.032*(grain.r-0.5) + 0.075*(broad-0.5);
 	float wet = (1.0-smoothstep(-0.045,0.095,tide));
 	float damp = max(wet,rain_wet*(0.65+0.35*grain.g));
-	ALBEDO = base * (0.53+broad*0.51+grain.r*0.26);
+	ALBEDO = base * (0.57+broad*0.51+grain.r*0.18);
 	if (use_vertex_color && detail_fade>0.0) {
 		// UV.x is metres inland, UV.y is wear from the footpath.
 		float reach = UV.x + 0.73*(broad-0.5) + 0.42*(grain.r-0.5);
@@ -59,12 +59,12 @@ void fragment() {
 		float fine = smoothstep(0.48,0.87,grain.r*0.52+broad*0.62+clay*0.2);
 		float litter = max(trail, smoothstep(0.47,0.78,1.0-broad+0.29*(grain.g-0.5))*0.76);
 		vec4 mix4 = vec4((1.0-grass_zone)*vec2(1.0-fine,fine),grass_zone*vec2(1.0-litter,litter));
-		vec2 s = p*0.32+0.034*(grain-0.5);
+		vec2 s = p*0.32+0.014*(grain-0.5);
 		// Sloped cut faces expose damp horizontal layers. Feed the
 		// local elevation into the texture to avoid vertical smearing.
 		vec2 m = vec2(p.x-p.y,p.x+p.y)*0.29;
 		m.y += wall*terrain_world.y*0.76;
-		vec2 g = p*0.27+0.044*(grain-0.5);
+		vec2 g = p*0.30+0.009*(grain-0.5);
 		vec2 l = vec2(p.x+p.y,p.y-p.x)*0.31;
 		vec3 grains = texture(sand,s).rgb;
 		vec3 tex = grains*mix4.x;
@@ -96,7 +96,7 @@ void fragment() {
 		tex = mix(tex,dry_leaf,grit_sample.b*cover*drift*(1.0-0.46*wet));
 		float edge = 1.0-smoothstep(0.055,0.32,abs(UV.x+0.08*(grain.r-0.5)));
 		tex *= 1.0-edge*(0.24+0.14*grain.g);
-		ALBEDO = mix(ALBEDO,tex*(0.79+0.28*broad)+base*0.058,detail_fade*0.94);
+		ALBEDO = mix(ALBEDO,tex*(0.775+0.30*broad)+base*0.058,detail_fade*0.94);
 		if (relief) {
 			vec2 dn = vec2(0.0);
 			if (grass_zone<1.0) {
@@ -109,14 +109,17 @@ void fragment() {
 				dn += (texture(grass_n,g).xy-0.5)*mix4.z+vec2(ln.x+ln.y,ln.y-ln.x)*0.707*mix4.w;
 			}
 			// Let the grassy bank read as a soft mat instead of hard ridges.
-			float relief_gain = mix(1.32,0.76,grass_zone);
+			float relief_gain = mix(0.97,0.51,grass_zone);
 			NORMAL=normalize(NORMAL+mat3(VIEW_MATRIX)*vec3(dn.x,0.0,-dn.y)*(relief_gain*detail_fade));
 		}
 	}
 	if (use_vertex_color) {
 		vec2 shade_uv = (p+vec2(80.0,55.0))/vec2(160.0,80.0);
 		float shade = texture(shade_tex,shade_uv).r;
-		ALBEDO *= mix(vec3(1.0), vec3(shade,shade,0.1+0.9*shade),detail_fade);
+		// Ground contact survives an overcast sky, projected shade softens
+		// in rain. Varying its edge uses the existing ground noise.
+		float canopy = (1.0-shade)*(0.73+0.27*sun_flux)*(0.83+0.31*broad);
+		ALBEDO *= vec3(1.0)-vec3(1.0,0.94,0.78)*canopy*detail_fade;
 	}
 	ALBEDO *= mix(vec3(1.0),vec3(0.62,0.71,0.68),damp);
 	// Dark saturated band above the waterline. The glancing highlight
@@ -163,6 +166,11 @@ void fragment() {
 		// Light lost on the way from surface to bed. Suspended sediment
 		// between bed and the lens is applied independently by the camera.
 		ALBEDO *= mix(vec3(0.95,1.02,0.98),vec3(0.48,0.79,0.77),smoothstep(0.2,4.0,-terrain_world.y));
+		// Silty hollows and sand fans. Reuse the existing grit channels
+		// and measured bed slope. This branch is only seen by the diver.
+		float sandbar = smoothstep(0.38,0.68,broad*0.63+grain.g*0.37+0.13*scarp);
+		vec3 pigment = mix(vec3(0.69,0.82,0.72),vec3(1.21,1.10,0.94),sandbar);
+		ALBEDO *= pigment*(0.91+0.18*grain.r);
 		ROUGHNESS = 0.84;
 		SPECULAR = 0.085;
 	}

@@ -180,17 +180,28 @@ static func _ribbons() -> ArrayMesh:
 		var a := 2.4*blade
 		var out := Vector3(sin(a),0,cos(a))
 		var side := Vector3(cos(a),0,-sin(a))
-		var height := 1.0-0.09*blade
+		# Narrow, gently twisting centre ribbons and recurved outer leaves
+		# share the same six sections. The root stays buried on a slope.
+		var broad := blade==3 or blade==6
+		var height := 1.0-0.079*blade
+		var spread := 0.09+0.038*blade
+		var base_colour := Color("#31492c") if broad else Color("#354124")
+		var end_colour := Color("#91af64") if broad else Color("#a1b659")
 		for row in range(6):
 			var t := row*0.20
-			var width := (0.021+0.011*sin(a))*(0.8+0.5*sin(t*PI))*(1.0-0.96*pow(t,5))
-			var centre := out*(0.069+0.29*t*t*(1.2-height))+Vector3.UP*(t*height)
-			centre += side*0.047*sin(t*5.0+a)
+			var width := (0.016+0.006*sin(a))*(0.72+0.46*sin(t*PI))*(1.0-0.91*pow(t,5))
+			if broad:
+				width = 0.007+0.043*pow(maxf(0.0,sin(t*t*PI)),0.72)
+			var centre := out*(0.026+spread*t*t)+Vector3.UP*(height*t*(1.0-0.047*blade*t*t))
+			centre += side*0.046*t*sin(t*5.7+a)
+			var twist := 0.72*t*sin(a+t*2.6)
+			var across := side*cos(twist)+out*sin(twist)
+			var face := out*cos(twist)-side*sin(twist)
 			for hand: float in [-1.0,1.0]:
 				tool.set_uv(Vector2(0.5+0.5*hand,t))
-				tool.set_normal((out+Vector3.UP*(0.52+t)).normalized())
-				tool.set_color(Color("#304321").lerp(Color("#97b74a"),t))
-				tool.add_vertex(centre+side*(width*hand))
+				tool.set_normal((face+Vector3.UP*(0.24+t*spread*2.7)+across*hand*0.21).normalized())
+				tool.set_color(base_colour.lerp(end_colour,smoothstep(0.0,1.0,t)))
+				tool.add_vertex(centre+across*(width*hand))
 			if row>0:
 				var base := blade*12+(row-1)*2
 				for i in [0,2,1,1,2,3]:
@@ -363,7 +374,7 @@ func _scatter(centre: Vector2,tier: int) -> void:
 			var f := (float(row)+0.5)/_rows
 			var drift := Vector2(tangent.x,tangent.z).normalized()*(0.084+1.19*f*(1.0-f))+Vector2.ONE*0.5
 			if p.y< -0.86 and d2<45.0 and up.y>0.79 and i%23==4:
-				var length := rng.randf_range(0.68,1.45)
+				var length := rng.randf_range(0.54,1.08)
 				_trunks.put(p,_floor_basis(up,yaw,Vector3.ONE*length),Color.WHITE)
 			if p.y< -0.61 and d2<31.0 and i%13==1:
 				for b in range(7-tier):
@@ -385,9 +396,19 @@ func _scatter(centre: Vector2,tier: int) -> void:
 						var orient := Basis(Vector3.UP,rng.randf_range(-0.25,0.25)-atan2(tangent.z,tangent.x))
 						_fries.put(pos3,orient.scaled(Vector3.ONE*rng.randf_range(0.052,0.106)),Color.WHITE,Color(seed_value,rng.randf(),0,1))
 			elif value<0.51:
-				var size := 0.031+0.223*pow(rng.randf(),2.9)
-				var axes := _floor_basis(up,yaw,Vector3(size,size*rng.randf_range(0.48,1.0),size))
-				_rocks.put(p,axes,Color("#88857a").lerp(Color("#ffeecb"),rng.randf()))
+				var size := 0.027+0.145*pow(rng.randf(),2.9)
+				var axes := _floor_basis(up,yaw,Vector3(size,size*rng.randf_range(0.43,0.77),size))
+				var tint := Color("#92877a").lerp(Color("#e7dac2"),rng.randf())
+				_rocks.put(p,axes,tint)
+				# Two satellite pebbles in the same triangle, with no new
+				# random samples or changes to the school's spawn sequence.
+				if tier<2 and size>0.083 and d2<25.0:
+					for corner: Vector3 in [right,far]:
+						var gap := p.distance_to(corner)
+						if gap>size*1.6:
+							var spot := p.move_toward(corner,size*1.43)
+							var scale := size*(0.22+0.12*absf(sin(gap*7.0)))
+							_rocks.put(spot,_floor_basis(up,yaw+gap,Vector3(scale,scale*0.59,scale)),tint.darkened(0.11))
 			elif value<0.65 and up.y>0.62:
 				var size := rng.randf_range(0.038,0.087)
 				for k in range(4 if tier<2 else 2):

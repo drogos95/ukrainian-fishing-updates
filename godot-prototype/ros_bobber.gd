@@ -108,7 +108,9 @@ func pose(body: MeshInstance3D, stem: MeshInstance3D, origin: Vector3, axis: Vec
 	if camera != null:
 		var pixels := maxf(360.0,camera.get_viewport().get_visible_rect().size.y)
 		var footprint := camera.global_position.distance_to(origin)*2.0*tan(deg_to_rad(camera.fov*0.5))/pixels
-		width = clampf(footprint*1.35/0.013,scale_factor,scale_factor*3.4)
+		# A red core plus a second sample keeps the antenna distinct from
+		# the one-pixel filament when the scene is scaled to the display.
+		width = clampf(footprint*2.1/0.013,scale_factor,scale_factor*3.4)
 	var height := lerpf(scale_factor,width,0.18)
 	var frame := Transform3D(rotation.scaled_local(Vector3(width,height,width)),origin)
 	body.global_transform = frame

@@ -329,22 +329,34 @@ static func _lily(flower: bool) -> ArrayMesh:
 static func _blades() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for i in range(5):
+	# One long arched blade and three shorter spears per plant. A
+	# narrower base and rotating normals soften the silhouettes at eye level.
+	var base := 0
+	for i in range(4):
 		var a := i*2.4
 		var direction := Vector3(cos(a),0,sin(a))
 		var side := direction.cross(Vector3.UP)
-		var foot := direction*0.23
-		var bend := direction*(0.31+0.13*sin(i))+Vector3.UP*(0.33+0.05*i)
-		var tip := direction*(0.71+0.22*cos(i))+Vector3.UP*(0.52+0.114*i)
-		st.set_normal((direction+Vector3.UP*0.62).normalized())
-		st.set_color(Color("#686639"))
-		st.add_vertex(foot-side*0.05)
-		st.add_vertex(foot+side*0.05)
-		st.set_color(Color("#dfeb93"))
-		st.add_vertex(bend-side*0.08)
-		st.add_vertex(bend+side*0.08)
-		st.set_color(Color.WHITE)
-		st.add_vertex(tip)
-		for index in [0,1,2,2,1,3,2,3,4]:
-			st.add_index(5*i+index)
+		var sections := 3 if i==3 else 2
+		var height := 0.66+0.121*i
+		var spread := 0.51+0.18*cos(a)
+		for row in range(sections+1):
+			var t := float(row)/sections
+			var centre := direction*(0.112+spread*t*t)+Vector3.UP*height*t*(1.0-0.23*spread*t*t)
+			centre += side*0.10*t*sin(a+2.8*t)
+			var half_width := 0.032+0.025*sin(PI*t)
+			var across := side.rotated(Vector3.UP,0.59*t*sin(a))
+			st.set_normal((direction+Vector3.UP*(0.21+spread*t*1.7)).normalized())
+			st.set_color(Color("#66673e").lerp(Color("#ecf5bc"),t))
+			if row==sections:
+				st.add_vertex(centre)
+				for index in [0,1,2]:
+					st.add_index(base+index)
+				base += 3
+			else:
+				st.add_vertex(centre-across*half_width)
+				st.add_vertex(centre+across*half_width)
+				if row>0:
+					for index in [0,1,2,2,1,3]:
+						st.add_index(base+index)
+					base += 2
 	return st.commit()

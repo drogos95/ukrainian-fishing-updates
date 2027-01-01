@@ -175,7 +175,12 @@ void fragment() {
 	line_instance.mesh = line_mesh
 	line_material = StandardMaterial3D.new()
 	line_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	line_material.albedo_color = Color(0.83,0.86,0.83)
+	line_material.albedo_color = Color("#cad5c6")
+	line_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	line_material.vertex_color_use_as_albedo = true
+	# Blend after the river surface, while retaining the depth test against
+	# the float, the rod and the banks.
+	line_material.render_priority = 1
 	line_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(line_instance)
 	marker = Node3D.new()
@@ -898,6 +903,15 @@ func release_cast() -> void:
 	flight_elapsed = 0.0
 	airborne = true
 
+# A one-pixel strip otherwise turns a 0.18 mm filament into an opaque
+# white cord. Keep every cable particle, but lose contrast where slack
+# lies in the surface film. The dive camera sees the submerged span.
+static func line_coverage(p: Vector3, eye: Vector3) -> float:
+	if eye.y < 0.0:
+		return 0.34 * (1.0 - smoothstep(-0.12,0.0,p.y))
+	var air := lerpf(0.42,0.21,smoothstep(0.8,8.5,p.distance_to(eye)))
+	return air * smoothstep(0.05,1.25,p.y)
+
 func refresh_line() -> void:
 	line_mesh.clear_surfaces()
 	rendered_line_route = line_route_world()
@@ -907,8 +921,11 @@ func refresh_line() -> void:
 	route_material_m = air_line.full_material_m.duplicate()
 	if load_model.broken:
 		route_material_m.resize(rendered_line_route.size())
+	var eye := camera.get_viewport().get_camera_3d()
+	var viewpoint := eye.global_position if eye else camera.global_position
 	line_mesh.surface_begin(Mesh.PRIMITIVE_LINE_STRIP,line_material)
 	for p in rendered_line_route:
+		line_mesh.surface_set_color(Color(1.0,1.0,1.0,line_coverage(p,viewpoint)))
 		line_mesh.surface_add_vertex(to_local(p))
 	line_mesh.surface_end()
 

@@ -154,14 +154,16 @@ func _make_bait() -> void:
 	_piece(spoon,Vector3(-0.036,0,0),Vector3(0.026,0.019,0.011),Color("#e05a24"))
 	leader = MeshInstance3D.new()
 	var line := CylinderMesh.new()
-	line.top_radius = 0.0008
-	line.bottom_radius = 0.0008
+	line.top_radius = 0.5
+	line.bottom_radius = 0.5
 	line.height = 1.0
-	line.radial_segments = 4
+	line.radial_segments = 6
 	line.rings = 0
 	leader.mesh = line
 	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color("#b4c7ad")
+	mat.albedo_color = Color("#b4c7ad",0.38)
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	leader.material_override = mat
 	leader.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	observer.add_child(leader)
@@ -313,13 +315,6 @@ func track(dt: float, rig, point: Vector3, fighting: bool) -> void:
 			bait.rotation = Vector3(0.19*sin(schools.clock*2.6),0.53*sin(schools.clock*1.7),0.13*sin(schools.clock*3.1))
 		spoon.position = point
 		spoon.rotation = Vector3(0.52*sin(schools.clock*6.0),0.11,0.19*sin(schools.clock*4.3))
-		if leader.visible:
-			leader.position = point.lerp(rig.marker.global_position,0.5)
-			leader.scale.y = maxf(0.005,point.distance_to(rig.marker.global_position))
-			# Keep the filament continuous when it drops below a pixel.
-			var thickness := clampf(_span*1.02,1.0,2.05)
-			leader.scale.x = thickness
-			leader.scale.z = thickness
 		var close: bool = is_instance_valid(rig.fish_mesh) and rig.fish_mesh.visible
 		if close:
 			subject = rig.fish_mesh
@@ -380,11 +375,27 @@ func track(dt: float, rig, point: Vector3, fighting: bool) -> void:
 	var height := clampf(target.y+0.106*span,-column+0.16,-0.104)
 	camera.position = Vector3(eye.x,height,eye.y)
 	camera.look_at(target,Vector3.UP)
+	if leader.visible:
+		_place_leader(bait.global_position,rig.marker.global_position)
 	if not fishing and group!=null and subject!=null:
 		_frame_shoal()
 	else:
 		_clear_corridor()
 	_illuminate(dt,subject)
+
+# Compute the leader's diameter after the camera has moved. The far end
+# must cover a pixel even across the flats of the hexagon at 540p.
+func _place_leader(hook: Vector3, knot: Vector3) -> void:
+	var span := knot-hook
+	var length_m := span.length()
+	if length_m < 0.001:
+		leader.hide()
+		return
+	var depth := maxf(-camera.to_local(hook).z,-camera.to_local(knot).z)
+	var pixels := maxf(1.0,camera.get_viewport().get_visible_rect().size.y)
+	var diameter := maxf(0.0016,1.65*2.0*depth*tan(deg_to_rad(camera.fov*0.5))/pixels)
+	var frame := Basis(Quaternion(Vector3.UP,span/length_m))
+	leader.global_transform = Transform3D(frame.scaled_local(Vector3(diameter,length_m,diameter)),hook.lerp(knot,0.5))
 
 func _clear_shadow() -> void:
 	if _lit:

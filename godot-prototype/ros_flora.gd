@@ -11,6 +11,7 @@ class Batch:
 	var tints: Array[Color] = []
 	var bends := PackedColorArray()
 	var anchors := 0
+	var principal: Dictionary[Vector3,bool] = {}
 	var stand := Vector2.INF
 	var owners := PackedVector2Array()
 	var root_y := -1.0
@@ -76,6 +77,14 @@ class Batch:
 			order.seed = 8531
 			for i in range(poses.size()-1,anchors,-1):
 				_exchange(i,order.randi_range(anchors,i))
+		if not principal.is_empty():
+			# Each sector shortens its own prefix on small devices. Keep
+			# the leaves on the largest forks ahead of the fine twigs.
+			var front := anchors
+			for i in range(anchors,poses.size()):
+				if principal.has(poses[i].origin):
+					_exchange(i,front)
+					front += 1
 		scene.lod.prefix(label,anchors,owners)
 		scene.plant_batch(label,mesh,poses,tints,bends)
 
@@ -97,6 +106,7 @@ static func build(scene) -> void:
 	_landing(scene,grass,reeds,stones)
 	_verge(scene,grass,stones)
 	_willow(scene,wood,crowns,leaves)
+	preload("res://ros_skyline.gd").ridge_gardens(scene,crowns,leaves)
 	scene.weather._mist.capture(crowns.poses)
 	preload("res://ros_soil.gd").bake_shade(scene,crowns.poses)
 	var stem := CylinderMesh.new()
@@ -156,7 +166,9 @@ void vertex() {
 		float bend = min(t/0.4,(1.0-t)/0.6);
 		float base = 1.0-smoothstep(0.0,0.16,t);
 		float flutes = sin(18.84956*UV.x+COLOR.a*46.0);
-		VERTEX += axis*(t-ring)+offset*bend+radial*base*(0.37+0.16*flutes);
+		// Follow the grain through a slight swell at the first union.
+		float knot = (1.0-smoothstep(0.0,0.27,abs(t-0.4)))*(0.07+0.045*flutes);
+		VERTEX += axis*(t-ring)+offset*bend+radial*(base*(0.37+0.16*flutes)+knot);
 		vec3 tangent = normalize(axis+offset*mix(2.5,-1.66667,smoothstep(0.18,0.62,t)));
 		vec3 n = normalize(radial);
 		NORMAL = normalize(n+tangent*(0.028+0.22*base-dot(n,tangent)));
@@ -165,7 +177,10 @@ void vertex() {
 	foot = COLOR.a<0.99 ? 1.0-smoothstep(-0.04,0.62,rise) : 0.0;
 	VERTEX.xz += flex(VERTEX,COLOR.a);
 	if (bole) {
-		bark_uv = vec2(UV.x,-VERTEX.y*1.17)+fract(COLOR.a*vec2(94.0,31.0));
+		// Keep the long grooves in proportion on slim birches. An entire
+		// turn in U keeps both copies of the cylinder seam coincident.
+		float scale = clamp(0.31/length(MODEL_MATRIX[0].xyz),0.94,2.35);
+		bark_uv = vec2(UV.x,-VERTEX.y*scale)+fract(COLOR.a*vec2(94.0,31.0));
 	} else {
 		bark_uv = UV*vec2(1.0,height*1.23)+fract(centre.xz*vec2(0.84,0.29));
 	}
@@ -176,7 +191,7 @@ void fragment() {
 	vec3 detail = vec3(0.40);
 	if (photo) {
 		detail = texture(bark_map,bark_uv).rgb;
-		wood *= 0.57+1.40*detail;
+		wood *= 0.63+1.14*detail;
 	}
 	// Birch bark has horizontal lenticels over the vertical relief.
 	if (COLOR.a < 0.5) {
@@ -185,6 +200,12 @@ void fragment() {
 		vec3 birch = COLOR.rgb*(0.51+0.44*detail.g+0.28*furrow);
 		wood = mix(birch,vec3(0.145,0.135,0.115),scar*0.88);
 	}
+	// Perturb close bark from the sampled relief, no extra map or tap.
+	// Fade before individual grooves become smaller than a pixel.
+	float grain = detail.g+0.16*furrow;
+	vec3 grad = vec3(dFdx(grain),dFdy(grain),0.0);
+	float relief = 1.0-smoothstep(1.5,34.0,dot(VERTEX,VERTEX));
+	NORMAL = normalize(NORMAL-(grad-NORMAL*dot(grad,NORMAL))*relief*1.36);
 	float moss = smoothstep(0.41,0.76,furrow)*(0.25+foot*0.7);
 	ALBEDO = mix(wood,wood*vec3(0.56,1.08,0.38),moss)*(1.0-0.28*foot);
 	ROUGHNESS = 0.94;
@@ -236,7 +257,8 @@ void vertex() {
 	VERTEX.y += side*0.067*h;
 	// Use a tilted projection per clump so the grain does not line up
 	// across the bank. The same positions drive mirror and main views.
-	plane = VERTEX.xy+vec2(0.73,0.46)*VERTEX.z+root.xz*0.31;
+	vec2 along = normalize(MODEL_MATRIX[0].xz);
+	plane = vec2(dot(arm.xz,along),arm.y+0.51*dot(arm.xz,vec2(-along.y,along.x)))+root.xz*0.31;
 	VERTEX.xz += flex(VERTEX,COLOR.a);
 	// Dark, cool lower branches carry the weight of the canopy even on
 	// devices running without dynamic shadows.
@@ -262,11 +284,11 @@ uniform sampler2D leaves : filter_linear_mipmap, repeat_disable;
 """ + TREE_WIND + """
 void vertex() {
 	vec3 centre = MODEL_MATRIX[3].xyz;
-	vec2 sway = flex(VERTEX,COLOR.a);
-	// Select a tile and its handedness once per spray. Never flip a
-	// hanging shoot vertically. Inset the UVs so its perimeter is empty.
-	float pick = fract(centre.y*1.73+centre.x*0.73-centre.z*2.83);
+	// UV2 carries the horizontal axis of this individual spray. Give
+	// each facet its own tile, light and sweep, including in reflections.
+	float pick = fract(centre.y*1.73+centre.x*0.73-centre.z*2.83+dot(UV2,vec2(0.73,0.37)));
 	float along = pick>0.5 ? UV.x : 1.0-UV.x;
+	float across = UV.x-0.5;
 	UV.x = (step(0.5,fract(pick*2.0))+0.007+along*0.986)*0.5;
 	float a = dot(centre.xz,vec2(0.68,0.39));
 	// Offset irregular tufts along each branch without adding cards.
@@ -276,12 +298,24 @@ void vertex() {
 	float wave = gust*(sin(a-TIME*2.3)+sin(a*1.42-TIME*3.82)*0.4);
 	float rustle = sin(TIME*5.7+dot(VERTEX,vec3(2.7,1.3,-0.8)));
 	if (COLOR.a<0.5) {
-		// The top of each willow curtain stays tied to the branch.
-		// The hanging end trails the gust and drops back under gravity.
-		float tail = UV.y*UV.y;
-		VERTEX.xz += vec2(sin(a*1.69),cos(a*3.2))*tail*min(0.43,length(VERTEX-centre)*0.26);
-		VERTEX.xz += vec2(0.35,-0.19)*wind*tail*(0.48+wave+rustle*0.31);
-		VERTEX.y += tail*(0.075*wind*wave*wave-0.043*split);
+		// Spring out of the socket, then droop. The middle row of the
+		// first two fans carries the bow. Short, oblique sprays overlap
+		// longer ones without three identical lines ending at one height.
+		vec2 axis = MODEL_MATRIX[0].xz*UV2.x+MODEL_MATRIX[2].xz*UV2.y;
+		vec2 outwards = vec2(-axis.y,axis.x);
+		float t = UV.y;
+		float bow = 4.0*t*(1.0-t);
+		float fall = t*(0.86+0.26*pick+0.23*across*split);
+		float width = 0.44+0.89*t+0.42*bow;
+		VERTEX = centre;
+		VERTEX.y += MODEL_MATRIX[1].y*(0.43-fall);
+		VERTEX.xz += axis*(across*width+t*(pick-0.5)*0.81);
+		VERTEX.xz += outwards*((0.24+0.31*pick)*bow+0.35*t);
+		VERTEX.xz += vec2(0.29,-0.15)*wind*t*t*(0.56+wave+rustle*0.23);
+		VERTEX.y += t*t*(0.067*wind*wave*wave-0.043*split);
+		// No horizontal top card on a hanging shoot.
+		if (dot(UV2,UV2)<0.01) { VERTEX = centre; }
+		COLOR.rgb *= vec3(0.94,0.98,1.03)*(0.87+0.24*pick);
 	} else {
 		// Offset the apex of each leafy spray. Offsets are continuous in
 		// world space, independent of the instance order used by LOD.
@@ -290,10 +324,13 @@ void vertex() {
 		VERTEX.xz += vec2(sin(a),cos(a))*arch*0.081;
 		VERTEX.xyz += (VERTEX-centre)*(0.18*split);
 	}
-	// Branches flex at their ends. Close to the trunk the tufts stay put.
-	VERTEX.xz += sway+vec2(0.068,-0.042)*wind*(wave+0.31*rustle)*min(1.0,length(VERTEX-centre));
-	// No horizontal top card on a trailing branch.
-	if (COLOR.a<0.5 && UV2.x>0.5) { VERTEX = centre; }
+	// Light follows the volume of the entire cluster, including the
+	// undersides of its crossed planes. Keep normals in world space.
+	vec3 radial = VERTEX-centre;
+	radial.y = radial.y*(COLOR.a<0.5 ? 0.31 : 0.86)+0.31*MODEL_MATRIX[1].y;
+	NORMAL = normalize(radial+NORMAL*0.047);
+	// Flex the deformed socket, so wind never separates it from its limb.
+	VERTEX.xz += flex(VERTEX,COLOR.a)+vec2(0.068,-0.042)*wind*(wave+0.31*rustle)*min(1.0,length(VERTEX-centre))*(COLOR.a<0.5 ? UV.y : 1.0);
 }
 void fragment() {
 	bool willow = COLOR.a<0.5;
@@ -303,7 +340,7 @@ void fragment() {
 	float far_view = smoothstep(16.0,1050.0,dist2);
 	// A wider, irregular opening between leaves near the viewer. Keep
 	// the long willow cords visible at low mip levels across the river.
-	float threshold = willow ? mix(0.34,0.22,far_view) : mix(0.53,0.395,far_view);
+	float threshold = willow ? mix(0.32,0.205,far_view)+0.082*UV.y : mix(0.61-0.095*sprig.g,0.39,far_view);
 	// Thin, nearly edge-on sheets must not become solid pointed streaks
 	// when the sampler switches to the coarsest mip.
 	vec2 local = UV*vec2(2.0,1.0);
@@ -316,12 +353,15 @@ void fragment() {
 	threshold += 0.68*smoothstep(3.4,6.8,stretch);
 	threshold += 0.14*smoothstep(0.028,0.26,extent);
 	if (cover < threshold) { discard; }
-	float tone = willow ? 0.245+0.82*sprig.b : sprig.g/max(0.39,sprig.r);
+	float tone = willow ? 0.27+0.76*sprig.b : sprig.g/max(0.39,sprig.r);
 	float twig = willow ? 0.0 : 1.0-smoothstep(0.085,0.25,tone);
 	float lightness = (0.43+0.91*tone)*(1.0-0.11*UV.y);
 	vec3 green = mix(vec3(0.72,0.84,0.99),vec3(1.01,1.02,0.93),tone);
 	// Leaf undersides catch light filtering through the crown.
-	if (!FRONT_FACING) { green *= vec3(0.86,0.95,1.06); }
+	if (!FRONT_FACING) {
+		NORMAL = -NORMAL;
+		green *= vec3(0.89,0.94,1.01);
+	}
 	ALBEDO = mix(COLOR.rgb*green*lightness,vec3(0.165,0.125,0.079),twig);
 	BACKLIGHT = ALBEDO*vec3(0.14,0.18,0.10)*(1.0-twig);
 	ROUGHNESS = 0.92;
@@ -376,29 +416,26 @@ static func _sprays(coarse := false) -> ArrayMesh:
 		var x := Vector3(cos(a),0.0,sin(a))
 		var y := (Vector3.UP+x*(0.27*cos(i*2.31))+x.cross(Vector3.UP)*0.2).normalized() if i!=3 else Vector3(0,0.33,0.91)
 		var origin := x.cross(y)*(0.085 if i!=3 else -0.09)
-		mesh.set_uv2(Vector2(1.0 if i==3 else 0.0,0.0))
-		for corner: Vector2 in [Vector2.ZERO,Vector2.RIGHT,Vector2.ONE,Vector2.DOWN]:
-			var p := (x*(corner.x-0.5)+y*(0.5-corner.y))*1.23
-			mesh.set_normal((p+Vector3.UP*0.34).normalized())
-			mesh.set_color(Color.WHITE.darkened(0.24*corner.y))
-			mesh.set_uv(corner)
-			mesh.add_vertex(origin+p)
-		# Give the upright sprays different depths and curved profiles.
-		# The cap and both distant planes keep just two triangles each.
-		if not coarse and i<2:
-			var arch := x.cross(y)*(0.135+0.048*i)
-			var offset := Vector2(0.10*sin(a*2.82),-0.08*cos(a*4.8))
-			mesh.set_normal((arch+Vector3.UP*0.38).normalized())
-			mesh.set_color(Color(0.89,0.89,0.89))
-			mesh.set_uv(Vector2(0.5,0.5)+offset)
-			mesh.add_vertex(origin+arch+(x*offset.x-y*offset.y)*1.23)
-			for k: int in [0,1,4,1,2,4,2,3,4,3,0,4]:
-				mesh.add_index(index+k)
-			index += 5
-		else:
-			for k: int in [0,1,2,0,2,3]:
-				mesh.add_index(index+k)
-			index += 4
+		mesh.set_uv2(Vector2(x.x,x.z) if i!=3 else Vector2.ZERO)
+		# Two bent planes and two flat ones have the same triangle
+		# budget as the previous centre fans. The extra centre edge
+		# lets the whole bough curve without pinching the atlas.
+		var spans := 2 if not coarse and i<2 else 1
+		for row in range(spans+1):
+			var t := float(row)/spans
+			for side in range(2):
+				var p := (x*(side-0.5)+y*(0.5-t))*1.23
+				if spans==2 and row==1:
+					p += x.cross(y)*(0.135+0.092*side+0.048*i)
+				mesh.set_normal((p+Vector3.UP*0.34).normalized())
+				mesh.set_color(Color.WHITE.darkened(0.18*t))
+				mesh.set_uv(Vector2(side,t))
+				mesh.add_vertex(origin+p)
+			if row>0:
+				for k: int in [0,1,3,0,3,2]:
+					mesh.add_index(index+k)
+				index += 2
+		index += 2
 	return mesh.commit()
 
 
@@ -456,36 +493,46 @@ static func _willow(scene, wood: Batch, crowns: Batch, leaves: Batch) -> void:
 		for i in range(10):
 			var a := i*2.4+place.x+0.26*sin(1.81*i+lean)
 			var direction := Vector3(cos(a),0,sin(a))
-			var radius := h*rng.randf_range(0.22,0.40)*(1.10-0.023*i+0.12*direction.z)
-			var rise := h*(0.19+0.021*i+0.032*sin(3.14*a))
+			# A river-facing side spreads over the shallows. Upper stems
+			# rise more steeply in the lee of the heavier outer branches.
+			var drape := 0.5+0.5*cos(a+lean*1.7)
+			var radius := h*rng.randf_range(0.22,0.40)*(1.07-0.023*i+0.16*direction.z+0.15*drape)
+			var rise := h*(0.23+0.021*i+0.035*sin(3.14*a)-0.054*drape)
 			var origin := fork.lerp(trunk,i/11.0)
 			var bend := direction.rotated(Vector3.UP,0.39*sin(a*2.17))
 			var elbow := origin+bend*radius*0.48+Vector3.UP*rise
 			var tip := origin+direction*radius+Vector3.UP*(rise-h*(0.055+0.047*cos(1.83*a)))
 			var gauge := h*(0.029-0.0018*i)
 			wood.branch(origin,elbow,gauge,bark)
-			wood.branch(elbow.lerp(origin,0.035),tip,gauge*0.59,bark)
+			wood.branch(elbow.lerp(origin,0.047),tip,gauge*0.62,bark)
 			# Small hanging forks following the weight of the outer bough.
 			var joint := elbow.lerp(tip,0.64)
 			var side := direction.rotated(Vector3.UP,1.17 if i%2==0 else -1.17)
 			var shoot := joint+(side*0.14+direction*0.087-Vector3.UP*0.062)*h
 			wood.branch(joint,shoot,gauge*0.36,bark)
-			var tint := willow_green.lerp(Color("#9aad5a"),0.30*rng.randf()+0.028*i)
-			leaves.add(elbow.lerp(tip,0.66),Vector3(0.37,0.24+0.055*cos(a),0.32)*h,tint,a)
-			# Each branch carries two curtains of different lengths. Keep one
-			# in the low tier. Alpha marks the instance as a hanging spray.
+			var tint := willow_green.lerp(Color("#91a765"),0.30*rng.randf()+0.028*i)
+			var crest := elbow.lerp(tip,0.47)+Vector3.UP*h*(0.072-0.046*drape)
+			var fan := Vector3(0.33+0.058*drape,0.26+0.054*cos(a),0.33)*h
+			# Alternating crests bridge the spaces between draping ends
+			# even when dense foliage sectors have been unloaded.
+			if i%2==0:
+				leaves.crown(crest,fan,tint,a)
+			else:
+				leaves.add(crest,fan,tint,a)
+			# Lower branches retain one hanging spray even in the low tier.
+			# Alpha distinguishes the drooping shoots from the crest.
 			tint.a = 0.25
 			for row in range(2):
 				var end := tip if row==0 else shoot
-				var length := (end.y-root.y)*rng.randf_range(0.47,0.96)
-				var width := h*(0.172-0.050*row)
-				length = minf(length,width*(3.12+0.49*sin(1.81*a)))
+				var length := (end.y-root.y)*rng.randf_range(0.56,0.93)*(0.89+0.14*drape)
+				var width := h*(0.184-0.048*row+0.026*sin(a*1.75))
+				length = minf(length,width*(3.24+0.47*sin(1.81*a)))
 				var size := Vector3(width,length,width*(0.87+0.10*cos(a)))
 				var position := end-Vector3.UP*length*0.40
-				if row == 0:
+				if row == 0 and i<7:
 					leaves.crown(position,size,tint,a)
 				else:
-					leaves.add(position,size,tint.darkened(0.12),a+0.72)
+					leaves.add(position,size,tint.darkened(0.12*row),a+0.72*row)
 	# Screen the straight base of the hill. The low front row leaves both
 	# domes above the canopy when looking across from the angler's bank.
 	for place: Vector3 in [
@@ -619,6 +666,13 @@ static func _grove(scene, rng: RandomNumberGenerator, far_bank: bool, wood: Batc
 			var fork_h := (0.23 if poplar else 0.34 if birch else 0.29)+0.064*habit
 			var fork := root+Vector3.UP*(h*fork_h)+offset*0.29+side_axis*diameter*(0.46+0.32*habit)
 			var top := root+Vector3.UP*h*((0.69 if poplar else 0.73)+0.035*cos(yaw*3.0))+offset
+			# Keep a clear path beneath the branches. The camera can
+			# lift above the angler's head while passing a tree. Raise
+			# the entire fork, retaining its shape and the boot radius.
+			if row==0 and not far_bank:
+				var clear := maxf(0.0,2.95-h*fork_h)
+				fork.y += clear
+				top.y += clear
 			wood.root_y = root.y
 			leaves.root_y = root.y
 			crowns.root_y = root.y
@@ -638,14 +692,20 @@ static func _grove(scene, rng: RandomNumberGenerator, far_bank: bool, wood: Batc
 				width = maxf(width*0.53,0.23*h)
 			elif birch:
 				width *= 0.79
-			var height := minf((0.41 if poplar else 0.43 if birch else 0.38)*h,1.52*width)
-			var head := Vector3(width,height,width*(0.90+0.10*cos(yaw)))
+			# Let growth habit carry through every level of detail. A
+			# poplar has a narrow upright crown, a birch has a loose,
+			# asymmetric leader and a hardwood spreads in low arches.
+			var height := minf((0.44 if poplar else 0.38 if birch else 0.32)*h,1.52*width)
+			var head := Vector3(width,height,width*(0.90+0.14*cos(yaw)))
 			crowns.add(top,head*Vector3(0.64,0.70,0.60),tint.darkened(0.26),yaw)
 			leaves.crown(top+Vector3.UP*h*0.014,head*1.07,tint,yaw+0.35)
 			# The off-axis leader and smaller crown break up the skyline.
-			var leader := top+side_axis*width*(0.22+0.12*habit)+Vector3.UP*h*(0.17-0.05*habit)
+			var crown_side := (0.085 if poplar else 0.26)+0.11*habit
+			var apex_h := (0.24 if poplar else 0.17 if birch else 0.13)-0.037*habit
+			var leader := top+side_axis*width*crown_side+Vector3.UP*h*apex_h
 			wood.branch(fork.lerp(top,0.67),leader,diameter*0.31,branch_bark)
-			leaves.add(leader,head*Vector3(0.69,0.59,0.66),tint.lightened(0.034),yaw+1.7)
+			var leader_size := Vector3(0.58,0.68,0.52) if poplar else Vector3(0.71,0.59,0.68)
+			leaves.add(leader,head*leader_size,tint.lightened(0.031),yaw+1.7)
 			if poplar:
 				# Lower clusters fill the axis without stretching one leaf texture.
 				var lower := fork.lerp(top,0.58)-side_axis*width*0.12
@@ -654,12 +714,13 @@ static func _grove(scene, rng: RandomNumberGenerator, far_bank: bool, wood: Batc
 				var a := yaw+2.4*i+shoots[i].x
 				var direction := Vector3(cos(a),0.0,sin(a))
 				var origin := fork.lerp(top,0.17*i+0.045*absf(sin(a)))
-				var reach := width*shoots[i].y*(1.12-0.071*i)
-				var rise := h*shoots[i].z
+				var exposed := direction.dot(radial)
+				var reach := width*shoots[i].y*(1.16-0.076*i+0.14*exposed)
+				var rise := h*(shoots[i].z-0.023*exposed)
 				var tip := origin+direction*reach+Vector3.UP*rise
 				if poplar:
 					tip = tip.lerp(origin,0.31)+Vector3.UP*h*0.12
-				var gauge := diameter*(0.40-0.061*i)
+				var gauge := diameter*(0.48-0.079*i)
 				if row == 0 or (row==1 and not far_bank and i<2):
 					# The old leader curves under its own canopy. The younger
 					# lateral fork grows into the opening, alternating sides.
@@ -670,9 +731,9 @@ static func _grove(scene, rng: RandomNumberGenerator, far_bank: bool, wood: Batc
 					# Split the long, exposed lower limbs. A short shoulder rises
 					# from the bole and a finer shoot fills the inside of the fork.
 					if i<3:
-						var shoulder := origin.lerp(bend,0.33)+Vector3.UP*h*0.021-lateral*width*0.023
+						var shoulder := origin.lerp(bend,0.30)+Vector3.UP*h*(0.039+0.017*habit)-lateral*width*0.029
 						wood.branch(origin,shoulder,gauge,branch_bark)
-						wood.branch(shoulder.lerp(origin,0.085),bend,gauge*0.69,branch_bark)
+						wood.branch(shoulder.lerp(origin,0.12),bend,gauge*0.71,branch_bark)
 						var inner := shoulder.lerp(bend,0.63)
 						var spray := inner+(direction*0.11-lateral*0.13)*width+Vector3.UP*h*(0.18 if poplar else 0.11)
 						wood.branch(inner,spray,gauge*0.27,branch_bark)
@@ -692,14 +753,16 @@ static func _grove(scene, rng: RandomNumberGenerator, far_bank: bool, wood: Batc
 				else:
 					wood.branch(origin,tip,gauge,branch_bark)
 				var span := width*clusters[i].x
-				var shade := tint.lerp(Color("#a5b561"),0.062*i).darkened(clusters[i].y)
+				var shade := tint.lerp(Color("#9fad65"),0.063*i+0.076*maxf(0.0,exposed)).darkened(clusters[i].y)
 				var depth := h*clusters[i].z
-				var rise_m := minf(depth*(1.13 if poplar else 0.88 if birch else 0.94),1.53*span)
-				var tuft := Vector3(span,rise_m,span*0.88)
+				var rise_m := minf(depth*(1.19 if poplar else 0.85 if birch else 0.77),1.53*span)
+				var tuft := Vector3(span,rise_m,span*(0.83+0.14*sin(a)))
 				leaves.add(tip,tuft,shade,a)
+				if row==0 and (not far_bank or i%2==0):
+					leaves.principal[tip] = true
 				if birch:
-					leaves.add(tip+direction*span*0.26-Vector3.UP*h*0.105,
-						Vector3(span*0.48,minf(h*(0.19+0.04*sin(a)),span*0.84),span*0.51),shade,a+2.4)
+					var pendant := tip+direction*span*0.28-Vector3.UP*h*(0.087+0.039*cos(a))
+					leaves.add(pendant,Vector3(span*0.46,minf(h*(0.21+0.04*sin(a)),span*0.79),span*0.42),shade,a+2.4)
 				if row == 0:
 					# Upright poplar shoots, fine drooping birch twigs and
 					# horizontal fans of leaves on the spreading hardwoods.
@@ -924,7 +987,7 @@ void vertex() {
 	vec2 offset = VERTEX.xz-base.xz;
 	float flutter = dot(offset,vec2(1.3,0.67))*gust;
 	VERTEX.xz += vec2(0.114,-0.068)*height*(height+0.13)*wind*front*(0.56+gust+flutter);
-	COLOR.rgb *= mix(vec3(0.77,0.81,0.79),vec3(1.08,1.07,0.96),smoothstep(0.0,0.29,height));
+	COLOR.rgb *= mix(vec3(0.85,0.87,0.81),vec3(1.05,1.04,0.98),smoothstep(0.0,0.20,height));
 	vec2 relative = base.xz-foot_track.xy;
 	if (dot(relative,relative)<2.25 && height>0.0) {
 		// The capsule grows behind moving boots and collapses in place
@@ -943,7 +1006,8 @@ void vertex() {
 }
 void fragment() {
 	ALBEDO = COLOR.rgb;
-	BACKLIGHT = ALBEDO * 0.18;
+	// Transmitted sunlight keeps the underside from reading as ink.
+	BACKLIGHT = ALBEDO * vec3(0.35,0.42,0.30);
 	ROUGHNESS = 0.96;
 	SPECULAR = 0.18;
 }
@@ -979,20 +1043,20 @@ static func _blades(tall: bool, detail := false) -> ArrayMesh:
 			tip += outward*age*0.11
 			half_width *= 0.64+0.49*age
 			lower = Color("#828449").lerp(Color("#95824d"),age)
-			upper = Color("#92dc87").lerp(Color("#fff1a1"),age)
+			upper = Color("#accb91").lerp(Color("#eee2ac"),age)
 			if i%5==0:
 				upper = Color("#edb379")
 		# Root and tip are identical at both distances. Growth follows a
 		# smooth arc, with the outer blades bending under their own weight.
 		var spans := (3 if tall else 2) if detail else (2 if tall or i==0 else 1)
-		var rise := 0.055+0.10*absf(sin(i*2.81))
-		var twist := 0.75*cos(i*1.83)
+		var rise := (0.049+0.065*absf(sin(i*2.81))) if tall else (0.031+0.039*absf(sin(i*2.81)))
+		var twist := 0.61*cos(i*1.83)
 		var sweep := tip-foot
 		for ring in range(spans):
 			var t := float(ring)/spans
 			var centre := foot+sweep*Vector3(pow(t,1.76),t,pow(t,1.76))
 			centre.y += rise*4.0*t*(1.0-t)
-			var edge := half_width.rotated(Vector3.UP,t*twist)*(1.0-0.77*t*t)
+			var edge := half_width.rotated(Vector3.UP,t*twist)*(1.0-0.59*t-0.18*t*t)
 			var normal := outward.rotated(Vector3.UP,t*twist)
 			var mid_tint := lower.lerp(upper,smoothstep(0.0,0.85,t))
 			for side: float in [-1.0,1.0]:

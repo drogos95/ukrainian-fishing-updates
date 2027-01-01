@@ -124,6 +124,12 @@ func _dry_height(x: float, d: float, opposite: bool, relief: float, path: float)
 	var rise: float = 0.075*d/(1.0+0.038*d)
 	var terrace: float = (0.48+0.59*bluff)*smoothstep(5.5-3.0*bluff,17.0,d)
 	var ridge: float = (2.8+1.85*sin(x*0.106+phase)+0.87*cos(x*0.28))*smoothstep(23.0,65.0,d)
+	# Staggered terraces on the distant bank, outside the paths and
+	# landing sites. Keep the original crest at the mesh boundary.
+	if opposite and d>16.0 and d<69.0:
+		var bench := smoothstep(16.0,34.0,d)*(1.0-smoothstep(54.0,69.0,d))
+		ridge += bench*(0.43*sin(x*0.31+d*0.24)+0.24*cos(x*0.63-d*0.12))
+		ridge -= 0.63*bench*exp(-0.009*x*x)
 	var rough: float = 0.032*sin(0.81*x+0.58*d)+0.017*cos(1.87*x-1.12*d)
 	# The LAB relief setting adjusts only positive, dry elevations. It
 	# cannot move a shoreline, deepen the channel or lift the outer edge.

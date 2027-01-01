@@ -32,6 +32,14 @@ func run() -> void:
 	var rig := Rig.new()
 	scene.add_child(rig)
 	rig.setup(source,camera)
+	# The current can fold the last metres of line back toward the player.
+	# Keep these particles in the solver and lose the glare on the water.
+	var eye := Vector3(12.17,1.7,-1.81)
+	var film := Vector3(13.1,0.01,-6.2)
+	check(rig.line_material.transparency==BaseMaterial3D.TRANSPARENCY_ALPHA and rig.line_material.vertex_color_use_as_albedo,"Per-vertex filament coverage enabled")
+	check(Rig.line_coverage(film,eye)<0.02 and Rig.line_coverage(film+Vector3.UP,eye)>0.2,"Surface slack fades without hiding the aerial span")
+	check(Rig.line_coverage(Vector3(12.85,0.416,-6.3),eye)<0.08,"No bright loop at the short cast's projected low point")
+	check(Rig.line_coverage(film+Vector3.DOWN,eye)==0 and Rig.line_coverage(film+Vector3.DOWN,Vector3.DOWN)>0.2,"Submerged line visible in dive view")
 	check(rig.angler==null,"First person does not allocate a character surface")
 	rig.show_angler(true)
 	var body: MeshInstance3D = rig.angler

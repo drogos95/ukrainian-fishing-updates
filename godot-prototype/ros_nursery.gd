@@ -77,16 +77,24 @@ static func _trunk(tool: SurfaceTool, start: Vector3, end: Vector3, a: float, b:
 static func snag() -> ArrayMesh:
 	var tool := SurfaceTool.new()
 	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var nodes := [Vector3(-0.59,-0.07,0),Vector3(-0.26,0.11,-0.08),Vector3(0.23,0.19,0.05),Vector3(0.65,0.08,0.17)]
+	# A half-buried limb with distributed forks, small broken twigs and
+	# a taper towards the downstream tip. Reuse a single mesh for all logs.
+	var nodes := [Vector3(-0.59,-0.065,0),Vector3(-0.26,0.066,-0.08),Vector3(0.23,0.119,0.05),Vector3(0.65,0.036,0.17)]
 	for i in range(3):
-		_trunk(tool,nodes[i],nodes[i+1],0.093-0.021*i,0.073-0.023*i,16*i)
-	for j in range(7):
-		var start: Vector3 = nodes[1+j%2]
-		var theta := j*2.38
-		var elbow := start+Vector3(cos(theta)*0.21,0.07+0.07*cos(theta),sin(theta)*0.24)
-		var tip := elbow+Vector3(cos(theta+0.4)*0.24,0.23*sin(1.62*j),sin(theta+0.4)*0.21)
-		_trunk(tool,start,elbow,0.035,0.022,48+32*j)
-		_trunk(tool,elbow,tip,0.024,0.005,64+32*j)
+		_trunk(tool,nodes[i],nodes[i+1],0.086-0.023*i,0.064-0.024*i,16*i)
+	var points := [0.63,1.08,1.44,1.82,2.25]
+	for j in range(points.size()):
+		var at: float = points[j]
+		var start: Vector3 = nodes[int(at)].lerp(nodes[int(at)+1],fmod(at,1.0))
+		var sign_z := -1.0 if j%2==0 else 1.0
+		var reach := 1.0-0.09*j
+		var elbow := start+Vector3(0.12,0.032+0.061*cos(j*1.72),sign_z*0.18)*reach
+		var tip := elbow+Vector3(0.21,0.095*sin(1.62*j),sign_z*0.11)*reach
+		_trunk(tool,start,elbow,0.031*reach,0.017*reach,48+32*j)
+		_trunk(tool,elbow,tip,0.018*reach,0.003*reach,64+32*j)
+		if j<4:
+			var twig := elbow+Vector3(0.03,0.064+0.042*sin(j),sign_z*0.16)*reach
+			_trunk(tool,elbow,twig,0.012*reach,0.002,208+16*j)
 	return tool.commit()
 
 static func minnow() -> ArrayMesh:

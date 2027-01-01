@@ -110,9 +110,39 @@ func _district(scene) -> void:
 	_flats(103,149,-0.62,5,9,Color("#b9af98"))
 	_flats(146,186,-0.18,8,6,Color("#a8afae"))
 	_flats(173,166,-0.82,6,8,Color("#b5a295"))
-	for x: float in [-123,-83,-68,-41,-26,21,39,58,76,111,132]:
+	for x: float in [-123,-83,-68,-41,-26,14,28,55,76,111,132]:
 		var k := sin(x*2.49)
-		_cottage(scene,x*1.15,65.0+k*3.5,k*0.42,Color("#635952").lerp(Color("#985e45"),0.5+k*0.44))
+		_cottage(scene,x*1.15,56.0+k*5.5,k*0.42,Color("#635952").lerp(Color("#985e45"),0.5+k*0.44))
+
+# Small groups of shrubs along the crest, in the two existing foliage
+# batches. The low row catches gaps under the trunks from oblique views.
+# Independent of the random streams for the foreground and walk obstacles.
+static func ridge_gardens(scene,cores,sprays) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 901711
+	for site: Vector3 in [
+		Vector3(-62,42,4.0), Vector3(-47,34,3.2), Vector3(-36,48,3.9),
+		Vector3(-25,35,2.6), Vector3(-16,50,4.2), Vector3(-9,43,3.5),
+		Vector3(-5,55,3.0), Vector3(-1,51,2.75), Vector3(4,48,3.6),
+		Vector3(10,54,3.2), Vector3(14,25,3.8), Vector3(21,34,3.2),
+		Vector3(28,48,4.1), Vector3(36,34,2.8), Vector3(43,41,3.7),
+		Vector3(55,29,3.0), Vector3(68,43,4.5)]:
+		var hue := Color("#394f3c").lerp(Color("#6d803f"),rng.randf())
+		for k in range(4):
+			var x := site.x+(k-1.5)*2.1+rng.randf_range(-0.6,0.6)
+			var z: float = scene.terrain.far_z(x)-site.y+rng.randf_range(-2.2,2.2)
+			var y: float = scene.ground_height_at(Vector2(x,z))
+			var h := site.z*rng.randf_range(0.68,1.28)
+			var width := rng.randf_range(3.6,5.8)
+			var size := Vector3(width,h*1.23,width*0.86)
+			var center := Vector3(x,y+0.35*h,z)
+			var angle := rng.randf()*TAU
+			var tint := hue.lerp(Color("#9d9b51"),rng.randf()*0.23)
+			cores.root_y = y
+			sprays.root_y = y
+			sprays.stand = Vector2(x,z)
+			cores.add(center,size*0.76,tint.darkened(0.21),angle)
+			sprays.crown(center,size,tint,angle+0.78)
 
 static func build(scene) -> void:
 	var district := new()
