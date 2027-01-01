@@ -92,33 +92,10 @@ var walking_started: bool = false
 # photos remain in the parent canvas with their original pixel values.
 const FINISH := """shader_type canvas_item;
 render_mode unshaded;
-uniform bool refine = false;
 void fragment() {
+	// Match the display UV exactly. Only colour and falloff vary here.
+	vec3 col = texture(TEXTURE,UV).rgb;
 	const vec3 luma = vec3(0.2126,0.7152,0.0722);
-	// Tighten only the fraction within a texel when enlarging a frame.
-	// Symmetric about its centre, so it cannot displace the cast ray.
-	vec2 sub = fract(UV/TEXTURE_PIXEL_SIZE-0.5);
-	vec2 zoom = clamp(1.0-fwidth(UV)/TEXTURE_PIXEL_SIZE,vec2(0.0),vec2(1.0));
-	vec2 uv = UV+0.65*zoom*TEXTURE_PIXEL_SIZE*(sub*sub*(3.0-2.0*sub)-sub);
-	vec3 col = textureLod(TEXTURE,uv,0.0).rgb;
-	if (refine) {
-		// A cross in the existing presentation pass. Only restore luminance
-		// at medium contrast. Suppress halos on rods and against the sky.
-		vec2 dx = vec2(TEXTURE_PIXEL_SIZE.x,0.0);
-		vec2 dy = vec2(0.0,TEXTURE_PIXEL_SIZE.y);
-		float left = dot(textureLod(TEXTURE,uv-dx,0.0).rgb,luma);
-		float right = dot(textureLod(TEXTURE,uv+dx,0.0).rgb,luma);
-		float up = dot(textureLod(TEXTURE,uv-dy,0.0).rgb,luma);
-		float down = dot(textureLod(TEXTURE,uv+dy,0.0).rgb,luma);
-		float centre = dot(col,luma);
-		float hi = max(centre,max(max(left,right),max(up,down)));
-		float lo = min(centre,min(min(left,right),min(up,down)));
-		float range_y = hi-lo;
-		float gain = 0.67*smoothstep(0.008,0.045,range_y)*(1.0-smoothstep(0.23,0.53,range_y));
-		float detail = centre-0.25*(left+right+up+down);
-		float room = min(0.047,0.21*range_y);
-		col += clamp(detail*gain,max(-room,-0.45*centre),min(room,0.45*(1.0-centre)));
-	}
 	// A restrained display curve with cool shade and a warm shoulder.
 	// Fixed black and white points preserve fireflies and night fishing.
 	float y = dot(col,luma);
@@ -135,6 +112,7 @@ var photo_rect: Callable
 func bind_display(rectangle: Callable) -> void:
 	photo_rect = rectangle
 	show_behind_parent = true
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	var finish := ShaderMaterial.new()
 	finish.shader = Shader.new()
 	finish.shader.code = FINISH
@@ -667,7 +645,7 @@ func create_bank_mesh(relief: float) -> ArrayMesh:
 		return current
 	return terrain.mesh(shore_material,relief)
 
-func plant_batch(label: String, mesh: Mesh, transforms: Array[Transform3D], tints: Array[Color]) -> void:
+func plant_batch(label: String, mesh: Mesh, transforms: Array[Transform3D], tints: Array[Color], bends := PackedColorArray()) -> void:
 	if transforms.is_empty():
 		return
 	var mat: StandardMaterial3D = material_for(Color.WHITE, true)
@@ -675,11 +653,15 @@ func plant_batch(label: String, mesh: Mesh, transforms: Array[Transform3D], tint
 	var batch := MultiMesh.new()
 	batch.transform_format = MultiMesh.TRANSFORM_3D
 	batch.use_colors = true
+	batch.use_custom_data = not bends.is_empty()
 	batch.mesh = mesh
 	batch.instance_count = lod.capture(label,transforms,tints)
+	assert(bends.is_empty() or bends.size()==batch.instance_count)
 	for i in range(batch.instance_count):
 		batch.set_instance_transform(i, transforms[i])
 		batch.set_instance_color(i, tints[i])
+		if batch.use_custom_data:
+			batch.set_instance_custom_data(i,bends[i])
 	var instance := MultiMeshInstance3D.new()
 	instance.name = label
 	instance.set_meta("recipe_count",transforms.size())
@@ -795,8 +777,6 @@ func apply_render_tier() -> void:
 		return
 	var tier := render_budget.tier
 	view.size = render_budget.render_size(source_aspect)
-	if material is ShaderMaterial:
-		material.set_shader_parameter("refine",tier==0)
 	shore_material.set_shader_parameter("relief",tier<2)
 	RosWater.set_detail(water_material,tier<2)
 	atmosphere.material.set_shader_parameter("economy",tier>=2)

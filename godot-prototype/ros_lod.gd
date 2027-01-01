@@ -43,6 +43,7 @@ var _pending: Array[Sector] = []
 var _anchors := {}
 var _stand: PackedVector2Array
 var _eye := Vector2.ZERO
+var _branch: CylinderMesh
 var _inland: MultiMeshInstance3D
 var _walker: Camera3D
 var _blades: ShaderMaterial
@@ -105,7 +106,13 @@ func setup(scene) -> void:
 	# trunks need no fine bevels, and two crossed cards retain the skyline.
 	var flora := preload("res://ros_flora.gd")
 	var trunk: CylinderMesh = scene.world.get_node("TreeTrunks").multimesh.mesh.duplicate()
+	# Keep the extra rings on the permanent curved trunks only. Crossing
+	# a sector boundary never uploads or redraws a full trunk for each twig.
 	trunk.radial_segments = 4
+	trunk.rings = 0
+	trunk.top_radius = 0.27
+	_branch = trunk.duplicate()
+	_branch.radial_segments = 5
 	var crown_mesh := flora._clump(5,0.16)
 	var tuft_mesh := flora._sprays(true)
 	_inland = scene.world.get_node("InlandCanopy")
@@ -192,7 +199,7 @@ func _load(piece: Sector) -> void:
 	else:
 		chunk = _spare.pop_back()
 	var mm := chunk.multimesh
-	mm.mesh = source.multimesh.mesh
+	mm.mesh = _branch if piece.kind==WOOD else source.multimesh.mesh
 	mm.instance_count = floori(float(piece.data.size())/STRIDE)
 	mm.buffer = piece.data
 	chunk.material_override = source.material_override

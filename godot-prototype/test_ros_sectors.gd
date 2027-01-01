@@ -33,6 +33,21 @@ func run() -> void:
 	var wood: MultiMeshInstance3D = river.world.get_node("TreeTrunks")
 	var outer: MultiMeshInstance3D = river.world.get_node("OuterTreeTrunks")
 	assert(wood.multimesh.mesh.radial_segments>outer.multimesh.mesh.radial_segments)
+	# A single permanent curved trunk per tree, with no fine geometry
+	# paid for by streamed twigs or either of the two far reaches.
+	var upstream: MultiMeshInstance3D = river.world.get_node("UpperTreeTrunks")
+	assert(wood.multimesh.use_custom_data and wood.multimesh.mesh.rings==3)
+	assert(not outer.multimesh.use_custom_data and outer.multimesh.mesh.rings==0)
+	assert(wood.multimesh.instance_count==117)
+	assert(outer.multimesh.instance_count==84 and upstream.multimesh.instance_count==84)
+	assert(river.trunk_obstacles.size()==45)
+	for t in river.trunk_obstacles:
+		assert(not river.walk_position_allowed(Vector2(t.x,t.z)))
+	# The gap between the two preserved foreground trunks is now open.
+	assert(river.walk_position_allowed(Vector2(18.97071,7.975337)))
+	assert(not river.walk_position_allowed(Vector2(12.76908,4.334634)))
+	assert(not river.walk_position_allowed(Vector2(23.29160,5.738937)))
+	print("ROS_TREE_SPACING_AND_COLLISIONS_PASS")
 	var original := river.crown_batch.mesh
 	river.crown_batch.mesh = SphereMesh.new()
 	river.update_view(true)
@@ -59,7 +74,11 @@ func run() -> void:
 				visited[piece] = true
 				var mm := piece.node.multimesh
 				assert(mm.instance_count*lod.STRIDE==piece.data.size())
-				assert(mm.mesh==piece.source.multimesh.mesh)
+				if piece.kind==lod.WOOD:
+					assert(mm.mesh==lod._branch and mm.mesh.rings==0)
+					assert(mm.mesh.radial_segments==5 and not mm.use_custom_data)
+				else:
+					assert(mm.mesh==piece.source.multimesh.mesh)
 				assert(piece.node.material_override==piece.source.material_override)
 				if piece.kind!=lod.REEDS:
 					assert(piece.node.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)

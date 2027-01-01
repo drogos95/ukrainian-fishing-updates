@@ -30,7 +30,12 @@ func run() -> void:
 	var folds: Texture2D = shore.get_shader_parameter("caustic_tex")
 	assert(folds.get_size()==Vector2(128,128))
 	assert(scene.photo_rect.call(root.get_visible_rect().size)==game.get_photo_rect(root.get_visible_rect().size))
-	assert(scene.show_behind_parent and scene.material.get_shader_parameter("refine"))
+	assert(scene.show_behind_parent and scene.texture_filter==CanvasItem.TEXTURE_FILTER_LINEAR)
+	var display: ShaderMaterial = scene.material
+	# Scaling must use a single, unshifted sample even on the highest tier.
+	var code := display.shader.code
+	assert(code.count("texture(")==1 and code.contains("texture(TEXTURE,UV)"))
+	assert(not code.contains("textureLod") and not code.contains("TEXTURE_PIXEL_SIZE"))
 	var fronds: ShaderMaterial = scene.world.get_node("BranchFoliage").material_override
 	var inner: ShaderMaterial = scene.world.get_node("TreeAndShrubCrowns").material_override
 	var canopy: Texture2D = fronds.get_shader_parameter("leaves")
@@ -47,10 +52,10 @@ func run() -> void:
 	scene.add_water_ripple(hit,0.80)
 	surface.set_shader_parameter("clarity",0.63)
 	var slopes: Texture2D = surface.get_shader_parameter("slopes_tex")
-	for preset in [1,2,3,1,3]:
+	for preset in [1,2,3,4,0,1,3]:
 		scene.set_quality(preset)
 		assert(scene.screen_water_point(Vector2(0.52,0.46)).distance_to(hit)<0.005)
-		assert(scene.material.get_shader_parameter("refine")==(preset==3))
+		assert(scene.material==display and scene.texture_filter==CanvasItem.TEXTURE_FILTER_LINEAR)
 		assert(shore.get_shader_parameter("relief")==(preset!=1))
 		assert(is_equal_approx(surface.get_shader_parameter("clarity"),0.63))
 		assert(surface.get_shader_parameter("slopes_tex")==slopes)

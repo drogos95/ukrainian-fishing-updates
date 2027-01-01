@@ -76,13 +76,13 @@ func _inland(scene) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 47056
 	var foliage: MultiMeshInstance3D = scene.world.get_node("BranchFoliage")
-	var brush := _batch(scene,"InlandCanopy",foliage.multimesh.mesh,144,scene.DRY_DETAIL)
+	var brush := _batch(scene,"InlandCanopy",foliage.multimesh.mesh,108,scene.DRY_DETAIL)
 	var node: MultiMeshInstance3D = scene.world.get_node("InlandCanopy")
 	node.material_override = foliage.material_override
 	node.extra_cull_margin = 1.8
 	for i in range(brush.instance_count):
 		var row := i%3
-		var x := -66.0+floorf(i/3.0)*2.82+rng.randf_range(-1.17,1.17)
+		var x := -66.0+floorf(i/3.0)*3.79+rng.randf_range(-1.17,1.17)
 		var d: float = [22.0,29.0,39.0][row]
 		var z: float = scene.terrain.near_z(x)+d+2.4*sin(x*0.27+row)+rng.randf_range(-2.0,2.0)
 		var h := rng.randf_range(1.18,3.65) if row==0 else rng.randf_range(3.7,9.7)
@@ -98,7 +98,9 @@ func _inland(scene) -> void:
 func _grove(scene, rng: RandomNumberGenerator, direction: int) -> void:
 	var batches := {}
 	var prefix := "Upper" if direction<0 else "Outer"
-	const TREES := 128
+	# Stretch the spacing, preserving the endpoints of both bend silhouettes.
+	const TREES := 84
+	const SPACING := 124.74/float((TREES>>1)-1)
 	const UNDERSTOREY := 64
 	for source in scene.vegetation_batches:
 		if source.name not in [&"TreeTrunks",&"TreeAndShrubCrowns",&"BranchFoliage"]:
@@ -116,7 +118,7 @@ func _grove(scene, rng: RandomNumberGenerator, direction: int) -> void:
 	for i in range(TREES):
 		var far_bank := i%2==0
 		# Follow both curves without planting the outer trees on a grid.
-		var x := (74.0+float(i>>1)*1.98+rng.randf_range(-1.35,1.35))*direction
+		var x := (74.0+float(i>>1)*SPACING+rng.randf_range(-1.35,1.35))*direction
 		var inset := rng.randf_range(3.7,24.0)
 		var z: float = scene.terrain.far_z(x)-inset if far_bank else scene.terrain.near_z(x)+inset
 		var h := rng.randf_range(4.5,10.8)+0.14*inset

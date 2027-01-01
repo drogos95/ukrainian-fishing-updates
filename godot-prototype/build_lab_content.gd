@@ -163,9 +163,7 @@ func build(base: int, revision: int, speed: float, key_path: String, output: Str
 			return false
 	var crown_path: String = "user://content-builder-crown.tri"
 	if with_crown:
-		# Match the crown budget of the bundled forest. Signed geometry
-		# uses the same vertices as the eight-sided native silhouette.
-		var source := preload("res://ros_flora.gd")._clump(8,0.17)
+		var source := preload("res://ros_flora.gd").crown_core()
 		var arrays := source.surface_get_arrays(0)
 		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
