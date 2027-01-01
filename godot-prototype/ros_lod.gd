@@ -44,6 +44,8 @@ var _anchors := {}
 var _stand: PackedVector2Array
 var _eye := Vector2.ZERO
 var _branch: CylinderMesh
+var _near_grass: ArrayMesh
+var _near_reeds: ArrayMesh
 var _inland: MultiMeshInstance3D
 var _walker: Camera3D
 var _blades: ShaderMaterial
@@ -113,6 +115,8 @@ func setup(scene) -> void:
 	trunk.top_radius = 0.27
 	_branch = trunk.duplicate()
 	_branch.radial_segments = 5
+	_near_grass = flora._blades(false,true)
+	_near_reeds = flora._blades(true,true)
 	var crown_mesh := flora._clump(5,0.16)
 	var tuft_mesh := flora._sprays(true)
 	_inland = scene.world.get_node("InlandCanopy")
@@ -172,6 +176,19 @@ func _density(piece: Sector) -> void:
 		fraction = DENSITY[piece.kind][_tier]
 	mm.visible_instance_count = ceili(mm.instance_count*fraction)
 	chunk.visibility_range_end = RANGES[piece.kind][_tier]
+
+	if piece.kind==GRASS or piece.kind==REEDS:
+		_blade_detail(piece,_eye.distance_to(piece.centre))
+
+# Two shared meshes, no extra batches. A four-metre overlap prevents
+# repeated swaps at a sector boundary when walking or circling a spot.
+func _blade_detail(piece: Sector, distance: float) -> void:
+	var mm := piece.node.multimesh
+	var close := _near_reeds if piece.kind==REEDS else _near_grass
+	var radius := 19.0 if mm.mesh==close else 15.0
+	var wanted := close if _tier<2 and distance<radius else piece.source.multimesh.mesh
+	if mm.mesh!=wanted:
+		mm.mesh = wanted
 
 func _release(piece: Sector) -> void:
 	var chunk := piece.node
@@ -250,6 +267,8 @@ func follow(eye: Vector3) -> void:
 			if piece.node:
 				if gap>limit+RELEASE:
 					_release(piece)
+				elif piece.kind==GRASS or piece.kind==REEDS:
+					_blade_detail(piece,gap+piece.tolerance)
 			elif gap<=limit+PREFETCH:
 				_pending.append(piece)
 	# Extra cells are loaded just ahead of their visibility range.

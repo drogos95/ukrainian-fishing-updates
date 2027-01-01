@@ -3,6 +3,7 @@ extends SceneTree
 # never packed, committed, printed or copied to the output directory.
 const Pack = preload("res://lab_content_pack.gd")
 const Runtime = preload("res://lab_content_runtime.gd")
+const RosTerrain = preload("res://ros_terrain.gd")
 
 func _initialize() -> void:
 	var args: PackedStringArray = OS.get_cmdline_user_args()
@@ -52,7 +53,7 @@ func build(base: int, revision: int, speed: float, key_path: String, output: Str
 		visual["atmosphere"] = {"sky_top":"#397abb","sky_horizon":"#c9deed","ambient":"#bed4e8","sun_color":"#ffe8c3","water_deep":"#1d4744","water_sky":"#73a6cc","ambient_energy":0.50,"sun_energy":0.95}
 	if with_terrain:
 		visual["schema"] = 5
-		visual["bank_relief"] = 1.75
+		visual["bank_relief"] = RosTerrain.DEFAULT_BANK_RELIEF
 	if with_architecture:
 		visual["schema"] = 6
 		# Keep the existing church/tower until a reviewed replacement is supplied.
@@ -267,7 +268,7 @@ func build(base: int, revision: int, speed: float, key_path: String, output: Str
 		return false
 	if with_atmosphere and not mounted.has("atmosphere"):
 		return false
-	if with_terrain and not is_equal_approx(float(mounted.get("bank_relief",-1.0)),1.75):
+	if with_terrain and not is_equal_approx(float(mounted.get("bank_relief",-1.0)),RosTerrain.DEFAULT_BANK_RELIEF):
 		return false
 	if with_architecture and not mounted.has("architecture"):
 		return false

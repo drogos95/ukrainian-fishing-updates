@@ -3,6 +3,9 @@ extends RefCounted
 # The waterline, sounding queries and render mesh use the same functions.
 # Geometry continues around two bends beyond each walking boundary.
 const HALF_WIDTH_M: float = 252.0
+## Dry ground used when planting the banks and publishing the default LAB pack.
+## Keep it identical across both paths so activating the pack preserves roots.
+const DEFAULT_BANK_RELIEF: float = 1.0
 const NEAR_GRID_M := 84
 const MAX_DEPTH_M: float = 5.5
 const WATER_STEPS: int = 36
@@ -85,7 +88,7 @@ func _bed(x: float, near_m: float, far_m: float) -> float:
 	var profile: float = 1.58+channel+2.02*upstream+1.48*downstream-1.40*bar+ripples
 	return clampf(arch*profile+1.12*shelf,0.0,MAX_DEPTH_M)
 
-func height_at(p: Vector2, relief: float = 1.0) -> float:
+func height_at(p: Vector2, relief: float = DEFAULT_BANK_RELIEF) -> float:
 	var from_near: float = p.y-near_z(p.x)
 	var from_far: float = far_z(p.x)-p.y
 	if from_near <= 0.0 and from_far <= 0.0:

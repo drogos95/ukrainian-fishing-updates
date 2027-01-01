@@ -41,13 +41,30 @@ func run() -> void:
 	assert(wood.multimesh.instance_count==117)
 	assert(outer.multimesh.instance_count==84 and upstream.multimesh.instance_count==84)
 	assert(river.trunk_obstacles.size()==45)
+	var front := PackedFloat32Array()
 	for t in river.trunk_obstacles:
 		assert(not river.walk_position_allowed(Vector2(t.x,t.z)))
+		if absf(t.x)<=river.BANK_LIMIT_M and t.z-river.terrain.near_z(t.x)<10.0:
+			front.append(t.x)
+	front.sort()
+	assert(front.size()==8)
+	assert(front[0]<-43.0 and front[-1]>43.0)
+	for i in range(1,front.size()):
+		var gap := front[i]-front[i-1]
+		if front[i-1]<0 and front[i]>0:
+			assert(gap>=20.0 and gap<24.0) # Casting clearing.
+		else:
+			assert(gap>9.0 and gap<13.0)
 	# The gap between the two preserved foreground trunks is now open.
 	assert(river.walk_position_allowed(Vector2(18.97071,7.975337)))
 	assert(not river.walk_position_allowed(Vector2(12.76908,4.334634)))
 	assert(not river.walk_position_allowed(Vector2(23.29160,5.738937)))
 	print("ROS_TREE_SPACING_AND_COLLISIONS_PASS")
+	var town: MeshInstance3D = river.world.get_node("RosSkyline")
+	assert(town.mesh.get_surface_count()==1 and town.layers==river.DRY_DETAIL)
+	assert(town.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	assert(town.mesh.surface_get_array_len(0)<=3600)
+	assert(town.material_override==river.skyline)
 	var original := river.crown_batch.mesh
 	river.crown_batch.mesh = SphereMesh.new()
 	river.update_view(true)
@@ -77,6 +94,17 @@ func run() -> void:
 				if piece.kind==lod.WOOD:
 					assert(mm.mesh==lod._branch and mm.mesh.rings==0)
 					assert(mm.mesh.radial_segments==5 and not mm.use_custom_data)
+				elif piece.kind==lod.GRASS or piece.kind==lod.REEDS:
+					var detailed := lod._near_reeds if piece.kind==lod.REEDS else lod._near_grass
+					var basic := piece.source.multimesh.mesh
+					assert(detailed.surface_get_array_index_len(0)>basic.surface_get_array_index_len(0))
+					var distance := lod._last.distance_to(piece.centre)
+					if tier>=2 or distance>=19.0:
+						assert(mm.mesh==basic)
+					elif distance<15.0:
+						assert(mm.mesh==detailed)
+					else:
+						assert(mm.mesh==basic or mm.mesh==detailed)
 				else:
 					assert(mm.mesh==piece.source.multimesh.mesh)
 				assert(piece.node.material_override==piece.source.material_override)

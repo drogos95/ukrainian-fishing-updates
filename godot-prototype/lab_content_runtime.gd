@@ -5,6 +5,7 @@ extends RefCounted
 const BASE_METADATA: String = "res://assets/lab-build.json"
 const Pack = preload("res://lab_content_pack.gd")
 const Boot = preload("res://lab_content_boot.gd")
+const RosTerrain = preload("res://ros_terrain.gd")
 const MAX_VISUAL_BYTES: int = 8192
 const ICON_SIDE: int = 128
 const ICON_BYTES: int = ICON_SIDE * ICON_SIDE * 4
@@ -654,7 +655,7 @@ static func apply_visual(config: Dictionary, material: ShaderMaterial, shore: Sh
 	if terrain != null:
 		if not terrain.has_method("create_bank_mesh") or not is_instance_valid(terrain.banks_mesh):
 			return false
-		next_bank = terrain.create_bank_mesh(float(config.get("bank_relief",1.0)))
+		next_bank = terrain.create_bank_mesh(float(config.get("bank_relief",RosTerrain.DEFAULT_BANK_RELIEF)))
 		if next_bank == null or not terrain.has_method("apply_landmark_recipe"):
 			return false
 		if not terrain.apply_landmark_recipe(config.get("architecture",{})):

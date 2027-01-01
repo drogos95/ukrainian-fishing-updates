@@ -108,7 +108,9 @@ void fragment() {
 				vec2 ln = texture(loam_n,l).xy-0.5;
 				dn += (texture(grass_n,g).xy-0.5)*mix4.z+vec2(ln.x+ln.y,ln.y-ln.x)*0.707*mix4.w;
 			}
-			NORMAL=normalize(NORMAL+mat3(VIEW_MATRIX)*vec3(dn.x,0.0,-dn.y)*(1.32*detail_fade));
+			// Let the grassy bank read as a soft mat instead of hard ridges.
+			float relief_gain = mix(1.32,0.76,grass_zone);
+			NORMAL=normalize(NORMAL+mat3(VIEW_MATRIX)*vec3(dn.x,0.0,-dn.y)*(relief_gain*detail_fade));
 		}
 	}
 	if (use_vertex_color) {

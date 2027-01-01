@@ -318,6 +318,14 @@ func _run_tests() -> void:
 	get_root().add_child(river)
 	assert(river.initialize(PackedVector2Array([Vector2(0.0,0.35),Vector2(1.0,0.35),Vector2(1.0,0.8),Vector2(0.0,0.8)]),Vector2(393,852)))
 	var base_bank: Mesh = river.banks_mesh.mesh
+	# The standard visual pack and bare APK must use the same dry surface.
+	# Check planting anchors so wind and bent blades do not affect the result.
+	var normal_relief: float = river.terrain.DEFAULT_BANK_RELIEF
+	assert(base_bank.get_meta("bank_relief")==normal_relief)
+	assert(not river.vegetation_roots.is_empty())
+	for anchor: Vector3 in river.vegetation_roots:
+		assert(absf(river.ground_height_at(Vector2(anchor.x,anchor.z))-anchor.y)<0.001)
+	print("LAB_BANK_PLANTING_PASS ",river.vegetation_roots.size())
 	# Detail buffers are allocated on the first visit. A menu resume
 	# must reuse them; a full location unload must drop every one.
 	var cold_nodes: int = river.world.get_child_count()
@@ -329,7 +337,7 @@ func _run_tests() -> void:
 		assert(river.view.render_target_update_mode == SubViewport.UPDATE_ALWAYS)
 		assert(river.update_view(false) and not river.update_view(false))
 		assert(river.view.render_target_update_mode == SubViewport.UPDATE_DISABLED)
-		assert(river.create_bank_mesh(1.0) == base_bank and river.world.get_child_count() == initial_nodes)
+		assert(river.create_bank_mesh(normal_relief) == base_bank and river.world.get_child_count() == initial_nodes)
 	river.park_location()
 	assert(river.world.get_child_count()==cold_nodes)
 	assert(river.update_view(true) and river.update_view(false))

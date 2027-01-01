@@ -67,6 +67,8 @@ func run() -> void:
 		scene._process(DT)
 		assert(surface.get_shader_parameter("glint_color")==scene.river_sun.light_color)
 		assert(shore.get_shader_parameter("sun_beam").is_equal_approx(scene.river_sun.basis.z))
+		if weather==0 or weather==3:
+			assert(is_equal_approx(scene.skyline.get_shader_parameter("dusk"),1.0 if weather==3 else 0.0))
 		if weather in [1,2]:
 			assert(scene.banks_mesh.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
 		if weather==4:

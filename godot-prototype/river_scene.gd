@@ -63,6 +63,7 @@ const RIPPLE_COUNT: int = 4
 const RIPPLE_LIFETIME_S: float = 1.60
 var water_ripples := PackedVector4Array()
 var shore_material: ShaderMaterial
+var skyline: ShaderMaterial
 var river_environment: Environment
 var river_sun: DirectionalLight3D
 var vegetation_batches: Array[MultiMeshInstance3D] = []
@@ -166,6 +167,7 @@ func initialize(poly: PackedVector2Array,source_size: Vector2) -> bool:
 	build_water()
 	build_landmarks()
 	build_vegetation()
+	preload("res://ros_skyline.gd").build(self)
 	build_reflection()
 	weather.setup(self)
 	atmosphere.setup(self)
@@ -204,7 +206,7 @@ func world_to_uv(p: Vector3) -> Vector2:
 
 # Use the same height function as the mesh. No triangle readbacks per foot.
 func ground_height_at(xz: Vector2) -> float:
-	var relief: float = float(banks_mesh.mesh.get_meta("bank_relief",1.0))
+	var relief: float = float(banks_mesh.mesh.get_meta("bank_relief",RosTerrain.DEFAULT_BANK_RELIEF))
 	return terrain.height_at(xz,relief)
 
 func walk_position_allowed(xz: Vector2) -> bool:
@@ -636,7 +638,7 @@ func build_terrain() -> void:
 	banks_mesh.name = "ShoreTerrain"
 	# The dive camera uses a wet-only subset of this indexed surface.
 	banks_mesh.layers = DRY_DETAIL
-	banks_mesh.mesh = create_bank_mesh(1.0)
+	banks_mesh.mesh = create_bank_mesh(RosTerrain.DEFAULT_BANK_RELIEF)
 	world.add_child(banks_mesh)
 
 func create_bank_mesh(relief: float) -> ArrayMesh:

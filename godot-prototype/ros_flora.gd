@@ -132,7 +132,7 @@ vec2 flex(vec3 point,float code) {
 # Roughness texture shared by bark and the dense, shaded heart of each
 # tree. Leaf clusters in front of it contribute actual gaps and silhouettes.
 const BARK := """shader_type spatial;
-render_mode world_vertex_coords;
+render_mode world_vertex_coords,specular_disabled;
 """ + TREE_WIND + """
 uniform sampler2D ridges : filter_linear_mipmap, repeat_enable;
 uniform sampler2D bark_map : source_color, filter_linear_mipmap, repeat_enable;
@@ -216,7 +216,7 @@ void fragment() {
 }
 """
 const CROWN := """shader_type spatial;
-render_mode world_vertex_coords;
+render_mode world_vertex_coords,specular_disabled;
 """ + TREE_WIND + """
 uniform sampler2D ridges : filter_linear_mipmap, repeat_enable;
 uniform sampler2D canopy : filter_linear_mipmap, repeat_enable;
@@ -257,7 +257,7 @@ void fragment() {
 }
 """
 const BOUGHS := """shader_type spatial;
-render_mode cull_disabled,world_vertex_coords;
+render_mode cull_disabled,world_vertex_coords,specular_disabled;
 uniform sampler2D leaves : filter_linear_mipmap, repeat_disable;
 """ + TREE_WIND + """
 void vertex() {
@@ -292,6 +292,8 @@ void vertex() {
 	}
 	// Branches flex at their ends. Close to the trunk the tufts stay put.
 	VERTEX.xz += sway+vec2(0.068,-0.042)*wind*(wave+0.31*rustle)*min(1.0,length(VERTEX-centre));
+	// No horizontal top card on a trailing branch.
+	if (COLOR.a<0.5 && UV2.x>0.5) { VERTEX = centre; }
 }
 void fragment() {
 	bool willow = COLOR.a<0.5;
@@ -321,7 +323,7 @@ void fragment() {
 	// Leaf undersides catch light filtering through the crown.
 	if (!FRONT_FACING) { green *= vec3(0.86,0.95,1.06); }
 	ALBEDO = mix(COLOR.rgb*green*lightness,vec3(0.165,0.125,0.079),twig);
-	BACKLIGHT = ALBEDO*vec3(0.31,0.34,0.25)*(1.0-twig);
+	BACKLIGHT = ALBEDO*vec3(0.14,0.18,0.10)*(1.0-twig);
 	ROUGHNESS = 0.92;
 	SPECULAR = 0.16;
 }
@@ -374,6 +376,7 @@ static func _sprays(coarse := false) -> ArrayMesh:
 		var x := Vector3(cos(a),0.0,sin(a))
 		var y := (Vector3.UP+x*(0.27*cos(i*2.31))+x.cross(Vector3.UP)*0.2).normalized() if i!=3 else Vector3(0,0.33,0.91)
 		var origin := x.cross(y)*(0.085 if i!=3 else -0.09)
+		mesh.set_uv2(Vector2(1.0 if i==3 else 0.0,0.0))
 		for corner: Vector2 in [Vector2.ZERO,Vector2.RIGHT,Vector2.ONE,Vector2.DOWN]:
 			var p := (x*(corner.x-0.5)+y*(0.5-corner.y))*1.23
 			mesh.set_normal((p+Vector3.UP*0.34).normalized())
@@ -475,7 +478,9 @@ static func _willow(scene, wood: Batch, crowns: Batch, leaves: Batch) -> void:
 			for row in range(2):
 				var end := tip if row==0 else shoot
 				var length := (end.y-root.y)*rng.randf_range(0.47,0.96)
-				var size := Vector3(h*(0.16-0.054*row),length,h*(0.127+0.034*cos(a)))
+				var width := h*(0.172-0.050*row)
+				length = minf(length,width*(3.12+0.49*sin(1.81*a)))
+				var size := Vector3(width,length,width*(0.87+0.10*cos(a)))
 				var position := end-Vector3.UP*length*0.40
 				if row == 0:
 					leaves.crown(position,size,tint,a)
@@ -531,39 +536,60 @@ static func _willow(scene, wood: Batch, crowns: Batch, leaves: Batch) -> void:
 		leaves.stand = Vector2(root.x,root.z)
 		leaves.crown(centre,size*1.22,tint,x*2.74)
 
+# The walkable front row has three established trees by the approaches.
+# Keep these at their actual metre coordinates. Spread the rest around
+# the clear casting area rather than clumping at one end of the trail.
+const TRAIL_TREES := [
+	Vector2(-77.8,6.3),Vector2(-66.1,8.0),Vector2(-55.7,5.7),Vector2(-44.3,7.7),
+	Vector2(-33.8,6.1),Vector2(-21.5,8.0),Vector2(-9.74263,6.37019),
+	Vector2(12.76908,6.36926),Vector2(23.29160,6.30612),Vector2(35.0,7.8),
+	Vector2(45.6,5.9),Vector2(56.1,7.3),Vector2(68.5,6.7),Vector2(78.4,8.3)
+]
+
+# Stagger the inland rows. A separate stream controls the positions so
+# changing a leaf, or its level of detail, cannot move a collision shape.
+static func _stand_sites(far_bank: bool, row: int) -> Array[Vector2]:
+	var sites: Array[Vector2] = []
+	if not far_bank and row==0:
+		sites.assign(TRAIL_TREES)
+		return sites
+	var rng := RandomNumberGenerator.new()
+	rng.seed = SEED+782+row+(40 if far_bank else 0)
+	var count: int = [14,12,14,13][row] if far_bank else [14,16,15][row]
+	for i in count:
+		var d := 5.7+row*(5.0+row)+rng.randf_range(0.0,3.4+row*0.77)
+		var x: float
+		if far_bank:
+			# Leave the original sightlines to the towers and promenade.
+			var left := i<(count>>1)
+			var half := (count>>1) if left else count-(count>>1)
+			var index := (count>>1)-1-i if left else i-(count>>1)
+			var margin := (14.3+0.17*d) if left else (12.9+0.10*d)
+			x = lerpf(margin,78.0,(float(index)+0.28*(row%2))/(half-0.72))
+			x *= -1.0 if left else 1.0
+		else:
+			x = lerpf(-77.0,77.0,float(i)/(count-1))
+		x += rng.randf_range(-1.76,1.76)
+		sites.append(Vector2(x,d))
+	return sites
+
 static func _grove(scene, rng: RandomNumberGenerator, far_bank: bool, wood: Batch, crowns: Batch, leaves: Batch) -> void:
-	# Let the older trees on the river side claim space first. Draw each
-	# candidate's complete set of random parameters before spacing it so
-	# a gap never shifts the next trees or the understorey along the path.
-	var planted := PackedVector2Array()
 	var shoots := PackedVector3Array()
 	var clusters := PackedVector3Array()
 	shoots.resize(5)
 	clusters.resize(5)
 	for row in range(4 if far_bank else 3):
-		var x: float = -80.0+rng.randf_range(0.0,3.0)
-		while x <= 80.0:
-			var inland := 5.2+row*(5.0+row)+rng.randf_range(0.0,3.8+row)
-			var root := _ground(scene,x,inland,far_bank)
-			x += rng.randf_range(3.6,7.2)
-			if not far_bank and absf(root.x)<5.0 and inland<12.0:
-				continue
+		for site in _stand_sites(far_bank,row):
+			var root := _ground(scene,site.x,site.y,far_bank)
 			var h := rng.randf_range(4.1,7.8)+1.45*row
-			# Keep the view to the hill open from both starting cameras.
-			# Include the radius of a leaning tree in this exclusion fan.
-			if far_bank and root.x>0.22*root.z-0.5*h and root.x< -0.13*root.z+0.5*h:
-				continue
-			if row == 0 and sin(root.x*0.27)>0.78:
-				continue
 			# Clusters belong to a species so height and breadth read as a
-			# coherent stand. Keep the same RNG stream and avoid moving the
-			# old footpath obstacles when adding finer canopy detail.
+			# coherent stand. Split long poplar crowns into compact tiers.
 			var stand := sin(root.x*0.24+row*2.62)+cos(root.z*0.63)*0.48
 			var poplar := stand>0.74
 			var birch := stand< -0.51
 			var diameter := h*rng.randf_range(0.030,0.047)*(0.72 if birch or poplar else 1.0)
 			if poplar:
-				h *= 1.36
+				h *= 1.23
 			var bark := Color("#483c32").lerp(Color("#8a775e"),rng.randf())
 			var tint := Color("#2e4936").lerp(Color("#6b864c"),rng.randf())
 			if birch:
@@ -579,16 +605,6 @@ static func _grove(scene, rng: RandomNumberGenerator, far_bank: bool, wood: Batc
 			for i in shoots.size():
 				shoots[i] = Vector3(rng.randf_range(-0.32,0.32),rng.randf_range(0.34,0.56),rng.randf_range(0.105,0.28))
 				clusters[i] = Vector3(rng.randf_range(0.46,0.83),rng.randf_range(0.0,0.21),rng.randf_range(0.21,0.38))
-			var spot := Vector2(root.x,root.z)
-			var clearance := 6.35+0.99*cos(root.x*0.31)+0.10*row
-			var crowded := false
-			for neighbour in planted:
-				if spot.distance_squared_to(neighbour)<clearance*clearance:
-					crowded = true
-					break
-			if crowded:
-				continue
-			planted.append(spot)
 			scene.vegetation_roots.append(root)
 			if not far_bank:
 				scene.trunk_obstacles.append(Vector3(root.x,diameter*0.5,root.z))
@@ -619,16 +635,21 @@ static func _grove(scene, rng: RandomNumberGenerator, far_bank: bool, wood: Batc
 					var collar := root.lerp(fork,0.13+0.05*sin(yaw+foot))
 					wood.branch(collar,toe,diameter*0.53,bark.darkened(0.14))
 			if poplar:
-				width *= 0.37
+				width = maxf(width*0.53,0.23*h)
 			elif birch:
 				width *= 0.79
-			var head := Vector3(width,(0.66 if poplar else 0.46 if birch else 0.38)*h,width*(0.83+0.18*cos(yaw)))
+			var height := minf((0.41 if poplar else 0.43 if birch else 0.38)*h,1.52*width)
+			var head := Vector3(width,height,width*(0.90+0.10*cos(yaw)))
 			crowns.add(top,head*Vector3(0.64,0.70,0.60),tint.darkened(0.26),yaw)
 			leaves.crown(top+Vector3.UP*h*0.014,head*1.07,tint,yaw+0.35)
 			# The off-axis leader and smaller crown break up the skyline.
 			var leader := top+side_axis*width*(0.22+0.12*habit)+Vector3.UP*h*(0.17-0.05*habit)
 			wood.branch(fork.lerp(top,0.67),leader,diameter*0.31,branch_bark)
-			leaves.add(leader,head*Vector3(0.64,0.59,0.52),tint.lightened(0.045),yaw+1.7)
+			leaves.add(leader,head*Vector3(0.69,0.59,0.66),tint.lightened(0.034),yaw+1.7)
+			if poplar:
+				# Lower clusters fill the axis without stretching one leaf texture.
+				var lower := fork.lerp(top,0.58)-side_axis*width*0.12
+				leaves.crown(lower,head*Vector3(0.88,0.83,0.87),tint.darkened(0.09),yaw-0.77)
 			for i in shoots.size():
 				var a := yaw+2.4*i+shoots[i].x
 				var direction := Vector3(cos(a),0.0,sin(a))
@@ -673,11 +694,12 @@ static func _grove(scene, rng: RandomNumberGenerator, far_bank: bool, wood: Batc
 				var span := width*clusters[i].x
 				var shade := tint.lerp(Color("#a5b561"),0.062*i).darkened(clusters[i].y)
 				var depth := h*clusters[i].z
-				var tuft := Vector3(span,depth*(1.35 if poplar else 0.88 if birch else 0.94),span*0.80)
+				var rise_m := minf(depth*(1.13 if poplar else 0.88 if birch else 0.94),1.53*span)
+				var tuft := Vector3(span,rise_m,span*0.88)
 				leaves.add(tip,tuft,shade,a)
 				if birch:
 					leaves.add(tip+direction*span*0.26-Vector3.UP*h*0.105,
-						Vector3(span*0.34,h*(0.26+0.04*sin(a)),span*0.38),shade,a+2.4)
+						Vector3(span*0.48,minf(h*(0.19+0.04*sin(a)),span*0.84),span*0.51),shade,a+2.4)
 				if row == 0:
 					# Upright poplar shoots, fine drooping birch twigs and
 					# horizontal fans of leaves on the spreading hardwoods.
@@ -685,6 +707,8 @@ static func _grove(scene, rng: RandomNumberGenerator, far_bank: bool, wood: Batc
 					var end := tip+direction*span*0.34+Vector3.UP*h*pitch
 					wood.branch(tip.lerp(origin,0.012),end,gauge*0.20,branch_bark)
 					leaves.add(end,Vector3(span*0.49,depth*0.66,span*0.44),shade.lightened(0.028),a+0.7)
+	# Keep the shrubs independent of the number of side branches.
+	rng.seed = SEED+953+(100 if far_bank else 0)
 	# Low thickets screen the foot of the opposite hill. Leave the near
 	# footpath, both approaches and the angler's initial clearing open.
 	for i in range(104 if far_bank else 74):
@@ -708,6 +732,22 @@ static func _grove(scene, rng: RandomNumberGenerator, far_bank: bool, wood: Batc
 		leaves.crown(centre,thicket*1.16,hue,yaw+0.35)
 		var drift := Vector3(cos(yaw)*0.53,0.63,sin(yaw)*0.53)
 		leaves.add(root+drift*h,Vector3(1.18,0.98,1.08)*h,hue.lightened(0.064),yaw)
+
+	# A broken band of taller bushes at the start of the town, behind
+	# the trees. Use the existing batch, only one silhouette per bush.
+	if far_bank:
+		for i in range(54):
+			var x := lerpf(-90.0,90.0,i/53.0)+rng.randf_range(-1.38,1.38)
+			if absf(x)<14.0:
+				continue
+			var root := _ground(scene,x,rng.randf_range(31.0,45.0),true)
+			var h := rng.randf_range(1.2,3.45)*(0.86+0.16*sin(x*0.6))
+			var hue := Color("#35503f").lerp(Color("#7f8b4e"),rng.randf())
+			var width := rng.randf_range(4.6,7.3)
+			leaves.stand = Vector2(root.x,root.z)
+			leaves.root_y = root.y
+			leaves.crown(root+Vector3.UP*h*0.34,Vector3(width,h*1.52,width*0.77),hue,x*4.72)
+			scene.vegetation_roots.append(root)
 
 static func _shore(scene, rng: RandomNumberGenerator, far_bank: bool, grass: Batch, reeds: Batch, stones: Batch) -> void:
 	# Scatter in patches. A bed stays on the same relative strand around
@@ -790,6 +830,23 @@ static func _verge(scene, grass: Batch, stones: Batch) -> void:
 			var radius := rng.randf_range(0.21,0.54)
 			scene.vegetation_roots.append(root)
 			grass.add(root,Vector3(radius,height,radius),colour.darkened(rng.randf()*0.18),rng.randf()*TAU)
+	# Sparse tufts on the inland side of the walking area. A separate
+	# stream keeps landmarks, reeds and the trail clear and repeatable.
+	var meadow := RandomNumberGenerator.new()
+	meadow.seed = SEED+112
+	for i in range(66):
+		var centre := lerpf(-51.0,51.0,i/65.0)
+		var inland := meadow.randf_range(6.9,13.5)
+		var tint := Color("#586e32").lerp(Color("#afaf63"),meadow.randf())
+		for j in range(6):
+			var x := centre+meadow.randf_range(-1.08,1.08)
+			var root := _ground(scene,x,inland+meadow.randf_range(-1.2,1.2),false)
+			if scene.terrain.path_weight(Vector2(x,root.z))>0.1:
+				continue
+			var width := meadow.randf_range(0.41,0.74)
+			var h := meadow.randf_range(0.14,0.35)
+			scene.vegetation_roots.append(root)
+			grass.add(root,Vector3(width,h,width),tint,meadow.randf()*TAU)
 	# A few broken slabs marking the foot of the taller cut banks.
 	for i in range(44):
 		var x := rng.randf_range(-69.0,69.0)
@@ -853,7 +910,7 @@ static func _clump(sides: int, variation: float) -> ArrayMesh:
 # A single instance shader serves grasses, flower stems and bank reeds.
 # The player track uses world coordinates, never the orbiting camera.
 const BLADES := """shader_type spatial;
-render_mode cull_disabled,world_vertex_coords;
+render_mode cull_disabled,world_vertex_coords,specular_disabled;
 uniform float wind = 0.35;
 uniform vec4 foot_track = vec4(512.0);
 void vertex() {
@@ -894,19 +951,19 @@ void fragment() {
 
 # Two-sided tapered leaves. Use actual blade geometry to avoid transparent
 # quads and the corresponding overdraw on mobile.
-static func _blades(tall: bool) -> ArrayMesh:
+static func _blades(tall: bool, detail := false) -> ArrayMesh:
 	var mesh := SurfaceTool.new()
 	mesh.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = SEED
 	var made := 0
-	for i in range(9 if tall else 14):
+	for i in range(7 if tall else 8):
 		var angle := i*2.4+0.21*sin(i*1.72)
 		var outward := Vector3(cos(angle),0.0,sin(angle))
-		var half_width := outward.cross(Vector3.UP)*(0.021 if tall else 0.024)
-		var foot := outward*rng.randf_range(0.04,0.33)-Vector3.UP*0.09
+		var half_width := outward.cross(Vector3.UP)*(0.019 if tall else 0.018)
+		var foot := outward*rng.randf_range(0.04,0.33)-Vector3.UP*0.115
 		var tip := foot+Vector3.UP*rng.randf_range(0.58,1.02)+outward*rng.randf_range(0.08,0.36)
-		var lower := Color("#706f47")
+		var lower := Color("#999159")
 		var upper := Color("#ede9ab") if i%4==0 else Color("#b7d297")
 		if tall:
 			# Older leaves lean out and tip towards the water, younger shoots
@@ -921,33 +978,34 @@ static func _blades(tall: bool) -> ArrayMesh:
 			tip.y *= 0.68+0.47*absf(sin(i*2.1))
 			tip += outward*age*0.11
 			half_width *= 0.64+0.49*age
-			lower = Color("#655b38").lerp(Color("#736834"),age)
+			lower = Color("#828449").lerp(Color("#95824d"),age)
 			upper = Color("#92dc87").lerp(Color("#fff1a1"),age)
 			if i%5==0:
 				upper = Color("#edb379")
-		var mid := foot.lerp(tip,0.51)-outward*0.093+Vector3.UP*(0.045+0.13*absf(sin(i*2.81)))
-		var edge := half_width.rotated(Vector3.UP,0.62*cos(i*1.83))*0.94
-		var bend := tall or i<2
-		var base := made
-		for sign_side: float in [-1.0,1.0]:
-			mesh.set_normal((outward+Vector3.UP*0.44+half_width*sign_side*11.0).normalized())
-			mesh.set_color(lower)
-			mesh.add_vertex(foot+half_width*sign_side)
-		if bend:
-			for sign_side: float in [-1.0,1.0]:
-				mesh.set_normal((outward+Vector3.UP*0.84+edge*sign_side*14.0).normalized())
-				mesh.set_color(Color.WHITE if sign_side>0 else Color("#acc988"))
-				mesh.add_vertex(mid+edge*sign_side)
+		# Root and tip are identical at both distances. Growth follows a
+		# smooth arc, with the outer blades bending under their own weight.
+		var spans := (3 if tall else 2) if detail else (2 if tall or i==0 else 1)
+		var rise := 0.055+0.10*absf(sin(i*2.81))
+		var twist := 0.75*cos(i*1.83)
+		var sweep := tip-foot
+		for ring in range(spans):
+			var t := float(ring)/spans
+			var centre := foot+sweep*Vector3(pow(t,1.76),t,pow(t,1.76))
+			centre.y += rise*4.0*t*(1.0-t)
+			var edge := half_width.rotated(Vector3.UP,t*twist)*(1.0-0.77*t*t)
+			var normal := outward.rotated(Vector3.UP,t*twist)
+			var mid_tint := lower.lerp(upper,smoothstep(0.0,0.85,t))
+			for side: float in [-1.0,1.0]:
+				mesh.set_normal((normal+Vector3.UP*(0.45+t)+edge*side*12.0).normalized())
+				mesh.set_color(Color(mid_tint*(1.0+0.09*side),1.0))
+				mesh.add_vertex(centre+edge*side)
+			for index: int in [0,1,2] if ring==spans-1 else [0,1,2,1,3,2]:
+				mesh.add_index(made+index)
+			made += 2
 		mesh.set_normal((outward*0.27+Vector3.UP).normalized())
 		mesh.set_color(upper)
 		mesh.add_vertex(tip)
-		made += 5 if bend else 3
-		if bend:
-			for index: int in [0,1,2,1,3,2,2,3,4]:
-				mesh.add_index(base+index)
-		else:
-			for index in range(3):
-				mesh.add_index(base+index)
+		made += 1
 	if tall:
 		# Cattail with a dark velvet ear and two short, rounded shoulders.
 		# Share circular rows. No duplicated faces or alpha-tested texture.
@@ -956,7 +1014,11 @@ static func _blades(tall: bool) -> ArrayMesh:
 			var heights := [-0.05,0.876] if part==0 else [0.87,0.889,1.023,1.037]
 			var widths := [0.01,0.009] if part==0 else [0.01,0.025,0.024,0.002]
 			var colours := [Color("#86794b"),Color("#d6dd8e")] if part==0 else [Color("#67362c"),Color("#884528"),Color("#a45a34"),Color("#cba269")]
-			var sides := 3 if part==0 else 4
+			var sides := (4 if part==0 else 6) if detail else (3 if part==0 else 4)
+			if detail and part==0:
+				heights.insert(1,0.52)
+				widths.insert(1,0.0095)
+				colours.insert(1,Color("#b3c771"))
 			for ring in range(heights.size()):
 				var base := made
 				made += sides
